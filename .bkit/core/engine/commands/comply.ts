@@ -23,6 +23,7 @@ import {
   type TelemetryEnvelope,
   type CompliancePayload,
 } from "../ledgers/telemetry.js";
+import { OUTPUT_LIMIT } from "./lib.js";
 import { appendLedgerRows } from "./workflow/ledgers.js";
 import type { ComplyPhase } from "../cli.js";
 
@@ -74,6 +75,7 @@ export const realGitAdapter: GitAdapter = {
         env: gitEnv(),
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: OUTPUT_LIMIT,
       });
       return output
         .split("\n")

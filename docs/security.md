@@ -154,7 +154,7 @@ The owner approves each raise of a word ceiling, with one exception: in an activ
 
 `.bkit/.env` holds local agent-tooling secrets. It is gitignored and loaded through direnv. Repo Actions secrets are consumed only by the job steps that receive them. The table identifies the expected stores and readers. A configured reader does not prove a secret has been provisioned.
 
-The GUI launchers (`bkit cursor`, `bkit opencode` and `bkit antigravity` in `.bkit/core/engine/commands/launch.ts`) merge `.bkit/.env` into the child process with `process.env` taking precedence. They pass every `.bkit/.env` key to the program and resolve `BKIT_*_BIN` from the merged environment, with a non-empty shell value winning. A `.bkit/.env` that git tracks (a clone or PR brought it, so it is not the user's own file) is ignored with one printed line, and the launch uses the shell environment and the default binary.
+The GUI launchers (`bkit cursor`, `bkit opencode` and `bkit antigravity` in `.bkit/core/engine/commands/launch.ts`) merge `.bkit/.env` into the child process with `process.env` taking precedence. They pass every `.bkit/.env` key to the program and resolve `BKIT_*_BIN` from the merged environment, with a non-empty shell value winning. A `.bkit/.env` that git tracks (a clone or PR brought it, so it is not the user's own file) is ignored with one printed line, and the launch uses the shell environment and the default binary. Inside a Git repo, the file is also ignored when Git cannot list `.bkit`, and the line names the cause; it still loads when Git is not installed.
 
 The pre-push gate unsets its fixed list of credential names plus every key named in `.bkit/.env` before tests write `tmp/pre-push.log`. See `.bkit/templates.md` § Git hooks — Husky.
 

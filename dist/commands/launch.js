@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { parseDotenv } from "../install/cloud-env.js";
+import { OUTPUT_LIMIT } from "./lib.js";
 /**
  * Default binary paths. Override via BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN / BKIT_ANTIGRAVITY_BIN env vars.
  */
@@ -21,18 +22,37 @@ const BINARY_OVERRIDE_ENV = {
     opencode: "BKIT_OPENCODE_BIN",
     antigravity: "BKIT_ANTIGRAVITY_BIN",
 };
+/** True when `dir` or a folder above it holds a `.git` entry. */
+function insideGitRepo(dir) {
+    let current = path.resolve(dir);
+    while (!fs.existsSync(path.join(current, ".git"))) {
+        const parent = path.dirname(current);
+        if (parent === current)
+            return false;
+        current = parent;
+    }
+    return true;
+}
 /**
  * True when git tracks the file `.bkit/.env` reads as: under any letter case of its name,
  * or because `.bkit` is itself a tracked link. A clone or PR brought it, so it is not the user's own file.
+ * A failed listing inside a repo returns its cause, because the file may be tracked.
  */
 function isTrackedByGit(repoRoot) {
     const result = spawnSync("git", ["ls-files", "-s", "--", ":(icase).bkit"], {
         cwd: repoRoot,
         encoding: "utf-8",
         stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: OUTPUT_LIMIT,
     });
-    if (result.error || result.status !== 0)
+    const error = result.error;
+    if (error?.code === "ENOENT")
         return false;
+    if (error || result.status !== 0) {
+        if (!insideGitRepo(repoRoot))
+            return false;
+        return { cause: error?.message ?? `git ls-files exit status ${result.status}` };
+    }
     for (const line of String(result.stdout ?? "").split("\n")) {
         if (!line)
             continue;
@@ -54,9 +74,13 @@ export function loadBkitEnv(repoRoot, baseEnv) {
     const envPath = path.join(repoRoot, ".bkit", ".env");
     if (!fs.existsSync(envPath))
         return { ...baseEnv };
-    if (isTrackedByGit(repoRoot)) {
-        console.warn("[bkit] .bkit/.env is tracked by git, so it is not your own file: ignoring it. " +
-            "Run `git rm --cached .bkit/.env` to stop tracking it.");
+    const tracked = isTrackedByGit(repoRoot);
+    if (tracked) {
+        console.warn(tracked === true
+            ? "[bkit] .bkit/.env is tracked by git, so it is not your own file: ignoring it. " +
+                "Run `git rm --cached .bkit/.env` to stop tracking it."
+            : "[bkit] git could not list .bkit, so .bkit/.env may not be your own file: ignoring it. " +
+                `Cause: ${tracked.cause}`);
         return { ...baseEnv };
     }
     const content = fs.readFileSync(envPath, "utf-8");

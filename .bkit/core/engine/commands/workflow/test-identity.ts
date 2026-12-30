@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { BKIT_TEST_FILE_SCRIPT } from "../../install/manifest.js";
+import { OUTPUT_LIMIT } from "../lib.js";
 import { REPORT_ENV } from "./junit.js";
 
 /** Minimal JUnit case shape accepted by pure `judgeRed` and `judgeGreen`. */
@@ -100,8 +101,13 @@ export const isGitObjectSha = (blob: string | null | undefined): blob is string 
 /** The text a recorded blob holds, untrimmed; null when it is not a SHA or the object store lacks it. */
 export function blobText(top: string, blob: string | null): string | null {
   if (!isGitObjectSha(blob)) return null;
-  const res = spawnSync("git", ["cat-file", "-p", blob], { cwd: top, encoding: "utf-8" });
-  return res.status === 0 ? res.stdout : null;
+  const res = spawnSync("git", ["cat-file", "-p", blob], {
+    cwd: top,
+    encoding: "utf-8",
+    maxBuffer: OUTPUT_LIMIT,
+  });
+  // A stopped call can still exit 0 with the text cut.
+  return !res.error && res.status === 0 ? res.stdout : null;
 }
 
 /** Leading whitespace width, a tab counting as one column. */

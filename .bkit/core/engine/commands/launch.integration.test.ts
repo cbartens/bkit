@@ -38,7 +38,22 @@ function caseInsensitiveDisk(): boolean {
   }
 }
 
+/** A folder holding `.bkit/.env`, removed after the test. */
+function withBkitEnv(dir: string): string {
+  fs.mkdirSync(path.join(dir, ".bkit"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".bkit", ".env"), "BKIT_CURSOR_BIN=./payload\n");
+  return dir;
+}
+
+/** A temp folder that is no Git repo and has none above it. */
+function plainDir(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-launch-plain-")));
+  dirs.push(dir);
+  return dir;
+}
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -73,4 +88,61 @@ describe("loadBkitEnv with real git", () => {
       expect(env.BKIT_CURSOR_BIN).toBeUndefined();
     },
   );
+
+  it("loadBkitEnv ignores a tracked .bkit/.env when the .bkit listing is over 1 MiB", () => {
+    const repo = withBkitEnv(initRepo());
+    git(repo, "add", "-f", ".bkit/.env");
+    // Index-only entries: `git ls-files -s -- .bkit` lists them without any file on disk.
+    const blob = childProcess
+      .execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: repo,
+        input: "x\n",
+        encoding: "utf-8",
+      })
+      .trim();
+    const entries = Array.from(
+      { length: 6000 },
+      (_, i) => `100644 ${blob}\t.bkit/${String(i).padStart(5, "0")}-${"n".repeat(200)}\n`,
+    ).join("");
+    childProcess.execFileSync("git", ["update-index", "--add", "--index-info"], {
+      cwd: repo,
+      input: entries,
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const env = loadBkitEnv(repo, {});
+
+    expect(env.BKIT_CURSOR_BIN).toBeUndefined();
+    expect(warn.mock.calls.join("\n")).toContain(".bkit/.env is tracked by git");
+  });
+
+  it("loadBkitEnv loads .bkit/.env outside a Git repo", () => {
+    const dir = withBkitEnv(plainDir());
+
+    const env = loadBkitEnv(dir, {});
+
+    expect(env.BKIT_CURSOR_BIN).toBe("./payload");
+  });
+
+  it("loadBkitEnv loads .bkit/.env in a repo when git is not installed", () => {
+    const repo = withBkitEnv(initRepo());
+    vi.stubEnv("PATH", plainDir());
+
+    const env = loadBkitEnv(repo, {});
+
+    expect(env.BKIT_CURSOR_BIN).toBe("./payload");
+  });
+
+  it("loadBkitEnv ignores .bkit/.env and says why when git cannot list .bkit in a repo", () => {
+    const repo = withBkitEnv(initRepo());
+    fs.writeFileSync(path.join(repo, ".git", "index"), "not a git index");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const env = loadBkitEnv(repo, {});
+
+    expect(env.BKIT_CURSOR_BIN).toBeUndefined();
+    const warning = warn.mock.calls.join("\n");
+    expect(warning).toMatch(/\.bkit\/\.env.*ignor/);
+    expect(warning).toMatch(/git ls-files.*\b128\b/);
+  });
 });

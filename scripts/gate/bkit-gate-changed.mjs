@@ -2,7 +2,8 @@
 // bkit's own checkout only; never shipped (not in dist, .bkit/core, .bkit/shared or .bkit/templates).
 /**
  * bkit-gate-changed.mjs — bkit's own `bkit:gate:changed`: checks only the files named as
- * arguments (repo-relative, from `bkit tests changed`). Every stage runs, failing or not:
+ * arguments (repo-relative, from `bkit tests changed`). Every stage runs, failing or not,
+ * unless `git diff` or `git ls-files` itself fails, which ends the script before any stage:
  *   unit/related → vitest unit suite when Vitest config, setup or manifest files changed;
  *                  else vitest related --run for the Vitest tests that import a changed file
  *   named        → each test file that names a changed path, batched by runner through
@@ -75,9 +76,13 @@ function hasDeletedCeilingPath(root) {
   const res = spawnSync(
     "git",
     ["-C", root, "diff", "--name-only", "--diff-filter=D", "HEAD", "--", ...CEILING_PATHS],
-    { encoding: "utf-8", env },
+    { encoding: "utf-8", env, maxBuffer: 64 * 1024 * 1024 },
   );
-  return res.status === 0 && res.stdout.trim() !== "";
+  if (res.error || res.status !== 0) {
+    const cause = res.error?.message ?? (res.stderr.trim() || `exit status ${res.status}`);
+    throw new Error(`[bkit:gate:changed] git diff failed — ${cause}`);
+  }
+  return res.stdout.trim() !== "";
 }
 
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
@@ -182,8 +187,12 @@ function trackedFiles(files, root) {
   const res = spawnSync("git", ["-C", root, "ls-files", "-z", "--", ...files], {
     encoding: "utf-8",
     env,
+    maxBuffer: 64 * 1024 * 1024,
   });
-  if (res.status !== 0) return new Set();
+  if (res.error || res.status !== 0) {
+    const cause = res.error?.message ?? (res.stderr.trim() || `exit status ${res.status}`);
+    throw new Error(`[bkit:gate:changed] git ls-files failed — ${cause}`);
+  }
   return new Set(res.stdout.split("\0").filter(Boolean));
 }
 
@@ -682,11 +691,12 @@ function testsNaming(paths) {
   const res = spawnSync(
     "git",
     ["grep", "-l", "-F", "--untracked", ...needles.flatMap((n) => ["-e", n]), "--", ...TEST_GLOBS],
-    { cwd: ROOT, encoding: "utf-8" },
+    { cwd: ROOT, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
   );
   // git grep exits 1 when nothing matches; any other non-zero is a real error.
-  if (res.status !== 0 && res.status !== 1) {
-    console.error(`[bkit:gate:changed] named: git grep failed — ${res.stderr.trim()}`);
+  if (res.error || (res.status !== 0 && res.status !== 1)) {
+    const cause = res.stderr?.trim() || res.error?.message;
+    console.error(`[bkit:gate:changed] named: git grep failed — ${cause}`);
     return null;
   }
   return res.stdout.split("\n").filter((f) => f !== "" && fs.existsSync(path.join(ROOT, f)));

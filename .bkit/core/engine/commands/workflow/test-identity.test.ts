@@ -4,12 +4,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { OUTPUT_LIMIT } from "../lib";
 import {
   RED_PROVEN,
   RED_STEP,
   baselineDiff,
+  blobText,
   blockHash,
   isGitObjectSha,
   judgeGreen,
@@ -209,5 +211,57 @@ describe("test-identity", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("blobText", () => {
+  const dirs: string[] = [];
+  const tempDir = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-blob-text-"));
+    dirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("blobText returns a blob over 1 MiB in full", () => {
+    const repo = tempDir();
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const content = `${"x".repeat(2 * 1024 * 1024)}\nlast line\n`;
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: repo,
+      input: content,
+      encoding: "utf-8",
+    }).trim();
+
+    const text = blobText(repo, blob);
+
+    expect(text?.length).toBe(content.length);
+    expect(text === content).toBe(true);
+  });
+
+  it("blobText returns null when git output is cut and git still exits 0", () => {
+    const bin = tempDir();
+    // This `git` has exited 0 before its output passes any limit: a background child that
+    // ignores TERM and PIPE writes it, so no kill can change the exit status.
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        "trap '' TERM PIPE",
+        `{ sleep 1; head -c ${OUTPUT_LIMIT + (1 << 22)} /dev/zero; } 2>/dev/null &`,
+        "exit 0",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+
+    const text = blobText(bin, "a".repeat(40));
+
+    expect(text === null).toBe(true);
   });
 });

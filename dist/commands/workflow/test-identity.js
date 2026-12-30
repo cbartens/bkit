@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { BKIT_TEST_FILE_SCRIPT } from "../../install/manifest.js";
+import { OUTPUT_LIMIT } from "../lib.js";
 import { REPORT_ENV } from "./junit.js";
 /** The status row step a group's red writes: one row per `tests red` run, a state and blob per planned test. */
 export const RED_STEP = "build-tests-red";
@@ -39,8 +40,13 @@ export const isGitObjectSha = (blob) => typeof blob === "string" && /^[0-9a-f]{4
 export function blobText(top, blob) {
     if (!isGitObjectSha(blob))
         return null;
-    const res = spawnSync("git", ["cat-file", "-p", blob], { cwd: top, encoding: "utf-8" });
-    return res.status === 0 ? res.stdout : null;
+    const res = spawnSync("git", ["cat-file", "-p", blob], {
+        cwd: top,
+        encoding: "utf-8",
+        maxBuffer: OUTPUT_LIMIT,
+    });
+    // A stopped call can still exit 0 with the text cut.
+    return !res.error && res.status === 0 ? res.stdout : null;
 }
 /** Leading whitespace width, a tab counting as one column. */
 const indentOf = (line) => line.length - line.trimStart().length;

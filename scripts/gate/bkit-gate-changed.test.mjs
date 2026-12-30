@@ -763,3 +763,69 @@ test("both gate and template emit parseable JUnit XML for warning-only lint, sco
     assert.match(fallbackCases[0].detail, /fatal <config> error/);
   }
 });
+
+/**
+ * Put a `git` in `bin` that answers the call matching `pattern` with more blank lines than the
+ * gate's 64 MiB limit and still exits 0; ignoring TERM and PIPE lets it outlive Node's kill.
+ * Every other call runs the system git.
+ */
+function cutGitList(bin, pattern) {
+  writeFileSync(
+    join(bin, "git"),
+    [
+      "#!/bin/sh",
+      'case "$*" in',
+      `${pattern})`,
+      "  trap '' TERM PIPE",
+      `  { yes '' | head -c ${68 * 1024 * 1024}; } 2>/dev/null`,
+      "  exit 0 ;;",
+      "esac",
+      'PATH=/usr/bin:/bin exec git "$@"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+}
+
+test("the gate ends with an error when git's list of tracked files is cut", (t) => {
+  const fx = mechanicalGateFixture(t);
+  cutGitList(join(fx.repo, "node_modules/.bin"), '*"ls-files -z"*');
+  const res = fx.run(["docs/changed.md"]);
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stderr, /git ls-files.*ENOBUFS/);
+});
+
+test("the gate ends with an error when git's list of deleted ceiling files is cut", (t) => {
+  const fx = mechanicalGateFixture(t);
+  cutGitList(join(fx.repo, "node_modules/.bin"), '*"--diff-filter=D"*');
+  const res = fx.run(["docs/changed.md"]);
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stderr, /git diff.*ENOBUFS/);
+});
+
+test("the gate fails its named stage when git grep's list of tests is cut", (t) => {
+  const fx = mechanicalGateFixture(t);
+  cutGitList(join(fx.repo, "node_modules/.bin"), '"grep "*');
+  const res = fx.run(["docs/changed.md"]);
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stderr, /named: git grep failed.*ENOBUFS/);
+  assert.match(res.stderr, /failed:.*named/);
+});
+
+test("the template gate fails its named stage when git grep's list of tests is cut", (t) => {
+  const repo = gitRepo(t, { "package.json": "{}", "notes.txt": "changed\n" });
+  const bin = join(repo, "node_modules/.bin");
+  mkdirSync(bin, { recursive: true });
+  for (const name of ["vitest", "prettier"])
+    writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  cutGitList(bin, '"grep "*');
+  const template = join(root, ".bkit/templates/scripts/ci/bkit-gate-changed.mjs");
+  const res = spawnSync(process.execPath, [template, "notes.txt"], {
+    cwd: repo,
+    encoding: "utf-8",
+    env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, BKIT_TEST_REPORT_DIR: "" },
+  });
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stderr, /named: git grep failed.*ENOBUFS/);
+  assert.match(res.stderr, /failed:.*named/);
+});

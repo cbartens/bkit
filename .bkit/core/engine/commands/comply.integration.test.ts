@@ -176,6 +176,30 @@ describe("compliance grader — git-diff boundary (no-mirror-edit)", () => {
     // Should contain at least one path with the mirror prefix
     expect(diffPaths.some((p) => p.startsWith(".claude/agents/"))).toBe(true);
   });
+
+  it("realGitAdapter diffPaths returns a changed-file list over 1 MiB in full", () => {
+    gitInit(tmpDir);
+
+    fs.writeFileSync(path.join(tmpDir, "base.ts"), "// base\n");
+    const parentSha = commit(tmpDir, "init");
+
+    // Index-only entries: the commit holds them without any file on disk.
+    const blob = run("git rev-parse HEAD:base.ts", tmpDir).trim();
+    const names = Array.from(
+      { length: 6000 },
+      (_, i) => `${String(i).padStart(5, "0")}-${"n".repeat(200)}.ts`,
+    );
+    childProcess.execFileSync("git", ["update-index", "--add", "--index-info"], {
+      cwd: tmpDir,
+      input: names.map((name) => `100644 ${blob}\t${name}\n`).join(""),
+    });
+    run("git commit -q -m many", tmpDir);
+
+    const diffPaths = realGitAdapter.diffPaths(parentSha, tmpDir);
+
+    expect(diffPaths.length).toBe(names.length);
+    expect(diffPaths.at(-1)).toBe(names.at(-1));
+  });
 });
 
 // ---------------------------------------------------------------------------

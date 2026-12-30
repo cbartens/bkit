@@ -473,10 +473,11 @@ function testsNaming(changed) {
   const res = spawnSync(
     "git",
     ["grep", "-l", "-F", "--untracked", ...needles.flatMap((n) => ["-e", n]), "--", ...TEST_GLOBS],
-    { cwd: ROOT, encoding: "utf-8" },
+    { cwd: ROOT, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
   );
-  if (res.status !== 0 && res.status !== 1) {
-    console.error(`[bkit:gate:changed] named: git grep failed — ${res.stderr.trim()}`);
+  if (res.error || (res.status !== 0 && res.status !== 1)) {
+    const cause = res.stderr?.trim() || res.error?.message;
+    console.error(`[bkit:gate:changed] named: git grep failed — ${cause}`);
     return null;
   }
   return res.stdout.split("\n").filter((f) => f !== "" && fs.existsSync(path.join(ROOT, f)));
