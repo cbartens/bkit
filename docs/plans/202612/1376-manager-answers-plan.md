@@ -221,7 +221,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Let the three-part test decide who may answer
+- [x] **TASK 2:** Let the three-part test decide who may answer
   - **UPDATE:** `whoMayAnswer` in `.bkit/core/engine/commands/workflow/open-decision.ts`: the manager may answer `Fix now` on a `Sensitive files` item without `carriedOut`, and `Accept` on a plan review that lists protected changes, although that item has `Recommended: none`. Keep everything on the owner-always-decides list owner-only, `OWNER_ONLY_PROTECTED_PATH` included, also for a path named in the plan review's list
   - **UPDATE:** `approvedPlanReviewSensitiveChanges` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also return the changes that a manager's `Accept` approved, although that row is recorded as assumed
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: `--words` and `--evidence` become optional for a protected edit, on `apply` and on `record`. Pass them when the edit carries out an earlier owner decision, so that the report shows it
@@ -241,7 +241,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Refuse a guard fix that changed a must-block case
+- [x] **TASK 3:** Refuse a guard fix that changed a must-block case
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: before it records a manager answer on a guard file, compare the cases with the merge base with the integration branch. Refuse with exit 7 when one changed or went, or when there are none, and name the case
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: compare `tests/fixtures/guard-tiers/*.json` as data, where every old entry must still be there unchanged. In `.bkit/core/engine/audits/hooks/guardrails-*.test.ts`, refuse on any changed or removed line
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: export the comparison, so that Task 4 reuses it
