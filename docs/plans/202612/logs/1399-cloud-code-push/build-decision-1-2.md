@@ -20,3 +20,5 @@ The manager's earlier texts on this rule (2026-12-30). They are not the owner's,
 The manager of run #1147 wrote the first text in answer to https://github.com/cbartens/bkit/issues/1399#issuecomment-8204486661 and the second, which corrects the rule to the one in Q1, in answer to https://github.com/cbartens/bkit/issues/1399#issuecomment-8205509772. The owner's words "Q19 A, Q20 A" and their link: https://github.com/cbartens/bkit/issues/1399#issuecomment-8201310371.
 
 `bkit decisions apply --by=manager` could not record a manager's answer on this machine: "no active managed run lists 1399-cloud-code-push". The list of active runs is on the owner's computer.
+
+Q1 was posted for the owner on 30 December 2026: https://github.com/cbartens/bkit/issues/1399#issuecomment-8206987966. It has no answer yet.
