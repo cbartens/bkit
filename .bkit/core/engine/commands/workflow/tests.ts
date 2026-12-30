@@ -1302,8 +1302,12 @@ const withoutComments = (text: string) =>
     m.startsWith("`") ? m : "",
   );
 
+/**
+ * A pair of emphasis marks and the text between them. A `*` mark between two letters or digits
+ * can open or close a pair, as in Markdown; a `_` mark inside a word is text.
+ */
 const EMPHASIS =
-  /(?<![\p{L}\p{N}\\*_])(\*{1,3}|_{1,3})(?!\s)(.*?)(?<![\s\\])\1(?![\p{L}\p{N}*_])/gu;
+  /(?<![\p{L}\p{N}\\*_])(\*{1,3}|_{1,3})(?!\s)(.*?)(?<![\s\\])\1(?![*_])(?:(?![\p{L}\p{N}])|(?<=[\p{L}\p{N}]\*{1,3})(?<=[\p{L}\p{N}]\1))|(?<=[\p{L}\p{N}])(\*{1,3})(?=[\p{L}\p{N}])(.*?)(?<![\s\\*])\3(?![*_])(?:(?![\p{L}\p{N}])|(?<=[\p{L}\p{N}]\*{1,3}))/gu;
 
 /** A condition without emphasis marks, link brackets and escapes outside code spans, its spaces collapsed. */
 function plainText(text: string): string {
@@ -1311,7 +1315,7 @@ function plainText(text: string): string {
   let plain = text.replace(/(`+)[^`]*\1/g, (span) => `\u0000${spans.push(span) - 1}\u0000`);
   for (let before = ""; before !== plain;) {
     before = plain;
-    plain = plain.replace(EMPHASIS, "$2");
+    plain = plain.replace(EMPHASIS, "$2$4");
   }
   return plain
     .replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/g, "$1")
