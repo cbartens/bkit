@@ -47,6 +47,15 @@ const WORKFLOW_NAMES = fs
   .map((f) => f.replace(mdRe, ""))
   .sort();
 
+/** The `### `/<name>`` section of workflows.md, up to the next `##` or `###` heading. */
+function workflowSection(index: string, name: string): string {
+  const start = index.indexOf("### `/" + name + "`");
+  expect(start, name).toBeGreaterThanOrEqual(0);
+  const body = index.slice(start + 3);
+  const end = body.search(/^#{2,3} /m);
+  return end === -1 ? body : body.slice(0, end);
+}
+
 describe("catalog parity — workflows", () => {
   const index = fs.readFileSync(WORKFLOWS_INDEX, "utf-8");
 
@@ -57,6 +66,18 @@ describe("catalog parity — workflows", () => {
   it("every .bkit/workflows/*.md file has a `### `/<name>`` section in workflows.md", () => {
     const undocumented = WORKFLOW_NAMES.filter((n) => !index.includes("### `/" + n + "`"));
     expect(undocumented).toEqual([]);
+  });
+
+  it("no workflow section holds a step table", () => {
+    const holding = WORKFLOW_NAMES.filter((n) => /^\| Step\b/m.test(workflowSection(index, n)));
+    expect(holding).toEqual([]);
+  });
+
+  it("each workflow section names its workflow file", () => {
+    const unnamed = WORKFLOW_NAMES.filter(
+      (n) => !workflowSection(index, n).includes(`.bkit/core/workflows/${n}.md`),
+    );
+    expect(unnamed).toEqual([]);
   });
 });
 
