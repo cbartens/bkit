@@ -234,3 +234,5 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:31:31Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"26762d30533ecc5a7989a3f194cfdfc12c4c44ad530ce6a83a9b623705835c21","ref":"https://github.com/cbartens/bkit/issues/1383#issuecomment-8206179404","at":"2026-12-30T01:31:32Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T01:31:32Z","parentSha":"bef23eb5566c85e73af66c9315e34f64300ad349","artifacts":["docs/plans/202612/logs/1383-plans-prune/build-decision-1-2.md"],"attempt":2,"route":"tests"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:31:35Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:33:31Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
