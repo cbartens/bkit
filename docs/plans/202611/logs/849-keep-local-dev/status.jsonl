@@ -146,3 +146,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T03:07:48Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-install-skills/-/1/comment","hash":"89999e27e175ec3408266f8fad1bd1c4051b3617ce7232240a2dfbd1648336a5","ref":"https://github.com/cbartens/bkit/issues/849#issuecomment-8208212056","at":"2026-12-30T03:07:50Z"}
 {"type":"step-done","workflow":"build","step":"build-install-skills","status":"DONE","at":"2026-12-30T03:07:50Z","parentSha":"45b644821abf10c748cd89cf34f1ecc930f76f36","artifacts":["docs/plans/202611/logs/849-keep-local-dev/build-install-skills.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:08:02Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:08:03Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:10:27Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T03:10:27Z","parentSha":"41b2edcc3f9329f7ee1ec725331e5b1fd5018942","artifacts":[],"group":1,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:10:27Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:14:03Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/1/1/comment","hash":"9310cfa62083d556caa88849341d51b7dd83a489769ffbcb0c95a8b69b85e947","ref":"https://github.com/cbartens/bkit/issues/849#issuecomment-8208344440","at":"2026-12-30T03:14:05Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T03:14:05Z","parentSha":"41b2edcc3f9329f7ee1ec725331e5b1fd5018942","artifacts":["docs/plans/202611/logs/849-keep-local-dev/build-plan-tests-1-log.md"],"verdict":"PASS","attempt":1,"group":1}
