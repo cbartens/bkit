@@ -327,7 +327,7 @@ Found while planning:
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Replace `toSorted()` in the Cursor tracker test, so that `pnpm typecheck` passes
+- [x] **TASK 6:** Replace `toSorted()` in the Cursor tracker test, so that `pnpm typecheck` passes
   - **UPDATE:** `.bkit/core/engine/install/cloud-env.test.ts`: in the test below, the three `<list>.toSorted()` calls become `[...<list>].sort()`; every assertion and expected value stays
   - **DEPENDS ON:** 4
   - **DONE WHEN:** `pnpm typecheck` exits 0, and `.bkit/core/engine/install/cloud-env.test.ts` passes with the test's assertions unchanged
