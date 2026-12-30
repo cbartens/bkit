@@ -3201,7 +3201,9 @@ async function closePr(
  * landed on dev — a refused push publishes it through a `ship-close/{fid}` PR.
  * Once the close is on dev, the feature worktree and `branch` are removed; then
  * a close that landed (or opened its PR) releases the workflow lock. A close
- * that did not land keeps the lock for the Failure Path.
+ * that did not land keeps the lock for the Failure Path. `level`, on a close
+ * that released the lock, syncs local dev and starts the disk clean-up; the
+ * caller runs it after its comment is posted.
  */
 async function shipClose(
   ctx: RunContext,
@@ -3316,9 +3318,12 @@ async function shipClose(
     return { code: EXIT_FLUSH_FAILED, out: null };
   }
   // The close is on dev or in its PR and the lock is released: the sync only reports.
-  const localDev = await syncLocalDev(root, { runtimeDevPushes: true, ...landing }, ctx.log);
-  maybePruneDisk(root, ctx.log);
-  return { code: EXIT.OK, out: { ...out, landed, worktree, localDev }, localDev };
+  const level = async () => {
+    const localDev = await syncLocalDev(root, { runtimeDevPushes: true, ...landing }, ctx.log);
+    maybePruneDisk(root, ctx.log);
+    return localDev;
+  };
+  return { code: EXIT.OK, out: { ...out, landed, worktree }, level };
 }
 
 // ---------------------------------------------------------------------------
@@ -4471,13 +4476,24 @@ export const workflowsCommand: CommandSpec = {
           const r = await shipClose(ctx, { ...input, branch: str(f.branch) }, str(f.token));
           if (r.out) {
             const out = r.out as Record<string, unknown>;
-            const posted =
-              typeof out.comment === "string"
-                ? await postClose(ctx, input.fid, out)
-                : { ...out, commentFile: null };
-            const localDev = "localDev" in r ? (r.localDev ?? null) : null;
+            // The comment goes out first: the sync's install can take minutes.
+            let posted: Record<string, unknown>;
+            let localDev: LocalDevSync | null = null;
+            try {
+              posted =
+                typeof out.comment === "string"
+                  ? await postClose(ctx, input.fid, out)
+                  : { ...out, commentFile: null };
+            } finally {
+              localDev = (await r.level?.()) ?? null;
+            }
             const final = finalReturnText(ctx, input.workflow, finalParts, localDev);
-            ctx.emit({ ...posted, ...final, ...sessionRemoval(ctx) });
+            ctx.emit({
+              ...posted,
+              ...(localDev && { localDev }),
+              ...final,
+              ...sessionRemoval(ctx),
+            });
           }
           return r.code;
         }

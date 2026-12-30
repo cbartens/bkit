@@ -2,13 +2,14 @@
 // fast-forward can do it safely, and say in one line what happened. It moves `dev`
 // forward only: local commits, the index, the working tree, the active branch and
 // other worktrees stay as they are.
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { DEV, git, runGit } from "../lib.js";
 import { devRefRace, fetchDev, landBackoffMs, sleep } from "../land.js";
 import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
+import { runToLog } from "./junit.js";
 import { branchTree } from "./worktrees.js";
 const UPSTREAM = `origin/${DEV}`;
 const LOCAL_REF = `refs/heads/${DEV}`;
@@ -26,18 +27,37 @@ async function fetched(root, log) {
         await sleep(landBackoffMs(attempt));
     }
 }
-/** Frozen install in the main checkout: false (logged) when it failed or could not run, null when there is nothing to install. */
+/**
+ * Frozen install in the main checkout: false (logged) when it failed, could not
+ * run or outlived its time limit, which ends its process group; null when there
+ * is nothing to install.
+ */
 export function install(root, log) {
     if (!fs.existsSync(path.join(root, "package.json")))
         return null;
     const argv = installCommand({ frozen: true });
-    const res = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "ignore" });
-    if (res.status === 0)
+    const limit = TIMEOUTS.LOCAL_DEV_INSTALL_TIMEOUT_S;
+    let timedOut = false;
+    const sink = fs.openSync(os.devNull, "w");
+    let status;
+    try {
+        status = runToLog(argv, root, sink, undefined, process.env, {
+            timeoutMs: limit * 1000,
+            onTimeout: () => {
+                timedOut = true;
+            },
+        });
+    }
+    finally {
+        fs.closeSync(sink);
+    }
+    if (status === 0)
         return true;
-    const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
-    log(couldNotRun
-        ? `${argv.join(" ")} could not run — dependencies not installed`
-        : `${argv.join(" ")} exited ${String(res.status)} — dependency install failed`);
+    log(timedOut
+        ? `${argv.join(" ")} did not finish in ${limit} s and was stopped — dependency install failed`
+        : COULD_NOT_RUN_EXIT_CODES.has(status)
+            ? `${argv.join(" ")} could not run — dependencies not installed`
+            : `${argv.join(" ")} exited ${status} — dependency install failed`);
     return false;
 }
 const short = (sha) => sha?.slice(0, 7) ?? "";
@@ -109,13 +129,17 @@ function onDisk(file) {
         throw err;
     }
 }
-/** The files the move changes that have a staged change in the main checkout. */
-function stagedInTheWay(root, from, target) {
+/**
+ * The files the move changes that have a staged change, or an unstaged deletion,
+ * in the main checkout.
+ */
+function changesInTheWay(root, from, target) {
     const diff = (...args) => (git(root, ["diff", "--name-only", "--no-renames", "-z", ...args]) ?? "")
         .split("\0")
         .filter((p) => p !== "");
     const changed = new Set(diff(from, target));
-    return diff("--cached").filter((p) => changed.has(p));
+    const inTheWay = (...args) => diff(...args).filter((p) => changed.has(p));
+    return { staged: inTheWay("--cached"), deleted: inTheWay("--diff-filter=D") };
 }
 /**
  * True when the main checkout has an uncommitted edit to a file the move changes,
@@ -151,12 +175,18 @@ async function bringLevel(root, from, o, log) {
     if (behind === 0)
         return report(o, "equal", seen);
     const onDev = git(root, ["symbolic-ref", "-q", "--short", "HEAD"]) === DEV;
-    // git fast-forwards over a staged change that equals the target, and so commits it away.
-    const staged = onDev ? stagedInTheWay(root, from, target) : [];
-    if (staged.length > 0) {
-        log(`warning: local ${DEV} sync: a staged change to a file the update changes is kept: ${staged.join(", ")}`);
-        return report(o, "blocked", { ...seen, reason: "edited-files" });
+    // git fast-forwards over a staged change that equals the target, and so commits it
+    // away, and over an unstaged deletion, and so puts the file back.
+    const kept = onDev ? changesInTheWay(root, from, target) : { staged: [], deleted: [] };
+    for (const [what, files] of [
+        ["a staged change to", kept.staged],
+        ["an unstaged deletion of", kept.deleted],
+    ]) {
+        if (files.length > 0)
+            log(`warning: local ${DEV} sync: ${what} a file the update changes is kept: ${files.join(", ")}`);
     }
+    if (kept.staged.length > 0 || kept.deleted.length > 0)
+        return report(o, "blocked", { ...seen, reason: "edited-files" });
     const moved = onDev
         ? // The flags make git refuse instead of stashing an edit or replacing an ignored file.
             runGit(root, ["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "-q", target])

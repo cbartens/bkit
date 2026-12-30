@@ -30,8 +30,26 @@ import {
 import { COMMANDS } from "../registry";
 import { NO_MARKERS_REASON } from "./plan-blocks";
 
+// Set by one test: a commit then waits this many seconds for a foreign `index.lock`.
+const fault = vi.hoisted(() => ({ indexLockWaitS: undefined as number | undefined }));
+
+vi.mock("../../shared/timeouts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../shared/timeouts")>();
+  const real: Record<string, number> = actual.TIMEOUTS;
+  return {
+    ...actual,
+    TIMEOUTS: {
+      ...actual.TIMEOUTS,
+      get OWN_COMMIT_INDEX_LOCK_WAIT_S() {
+        return fault.indexLockWaitS ?? real.OWN_COMMIT_INDEX_LOCK_WAIT_S;
+      },
+    },
+  };
+});
+
 const dirs: string[] = [];
 afterEach(() => {
+  fault.indexLockWaitS = undefined;
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -760,6 +778,22 @@ describe("commitOwnSet", () => {
   });
 
   const row = (id: string) => `${JSON.stringify({ id })}\n`;
+
+  it("a foreign index.lock stays in place and nothing is committed", () => {
+    const r = repo();
+    put(r, "a.txt", "a\n");
+    commitAll(r);
+    const before = head(r);
+    const lock = path.join(r, ".git/index.lock");
+    fs.writeFileSync(lock, "theirs");
+    fault.indexLockWaitS = 0.3;
+
+    const res = commitOwnSet(r, { plain: [], ledgers: [] }, "m", { allowEmpty: true });
+
+    expect(res).toEqual({ ok: false, error: expect.stringContaining("another git process holds") });
+    expect(fs.readFileSync(lock, "utf-8")).toBe("theirs");
+    expect(head(r)).toBe(before);
+  });
 
   /** A checked-out dev, and a branch `incoming` one commit ahead of it that adds z.txt. */
   function devWithIncoming() {

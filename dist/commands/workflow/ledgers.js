@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { readBkitVersion } from "../../install/version-file.js";
 import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { readBkitConfig } from "../../shared/settings.js";
+import { TIMEOUTS } from "../../shared/timeouts.js";
 import { APPEND_LEDGERS, COMPOSITE_KEY_KINDS, SCHEMA, UNJUSTIFIED_REASON, gitEnv, normalize, parse, queryLedger, resolvedRowKey, mintTs, resolveRepoSlug, decidedByWriter, defaultStatus, validate, withLineage, writerProblem, } from "../../ledgers/telemetry.js";
 import { COMPACT_LEDGERS, compactLedgers } from "../../ledgers/compact.js";
 import { CORRECTION_REJECTED_ROW, CORRECTION_SUCCEEDED_ROW, DECISION_LEDGER_APPEND_ROW, actionHash, appendHeld, appendLine, correctionScope, ledgerEffect, ledgerIntent, ledgerOperation, ledgerOperationsFile, pendingLedgerIntentsFor, recordLedgerIntent, recordLedgerOperation, statusTimestamp, withTargetLock, writePrepared, } from "../../ledgers/status.js";
@@ -564,15 +565,15 @@ function restageLedger(top, rel) {
         return;
     gitRaw(top, ["update-index", "--cacheinfo", `100644,${blob.stdout.trim()},${rel}`]);
 }
-/** How long, and how often, a commit waits for another git process to drop `index.lock`. */
-const INDEX_LOCK_WAIT_MS = 5_000;
+/** How often a commit looks whether another git process dropped `index.lock`. */
 const INDEX_LOCK_RETRY_MS = 100;
 const INDEX_LOCK_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
 /**
  * Create the checkout's own `index.lock`, so that no other git process (a merge,
  * a fast-forward, a commit) moves this checkout until `release`. A lock somebody
- * else holds is waited for a short time and never removed. A hangup, interrupt or
- * terminate signal removes this lock before it ends the process.
+ * else holds is waited for up to `OWN_COMMIT_INDEX_LOCK_WAIT_S` seconds and never
+ * removed. A hangup, interrupt or terminate signal removes this lock before it
+ * ends the process.
  */
 function lockIndex(top) {
     const res = gitRaw(top, ["rev-parse", "--git-path", "index.lock"]);
@@ -604,7 +605,7 @@ function lockIndex(top) {
     };
     for (const sig of INDEX_LOCK_SIGNALS)
         process.on(sig, onSignal);
-    const until = Date.now() + INDEX_LOCK_WAIT_MS;
+    const until = Date.now() + TIMEOUTS.OWN_COMMIT_INDEX_LOCK_WAIT_S * 1000;
     for (;;) {
         try {
             fs.closeSync(fs.openSync(file, "wx"));
@@ -708,7 +709,12 @@ function commitFromHead(top, set, list, env, tail, o) {
         if (parents.join(" ") === (base ?? ""))
             return { made, sha };
         // git drops the old HEAD from a merge's parents when it is an ancestor of the merged commit.
-        const was = headBefore(top, sha) ?? parents[0] ?? null;
+        // A ref written without a reflog entry makes the reflog name an older commit, so
+        // its answer counts only when it is a parent or the commit that was read.
+        const logged = headBefore(top, sha);
+        const was = logged !== null && (parents.includes(logged) || logged === base)
+            ? logged
+            : (parents[0] ?? null);
         const merged = parents.filter((p) => p !== was);
         const undo = gitRaw(top, was === null
             ? ["update-ref", "-d", "HEAD", sha]
