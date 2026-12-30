@@ -31,14 +31,14 @@ import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import { EXIT_BASE_NOT_DEV, FORCE_BUILD, closeTransportRow, crossCheckRows, mergePr, openPrFor, probePr, } from "./prs.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
-import { appendFeature } from "./roadmap.js";
+import { MARKERS as ROADMAP, appendFeature } from "./roadmap.js";
 import { detect } from "./runtime.js";
 import { FID_PATTERNS } from "./fids.js";
 import { defaultRange } from "./feature-base.js";
 import { branchFid, stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
-import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, branchTree, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
+import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, branchTree, committedLines, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
 import { LOCKFILE_REGENERATE, scriptCommand } from "../../shared/package-manager.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { str } from "./status.js";
@@ -2666,6 +2666,8 @@ export function restoreBranchRows(dir, branch) {
         runGit(dir, ["add", "--", p]);
     }
 }
+/** The title of a design / plan close's PR. */
+const landTitle = (o) => `docs(${o.fid}): ${o.workflow} DONE`;
 /** The subject of a design / plan landing on dev: the direct close's commit and the PR merge. */
 const landSubject = (o) => `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`;
 /**
@@ -2747,36 +2749,87 @@ function branchGone(root, branch) {
     const res = runGit(root, ["rev-parse", "-q", "--verify", `${branch}^{commit}`]);
     return !res.ok && res.stderr === "";
 }
+/** The lines of a roadmap outside its generated status block, which every fold rewrites. */
+function handLines(lines) {
+    const start = lines.findIndex((l) => l.includes(ROADMAP.statusStart));
+    const end = lines.findIndex((l) => l.includes(ROADMAP.statusEnd));
+    return start === -1 || end < start ? lines : [...lines.slice(0, start), ...lines.slice(end + 1)];
+}
 /**
- * The newest landing of this `workflow` and `fid` on a freshly fetched origin/dev
- * whose tree holds the canonical doc; null when there is none. An unfetched or
- * unreadable origin/dev stops the run, as neither answers whether it landed.
+ * Whether origin/dev holds everything `branch` changed. `notOnDev` skips
+ * docs/roadmap.md and passes a ledger that only lost rows, so each line the branch
+ * added to or removed from the roadmap or a ledger is compared here too. False
+ * when a comparison cannot be made.
  */
-function earlierLanding(root, o) {
+function devHoldsBranch(root, branch) {
+    if (notOnDev(root, branch).length)
+        return false;
+    const base = git(root, ["merge-base", UPSTREAM, branch]);
+    if (base === null)
+        return false;
+    const changed = gitRaw(root, ["diff", "--name-only", "-z", "--no-renames", base, branch]);
+    if (changed.status !== 0)
+        return false;
+    try {
+        return nulList(changed.stdout)
+            .filter((p) => p === "docs/roadmap.md" || p.endsWith(".jsonl"))
+            .every((p) => {
+            const read = (rev) => {
+                const lines = committedLines(root, rev, p);
+                return new Set(p.endsWith(".jsonl") ? lines : handLines(lines));
+            };
+            const [before, mine, dev] = [read(base), read(branch), read(UPSTREAM)];
+            return ([...mine].every((l) => before.has(l) || dev.has(l)) &&
+                [...before].every((l) => mine.has(l) || !dev.has(l)));
+        });
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * The commit on a freshly fetched origin/dev that already landed this close, or
+ * null. With `merged`, the commit a PR merge returned, it answers for that commit
+ * once the branch is gone. Else it takes the newest commit under this close's PR
+ * title or merge subject, with or without GitHub's ` (#n)`, and a branch still
+ * here counts only when origin/dev holds all it changed. Either way the commit
+ * holds the canonical doc. An unfetched or unreadable origin/dev stops the run,
+ * as neither answers whether it landed.
+ */
+function landedCommit(root, o, merged) {
+    const gone = branchGone(root, o.branch);
+    if (merged !== undefined && !gone)
+        return null;
+    const untold = `whether ${o.branch} already landed cannot be told; nothing pushed`;
     if (!fetchDev(root).ok)
-        throw new Stop(EXIT_FETCH_FAILED, `git fetch ${REMOTE} ${DEV} failed — ${o.branch} is gone and whether it landed cannot be told; nothing pushed; re-run the land`);
-    const subject = landSubject(o);
+        throw new Stop(EXIT_FETCH_FAILED, `git fetch ${REMOTE} ${DEV} failed — ${untold}; re-run the land`);
+    const doc = `docs/plans/${o.month}/${o.fid}-${o.workflow}.md`;
+    const holdsDoc = (sha) => runGit(root, ["cat-file", "-e", `${sha}:${doc}`]).ok;
+    if (merged !== undefined) {
+        const onDev = runGit(root, ["merge-base", "--is-ancestor", merged, UPSTREAM]).ok;
+        return onDev && holdsDoc(merged) ? merged : null;
+    }
     const found = runGit(root, [
         "log",
         UPSTREAM,
         "--topo-order",
         "--fixed-strings",
-        `--grep=${subject}`,
+        `--grep=${landTitle(o)}`,
         "--format=%H %s",
     ]);
     if (!found.ok)
-        throw new Stop(EXIT_LAND_STOPPED, `cannot read the history of ${UPSTREAM} — ${o.branch} is gone and whether it landed cannot be told; nothing pushed: ${found.stderr}`);
-    const doc = `docs/plans/${o.month}/${o.fid}-${o.workflow}.md`;
+        throw new Stop(EXIT_LAND_STOPPED, `cannot read the history of ${UPSTREAM} — ${untold}: ${found.stderr}`);
+    const titles = [landTitle(o), landSubject(o)];
     const sha = found.stdout
         .split("\n")
         .map((line) => ({
         sha: line.slice(0, line.indexOf(" ")),
-        subject: line.slice(line.indexOf(" ") + 1),
+        subject: line.slice(line.indexOf(" ") + 1).replace(/ \(#\d+\)$/, ""),
     }))
-        .find((c) => c.subject === subject && runGit(root, ["cat-file", "-e", `${c.sha}:${doc}`]).ok)?.sha;
-    if (sha === undefined)
+        .find((c) => titles.includes(c.subject) && holdsDoc(c.sha))?.sha;
+    if (sha === undefined || (!gone && !devHoldsBranch(root, o.branch)))
         return null;
-    return { shape: "local", transport: "git", sha, prNumber: null, pushAttempts: 0 };
+    return sha;
 }
 /**
  * A land retry: merge origin/dev's docs and ledger commits into the PR branch in
@@ -2838,7 +2891,7 @@ async function landPr(ctx, root, o) {
             throw new Stop(EXIT_PUSH_FAILED, "close-commit push failed — the PR would not carry the roadmap row or the close status rows");
         const opened = openPrFor(tree, {
             fid: o.fid,
-            title: `docs(${o.fid}): ${o.workflow} DONE`,
+            title: landTitle(o),
             issue: o.issue,
             head: o.branch,
             existing: "reuse",
@@ -2944,12 +2997,16 @@ async function landVerb(ctx) {
         const resolvedWt = resolveFeatureWorktree(root, fid, branch);
         const wtLabel = worktreeLabel(root, fid, resolvedWt);
         const pr = str(ctx.flags.pr);
-        // A run stopped after its landing has no branch left to squash.
-        const earlier = pr === undefined && branchGone(root, branch)
-            ? earlierLanding(root, { workflow, fid, month, branch })
+        const mergedSha = str(ctx.flags.mergedSha);
+        // A run stopped after its landing has nothing left to land, with or without its branch.
+        const already = pr === undefined || mergedSha !== undefined
+            ? landedCommit(root, { workflow, fid, month, branch }, pr === undefined ? undefined : mergedSha)
+            : null;
+        const earlier = pr === undefined && already !== null
+            ? { shape: "local", transport: "git", sha: already, prNumber: null, pushAttempts: 0 }
             : null;
         if (earlier)
-            ctx.log(`${fid} ${workflow} already landed on ${UPSTREAM} as ${earlier.sha} and ${branch} is gone — nothing to push`);
+            ctx.log(`${fid} ${workflow} already landed on ${UPSTREAM} as ${earlier.sha}, and ${branch} has nothing more to land — nothing to push`);
         else if (devPushes && pr === undefined)
             strayCheck(root, month, fid, branch, resolvedWt);
         const landed = earlier ??
@@ -2961,7 +3018,7 @@ async function landVerb(ctx) {
                 issue: str(ctx.flags.issue) || undefined,
                 branch,
                 pr,
-                mergedSha: str(ctx.flags.mergedSha),
+                mergedSha,
             }));
         if (typeof landed === "number")
             return landed;
@@ -2991,8 +3048,8 @@ async function landVerb(ctx) {
             throw new Stop(EXIT_LANDED_UNVERIFIED, `landed commit ${landed.sha} inherited a CI-suppression token in its body`);
         if (missing.length)
             throw new Stop(EXIT_LANDED_UNVERIFIED, `canonical ${workflow} missing on ${UPSTREAM}: ${missing.join(", ")}`);
-        // A branch that is gone has no content to compare.
-        const notLanded = earlier ? [] : notOnDev(root, branch);
+        // A landing recognised above leaves no content to compare.
+        const notLanded = already !== null ? [] : notOnDev(root, branch);
         if (notLanded.length) {
             const inherited = localDevCopies(root, notLanded, (p) => `${branch}:${p}`);
             throw new Stop(EXIT_LANDED_UNVERIFIED, `${branch} carries work ${UPSTREAM} does not — ${branch} and its worktree kept:\n${notLanded.join("\n")}${unpushedDevCause(root, inherited.length, notLanded.length, "; the close landed without it.")}`);
@@ -3006,7 +3063,8 @@ async function landVerb(ctx) {
         else if (devPushes) {
             try {
                 // With the branch and the worktree both gone, only git's worktree entry is left to prune.
-                const doomed = earlier && !fs.existsSync(resolvedWt) ? undefined : branch;
+                const pruneOnly = already !== null && branchGone(root, branch) && !fs.existsSync(resolvedWt);
+                const doomed = pruneOnly ? undefined : branch;
                 worktree = { ...removeWorktree(root, fid, doomed, ctx.log) };
             }
             catch (err) {
@@ -3573,7 +3631,7 @@ export const branchesCommand = {
             run: syncDevVerb,
         },
         land: {
-            summary: "Design / plan close: squash the branch onto origin/dev in a throwaway worktree and push it as dev (retrying with backoff when dev moved), else the PR squash-merge; then audit it, fast-forward local dev on a laptop and release the lock. A re-run whose branch is gone and whose landing is on origin/dev pushes nothing: it audits and reports that landing.",
+            summary: "Design / plan close: squash the branch onto origin/dev in a throwaway worktree and push it as dev (retrying with backoff when dev moved), else the PR squash-merge; then audit it, fast-forward local dev on a laptop and release the lock. A re-run whose landing is on origin/dev, with its branch gone or holding nothing more to land, pushes nothing: it audits and reports that landing.",
             use: "workflow",
             flags: [
                 { name: "workflow", type: "string", required: true, help: "design | plan" },

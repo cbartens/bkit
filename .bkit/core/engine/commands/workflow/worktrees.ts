@@ -1848,7 +1848,8 @@ function treeEntry(root: string, rev: string, file: string): string | null {
   return result.stdout === "" ? null : result.stdout.slice(0, result.stdout.indexOf("\t"));
 }
 
-function committedLines(root: string, rev: string, file: string): string[] {
+/** The non-empty lines of `rev:file`; [] when absent there. Throws when it cannot be read. */
+export function committedLines(root: string, rev: string, file: string): string[] {
   if (treeEntry(root, rev, file) === null) return [];
   const result = cleanupRead(root, ["show", `${rev}:${file}`]);
   if (!result.ok) throw new Error(`cannot read ${rev}:${file}: ${result.stderr}`);

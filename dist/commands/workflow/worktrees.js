@@ -1603,7 +1603,8 @@ function treeEntry(root, rev, file) {
         throw new Error(`cannot inspect ${rev}:${file}: ${result.stderr}`);
     return result.stdout === "" ? null : result.stdout.slice(0, result.stdout.indexOf("\t"));
 }
-function committedLines(root, rev, file) {
+/** The non-empty lines of `rev:file`; [] when absent there. Throws when it cannot be read. */
+export function committedLines(root, rev, file) {
     if (treeEntry(root, rev, file) === null)
         return [];
     const result = cleanupRead(root, ["show", `${rev}:${file}`]);

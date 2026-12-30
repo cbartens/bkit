@@ -116,6 +116,8 @@ function runClose(
     env?: Record<string, string>;
     json?: boolean;
     cwd?: string;
+    /** Flags appended to the line, as a PR close re-entry does. */
+    args?: string;
   } = {},
 ): { status: number | null; stdout: string; stderr: string } {
   const FID = opts.fid ?? DEFAULT_FID;
@@ -129,7 +131,8 @@ function runClose(
     .replaceAll("{BRANCH}", `feat/${FID}`);
   expect(script).not.toMatch(/\{[A-Z_]+\}/);
   // The worktree is the cwd the orchestrator runs the close from; the line cds to the main checkout.
-  const res = spawnSync("bash", ["-c", opts.json ? `${script} --json` : script], {
+  const line = [script, opts.args, opts.json ? "--json" : ""].filter(Boolean).join(" ");
+  const res = spawnSync("bash", ["-c", line], {
     cwd: opts.cwd ?? path.join(repo, ".worktrees", FID),
     encoding: "utf-8",
     env: { ...process.env, BKIT_RUNTIME: "LOCAL", ...opts.env },
@@ -322,6 +325,196 @@ describe.each(["design", "plan"] as const)("bkit-%s.md local close squash", (wor
 
     expect(never.status, never.stderr).toBe(17);
     expect(remoteDev(fx.repo)).toBe(devAfter);
+  });
+});
+
+describe("bkit-plan.md close run again after its landing", () => {
+  const wtOf = (fx: Fixture) => path.join(fx.repo, ".worktrees", FID);
+  const statusRows = `docs/plans/${MONTH}/logs/${FID}/status.jsonl`;
+
+  function rerun(
+    fx: Fixture,
+    opts: { args?: string; env?: Record<string, string> } = {},
+  ): { status: number | null; stdout: string; stderr: string } {
+    return runClose("plan", fx.repo, { json: true, cwd: fx.repo, ...opts });
+  }
+
+  const landedShaOf = (stdout: string) => (JSON.parse(stdout) as { landedSha: string }).landedSha;
+
+  /** A first close that keeps the branch and worktree, as the worktree holds an uncommitted file. */
+  function landKept(fx: Fixture): string {
+    write(path.join(wtOf(fx), "wip.txt"), "wip\n");
+    const first = rerun(fx);
+    expect(first.status, first.stderr).toBe(0);
+    expect(git(fx.repo, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
+    return landedShaOf(first.stdout);
+  }
+
+  function commitInWorktree(fx: Fixture, file: string, content: string): void {
+    write(path.join(wtOf(fx), file), content);
+    git(wtOf(fx), "add", "--", file);
+    git(wtOf(fx), "commit", "-q", "-m", "new work");
+  }
+
+  it("reports the landing and pushes nothing when the branch and worktree were kept", () => {
+    const fx = initFixture("plan");
+    const landedSha = landKept(fx);
+    const devAfter = remoteDev(fx.repo);
+
+    const res = rerun(fx);
+
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      landedSha,
+      canonicalRef: "origin/dev",
+      worktree: { removed: false, reason: "uncommitted" },
+    });
+    expect(remoteDev(fx.repo)).toBe(devAfter);
+    expect(git(fx.repo, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
+    expect(fs.existsSync(path.join(wtOf(fx), "wip.txt"))).toBe(true);
+  });
+
+  it("still lands a kept branch that gained a row, a doc or a hand-written line since its landing", () => {
+    const ledger = ".bkit/notes.jsonl";
+    const changes: Array<[string, (fx: Fixture) => void, (fx: Fixture) => void]> = [
+      [
+        "a new status row",
+        (fx) => commitInWorktree(fx, statusRows, '{"type":"workflow-started"}\n{"type":"again"}\n'),
+        (fx) => expect(git(fx.repo, "show", `origin/dev:${statusRows}`)).toContain('"again"'),
+      ],
+      [
+        "a new doc",
+        (fx) => commitInWorktree(fx, `docs/plans/${MONTH}/logs/${FID}/more.md`, "more\n"),
+        (fx) =>
+          expect(git(fx.repo, "show", `origin/dev:docs/plans/${MONTH}/logs/${FID}/more.md`)).toBe(
+            "more",
+          ),
+      ],
+      [
+        "a new roadmap line",
+        (fx) => commitInWorktree(fx, "docs/roadmap.md", `# Roadmap\n- ${FID}\n- by hand\n`),
+        (fx) =>
+          expect(git(fx.repo, "log", "--format=%s", "origin/dev", "-n", "1")).toBe(
+            `docs(${FID}): plan DONE bkit [skip ci]`,
+          ),
+      ],
+      [
+        "a removed ledger row",
+        (fx) => commitInWorktree(fx, ledger, ""),
+        (fx) =>
+          expect(git(fx.repo, "log", "--format=%s", "origin/dev", "-n", "1")).toBe(
+            `docs(${FID}): plan DONE bkit [skip ci]`,
+          ),
+      ],
+    ];
+    for (const [name, change, landed] of changes) {
+      const fx = initFixture("plan");
+      // A ledger row dev and the branch both held before the landing.
+      write(path.join(fx.repo, ledger), '{"row":1}\n');
+      git(fx.repo, "add", "--", ledger);
+      git(fx.repo, "commit", "-q", "-m", "ledger");
+      git(fx.repo, "push", "-q", "origin", "dev");
+      git(wtOf(fx), "merge", "-q", "--no-edit", "dev");
+      landKept(fx);
+      const devAfter = remoteDev(fx.repo);
+      change(fx);
+
+      const res = rerun(fx);
+
+      expect(res.status, `${name}: ${res.stderr}`).toBe(0);
+      expect(remoteDev(fx.repo), name).not.toBe(devAfter);
+      landed(fx);
+    }
+  });
+
+  it("reports the given merge commit on a --pr re-run only when the branch is gone", () => {
+    const fx = initFixture("plan");
+    const bin = path.join(path.dirname(fx.repo), "stub-bin");
+    write(path.join(bin, "gh"), "#!/bin/sh\nexit 4\n");
+    fs.chmodSync(path.join(bin, "gh"), 0o755);
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const branchTip = git(fx.repo, "rev-parse", `feat/${FID}`);
+    const first = rerun(fx);
+    expect(first.status, first.stderr).toBe(0);
+    const landedSha = landedShaOf(first.stdout);
+    const devAfter = remoteDev(fx.repo);
+
+    const res = rerun(fx, { args: `--pr=7 --merged-sha=${landedSha}`, env });
+
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      landedSha,
+      canonicalRef: "origin/dev",
+      prNumber: 7,
+    });
+    // A commit that is not on origin/dev, or does not hold the doc, proves no landing.
+    // 18: the branch comparison fails. 3: the commit holds no status file to audit.
+    for (const [sha, status] of [
+      [branchTip, 18],
+      [fx.devBefore, 3],
+    ] as const) {
+      const wrong = rerun(fx, { args: `--pr=7 --merged-sha=${sha}`, env });
+      expect(wrong.status, wrong.stderr).toBe(status);
+    }
+    expect(remoteDev(fx.repo)).toBe(devAfter);
+
+    // With the branch present, its new work is compared and kept.
+    git(fx.repo, "branch", `feat/${FID}`, branchTip);
+    git(fx.repo, "worktree", "add", "-q", wtOf(fx), `feat/${FID}`);
+    commitInWorktree(fx, `docs/plans/${MONTH}/logs/${FID}/more.md`, "more\n");
+    const kept = rerun(fx, { args: `--pr=7 --merged-sha=${landedSha}`, env });
+
+    expect(kept.status, kept.stderr).toBe(18);
+    expect(git(fx.repo, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
+  });
+
+  /** Squash feat/{FID} onto origin/dev under `subject`, as a PR merge does, and drop the branch. */
+  function mergeAs(fx: Fixture, subject: string): string {
+    const other = path.join(path.dirname(fx.repo), "other");
+    const remote = path.join(path.dirname(fx.repo), "remote.git");
+    execFileSync("git", ["clone", "-q", "-b", "dev", remote, other]);
+    git(other, "config", "user.email", "t@t.t");
+    git(other, "config", "user.name", "t");
+    git(other, "merge", "--squash", "-q", `origin/feat/${FID}`);
+    git(other, "commit", "-q", "-m", subject);
+    git(other, "push", "-q", "origin", "dev");
+    git(fx.repo, "worktree", "remove", "--force", wtOf(fx));
+    git(fx.repo, "branch", "-q", "-D", `feat/${FID}`);
+    return git(other, "rev-parse", "HEAD");
+  }
+
+  it("recognises a landing under the PR title, with or without GitHub's number suffix", () => {
+    for (const subject of [
+      `docs(${FID}): plan DONE`,
+      `docs(${FID}): plan DONE (#7)`,
+      `docs(${FID}): plan DONE bkit [skip ci] (#7)`,
+    ]) {
+      const fx = initFixture("plan");
+      const merged = mergeAs(fx, subject);
+
+      const res = rerun(fx);
+
+      expect(res.status, `${subject}: ${res.stderr}`).toBe(0);
+      expect(landedShaOf(res.stdout), subject).toBe(merged);
+      expect(remoteDev(fx.repo), subject).toBe(merged);
+    }
+  });
+
+  it("takes no other title for this workflow's landing", () => {
+    for (const subject of [
+      "docs(998-other): plan DONE (#7)",
+      `docs(${FID}): design DONE (#7)`,
+      `docs(${FID}): plan DONE (#7) again`,
+      `revert docs(${FID}): plan DONE`,
+    ]) {
+      const fx = initFixture("plan");
+      const merged = mergeAs(fx, subject);
+
+      const res = rerun(fx);
+
+      expect(res.status, `${subject}: ${res.stderr}`).toBe(17);
+      expect(remoteDev(fx.repo), subject).toBe(merged);
+    }
   });
 });
 
