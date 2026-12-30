@@ -210,6 +210,15 @@ describe("bkit-text-ceiling check", () => {
     expect(r.out).toContain("yes in chat");
   });
 
+  it("a failed word check names the manager's share of a raise", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 }, { workflows: 8, prompts: 5 });
+    const r = run(["check"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Only the owner approves a raise");
+    expect(r.out).toMatch(/the manager may/);
+    expect(r.out).toContain("250 words per issue");
+  });
+
   it("passes when a total equals its ceiling", () => {
     const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
     const r = run(["check"], fx);
@@ -1197,5 +1206,110 @@ describe("bkit-text-ceiling on the real repo", () => {
     expect(r.out).toMatch(/carries out|owner decision/i);
     expect(r.out).toContain("--reason");
     expect(r.out).toContain("--approved");
+  });
+});
+
+describe("bkit-text-ceiling manager raises per issue", () => {
+  const UPDATE_1376 = ["update", "--reason", "needed", "--manager-issue", "1376"];
+
+  /** Runs the manager's update, then the same with the approved counts it printed. */
+  const managerRaise = (fx: Fixture) => {
+    const first = run(UPDATE_1376, fx);
+    const approved = /--approved (\S+)/.exec(first.out)?.[1];
+    expect(approved, first.out).toBeDefined();
+    const r = run([...UPDATE_1376, "--approved", String(approved)], fx);
+    expect(r.status, r.out).toBe(0);
+  };
+  const countsOf = (fx: Fixture): unknown =>
+    JSON.parse(fs.readFileSync(fx.record, "utf-8")).managerRaises;
+  const setCounts = (fx: Fixture, managerRaises: Record<string, number>) => {
+    const rec = JSON.parse(fs.readFileSync(fx.record, "utf-8"));
+    fs.writeFileSync(fx.record, `${JSON.stringify({ ...rec, managerRaises }, null, 2)}\n`);
+  };
+
+  it("a manager raise past 250 words on one issue is refused", () => {
+    const atCap = makeFixture({ "a.md": 260 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const allowed = run(UPDATE_1376, atCap);
+    expect(allowed.out).toContain("--manager-issue 1376");
+    expect(allowed.out).toContain("--approved workflows=260");
+    expect(allowed.out).toMatch(/\b250\b/);
+
+    const past = makeFixture({ "a.md": 261 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const counted = makeFixture({ "a.md": 70 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    setCounts(counted, { "1376": 200 });
+    for (const fx of [past, counted]) {
+      const before = fs.readFileSync(fx.record, "utf-8");
+      const r = run(UPDATE_1376, fx);
+      expect(r.status).toBe(1);
+      expect(r.out).toMatch(/\b250\b/);
+      expect(r.out).not.toContain("--approved");
+      expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+    }
+  });
+
+  it("raises on one issue add up through lower and a merge", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p1.md": 5, "p2.md": 5 });
+    const git = gitIn(fx);
+    const ok = (...a: string[]) => expect(git(...a).status, a.join(" ")).toBe(0);
+    const grow = (rel: string, n: number) => {
+      fs.writeFileSync(path.join(fx.root, rel), words(n));
+      ok("add", "--", rel);
+    };
+    const P1 = ".bkit/core/prompts/p1.md";
+    ok("init", "-q", "-b", "main");
+    ok("add", "-A");
+    ok("commit", "-q", "-m", "baseline");
+
+    grow(P1, 25);
+    managerRaise(fx);
+    ok("commit", "-q", "-am", "first raise");
+    expect(countsOf(fx)).toEqual({ "1376": 20 });
+    grow(P1, 35);
+    managerRaise(fx);
+    ok("commit", "-q", "-am", "second raise");
+    expect(countsOf(fx)).toEqual({ "1376": 30 });
+
+    grow(P1, 15);
+    const lowered = run(["lower"], fx);
+    expect(lowered.status, lowered.out).toBe(0);
+    ok("commit", "-q", "-am", "lower");
+    expect(countsOf(fx)).toEqual({ "1376": 30 });
+
+    ok("branch", "b");
+    grow(P1, 20);
+    managerRaise(fx);
+    ok("commit", "-q", "-am", "main side");
+    ok("checkout", "-q", "b");
+    grow(".bkit/core/workflows/a.md", 50);
+    managerRaise(fx);
+    ok("commit", "-q", "-am", "b side");
+    ok("checkout", "-q", "main");
+    expect(git("merge", "-q", "--no-edit", "b").status).not.toBe(0);
+    const settled = run(["lower"], fx);
+    expect(settled.status, settled.out).toBe(0);
+    expect(countsOf(fx)).toEqual({ "1376": 75 });
+  });
+
+  it("the update refusal names the manager's cap per issue", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const r = run(["update", "--reason", "needed"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/\b250\b/);
+    expect(r.out).toMatch(/\bissue\b/i);
+  });
+
+  it("update refuses the manager-issue flag with an equals sign", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const asked = run(["update", "--reason", "needed"], fx);
+    const approved = String(/--approved (\S+)/.exec(asked.out)?.[1]);
+    expect(approved, asked.out).toBe("workflows=20");
+    const before = fs.readFileSync(fx.record, "utf-8");
+    const r = run(
+      ["update", "--reason", "needed", "--manager-issue=1376", "--approved", approved],
+      fx,
+    );
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(/--manager-issue (?:<N>|1376)/);
+    expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
   });
 });

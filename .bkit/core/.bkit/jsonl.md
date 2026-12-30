@@ -468,6 +468,10 @@ These are hand-written rows in a run's `status.jsonl` recording work the owner o
   - The hashed text runs from the `**Q1` heading to just before the first option, `Recommended:` or `Default if unanswered:` line that starts at column 0. Line endings become `\n`, trailing spaces are cut from each line, and blank lines are cut from the end.
   - An `Accept` row counts only when its `questionHash` matches the question file's. An `Accept` row without one counts only when the question has no `Sensitive-file changes:` label. A `Stop` or another rejection counts whatever its hash.
   - Option lines are outside the hash, so it does not cover a reworded option effect.
+- A `by: manager` answer written by `bkit decisions apply` or `bkit decisions record` holds `runnerUp` (`{option}: {why it lost}`), `overturns` (`none`) and, when options were ruled out, `ruledOut` (`[{option, step}]`).
+- A `by: manager` answer written by `bkit decisions apply` or `bkit decisions record`, and an owner's answer written by `bkit decisions apply`, holds `guardFiles` (`[string]`) when it names guard files. A manager's `Stop` holds none.
+  - `apply` reads the question's title and text, and `record` reads `question`, `chose`, `reason` and `artifact`. Both add the plan's text of each `Task {N}` named there.
+  - The summary takes the guard files from this field alone.
 - When the manager approves a protected-file edit carrying out an earlier owner decision (`bkit decisions apply --by=manager --words=... --evidence=...` in a build, `bkit decisions record --by=manager --words=... --evidence=...` in a debug run), the `decision-answer` row records `words` (the owner's exact words) and `evidence` (the decision link or key).
 - `ship-gate-override.assertedBy` names a source, not a person.
 

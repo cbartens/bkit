@@ -3493,6 +3493,10 @@ function summaryVerb(ctx: RunContext): number {
     fid,
     ref: refOf(fid, readIssueTracker(tree)),
     rows,
+    earlierRows:
+      workflow === "build" || workflow === "debug"
+        ? (events as Array<Record<string, unknown>>).filter((e) => !(rows as unknown[]).includes(e))
+        : undefined,
     unstickRows,
     plans: plans.map((p) => ({ path: rel(p), text: fs.readFileSync(p, "utf-8") })),
     deferrals,

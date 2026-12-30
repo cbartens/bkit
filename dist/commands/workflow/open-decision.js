@@ -798,7 +798,8 @@ export function routeProblem(read, rel) {
             return `Q1 is ${q1.decision === null ? "undecided" : `"${q1.decision}"`}, not Accept`;
         const needsOwner = planReviewSensitiveChanges(q1.text) !== null ||
             planUntickedSensitiveChanges(read, rel, header) !== null;
-        if (needsOwner && (q1.by !== "owner" || q1.assumed)) {
+        const managerApproved = q1.by === "manager" && approvedPlanReviewSensitiveChanges(read, rel) !== null;
+        if (needsOwner && !managerApproved && (q1.by !== "owner" || q1.assumed)) {
             return "Q1 requires an unassumed owner Accept for unconfirmed Sensitive-file changes";
         }
     }
@@ -1209,7 +1210,76 @@ export const BARE_COUNT_QUESTIONS = [
     "PLAN_REVIEW",
 ];
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
-export const OWNER_ONLY_PROTECTED_PATH = /\.github[/\\]+(?:\.[/\\]+)*workflows(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])\.env(?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])scripts[/\\]+(?:\.[/\\]+)*secrets(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])\.(?:claude|cursor|codex|agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*bkit)[/\\]+(?:\.[/\\]+)*bkit-cloud\.md(?=$|[^A-Za-z0-9_-])/i;
+/**
+ * The network allowlist: its file, `.agents/context.md`, which declares the hosts and the MCP
+ * servers, and the name of its hosts block.
+ */
+const NETWORK_ALLOWLIST_SOURCES = [
+    String.raw `(?<![A-Za-z0-9$])\.bkit[/\\]+(?:\.[/\\]+)*allowlist\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*context\.md\b`,
+    String.raw `allowed-domains`,
+];
+export const NETWORK_ALLOWLIST = new RegExp(NETWORK_ALLOWLIST_SOURCES.join("|"), "i");
+/**
+ * Paths only the owner may approve a change to: CI workflows, secrets, environment files,
+ * releases, deployment, infrastructure, repository access, branch protection, host permission
+ * and hook registration files, and the network allowlist.
+ */
+export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
+    String.raw `\.github[/\\]+(?:\.[/\\]+)*(?:workflows|actions|rulesets)(?=$|[^A-Za-z0-9_-])`,
+    String.raw `(?:^|[^A-Za-z0-9$])\.env(?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?(?=$|[^A-Za-z0-9_-])`,
+    String.raw `(?:^|[^A-Za-z0-9$])scripts[/\\]+(?:\.[/\\]+)*secrets(?=$|[^A-Za-z0-9_-])`,
+    String.raw `(?:^|[^A-Za-z0-9$])\.(?:claude|cursor|codex|agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*bkit)[/\\]+(?:\.[/\\]+)*bkit-cloud\.md(?=$|[^A-Za-z0-9_-])`,
+    // `.github` named as a folder or by a glob over it.
+    String.raw `\.github[/\\]+(?:\.[/\\]+)*(?![A-Za-z0-9_./\\-])`,
+    // CI files outside `.github`.
+    String.raw `(?:^|[^A-Za-z0-9_-])(?:\.gitlab-ci[\w.-]*\.ya?ml|\.circleci(?![A-Za-z0-9_-])|Jenkinsfile(?![A-Za-z0-9_-])|azure-pipelines[\w.-]*\.ya?ml)`,
+    // Secrets. `guard-tiers/secret.json` is a file of guard test cases.
+    String.raw `(?:^|[^A-Za-z0-9_-])(?:(?:secrets|(?<!guard-tiers[/\\])secret|credentials)(?:\.[\w-]+)?\.(?:json|ya?ml|toml|enc)\b|secrets[/\\]+[\w.*{-]|\.dev\.vars(?![A-Za-z0-9_]))`,
+    // Named environment files, such as `prod.env`, apart from expressions such as `process.env` and `ctx.env`.
+    // A name after a folder or a glob is a file.
+    String.raw `[\w*-](?<!(?<![/\\*-])\bprocess)(?<!(?<![/\\*-])\bimport\.meta)(?<!(?<![\w$*./\\-])(?:Deno|Bun|ctx|options))\.env(?![A-Za-z0-9_-])`,
+    String.raw `(?<![A-Za-z0-9_$])\.secrets(?![A-Za-z0-9_-])`,
+    String.raw `\.aws[/\\]+(?:\.[/\\]+)*credentials(?![A-Za-z0-9_-])`,
+    String.raw `(?<![A-Za-z0-9_-])service-account[\w.-]*\.json\b`,
+    String.raw `\.sops\.ya?ml\b`,
+    // Key files, apart from the `event.key`, `row.key` and `x.key` expressions.
+    String.raw `[\w*-](?:\.pem|(?<!(?<![\w$*./\\-])(?:event|row|x))\.key)(?![A-Za-z0-9_(\[])`,
+    String.raw `(?<![A-Za-z0-9])id_(?:rsa|ed25519)(?![A-Za-z0-9])`,
+    // Host permission and hook registration files.
+    String.raw `(?<![A-Za-z0-9$])\.claude[/\\]+(?:\.[/\\]+)*settings(?:\.local)?\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.cursor[/\\]+(?:\.[/\\]+)*(?:hooks|cli)\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.codex[/\\]+(?:\.[/\\]+)*(?:hooks\.json\b|config\.toml\b|rules[/\\]+(?:\.[/\\]+)*[\w*-]+\.rules\b)`,
+    String.raw `(?<![A-Za-z0-9$])\.opencode[/\\]+(?:\.[/\\]+)*opencode\.jsonc?\b`,
+    String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*[\w*-]+[/\\]+(?:\.[/\\]+)*hooks\.json\b`,
+    ...NETWORK_ALLOWLIST_SOURCES,
+    // CI files of other providers.
+    String.raw `(?:\.travis|\.drone)\.ya?ml\b`,
+    String.raw `\.buildkite(?![A-Za-z0-9_-])`,
+    String.raw `(?<![A-Za-z0-9_-])(?:bitbucket-pipelines\.ya?ml|buildspec[\w.-]*\.ya?ml|cloudbuild[\w.-]*\.(?:ya?ml|json))\b`,
+    // Release, deployment and hosting files and scripts.
+    String.raw `(?<![A-Za-z0-9])(?:deploy|release)\.sh\b`,
+    String.raw `(?<![A-Za-z0-9_-])bin[/\\]+(?:\.[/\\]+)*(?:deploy|release)(?![A-Za-z0-9_])`,
+    String.raw `(?<![A-Za-z0-9_.-])(?:Procfile(?![A-Za-z0-9_-])|(?:render\.ya?ml|Pulumi(?:\.[\w-]+)?\.ya?ml|railway\.(?:json|toml)|firebase\.json|cdk\.json)\b)`,
+    String.raw `(?<![A-Za-z0-9_-])charts[/\\]+(?:[\w.*-]+[/\\]+)*values[\w.-]*\.ya?ml\b`,
+    String.raw `(?<![A-Za-z0-9_-])config[/\\]+(?:\.[/\\]+)*deploy(?:\.[\w-]+)?\.ya?ml\b`,
+    // Releases.
+    String.raw `(?:^|[^A-Za-z0-9])release-please[\w.-]*\.(?:json|ya?ml)\b`,
+    String.raw `\.github[/\\]+release(?:-drafter)?\.ya?ml\b`,
+    String.raw `(?:^|[^A-Za-z0-9_-])(?:\.releaserc(?![A-Za-z0-9_-])|release\.config\.[cm]?[jt]s\b|\.goreleaser\.ya?ml\b|\.changeset[/\\]+config\.json\b|\.npmrc(?![A-Za-z0-9_-]))`,
+    // Deployment and infrastructure.
+    String.raw `(?:^|[^A-Za-z0-9$_-])scripts[/\\]+(?:[\w.*-]+[/\\]+)*[\w.*{,-]*(?:deploy|release|publish)`,
+    String.raw `(?:^|[^A-Za-z0-9_.-])(?:release|deploy|deployment|deployments)[/\\]`,
+    // `releases/` in a GitHub releases-page link names a web page, not a folder.
+    String.raw `(?<!github\.com/[\w.-]+/[\w.-]+/)(?<![A-Za-z0-9_.-])releases[/\\]`,
+    String.raw `(?:^|[^A-Za-z0-9_.-])(?:infra|infrastructure|terraform|k8s|kubernetes|helm)[/\\]`,
+    String.raw `[\w*-]\.tf(?:vars)?(?![A-Za-z0-9_])`,
+    String.raw `(?:^|[^A-Za-z0-9_-])(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|fly(?:\.[\w-]+)?\.toml|serverless(?:\.[\w-]+)?\.(?:ya?ml|json|[cm]?[jt]s)|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|Dockerfile)(?![A-Za-z0-9_])`,
+    // Repository access and branch protection.
+    String.raw `(?:^|[^A-Za-z0-9_-])CODEOWNERS(?![A-Za-z0-9_-])`,
+    String.raw `\.github[/\\]+settings\.ya?ml\b`,
+    String.raw `branch-protection[\w-]*\.(?:json|ya?ml|sh|[cm]?[jt]s)\b`,
+].join("|"), "i");
 const SENSITIVE_FILE_REF = /\bSensitive files?\b|\bsensitive-file\b|\bprotected files?\b/i;
 const OTHER_HARD_BLOCKER = /\b(?:forbids it|No downgrades|Fix code not gates|test exception|no-test-first|test-first-malformed|test-first-unread|exception-refused|test-loosened|architectural\s+(?:decision|finding|redesign|blocker|hard blocker))\b|\bFixable(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?false\b|\bClass(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?architectural\b/i;
 /**
@@ -1632,15 +1702,15 @@ export function planUntickedSensitiveChanges(read, rel, header, statusRel = "") 
 }
 /**
  * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: a plan
- * review (without listed sensitive-file changes), the loop question and every fix, stop or retry
+ * review (with listed sensitive-file changes, only its `Accept`, and none that names a path in
+ * `OWNER_ONLY_PROTECTED_PATH`), the loop question and every fix, stop or retry
  * on a verify, holistic, tests or challenge pause go to the manager; an `UNPROVEN` `Accept` backed
  * by a live hash-matched `history-equivalent` proof goes to the manager under
- * `workflow:build.test-proof-equivalent`; accepting a gap, a hard blocker, a `PLAN_REVIEW` carrying
- * listed sensitive-file changes, an owner-only pause question, an unknown question and a challenge
- * finding the manager may not accept go to the owner. A `Fix now` on a `Sensitive files` item or a
- * review finding held only by a protected file may be answered by the manager only when
- * `carriedOut` supplies the owner's words and decision link and the item does not name a CI
- * workflow or environment file.
+ * `workflow:build.test-proof-equivalent`; accepting a gap, a hard blocker, an owner-only pause
+ * question, an unknown question and a challenge finding the manager may not accept go to the owner.
+ * A `Fix now` on a `Sensitive files` item or a review finding held only by a protected file goes to
+ * the manager unless the item names a path in `OWNER_ONLY_PROTECTED_PATH`; `carriedOut` (the
+ * owner's words and decision link) never moves such a file to the manager.
  */
 export function whoMayAnswer(read, rel, item, option, carriedOut) {
     const folded = foldDecision(read, rel);
@@ -1659,11 +1729,20 @@ export function whoMayAnswer(read, rel, item, option, carriedOut) {
     const managerPoint = typeof entry === "string" ? entry : entry?.[from];
     if (managerPoint === undefined)
         return { by: "owner", point: "unclassified" };
-    // Ahead of the carried-out route: no manager words approve a plan review's listed changes.
-    if ((question === "PLAN_REVIEW" || from === "plan") &&
-        (planReviewSensitiveChanges(item.text) !== null ||
-            planUntickedSensitiveChanges(read, rel, folded.header) !== null)) {
-        return { by: "owner", point: "workflow:build.sensitive-file" };
+    // The option's name in an answer that may carry `(assumed)` and a reason.
+    const pick = bareName(option.trim().split(" — ")[0]).replace(/ \(assumed\)$/, "");
+    if (question === "PLAN_REVIEW" || from === "plan") {
+        const listed = [
+            planReviewSensitiveChanges(item.text),
+            planUntickedSensitiveChanges(read, rel, folded.header),
+        ].filter((list) => list !== null);
+        if (listed.length > 0) {
+            const ownerPath = [item.title, item.text, ...listed].some((t) => OWNER_ONLY_PROTECTED_PATH.test(t));
+            return {
+                by: pick === "Accept" && !ownerPath ? "manager" : "owner",
+                point: "workflow:build.sensitive-file",
+            };
+        }
     }
     const task = /^task\s+(\d+)\b/i.exec(item.title.trim());
     const text = plan === "" ? null : read(plan);
@@ -1678,7 +1757,7 @@ export function whoMayAnswer(read, rel, item, option, carriedOut) {
         OTHER_HARD_BLOCKER.test(item.text) ||
         OTHER_HARD_BLOCKER.test(item.reason);
     const hasCarriedOut = carriedOut !== undefined && carriedOut.words.trim() !== "" && carriedOut.evidence.trim() !== "";
-    const isFixNow = bareName(option.trim()) === "Fix now";
+    const isFixNow = pick === "Fix now";
     const strictlyOwnerPath = OWNER_ONLY_PROTECTED_PATH.test(item.title) || OWNER_ONLY_PROTECTED_PATH.test(item.text);
     if (strictlyOwnerPath && (isFixNow || hasCarriedOut)) {
         return { by: "owner", point: "workflow:build.sensitive-file" };
@@ -1693,7 +1772,7 @@ export function whoMayAnswer(read, rel, item, option, carriedOut) {
         if (hasOtherHardBlocker || isNonFixableChallenge || isUnresolvedChallenge) {
             return { by: "owner", point: HARD_BLOCKER_POINT };
         }
-        if (hasCarriedOut && isFixNow && !strictlyOwnerPath) {
+        if (isFixNow && !strictlyOwnerPath) {
             return { by: "manager", point: "workflow:build.sensitive-file" };
         }
         return { by: "owner", point: "workflow:build.sensitive-file" };
@@ -1768,11 +1847,12 @@ export function hasOwnerPlanReview(read, statusRel, decisionFiles) {
     return false;
 }
 /**
- * Returns the verified owner-approved `Sensitive-file changes` text from a `PLAN_REVIEW` decision
- * file when `Q1` has a folded `Accept` recorded by `owner` (`by === "owner"`, `!assumed`,
- * `!rejected`, `!deferred`) and its question text explicitly lists non-empty `Sensitive-file
- * changes` covering the whole plan list, which it returns. Returns `null` for non-`PLAN_REVIEW` files, `by: worker`, `by: manager`,
- * assumed/rejected/deferred/Stop answers, or generic reviews omitting the list.
+ * Returns the verified approved `Sensitive-file changes` text from a `PLAN_REVIEW` decision file
+ * when `Q1` has a folded `Accept` recorded by `owner` (`!assumed`) or `manager` (`Accept (assumed)`,
+ * and no listed path is in `OWNER_ONLY_PROTECTED_PATH`), neither rejected nor
+ * deferred, and its question text explicitly lists non-empty `Sensitive-file changes` covering the
+ * whole plan list, which it returns. Returns `null` for non-`PLAN_REVIEW` files, `by: worker`,
+ * rejected/deferred/Stop answers, or generic reviews omitting the list.
  */
 export function approvedPlanReviewSensitiveChanges(read, rel, statusRel = "") {
     const text = read(rel);
@@ -1793,15 +1873,12 @@ export function approvedPlanReviewSensitiveChanges(read, rel, statusRel = "") {
         return null;
     const items = decisionItems(strictRead, rel);
     const q1 = items.find((i) => i.n === 1);
-    if (q1 === undefined ||
-        q1.decision === null ||
-        !/^Accept(?:$|[ \t]+—)/.test(q1.decision) ||
-        q1.by !== "owner" ||
-        q1.assumed ||
-        q1.rejected ||
-        q1.deferred) {
+    if (q1 === undefined || q1.decision === null || q1.rejected || q1.deferred)
         return null;
-    }
+    const byManager = q1.by === "manager" && ACCEPTED.test(q1.decision);
+    const byOwner = q1.by === "owner" && !q1.assumed && /^Accept(?:$|[ \t]+—)/.test(q1.decision);
+    if (!byManager && !byOwner)
+        return null;
     const referenced = readReferencedPlanText(read, rel, header, statusRel);
     if (referenced === null || referenced.text === null)
         return null;
@@ -1814,6 +1891,8 @@ export function approvedPlanReviewSensitiveChanges(read, rel, statusRel = "") {
     }
     const planSensitive = extractSensitiveChanges(referenced.text);
     if (planSensitive === "")
+        return null;
+    if (byManager && [q1.text, planSensitive].some((t) => OWNER_ONLY_PROTECTED_PATH.test(t)))
         return null;
     return planReviewSensitiveChanges(q1.text, planSensitive) === planSensitive
         ? planSensitive

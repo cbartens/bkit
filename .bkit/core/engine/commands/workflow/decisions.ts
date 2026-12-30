@@ -64,6 +64,7 @@ import {
   loopProgress,
   loopTier,
 } from "./counters.js";
+import { featureBase } from "./feature-base.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { type FixLoop, LOOPS, loopGateStep } from "./loop-defs.js";
 import {
@@ -85,6 +86,7 @@ import {
   loopItemOf,
   newPauseProblem,
   openChallengeTasks,
+  NETWORK_ALLOWLIST,
   OWNER_ONLY_PROTECTED_PATH,
   PROVENANCE_VERSION,
   pauseProblem,
@@ -112,6 +114,7 @@ import {
   type TestProofRefusalCause,
   type UnprovenProofResult,
 } from "./open-decision.js";
+import { parsePlanBlocks } from "./plan-blocks.js";
 import { resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
@@ -411,6 +414,207 @@ function containedReadAt(top: string, file: string): (rel: string) => string | n
   };
 }
 
+/** The options and the deciding step of a manager's answer, as the row records them. */
+interface ShownWorking {
+  runnerUp: string;
+  overturns: string;
+  ruledOut?: Array<{ option: string; step: number }>;
+}
+
+/** The `--runner-up`, `--overturns` and `--ruled-out` flags of a manager answer; a usage error when one is missing or malformed. */
+function shownWorking(flags: RunContext["flags"]): ShownWorking {
+  const runnerUp = flags.runnerUp === undefined ? "" : lineFlag("runner-up", flags.runnerUp);
+  if (!/^[^:]+:\s*\S/.test(runnerUp))
+    throw new CommandError(EXIT.USAGE, '--by=manager needs --runner-up="{option}: {why it lost}"');
+  if (flags.overturns === undefined)
+    throw new CommandError(
+      EXIT.USAGE,
+      "--by=manager needs --overturns=none, or the decision key or link that the choice overturns",
+    );
+  const overturns = lineFlag("overturns", flags.overturns);
+  const ruledOut = ((flags.ruledOut as string[] | undefined) ?? []).map((value) => {
+    const m = /^([A-Z])=([1-9])$/.exec(value);
+    if (m === null || Number(m[2]) > DECISION_STEP.facts)
+      throw new CommandError(
+        EXIT.USAGE,
+        `--ruled-out=${value} is not {option letter}={step 1-${DECISION_STEP.facts}}`,
+      );
+    return { option: m[1]!, step: Number(m[2]) };
+  });
+  ruledOut.sort((a, b) => a.option.localeCompare(b.option));
+  if (new Set(ruledOut.map((r) => r.option)).size < ruledOut.length)
+    throw new CommandError(EXIT.USAGE, "--ruled-out names one option twice");
+  return { runnerUp, overturns, ...(ruledOut.length === 0 ? {} : { ruledOut }) };
+}
+
+/** The folder whose every file is a guard hook. */
+const HOOK_DIR = ".bkit/core/hooks";
+/** The folder whose every `*.test.ts` holds must-block cases. */
+const HOOK_CASE_DIR = ".bkit/core/engine/audits/hooks";
+/** `HOOK_CASE_DIR` as a pattern that accepts both slash directions. */
+const HOOK_CASE_PATH = HOOK_CASE_DIR.replace(/\./g, "\\.").replace(/\//g, "[/\\\\]+");
+
+/**
+ * The files that decide what the guards refuse, and the must-block cases that check them: the shell
+ * permissions, the shell and edit guard hooks and their installed copies, by folder or by a glob
+ * or brace pattern over the hooks, the hook test folder with its test files, and any file named in
+ * a hook or plugin folder. `answerGuardFiles` adds the file names of the two hook folders.
+ */
+const GUARD_FILE = new RegExp(
+  [
+    String.raw`\b(?:shell-permissions(?:\.test)?\.ts|bkit-(?:guardrails|gateguard))\b`,
+    String.raw`\b(?:(?:guardrails|gateguard)-[\w-]*[*?{[]|(?:guardrails|gateguard)[*?][\w-]*\.c?js\b)`,
+    String.raw`\btests[/\\]+fixtures[/\\]+guard-tiers(?![\w-])`,
+    String.raw`(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:(?:bkit-)?[*{]|(?![\w*{/\\-]|\.\w))`,
+    // The hook test folder itself, a test file in it, or a pattern over its names.
+    String.raw`${HOOK_CASE_PATH}(?:(?![\w-]|\.\w|[/\\]+(?:\.?[\w-]|[*?{\[]))|[/\\]+(?:[^/\\\s\x60'"()<>;]*\.test\.ts(?![\w-])|[\w.-]*[*?{[]))`,
+    // A file named in the hook source folder or in a host's hook or plugin folder.
+    String.raw`(?:(?:\.(?:claude|codex|cursor)|\.bkit[/\\]+core)[/\\]+hooks|\.opencode[/\\]+plugins?|\.agents[/\\]+plugins[/\\]+[\w.-]+[/\\]+hooks)[/\\]+\.?[\w-]`,
+  ].join("|"),
+);
+
+/** Whether one of `texts` names a guard file. */
+export const namesGuardFile = (...texts: unknown[]): boolean =>
+  texts.some((t) => typeof t === "string" && GUARD_FILE.test(t));
+
+/** The words of `texts` that match, each once, less trailing punctuation or a line number. */
+const wordsMatching = (pattern: RegExp, texts: unknown[]): string[] => [
+  ...new Set(
+    texts
+      .flatMap((t) => (typeof t === "string" ? t.split(/[\s`'"()<>;]+/) : []))
+      .map((word) => {
+        const bare = word.replace(/(?::\d+|:\*\*|[.,:!?])+$/, "");
+        return pattern.test(bare) ? bare : word;
+      })
+      .filter((word) => pattern.test(word)),
+  ),
+];
+
+/** The words of `texts` that `GUARD_FILE` matches; none of its matches spans two words. */
+export const guardFilesIn = (...texts: unknown[]): string[] => wordsMatching(GUARD_FILE, texts);
+
+/** The names of the hook files and hook tests in the base commit and the checkout `top`. */
+function hookFileNames(top: string): string[] {
+  const dirs = [HOOK_DIR, HOOK_CASE_DIR];
+  const atBase = git(top, ["ls-tree", "-r", "--name-only", featureBase(top), "--", ...dirs]);
+  const inCheckout = dirs.flatMap((dir) =>
+    fs.existsSync(path.join(top, dir))
+      ? fs
+          .readdirSync(path.join(top, dir), { withFileTypes: true })
+          .flatMap((entry) => (entry.isDirectory() ? [] : [`${dir}/${entry.name}`]))
+      : [],
+  );
+  return [...(atBase ?? "").split("\n"), ...inCheckout]
+    .filter((file) => {
+      const dir = path.posix.dirname(file);
+      return dir === HOOK_DIR || (dir === HOOK_CASE_DIR && file.endsWith(".test.ts"));
+    })
+    .map((file) => path.posix.basename(file));
+}
+
+/**
+ * The guard files an answer's row stores: what `GUARD_FILE` or a name of `hookFileNames` matches in
+ * `texts` and in the plan's text of each `Task {N}` they name. `logFile` is in the run's log folder.
+ */
+function answerGuardFiles(top: string, logFile: string, ...texts: unknown[]): string[] {
+  const named = [...texts.join("\n").matchAll(/\b(?:Task|TASK) (\d+)\b/g)].map((m) => Number(m[1]));
+  const plan = named.length === 0 ? null : readRunPlan(logFile);
+  const tasks = parsePlanBlocks(plan?.text ?? "").tasks.filter((t) => named.includes(t.task));
+  const names = hookFileNames(top).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const inFolders = names.length === 0 ? "" : `|\\b(?:${names.join("|")})\\b`;
+  const pattern = new RegExp(`${GUARD_FILE.source}${inFolders}`);
+  return wordsMatching(pattern, [...texts, ...tasks.map((t) => t.text)]);
+}
+
+/** The row field that keeps the guard files an answer names; absent when it names none. */
+const guardFilesField = (files: string[]) => (files.length > 0 ? { guardFiles: files } : {});
+
+const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
+const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
+const CASE_TEST = new RegExp(
+  String.raw`^(?:${HOOK_CASE_PATH}[/\\]+[^/]*\.test\.ts|\.bkit/core/engine/install/shell-permissions\.test\.ts)$`,
+);
+
+/** A value as JSON with its object keys sorted, so equal data compares equal. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  ) ?? "";
+
+/** The name of the first entry of `was` that `now` no longer holds unchanged; null when all are there. */
+function lostCase(was: unknown, now: unknown, name: string): string | null {
+  if (Array.isArray(was)) {
+    const left = Array.isArray(now) ? now.map(canonical) : [];
+    for (const entry of was) {
+      const at = left.indexOf(canonical(entry));
+      if (at < 0) {
+        const command = (entry as { command?: unknown } | null)?.command;
+        return typeof command === "string" ? command : canonical(entry);
+      }
+      left.splice(at, 1);
+    }
+    return null;
+  }
+  if (was !== null && typeof was === "object") {
+    for (const [key, value] of Object.entries(was)) {
+      const lost = lostCase(value, (now as Record<string, unknown> | undefined)?.[key], key);
+      if (lost !== null) return lost;
+    }
+    return null;
+  }
+  return canonical(was) === canonical(now) ? null : name;
+}
+
+/** The first line of `was` that `now` does not keep, in order; null when only lines were added. */
+function lostLine(was: string, now: string): string | null {
+  const lines = now.split("\n");
+  let from = 0;
+  for (const line of was.split("\n")) {
+    const at = lines.indexOf(line, from);
+    if (at < 0) return line.trim();
+    from = at + 1;
+  }
+  return null;
+}
+
+/**
+ * Why a guard fix in the checkout `top` may not stand on the manager's answer: a must-block case of
+ * the commit the work started from changed or went, or that commit holds none to compare. Null when
+ * every case is still there. A case in a fixture is data; a guard test is compared line by line.
+ */
+export function mustBlockProblem(top: string): string | null {
+  const base = featureBase(top);
+  const listed = git(top, [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    base,
+    "--",
+    "tests/fixtures/guard-tiers",
+    HOOK_CASE_DIR,
+    SHELL_CASE_TEST,
+  ]);
+  const files = (listed ?? "").split("\n").filter((f) => CASE_DATA.test(f) || CASE_TEST.test(f));
+  if (files.length === 0) return `there are no must-block cases to compare at ${base}`;
+  for (const file of files) {
+    const was = git(top, ["show", `${base}:${file}`]);
+    if (was === null) return `${file} cannot be read at ${base}`;
+    const read = readTextFile(path.join(top, file));
+    const now = read.ok ? read.text.trim() : "";
+    let lost: string | null;
+    if (CASE_DATA.test(file)) {
+      const before = parseJson(was);
+      if (!before.ok) return `${file} is not JSON at ${base}`;
+      const after = parseJson(now);
+      lost = lostCase(before.value, after.ok ? after.value : undefined, file);
+    } else lost = lostLine(was, now);
+    if (lost !== null) return `a must-block case changed or went in ${file}: ${lost}`;
+  }
+  return null;
+}
+
 /**
  * The `Who may answer:` lines of a pause in a managed run that lists the file's FID: per unanswered
  * question the options each side may answer, then the manager command and the owner command in the
@@ -427,10 +631,8 @@ function whoMayAnswerParts(file: string): { questions: string[]; commands: strin
   const readAt = containedReadAt(top, file);
   const questionHeader = (decisionFileHeader(readIf, file).Question ?? "").trim();
   const lines = ["Who may answer:"];
-  let hasCarriedOutEligible = false;
   for (const it of items) {
     const manager: string[] = [];
-    const managerCarriedOut: string[] = [];
     const owner: string[] = [];
     let ownerPoint = "";
     const unprovenProof =
@@ -450,18 +652,12 @@ function whoMayAnswerParts(file: string): { questions: string[]; commands: strin
       }
       const who = whoMayAnswer(readAt, file, it, option);
       if (who.by === "manager") manager.push(label);
-      else if (
-        who.point === "workflow:build.sensitive-file" &&
-        whoMayAnswer(readAt, file, it, option, { words: "_", evidence: "_" }).by === "manager"
-      ) {
-        managerCarriedOut.push(label);
-        hasCarriedOutEligible = true;
-      } else {
+      else {
         owner.push(label);
         ownerPoint = who.point;
       }
     });
-    if (manager.length === 0 && managerCarriedOut.length === 0) {
+    if (manager.length === 0) {
       if (unprovenProof !== null && !unprovenProof.eligible) {
         lines.push(
           `Q${it.n}: owner only (${ownerPoint}; cause: ${unprovenProof.cause} — next: ${unprovenProof.nextAction}).`,
@@ -470,12 +666,7 @@ function whoMayAnswerParts(file: string): { questions: string[]; commands: strin
         lines.push(`Q${it.n}: owner only (${ownerPoint}).`);
       }
     } else {
-      const parts: string[] = [];
-      if (manager.length > 0) parts.push(`manager may answer ${manager.join(", ")}.`);
-      if (managerCarriedOut.length > 0)
-        parts.push(
-          `manager may answer ${managerCarriedOut.join(", ")} with --words and --evidence when carrying out an earlier owner decision.`,
-        );
+      const parts = [`manager may answer ${manager.join(", ")}.`];
       if (owner.length > 0) parts.push(`Only the owner may answer ${owner.join(", ")}.`);
       lines.push(`Q${it.n}: ${parts.join(" ")}`);
     }
@@ -494,9 +685,8 @@ function whoMayAnswerParts(file: string): { questions: string[]; commands: strin
   const commands = [
     "",
     "Manager command:",
-    `"${bkit}" decisions apply --by=manager --file="${file}" --answer=Q{n}={letter} --step={1-6} --reason="{why}"${
-      hasCarriedOutEligible ? ' --words="{owner words}" --evidence="{decision link or key}"' : ""
-    }`,
+    `"${bkit}" decisions apply --by=manager --file="${file}" --answer=Q{n}={letter} --step={1-${LAST_DECISION_STEP}} --reason="{why}" --runner-up="{option}: {why it lost}" --overturns={none, or the decision key or link}`,
+    `With step 1-${DECISION_STEP.facts}, answer one question and add --ruled-out={letter}={step} for every other option.`,
   ];
   if (known) commands.push("Owner command:", host === "codex" ? codexForm : otherForm);
   else
@@ -1151,6 +1341,14 @@ function validateEvidence(top: string, value: unknown, ownerOnly = false): strin
   );
 }
 
+/** A usage error when `--words` or `--evidence` comes without the other. */
+function requireWordsWithEvidence(flags: RunContext["flags"]): void {
+  if (flags.words !== undefined && flags.evidence === undefined)
+    throw new CommandError(EXIT.USAGE, "--words requires --evidence (decision link or key)");
+  if (flags.evidence !== undefined && flags.words === undefined)
+    throw new CommandError(EXIT.USAGE, "--evidence requires --words (the owner's exact words)");
+}
+
 /** `--step` and `--goal` as the row fields they set; a usage error for a step that cannot decide or the goals step with no goal. */
 function stepFlags(step: unknown, goal: unknown): { step?: number; goal?: string } {
   if (step === undefined) {
@@ -1617,19 +1815,35 @@ export const decisionsCommand: CommandSpec = {
         {
           name: "words",
           type: "string",
-          help: "--by=manager: the owner's exact words from the decision being carried out",
+          help: "--by=manager: the owner's exact words, when the edit carries out an earlier owner decision",
+        },
+        {
+          name: "runner-up",
+          type: "string",
+          help: '--by=manager: the second-best option and why it lost, "{option}: {why it lost}"',
+        },
+        {
+          name: "ruled-out",
+          type: "string",
+          repeatable: true,
+          help: "--by=manager: {letter}={step 1-3} for each option a rule, security or fact ruled out; required for every other option when step 1-3 decided",
+        },
+        {
+          name: "overturns",
+          type: "string",
+          help: "--by=manager: none, or the decision key or link the choice overturns (the owner decides then)",
         },
         {
           name: "evidence",
           type: "string",
-          help: "required for a settle point (design.questions, plan.questions) unless --from-settled is given, and for --by=manager (owner-decided evidence only): repo {path}:{line}, docs/decisions.jsonl key, http(s):// URL, ladder:{rung} or goal:{name}",
+          help: "required for a settle point (design.questions, plan.questions) unless --from-settled is given, and with --by=manager --words (owner-decided evidence only): repo {path}:{line}, docs/decisions.jsonl key, http(s):// URL, ladder:{rung} or goal:{name}",
         },
       ],
       output: { recorded: "the number of rows appended" },
       exitCodes: {
         [EXIT_NO_STATUS]: "the status.jsonl is missing or has a malformed line; nothing written",
         [EXIT_OWNER_ONLY]:
-          "a manager sensitive-file approval named a CI workflow, environment or secrets file; nothing written",
+          "a manager approval only the owner may give: a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, the network allowlist, host permission and hook registration files, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
       },
       run: (ctx) => {
         const f = ctx.flags;
@@ -1671,22 +1885,22 @@ export const decisionsCommand: CommandSpec = {
           if (managedRunFor(targetDir, fid) === null)
             throw new CommandError(EXIT.USAGE, `no active managed run lists ${fid}`);
           if (f.step === undefined)
-            throw new CommandError(EXIT.USAGE, "--by=manager needs --step (1-6)");
-          if (f.words === undefined)
             throw new CommandError(
               EXIT.USAGE,
-              "--by=manager needs --words (the owner's exact words)",
+              `--by=manager needs --step (1-${LAST_DECISION_STEP})`,
             );
-          if (f.evidence === undefined)
-            throw new CommandError(
-              EXIT.USAGE,
-              "--by=manager needs --evidence (decision link or owner-decided key)",
-            );
+          requireWordsWithEvidence(f);
+          const shown = shownWorking(f);
           const question = lineFlag("question", f.question);
           const chose = lineFlag("chose", f.chose);
           const reason = lineFlag("reason", f.reason);
-          const words = lineFlag("words", f.words);
-          const evidence = validateEvidence(targetTop, f.evidence, true);
+          const carriedOut =
+            f.words === undefined
+              ? {}
+              : {
+                  words: lineFlag("words", f.words),
+                  evidence: validateEvidence(targetTop, f.evidence, true),
+                };
           const artifact =
             f.artifact === undefined
               ? undefined
@@ -1696,11 +1910,12 @@ export const decisionsCommand: CommandSpec = {
             OWNER_ONLY_PROTECTED_PATH.test(question) ||
             OWNER_ONLY_PROTECTED_PATH.test(chose) ||
             OWNER_ONLY_PROTECTED_PATH.test(reason) ||
-            (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(artifact))
+            // `./` makes the pattern read `x.key` or `options.env` as a file, not as code.
+            (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(`./${artifact}`))
           ) {
             ctx.emit({ recorded: 0, refused: [{ point: "workflow:debug.sensitive-file" }] });
             ctx.log(
-              "only the owner may approve a CI workflow, environment or secrets file (workflow:debug.sensitive-file)",
+              "only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, the network allowlist, or host permission and hook registration files (workflow:debug.sensitive-file)",
             );
             return EXIT_OWNER_ONLY;
           }
@@ -1709,6 +1924,30 @@ export const decisionsCommand: CommandSpec = {
               EXIT.USAGE,
               `--by=manager on decisions record requires an Approve choice, not ${chose}`,
             );
+          if (shown.overturns !== "none") {
+            ctx.emit({ recorded: 0, refused: [{ overturns: shown.overturns }] });
+            ctx.log(`the choice overturns ${shown.overturns}, so the owner decides`);
+            return EXIT_OWNER_ONLY;
+          }
+          const picked = /^([A-Z])\)/.exec(chose.trim())?.[1];
+          const ruled = shown.ruledOut?.map((r) => r.option) ?? [];
+          if (
+            (stepInfo.step! <= DECISION_STEP.facts && ruled.length === 0) ||
+            ruled.includes(picked ?? "")
+          )
+            throw new CommandError(
+              EXIT.USAGE,
+              `step ${stepInfo.step} needs --ruled-out={letter}={step} for every option but the chosen one`,
+            );
+          const guardFiles = answerGuardFiles(targetTop, status, question, chose, reason, artifact);
+          if (guardFiles.length > 0) {
+            const problem = mustBlockProblem(targetTop);
+            if (problem !== null) {
+              ctx.emit({ recorded: 0, refused: [{ guard: problem }] });
+              ctx.log(`the owner decides this guard fix: ${problem}`);
+              return EXIT_OWNER_ONLY;
+            }
+          }
           if (!fs.existsSync(status))
             throw new CommandError(EXIT_NO_STATUS, `${status} does not exist`);
           const runtime = classifyAt(ctx.cwd);
@@ -1724,11 +1963,12 @@ export const decisionsCommand: CommandSpec = {
             question,
             chose,
             reason,
-            words,
-            evidence,
+            ...carriedOut,
             assumed: false,
             ...(artifact === undefined ? {} : { artifact }),
             ...stepInfo,
+            ...shown,
+            ...guardFilesField(guardFiles),
           };
           appendStatusRows(status, (existing) =>
             hasOpenOwnerPause(existing, "debug")
@@ -1743,8 +1983,14 @@ export const decisionsCommand: CommandSpec = {
           git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ??
           ctx.cwd;
         const relArtifact = (value: string): string => relArtifactAt(top, value);
-        if (f.words !== undefined)
-          throw new CommandError(EXIT.USAGE, "--words is only for --by=manager");
+        for (const [flag, value] of [
+          ["words", f.words],
+          ["runner-up", f.runnerUp],
+          ["ruled-out", f.ruledOut],
+          ["overturns", f.overturns],
+        ])
+          if (value !== undefined)
+            throw new CommandError(EXIT.USAGE, `--${String(flag)} is only for --by=manager`);
         if (typeof f.point !== "string" || f.point === "")
           throw new CommandError(EXIT.USAGE, "--point is required");
         const isSettle = (SETTLE_POINTS as readonly string[]).includes(f.point);
@@ -1907,6 +2153,22 @@ export const decisionsCommand: CommandSpec = {
           help: "--by=manager: the owner's exact words when approving a protected edit carrying out an owner decision",
         },
         {
+          name: "runner-up",
+          type: "string",
+          help: '--by=manager: the second-best option and why it lost, "{option}: {why it lost}"',
+        },
+        {
+          name: "ruled-out",
+          type: "string",
+          repeatable: true,
+          help: "--by=manager: {letter}={step 1-3} for each option a rule, security or fact ruled out; required for every other option when step 1-3 decided, in a call that answers one question",
+        },
+        {
+          name: "overturns",
+          type: "string",
+          help: "--by=manager: none, or the decision key or link the choice overturns (the owner decides then)",
+        },
+        {
           name: "evidence",
           type: "string",
           help: "--by=manager: decision link or key (http(s):// URL, docs/decisions.jsonl key or repo {path}:{line}) paired with --words",
@@ -1947,7 +2209,7 @@ export const decisionsCommand: CommandSpec = {
         [EXIT_BAD_DECISION]:
           "nothing applied, as `problem` says: the file fails `decisions check`; no row written",
         [EXIT_OWNER_ONLY]:
-          "--by=manager: an answer only the owner may give (or an unclassified pause); nothing written for any answer in the call",
+          "--by=manager: an answer only the owner may give (or an unclassified pause), a choice that overturns a decision, or a guard fix whose must-block cases changed, went or cannot be compared; nothing written for any answer in the call",
         [EXIT_ROW_REFUSED]: "--by=owner --confirm: decisions.jsonl refused the decision row",
       },
       run: (ctx) => {
@@ -1962,9 +2224,20 @@ export const decisionsCommand: CommandSpec = {
         const readAt = readAtCheckout(file, ctx.cwd);
         const pause = pauseOf(file, readAt);
         const statusNow = () => pauseStatus(readAt, file);
+        const ownerGuardFiles = (it: DecisionItem | undefined) =>
+          guardFilesField(answerGuardFiles(checkoutOf(file, ctx.cwd), file, it?.title, it?.text));
         if (by !== "manager")
-          for (const name of ["step", "goal", "reason", "words", "evidence"])
-            if (ctx.flags[name] !== undefined)
+          for (const name of [
+            "step",
+            "goal",
+            "reason",
+            "words",
+            "evidence",
+            "runner-up",
+            "ruled-out",
+            "overturns",
+          ])
+            if (ctx.flags[name.replace(/-(\w)/g, (_m, c: string) => c.toUpperCase())] !== undefined)
               throw new CommandError(EXIT.USAGE, `unknown flag --${name}`);
         if (by === "worker") {
           if (typeof ctx.flags.point !== "string" || ctx.flags.point === "")
@@ -2127,6 +2400,7 @@ export const decisionsCommand: CommandSpec = {
           reason: string;
           top: string;
           carriedOut?: { words: string; evidence: string };
+          shown: ShownWorking;
         } | null = null;
         if (by === "manager") {
           const targetTop = managerTop!;
@@ -2144,20 +2418,9 @@ export const decisionsCommand: CommandSpec = {
               EXIT.USAGE,
               `--by=manager needs --step (1-${LAST_DECISION_STEP})`,
             );
-          const hasWords = ctx.flags.words !== undefined;
-          const hasEvidence = ctx.flags.evidence !== undefined;
-          if (hasWords && !hasEvidence)
-            throw new CommandError(
-              EXIT.USAGE,
-              "--words requires --evidence (decision link or key)",
-            );
-          if (hasEvidence && !hasWords)
-            throw new CommandError(
-              EXIT.USAGE,
-              "--evidence requires --words (the owner's exact words)",
-            );
+          requireWordsWithEvidence(ctx.flags);
           let carriedOut: { words: string; evidence: string } | undefined;
-          if (hasWords && hasEvidence) {
+          if (ctx.flags.words !== undefined) {
             carriedOut = {
               words: lineFlag("words", ctx.flags.words),
               evidence: validateEvidence(targetTop, ctx.flags.evidence, true),
@@ -2168,7 +2431,14 @@ export const decisionsCommand: CommandSpec = {
             reason: lineFlag("reason", ctx.flags.reason),
             top: targetTop,
             ...(carriedOut === undefined ? {} : { carriedOut }),
+            shown: shownWorking(ctx.flags),
           };
+          const { overturns } = managerFlags.shown;
+          if (overturns !== "none") {
+            ctx.emit({ status: statusNow(), refused: [{ overturns }] });
+            ctx.log(`the choice overturns ${overturns}, so the owner decides`);
+            return EXIT_OWNER_ONLY;
+          }
         }
         // The full check the fold applies, so a row is written exactly when it counts. An old
         // file passes.
@@ -2219,8 +2489,26 @@ export const decisionsCommand: CommandSpec = {
             tasks.set(q, task);
           }
           if (managerFlags !== null) {
-            const { reason, carriedOut, top, ...why } = managerFlags;
+            const { reason, carriedOut, top, shown, ...why } = managerFlags;
             const readAt = containedReadAt(top, file);
+            const ruled = shown.ruledOut?.map((r) => r.option) ?? [];
+            const byStep = why.step! <= DECISION_STEP.facts;
+            if (byStep || ruled.length > 0) {
+              const [only, ...more] = [...picked];
+              const it = pause.items.find((i) => i.n === only![0])!;
+              const others = it.options
+                .map((_option, k) => letterAt(k))
+                .filter((_letter, k) => it.options[k] !== only![1]);
+              if (
+                more.length > 0 ||
+                ruled.some((letter) => !others.includes(letter)) ||
+                (byStep && others.some((letter) => !ruled.includes(letter)))
+              )
+                throw new CommandError(
+                  EXIT.USAGE,
+                  `a step 1-${DECISION_STEP.facts} answer and --ruled-out answer one question; --ruled-out={letter}={step} names only its other options, and step 1-${DECISION_STEP.facts} needs all of them (${others.join(", ")})`,
+                );
+            }
             if (decisionRouted(readIf, file))
               throw new CommandError(
                 EXIT.USAGE,
@@ -2317,9 +2605,31 @@ export const decisionsCommand: CommandSpec = {
                 "--words and --evidence apply only when answering Fix now on a Sensitive files item",
               );
             }
+            // A reason that names the network allowlist approves a new host there.
+            if (NETWORK_ALLOWLIST.test(reason) && [...picked.values()].some((o) => o !== "Stop")) {
+              const problem =
+                "--reason names the network allowlist (.bkit/allowlist.json, .agents/context.md or allowed-domains)";
+              ctx.emit({ status: statusNow(), refused: [{ reason: problem }] });
+              ctx.log(`only the owner may approve this: ${problem}`);
+              return EXIT_OWNER_ONLY;
+            }
+            // The guard files each approved question names, kept on its row for the summary.
+            const guardFilesByQ = new Map<number, string[]>();
+            for (const [q, option] of picked) {
+              const it = pause.items.find((i) => i.n === q)!;
+              const files = option === "Stop" ? [] : answerGuardFiles(top, file, it.title, it.text);
+              if (files.length > 0) guardFilesByQ.set(q, files);
+            }
+            const guardProblem = guardFilesByQ.size > 0 ? mustBlockProblem(top) : null;
+            if (guardProblem !== null) {
+              ctx.emit({ status: statusNow(), refused: [{ guard: guardProblem }] });
+              ctx.log(`the owner decides this guard fix: ${guardProblem}`);
+              return EXIT_OWNER_ONLY;
+            }
             const runtime = classifyAt(ctx.cwd);
             for (const [q, option] of picked) {
               const it = pause.items.find((i) => i.n === q)!;
+              const guardFiles = guardFilesByQ.get(q) ?? [];
               const verifiedProof = verifiedProofs.get(q);
               if (verifiedProof !== undefined) {
                 answerRow(
@@ -2335,10 +2645,12 @@ export const decisionsCommand: CommandSpec = {
                     chose: `${letterAt(it.options.indexOf(option))}) ${option}`,
                     reason,
                     ...why,
+                    ...shown,
                     runtime,
                     verified: true,
                     assumed: false,
                     proofRef: verifiedProof.proofId,
+                    ...guardFilesField(guardFiles),
                     ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                   },
                 );
@@ -2363,11 +2675,13 @@ export const decisionsCommand: CommandSpec = {
                   chose: `${letterAt(it.options.indexOf(option))}) ${option}`,
                   reason,
                   ...why,
+                  ...shown,
                   runtime,
                   ...(carriedOut !== undefined && isSensitiveFix
                     ? { words: carriedOut.words, evidence: carriedOut.evidence }
                     : {}),
                   ...(accepted ? { assumed: true } : {}),
+                  ...guardFilesField(guardFiles),
                   ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                 },
               );
@@ -2386,6 +2700,7 @@ export const decisionsCommand: CommandSpec = {
               `${option} \u2014 the owner's choice (owner, ${today()})`,
               "owner",
               {
+                ...ownerGuardFiles(prev),
                 ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                 ...(rejectedAssumed ? { assumed: true, rejected: true } : {}),
               },
@@ -2462,7 +2777,7 @@ export const decisionsCommand: CommandSpec = {
             n,
             `Accept \u2014 confirmed by the owner at ship (owner, ${today()})`,
             "owner",
-            { workflow: "ship" },
+            { workflow: "ship", ...ownerGuardFiles(it) },
           );
         } else {
           const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
@@ -2471,6 +2786,7 @@ export const decisionsCommand: CommandSpec = {
             assumed: true,
             rejected: true,
             reasonFile: path.relative(top, reasonPath),
+            ...ownerGuardFiles(it),
           });
         }
         ctx.emit({ status: statusNow(), decisionKey });
@@ -2488,7 +2804,7 @@ export const decisionsCommand: CommandSpec = {
         items:
           "[{q, title, answer, by, assumed, rejected, deferred, fixTask, words?, evidence?, flag?}], answer null while unanswered, or with a flag when a manager answer stands outside an active managed run bound to the file's FID",
         approvedSensitive:
-          "verified owner-approved Sensitive-file changes from a PLAN_REVIEW decision file, or null when absent or unauthorized",
+          "verified Sensitive-file changes that the owner, or the manager of an active managed run, approved in a PLAN_REVIEW decision file, or null when absent or unauthorized",
       },
       exitCodes: {
         [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
@@ -2529,6 +2845,7 @@ export const decisionsCommand: CommandSpec = {
             bound = inside && managedRunFor(realTop, fid) !== null;
           }
         }
+        const strayManager = !bound && items.some((i) => i.n === 1 && i.by === "manager");
         ctx.emit({
           file: path.relative(ctx.cwd, file),
           status: pauseStatus(readIf, file),
@@ -2550,7 +2867,7 @@ export const decisionsCommand: CommandSpec = {
               ...(stray ? { flag: `manager answer outside an active managed run for ${fid}` } : {}),
             };
           }),
-          approvedSensitive,
+          approvedSensitive: strayManager ? null : approvedSensitive,
         });
         return EXIT.OK;
       },

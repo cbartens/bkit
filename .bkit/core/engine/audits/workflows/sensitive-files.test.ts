@@ -713,7 +713,7 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
     ).toBe(false);
   });
 
-  it("build and debug accept a manager approval only when it names its decision", () => {
+  it("build and debug accept a manager approval and name what stays with the owner", () => {
     const build = read("workflows/bkit-build.md");
     const buildPause = section(build, /Decision Pause/);
     const buildSensitiveLines = buildPause
@@ -722,12 +722,12 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       .join("\n");
     expect(
       buildSensitiveLines,
-      "build Decision Pause sensitive-file text names manager approval for a carried-out decision",
+      "build Decision Pause sensitive-file text names the manager's approval",
     ).toMatch(/\bmanager\b/i);
     expect(
       buildSensitiveLines,
-      "build Decision Pause sensitive-file text requires owner words and decision link",
-    ).toMatch(/(?:words|evidence|owner decision)/i);
+      "build Decision Pause sensitive-file text names what the manager may not approve",
+    ).toMatch(/never for CI workflows[^)]*looser guard or check/i);
 
     const debug = read("workflows/bkit-debug.md");
     const step6Ask = subStep(section(debug, /Step 6 — Failure Diagnose/), 5);
@@ -736,11 +736,9 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       ["debug Step 6 sub-step 5", step6Ask],
       ["debug Step 8", step8],
     ] as const) {
-      expect(body, `${label} names manager approval for a carried-out decision`).toMatch(
-        /\bmanager\b/i,
-      );
-      expect(body, `${label} requires owner words or decision link`).toMatch(
-        /(?:words|evidence|owner decision)/i,
+      expect(body, `${label} names the manager's approval`).toMatch(/\bmanager\b/i);
+      expect(body, `${label} names what the manager may not approve`).toMatch(
+        /never for CI workflows[^)]*looser guard or check/i,
       );
     }
 
@@ -750,8 +748,8 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       expect(line, `${name} accepts Fix now by manager with its owner decision`).toMatch(
         /\bmanager\b/i,
       );
-      expect(line, `${name} requires words and evidence on a manager approval`).toMatch(
-        /\bwords\b.*\bevidence\b|\bevidence\b.*\bwords\b/i,
+      expect(line, `${name} holds an approval to the change in its question`).toContain(
+        "matching the change approved in its question",
       );
     }
   });
@@ -763,11 +761,11 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       step6Ask,
       "Step 6 sub-step 5 invokes an engine bkit command with --by=manager for manager sensitive-file approvals",
     ).toMatch(/"\{BKIT\}"[^\n]*--by=manager/);
-    expect(step6Ask, "Step 6 sub-step 5 passes --words to the engine command").toMatch(
-      /"\{BKIT\}"[^\n]*--words=/,
+    expect(step6Ask, "Step 6 sub-step 5 passes --runner-up to the engine command").toMatch(
+      /"\{BKIT\}"[^\n]*--runner-up=/,
     );
-    expect(step6Ask, "Step 6 sub-step 5 passes --evidence to the engine command").toMatch(
-      /"\{BKIT\}"[^\n]*--evidence=/,
+    expect(step6Ask, "Step 6 sub-step 5 passes --overturns to the engine command").toMatch(
+      /"\{BKIT\}"[^\n]*--overturns=/,
     );
     expect(
       step6Ask,
@@ -779,7 +777,7 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       step8,
       "Step 8 enforces manager sensitive-file approvals through the engine command or Step 6 sub-step 5's engine-enforced handler",
     ).toMatch(
-      /Step 6 sub-step 5[^\n]*(?:engine|command|approval|recording|validation|handler|protocol)|"\{BKIT\}"[^\n]*--by=manager[^\n]*--words=[^\n]*--evidence=/i,
+      /Step 6 sub-step 5[^\n]*(?:engine|command|approval|recording|validation|handler|protocol)|"\{BKIT\}"[^\n]*--by=manager[^\n]*--runner-up=[^\n]*--overturns=/i,
     );
   });
 });
@@ -1067,16 +1065,60 @@ describe("the Sensitive files rule with PLAN_REVIEW owner approval", () => {
   });
 });
 
-it("build prompts let a manager Fix now carrying words and evidence approve a sensitive file", () => {
-  const route =
-    "by `manager` with both `words` and `evidence` naming the carried-out owner decision";
+it("build prompts let a manager Fix now or plan review approve a sensitive file", () => {
   for (const name of ["tasks", "tests", "gaps-remediate", "verify"]) {
     const line = lineWith(
       read(`prompts/bkit-build-plan-${name}.md`),
       "`approvedSensitive` listing",
       name,
     );
-    expect(line, name).toContain(route);
-    expect(line, `${name}: PLAN_REVIEW stays owner-only`).toMatch(/owner `PLAN_REVIEW` `Accept`/i);
+    expect(line, name).toContain("`Fix now` by `owner` or `manager`");
+    expect(line, name).toContain("`PLAN_REVIEW` `Accept` by `owner` or `manager`");
+  }
+});
+
+/** The lines of `content` that hold both `first` and `second`. */
+function linesWith(content: string, first: string, second: string): string[] {
+  return content.split("\n").filter((l) => l.includes(first) && l.includes(second));
+}
+
+it("build and debug accept a manager approval that meets the three-part test", () => {
+  const build = read("workflows/bkit-build.md");
+  const debug = read("workflows/bkit-debug.md");
+  /** An approval that holds only when it carries out an earlier owner decision. */
+  const carriedOutOnly = /carr(?:y|ies|ying|ied)[ -]out|`words` and `evidence`|owner's words/i;
+  /** A plan review a manager accepted also counts. */
+  const managerReview = /manager[^.;]{0,120}PLAN_REVIEW|PLAN_REVIEW[^.;]{0,120}manager/;
+
+  const held = lineWith(build, "Hold as `APPROVED_SENSITIVE`", "bkit-build");
+  const gap = lineWith(build, "- A `Sensitive files` gap", "bkit-build");
+  for (const [name, line] of Object.entries({ held, gap })) {
+    expect.soft(line, name).toMatch(/manager/);
+    expect.soft(line, name).not.toMatch(carriedOutOnly);
+  }
+  expect.soft(held, "held: a manager's plan review").toMatch(managerReview);
+
+  const debugApprovals = linesWith(debug, "`Approve`", "manager");
+  expect(debugApprovals, "the manager's Approve lines in bkit-debug.md").not.toHaveLength(0);
+  for (const line of debugApprovals) {
+    expect.soft(line, "debug approval").not.toMatch(carriedOutOnly);
+  }
+  const record = lineWith(debug, "--by=manager --question='Q1 — Sensitive file", "bkit-debug");
+  expect.soft(record).toContain("--runner-up=");
+  expect.soft(record).toContain("--overturns=");
+
+  // The owner's files stay refused.
+  for (const line of [gap, ...debugApprovals]) {
+    expect.soft(line).toMatch(/CI workflows/);
+    expect.soft(line).toMatch(/environment/);
+    expect.soft(line).toMatch(/secrets/);
+  }
+
+  for (const name of ["tasks", "tests", "gaps-remediate", "verify"]) {
+    const line = lineWith(read(`prompts/bkit-build-plan-${name}.md`), "approvedSensitive", name);
+    expect.soft(line, name).toMatch(/manager/);
+    expect.soft(line, name).not.toMatch(carriedOutOnly);
+    expect.soft(line, `${name}: a manager's plan review`).toMatch(managerReview);
+    expect.soft(line, `${name}: PLAN_REVIEW`).not.toMatch(/\bowner `PLAN_REVIEW`/);
   }
 });

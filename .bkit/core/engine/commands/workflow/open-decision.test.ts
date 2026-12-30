@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   approvedPlanReviewSensitiveChanges,
+  OWNER_ONLY_PROTECTED_PATH,
   PROVENANCE_VERSION,
   checkProblem,
   decisionHeader,
@@ -1559,6 +1560,406 @@ describe("whoMayAnswer", () => {
         point: "ask:build.plan",
       });
     }
+  });
+
+  /** A Sensitive files gap item for `file`, which carries out no earlier decision. */
+  const protectedItem = (n: number, file: string) =>
+    whoItem(
+      n,
+      `Task 3 — ${file} — Sensitive files`,
+      "none — only you can approve a sensitive-file change",
+    );
+
+  /** A plan review listing `change` as its sensitive-file change, over a plan that declares it. */
+  const listingReview = (change: string) =>
+    whoPause({
+      question: "PLAN_REVIEW",
+      from: "plan",
+      plan: [
+        "# Plan",
+        "",
+        "## Breaking Changes & Naming Review",
+        `**Sensitive-file changes:** ${change}`,
+        "",
+        "### Human Confirmation",
+        "- [ ] **Breaking Changes confirmed**",
+        "",
+      ].join("\n"),
+      items: [
+        [
+          "**Q1 — Plan review:** Is the plan ready?",
+          "",
+          `Sensitive-file changes: ${change}`,
+          "",
+          "A) Accept — the plan is built",
+          "B) Stop — the run ends here",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+  const GATE_CHANGE = "`scripts/gate/bkit-text-ceiling.mjs` — count words per issue";
+  const CI_CHANGE = "`.github/workflows/ci.yml` — add cache step";
+
+  it("a protected-file fix that no earlier decision covers goes to the manager", () => {
+    const d = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [protectedItem(2, "scripts/gate/bkit-text-ceiling.mjs")],
+    });
+    const q2 = d.item(2);
+    expect(q2.recommended).toBeNull();
+    expect(whoMayAnswer(d.read, d.rel, q2, "Fix now")).toEqual({
+      by: "manager",
+      point: "workflow:build.sensitive-file",
+    });
+    expect(whoMayAnswer(d.read, d.rel, q2, "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.sensitive-file",
+    });
+  });
+
+  it("a plan review that lists protected changes goes to the manager", () => {
+    const d = listingReview(GATE_CHANGE);
+    expect(whoMayAnswer(d.read, d.rel, d.item(1), "Accept").by).toBe("manager");
+
+    const statusPath = path.join(d.logDir, "status.jsonl");
+    const acceptedBy = (answer: string, row: { by: string; assumed: boolean }) => {
+      fs.writeFileSync(
+        statusPath,
+        [
+          startRow(true),
+          statusRow("decision-counts", { sourceChanged: false, gate: "PASS" }),
+          answerRow(1, answer, { ...row, questionHash: planReviewHash(d.read(d.rel)!) }),
+        ]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n",
+      );
+      return approvedPlanReviewSensitiveChanges(d.read, d.rel);
+    };
+    expect(acceptedBy("Accept — ready", { by: "owner", assumed: false })).toBe(GATE_CHANGE);
+    expect(acceptedBy("Accept (assumed) — ready", { by: "manager", assumed: true })).toBe(
+      GATE_CHANGE,
+    );
+
+    const ci = listingReview(CI_CHANGE);
+    expect(whoMayAnswer(ci.read, ci.rel, ci.item(1), "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.sensitive-file",
+    });
+  });
+
+  it("CI, environment, serious findings and verify gaps stay with the owner", () => {
+    const gaps = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        protectedItem(2, "scripts/gate/bkit-text-ceiling.mjs"),
+        protectedItem(3, ".github/workflows/ci.yml"),
+        protectedItem(4, ".env.local"),
+        whoItem(5, "Task 4", "B) Fix now — step 1: it is broken"),
+      ],
+    });
+    const who = (n: number, option: string) =>
+      whoMayAnswer(gaps.read, gaps.rel, gaps.item(n), option);
+    expect(who(2, "Fix now").by, "the control: a plain protected fix").toBe("manager");
+    for (const [n, option] of [
+      [2, "Accept"],
+      [3, "Fix now"],
+      [3, "Accept"],
+      [4, "Fix now"],
+      [4, "Accept"],
+      [5, "Accept"],
+    ] as const) {
+      expect(who(n, option).by, `Q${n} ${option}`).toBe("owner");
+    }
+    const serious = whoPause({
+      question: "CHALLENGE",
+      from: "verify",
+      plan: whoPlan([[3, "HIGH", true]]),
+      items: [whoItem(2, "Task 3 [src/a.ts:10]", "B) Fix now — step 1: unsafe")],
+    });
+    expect(whoMayAnswer(serious.read, serious.rel, serious.item(2), "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+  });
+
+  it("release, deployment, infrastructure and repository-access files stay with the owner", () => {
+    const outside = [
+      ".github/release.yml",
+      ".releaserc.json",
+      ".npmrc",
+      "scripts/deploy.sh",
+      "scripts/deploy/run.sh",
+      "scripts/release/publish.mjs",
+      "scripts/release-tools/tag.mjs",
+      "scripts/publish.sh",
+      "scripts/publish*",
+      "deploy/prod.yaml",
+      "./deployment/prod.yaml",
+      "tools/release/",
+      "infra/main.tf",
+      "vercel.json",
+      "Dockerfile",
+      ".github/CODEOWNERS",
+      ".github/rulesets/main.json",
+    ];
+    for (const file of outside) {
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("owner");
+      const review = listingReview(`\`${file}\` — change it`);
+      expect(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by, file).toBe(
+        "owner",
+      );
+    }
+    for (const file of [
+      "scripts/gate/bkit-text-ceiling.mjs",
+      ".bkit/core/engine/audits/repo/release-workflow.test.ts",
+      "docs/deployments.md",
+      "src/publish.ts",
+      "https://github.com/a/b/releases/tag/v1.0.0",
+    ]) {
+      expect(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
+  it("the owner keeps every release, deployment, infrastructure, CI and secret file the landing review listed", () => {
+    const listed = [
+      "deployments/prod.yaml",
+      "releases/v1.yml",
+      "kubernetes/x.yaml",
+      "infra/",
+      "terraform/",
+      ".github/",
+      ".github/*",
+      ".github/**",
+      "scripts/bkit-release.mjs",
+      "scripts/prod-deploy.sh",
+      "scripts/npm-publish.mjs",
+      ".gitlab-ci.yml",
+      ".circleci/config.yml",
+      "Jenkinsfile",
+      "azure-pipelines.yml",
+      "config/secrets.yml",
+      "credentials.json",
+      ".dev.vars",
+      "fly.production.toml",
+      "serverless.yml",
+      ".github/release-please.yml",
+      "release-please-config.json",
+    ];
+    for (const file of listed) {
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("owner");
+      const review = listingReview(`\`${file}\` — change it`);
+      expect
+        .soft(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by, file)
+        .toBe("owner");
+    }
+    for (const file of [
+      ".github/ISSUE_TEMPLATE/bug.md",
+      "docs/releases.md",
+      "docs/deployments.md",
+      "docs/security.md",
+      ".bkit/core/engine/commands/workflow/decisions.ts",
+    ]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("manager");
+    }
+  });
+
+  /** Expects the owner for each file, both as a `Fix now` and as a plan review's `Accept`. */
+  const expectOwnerOnly = (files: readonly string[]) => {
+    for (const file of files) {
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("owner");
+      const review = listingReview(`\`${file}\` — change it`);
+      expect
+        .soft(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by, file)
+        .toBe("owner");
+    }
+  };
+
+  it("the owner keeps named env files, key files and the other CI and deployment files", () => {
+    expectOwnerOnly([
+      "config/prod.env",
+      ".aws/credentials",
+      ".travis.yml",
+      "bitbucket-pipelines.yml",
+      "deploy.sh",
+      ".buildkite/pipeline.yml",
+      "cloudbuild.yaml",
+      "config/master.key",
+      "certs/server.pem",
+      "id_rsa",
+      "service-account.json",
+      "bin/deploy",
+      "Procfile",
+      "render.yaml",
+      "Pulumi.yaml",
+    ]);
+    for (const file of ["process.env", "import.meta.env", "docs/deployments.md"]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
+  it("host permission and hook registration files stay with the owner", () => {
+    const hostFiles = [
+      ".claude/settings.json",
+      ".cursor/hooks.json",
+      ".cursor/cli.json",
+      ".codex/hooks.json",
+      ".codex/rules/bkit.rules",
+      ".opencode/opencode.json",
+      ".agents/plugins/bkit/hooks.json",
+    ];
+    expectOwnerOnly([...hostFiles.map((file) => `.bkit/shared/${file}`), ...hostFiles]);
+    expect(OWNER_ONLY_PROTECTED_PATH.test("scripts/gate/bkit-text-ceiling.mjs")).toBe(false);
+  });
+
+  it("CI, deployment and secret files of other common hosts stay with the owner", () => {
+    expectOwnerOnly([
+      "bitbucket-pipelines.yml",
+      ".drone.yml",
+      "buildspec.yml",
+      "railway.json",
+      "firebase.json",
+      "cdk.json",
+      "charts/app/values.yaml",
+      "config/deploy.yml",
+      "tools/deploy.sh",
+      "config/secret.json",
+      ".sops.yaml",
+    ]);
+    for (const file of [
+      "process.env",
+      "import.meta.env",
+      ".github/ISSUE_TEMPLATE/bug.md",
+      "docs/releases.md",
+      "docs/deployments.md",
+      "docs/security.md",
+      ".bkit/core/engine/commands/workflow/decisions.ts",
+    ]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
+  it("the owner keeps the CI, secret and script files that the landing review of group 2 listed", () => {
+    expectOwnerOnly([
+      ".travis.yml",
+      "bitbucket-pipelines.yml",
+      ".buildkite/",
+      ".drone.yml",
+      "secret.json",
+      "config/secret.yml",
+      ".secrets",
+      "certs/server.pem",
+      "config/master.key",
+      "id_rsa",
+      "id_ed25519",
+      "deploy.sh",
+      "bin/deploy.sh",
+      "release.sh",
+      "bin/release.sh",
+    ]);
+    for (const file of [
+      "src/publish.ts",
+      "docs/releases.md",
+      "docs/deployments.md",
+      "docs/security.md",
+      ".bkit/core/engine/audits/repo/release-workflow.test.ts",
+      "scripts/gate/bkit-text-ceiling.mjs",
+    ]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
+  it("code expressions such as ctx.env and row.key do not send a question to the owner", () => {
+    for (const expression of [
+      "Deno.env.get",
+      "Bun.env",
+      "ctx.env",
+      "options.env",
+      "event.key",
+      "row.key",
+      "x.key ===",
+    ]) {
+      const sentence = `Should the handler still read ${expression} before the call returns?`;
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(expression), expression).toBe(false);
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(sentence), sentence).toBe(false);
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [
+          protectedItem(2, "scripts/gate/bkit-text-ceiling.mjs").replace(
+            "something to decide. Accept it?",
+            sentence,
+          ),
+        ],
+      });
+      expect.soft(d.item(2).text, expression).toContain(sentence);
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, sentence).toBe("manager");
+    }
+
+    expectOwnerOnly([
+      // Environment and key files, on both slash styles where they have a folder.
+      "config/prod.env",
+      "config\\prod.env",
+      "prod.env",
+      "master.key",
+      "server.key",
+      "certs/x.key",
+      "certs\\x.key",
+      "*.key",
+      "*.pem",
+      // One backslash path for each folder pattern.
+      ".aws\\credentials",
+      ".claude\\settings.json",
+      ".cursor\\hooks.json",
+      ".codex\\hooks.json",
+      ".opencode\\opencode.json",
+      ".agents\\plugins\\bkit\\hooks.json",
+      ".buildkite\\pipeline.yml",
+      "bin\\deploy",
+      "charts\\app\\values.yaml",
+      "config\\deploy.yml",
+    ]);
+  });
+
+  it("an edit of the network allowlist stays with the owner", () => {
+    expectOwnerOnly([
+      ".bkit/allowlist.json",
+      ".bkit\\allowlist.json",
+      "the allowed-domains block in .agents/context.md",
+      // The file that declares the hosts, named without its block.
+      ".agents/context.md",
+    ]);
+    // Only that file: its neighbours stay with the manager.
+    expect.soft(OWNER_ONLY_PROTECTED_PATH.test(".agents/rules.md")).toBe(false);
+  });
+
+  it("an edit of the mcp-servers block stays with the owner", () => {
+    expectOwnerOnly(["the mcp-servers block in .agents/context.md", ".agents/context.md"]);
+    expect.soft(OWNER_ONLY_PROTECTED_PATH.test(".agents/skills.md")).toBe(false);
   });
 
   it("an unknown pause question is the owner's and reads unclassified", () => {

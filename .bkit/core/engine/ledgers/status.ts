@@ -979,6 +979,12 @@ export type DecisionAnswerRow = {
   /** Owner's exact words and decision link when the manager approves an edit carrying out an owner decision. */
   words?: string;
   evidence?: string;
+  /** A manager answer's second-best option and why it lost (`{option}: {why}`). */
+  runnerUp?: string;
+  /** The options a manager answer ruled out, each with the `Decision order` step (1-3) that ruled it out. */
+  ruledOut?: Array<{ option: string; step: number }>;
+  /** `none` on a manager answer: the choice overturns no recorded decision or owner's answer. */
+  overturns?: string;
   /** True only on engine-verified `by: "manager"` closures (e.g. `workflow:build.test-proof-equivalent`). */
   verified?: boolean;
   /** `proofId` of the matching live-verified `test-proof` row in `status.jsonl`. */
@@ -1006,6 +1012,10 @@ export type DecisionRecordRow = {
   /** The `Decision order` step that picked the choice, and the goal when one decided. */
   step?: number;
   goal?: string;
+  /** A manager answer's second-best option, ruled-out options and `overturns`, as on `DecisionAnswerRow`. */
+  runnerUp?: string;
+  ruledOut?: Array<{ option: string; step: number }>;
+  overturns?: string;
 } & Record<string, unknown>;
 
 /**

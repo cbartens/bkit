@@ -1,0 +1,25 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+
+DONE — TASK 14: named env, key and CI/deployment files stay with the owner — pattern widened, planned test passes (.bkit/core/engine/commands/workflow/open-decision.ts)
+DONE — TASK 16: host permission and hook registration files stay with the owner — also settings.local.json, .codex/config.toml, opencode.jsonc and any .agents plugin hooks.json, as the guard list of live files does; planned tests pass (.bkit/core/engine/commands/workflow/open-decision.ts)
+DONE — TASK 17: CI, deployment and secret files of other common hosts stay with the owner — planned test passes (.bkit/core/engine/commands/workflow/open-decision.ts)
+REWRITTEN TEST — ask-point-authority.test.ts — canonical table defines unique Point keys, valid Group 1-4 values, and consumer-clean prose — old: {Group 2 has 24 rows; Group 4 has 24 (EXPECTED_GROUP4_COUNT); prompt:sensitive-file-fix-now is a required Group 4 row} — new: {Group 2 has 25 rows; Group 4 has 23; it is not a required Group 4 row}
+REWRITTEN TEST — ask-point-authority.test.ts — every ASK_POINTS entry and workflow wait maps to a classified row — old: {hasSensitiveFilePromptRow needs prompt:sensitive-file-fix-now in Group 4} — new: {needs it in Group 2}
+REWRITTEN TEST — ask-point-authority.test.ts — the test asserting that swapping a required rule out of Group 4 fails validateAuthorityTable — old: {Group 2 count 24} — new: {Group 2 count 25}
+REWRITTEN TEST — ask-point-authority.test.ts — the test of prompt row groups that uses withRowGroup — old: {prompt:sensitive-file-fix-now group is 4; swapping it to 2 fails the row check} — new: {group is 2; swapping it to 4 fails the row check}
+REWRITTEN TEST — ask-point-authority.test.ts — authority table completeness check rejects deletion of Group 4 prompt rows including prompt:sensitive-file-fix-now (renamed: ... Group 4 prompt rows and of prompt:sensitive-file-fix-now) — old: {fix-now expected in Group 4; deleting its row gives a validateAuthorityTable diagnostic} — new: {fix-now not listed in Group 4; deleting its row fails hasSensitiveFilePromptRow}
+REWRITTEN TEST — ask-point-authority.test.ts — protected-file rows name the manager's limit and no other delegation — old: {prompt:sensitive-file-fix-now group 4} — new: {group 2}
+REWRITTEN TEST — ask-point-authority.test.ts — workflow:build.test-proof-equivalent is classified in Group 2 across core and rendered workflows.md while workflow:build.test-exception stays Group 4 — old: {Group 2 count 24; Group 4 count 24} — new: {Group 2 count 25; Group 4 count 23}
+REWRITTEN TEST — ask-point-authority.test.ts — validateAuthorityTable rejects swapping Group 4 owner-only security rules out of Group 4 — old: {Group 2 count 24} — new: {Group 2 count 25}
+REWRITTEN TEST — ask-point-authority.test.ts — rejects Group 4 manager attribution, empty cells, and missing or misclassified prompt rows — old: {prompt:sensitive-file-fix-now group is 4; swapping it to 2 fails the row check} — new: {group is 2; swapping it to 4 fails the row check}
+NOTE — the two entries above give the exact test names for the two entries that describe a test instead of naming it
+NEWLY MATCHED — TASK 19: files of this repository that only the new pattern matches, over 15571 tracked files, none lost: .agents/plugins/bkit/hooks.json .bkit/shared/.agents/plugins/bkit/hooks.json .bkit/shared/.claude/settings.json .bkit/shared/.codex/hooks.json .bkit/shared/.cursor/hooks.json .bkit/shared/.opencode/opencode.json .bkit/templates/scripts/launchd/bkit-launchd.env.example .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/bkit.rules .cursor/cli.json .cursor/hooks.json .opencode/opencode.json docs/plans/202611/logs/787-show-authoring-rules/spike/codex-edit-workspace/.codex/hooks.json docs/plans/202611/logs/787-show-authoring-rules/spike/cursor-edit-workspace/.cursor/hooks.json docs/plans/202611/logs/787-show-authoring-rules/spike/cursor-shell-workspace/.cursor/hooks.json docs/plans/202612/logs/1198-use-one-compaction/spike/cursor-ws/.cursor/cli.json docs/plans/202612/logs/1198-use-one-compaction/spike/cursor-ws/.cursor/hooks.json tests/fixtures/shipped-text/da97be38/.agents/plugins/bkit/hooks.json tests/fixtures/shipped-text/da97be38/.claude/settings.json tests/fixtures/shipped-text/da97be38/.cursor/hooks.json
+NOTE — narrowed: tests/fixtures/guard-tiers/secret.json (guard test cases) is excluded from the secret.json match. The other new matches are host permission or hook files (installed, shared source, and copies under docs/plans spike folders and tests/fixtures/shipped-text) and one environment example file
+NOTE — the five manage prompts are unchanged: none states that the engine refusal is the only sign to ask the owner
+DONE — TASK 19: three LOW points closed — pattern, two workflow rows, Fix now row, ceiling RAISE text; the three planned tests and bkit:gate:changed pass; words rules 6095, prompts 89731, workflows 59146 (.bkit/core/engine/commands/workflow/open-decision.ts, .bkit/core/.bkit/workflows.md, scripts/gate/bkit-text-ceiling.mjs)

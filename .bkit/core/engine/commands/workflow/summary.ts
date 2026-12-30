@@ -3,6 +3,7 @@
 // its log files, the plan and the ledger rows it added. Pure: the caller reads the
 // disk and passes `read` for the log files.
 
+import { mustBlockProblem } from "./decisions.js";
 import { coversList, type Plan, type Workstream } from "./plans.js";
 import { issueIdOf, type FidTracker } from "./fids.js";
 import {
@@ -164,6 +165,8 @@ export interface SummaryInput {
   ref?: string;
   /** This run's status rows, in `at` order. */
   rows: Row[];
+  /** build and debug: every status row outside this run, read only for manager-approved guard fixes. */
+  earlierRows?: Row[];
   /** Active-run status rows for manager unstick extraction (including workflow-less rows). */
   unstickRows?: Row[];
   /** The plan files the run worked from, repo-relative path and text. */
@@ -402,6 +405,16 @@ function exceptionEntries(lines: string[], fieldLines: number[]): string[] {
   return out;
 }
 
+/** A manager row's pick, runner-up and deciding step, as a suffix of its summary line. */
+function shownWorkingOf(row: Row | undefined): string {
+  const parts = [
+    ["picked", str(row?.chose)],
+    ["runner-up", str(row?.runnerUp)],
+    ["decided at step", typeof row?.step === "number" ? String(row.step) : undefined],
+  ].flatMap(([label, value]) => (value === undefined ? [] : [`${label} ${value}`]));
+  return parts.length === 0 ? "" : ` — ${parts.join("; ")}`;
+}
+
 /** The choice rows a workflow wrote for a choice it took without the owner, keeping the latest row per file-backed `(workflow, file, q)` and `debug.sensitive-file` key and deduplicating others. */
 function choiceRowsOf(rows: Row[]): Row[] {
   const byKey = new Map<string, number>();
@@ -553,6 +566,51 @@ function choiceLine(
         ? stateAtBuild(row, read, planReview)
         : "Not confirmed: ship reports it and defers it.";
   return `${base} ${state}${tail}`;
+}
+
+/** The guard files an answer's row keeps: those its question named when it was recorded. */
+const guardFilesOf = (row: Row): string[] => (row.guardFiles as string[] | undefined) ?? [];
+
+/**
+ * Whether an earlier run holds a manager's approval of a guard file that no newer owner answer
+ * covers. An owner answer covers it when it answers the same file and question number, or a
+ * question with the same title that names every guard file the approval names.
+ */
+function earlierGuardFix(
+  earlier: Row[],
+  current: Row[],
+  read: (rel: string) => string | null,
+): boolean {
+  const questionOf = (r: Row) => {
+    const file = str(r.file);
+    const item =
+      file !== undefined && typeof r.q === "number" && read(file) !== null
+        ? decisionItems(read, file).find((d) => d.n === r.q)
+        : undefined;
+    return {
+      place: file !== undefined && typeof r.q === "number" ? `${file}\0${r.q}` : undefined,
+      title: (str(r.question) ?? item?.title)?.replace(/^Q\d+\s*—\s*/, ""),
+    };
+  };
+  const answers = [...earlier, ...current]
+    .filter((r) => r.type === "decision-answer")
+    .sort((a, b) => Date.parse(String(a.at)) - Date.parse(String(b.at)));
+  const outside = new Set(earlier);
+  return answers.some((r, k) => {
+    if (!outside.has(r) || r.by !== "manager") return false;
+    if (/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? str(r.answer) ?? "")) return false;
+    const { place, title } = questionOf(r);
+    const approved = guardFilesOf(r);
+    if (approved.length === 0) return false;
+    return !answers.slice(k + 1).some((o) => {
+      if (o.by !== "owner" || o.why === "rerun") return false;
+      const owned = questionOf(o);
+      if (place !== undefined && owned.place === place) return true;
+      if (title === undefined || owned.title !== title) return false;
+      const asked = new Set(guardFilesOf(o));
+      return approved.every((file) => asked.has(file));
+    });
+  });
 }
 
 export function buildSummary(input: SummaryInput): Summary {
@@ -835,20 +893,35 @@ export function buildSummary(input: SummaryInput): Summary {
     concerns.push(`${assumed.length} item(s) accepted without the owner (assumed)`);
   // A manager's answer is never the owner's: every verdict built on one reads CONCERNS.
   const managerConcerned = new Set<string>();
-  for (const rel of decided)
+  // Whether the manager approved a change to a guard file, so its must-block cases are compared again.
+  let guardFix = false;
+  for (const rel of decided) {
+    const answers = decisionRows(read, rel, "build").filter(
+      (r) => r.type === "decision-answer" && r.by === "manager",
+    );
     for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager")) {
       managerConcerned.add(`${rel}\0${i.n}`);
-      concerns.push(`Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}`);
+      const rows = answers.filter((r) => Number((r as Row).q) === i.n) as Row[];
+      const row = rows.at(-1);
+      guardFix ||=
+        !/^Stop\b/.test(i.decision ?? "") && rows.some((r) => guardFilesOf(r).length > 0);
+      concerns.push(
+        `Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}${shownWorkingOf(row)}`,
+      );
     }
+  }
   for (const r of choiceRowsOf(ownChoices)) {
     if (r.by !== "manager") continue;
     const file = str(r.file) ?? str(r.artifact) ?? "";
     const key = `${file}\0${String(r.q ?? "")}`;
     if (file !== "" && managerConcerned.has(key)) continue;
+    let item: DecisionItem | undefined;
     if (file !== "" && typeof r.q === "number" && read(file) !== null) {
-      const foldedItem = decisionItems(read, file).find((d) => d.n === r.q);
-      if (foldedItem !== undefined && foldedItem.by !== "manager") continue;
+      item = decisionItems(read, file).find((d) => d.n === r.q);
+      if (item !== undefined && item.by !== "manager") continue;
     }
+    guardFix ||=
+      !/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? "") && guardFilesOf(r).length > 0;
     if (
       r.point === "build.sensitive-file" ||
       r.point === "debug.sensitive-file" ||
@@ -857,9 +930,15 @@ export function buildSummary(input: SummaryInput): Summary {
     ) {
       const ev = str(r.evidence) === undefined ? "" : ` (${str(r.evidence)})`;
       concerns.push(
-        `Protected edit approved by the manager, not the owner: ${String(r.question ?? "")}${ev}`,
+        `Protected edit approved by the manager, not the owner: ${String(r.question ?? "")}${ev}${shownWorkingOf(r)}`,
       );
     }
+  }
+  // The fix is often written after the answer, so the cases are compared again here.
+  guardFix ||= earlierGuardFix(input.earlierRows ?? [], input.rows, read);
+  if (guardFix) {
+    const problem = mustBlockProblem(input.root ?? process.cwd());
+    if (problem !== null) fails.push(`Manager-approved guard fix: ${problem}`);
   }
   // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
   const suppressedPlan =
