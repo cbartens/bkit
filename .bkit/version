@@ -9,7 +9,7 @@
     ".cursor/hooks.json": "4a26679b9c0f65c11a325242ec3f290e4344b070bc1711cb47b86d2ddeb8c371",
     ".gitignore": "4000dc0793f7eb0e09cb2d08245b826ef16e6e5e24c20a3c4dc4855f8f3d26df",
     ".mcp.json": "65b29f1bb28dd6296d1dc8ea34aca4826d9ca072d7cef9d2971a7045280505d9",
-    ".bkit/.env.example": "aa79d27e21d9bd967ea814dd45ae846f3ca6a7564b07f9bcde050438b0805e31",
+    ".bkit/.env.example": "0f67b0f15c0faf6f2e9a3e41ed580d960bf937a004aea174da92bd4e6ba3e5b6",
     ".opencode/opencode.json": "f88f7d9b018d44d34d4f86952dd1db6a048f576a3a1a4e34ea88ab320f8e116f",
     ".claude/commands/bkit-auto.md": "ef687d8f108136c52104dcc51fca5138dcd0beda7d14acdc0a72b29c49fe75a3",
     ".claude/commands/bkit-build.md": "366e64abf285e02e28e3898e0b5677176b91dca0eabb2922317096667e2cdcc5",
