@@ -13,3 +13,6 @@ WROTE — TASK 12: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-che
 WROTE — TASK 12: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the existing plan's criteria after a comment that leaves a code fence open`
 PASSES — TASK 14: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block holds a line that leaves its list item`: the safety rule of group 2 already satisfies it (`unreadLine` and `CLOSED_CODE` in `.bkit/core/engine/commands/workflow/tests.ts`)
 PASSES — TASK 14: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block closes outside its list item`: the safety rule of group 2 already satisfies it (`unreadLine` and `CLOSED_CODE` in `.bkit/core/engine/commands/workflow/tests.ts`)
+WROTE — TASK 10: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check still finds a lost criterion after an unclosed fence in an earlier part`
+WROTE — TASK 12: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the criteria after a session prompt that leaves a code fence open`
+WROTE — TASK 12: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the existing plan's criteria after a comment that leaves a code fence open`

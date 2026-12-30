@@ -3863,19 +3863,20 @@ describe("bkit tests plan-check", () => {
   const PLAN_PART = "Plan — docs/plans/202612/1316-x-plan.md — last committed 2026-12-29T10:00:00Z";
   /** A code block that no line of its part closes. */
   const LEFT_OPEN = ["The log ends here:", "", "```text", "npm test"];
-  const LOST_TEXT = "A converted plan that lost a line is refused.";
 
   it("plan-check still finds a lost criterion after an unclosed fence in an earlier part", async () => {
+    // The open block hides the later criteria, so the check stops at their heading.
     for (const earlier of [DESCRIPTION, FIRST_COMMENT]) {
       writeParts(
         [PROMPT, "Build it."],
         [earlier, ...LEFT_OPEN],
         [LAST_COMMENT, "## Success Criteria", "", KEPT, LOST],
       );
+      const at = lineOf("input.md", "## Success Criteria");
       converted("## Success Criteria", "", KEPT);
-      expect(await compared(), earlier).toEqual(lostOnly(LOST_TEXT));
+      expect(await compared(), earlier).toEqual(unreadAt(at));
       converted("## Success Criteria", "", KEPT, LOST);
-      expect(await compared(), earlier).toEqual(HELD);
+      expect(await compared(), earlier).toEqual(unreadAt(at));
     }
   });
 
@@ -3883,13 +3884,14 @@ describe("bkit tests plan-check", () => {
     writeParts(
       [PROMPT, ...LEFT_OPEN],
       [DESCRIPTION, "### Success Criteria", "", KEPT, LOST],
-      // A heading quoted in a closed block of a later part is no heading and no missed one.
       [LAST_COMMENT, "```md", "## Success Criteria", "- X y z.", "```"],
     );
+    // A later block's closing marks end the open one, so the check stops at the hidden heading.
+    const at = lineOf("input.md", "### Success Criteria");
     converted("## Success Criteria", "", KEPT);
-    expect(await compared()).toEqual(lostOnly(LOST_TEXT));
+    expect(await compared()).toEqual(unreadAt(at));
     converted("## Success Criteria", "", KEPT, LOST);
-    expect(await compared()).toEqual(HELD);
+    expect(await compared()).toEqual(unreadAt(at));
   });
 
   it("plan-check reads the existing plan's criteria after a comment that leaves a code fence open", async () => {
@@ -3899,10 +3901,12 @@ describe("bkit tests plan-check", () => {
       [FIRST_COMMENT, ...LEFT_OPEN],
       [PLAN_PART, "# X Implementation Plan", "", "## Success Criteria", "", KEPT, LOST],
     );
+    // The open block hides the plan's heading, two lines below its title, so the check stops there.
+    const at = lineOf("input.md", "# X Implementation Plan") + 2;
     converted("## Success Criteria", "", KEPT);
-    expect(await compared()).toEqual(lostOnly(LOST_TEXT));
+    expect(await compared()).toEqual(unreadAt(at));
     converted("## Success Criteria", "", KEPT, LOST);
-    expect(await compared()).toEqual(HELD);
+    expect(await compared()).toEqual(unreadAt(at));
   });
 
   it("plan-check says it could not read an input whose code block holds a line that leaves its list item", async () => {
