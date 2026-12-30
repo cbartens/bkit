@@ -84,6 +84,7 @@ Every workflow run writes its files to `docs/plans/{YYYYMM}/logs/{FID}/`, and no
 | a file that cannot go back stays in the prune folder and is named with it | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
 | prune names the folder of an earlier killed run and leaves it | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
 | prune prints the command that brings the files back when it cannot restore them | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| a hang-up during the commit hook leaves no uncommitted deletion | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 12 |
 
 ## Breaking Changes & Naming Review
 
@@ -356,3 +357,18 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 11 end -->
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Closing the terminal or losing the SSH connection during `plans prune` leaves the files deleted and uncommitted, with nothing printed — accepted (assumed)
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1311` · **Round:** 2
+  - **DONE WHEN:** SIGHUP during the moves or the commit ends as SIGINT and SIGTERM do: every moved file is committed as deleted or back in place, also when the output can no longer be written. If `CLEANUP_SIGNALS` changes, its other users (`ci.ts:336`, `tests-base.ts:1082` and `tests-base.ts:1492`) still clean up and end. `dist/` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a hang-up during the commit hook leaves no uncommitted deletion` fails on ` D` lines after SIGHUP to the CLI's process group, sent once a slow pre-commit hook has written its marker file
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 5 end -->
