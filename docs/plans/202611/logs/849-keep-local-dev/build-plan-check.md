@@ -57,6 +57,13 @@ None.
 
 None.
 
+## Planned test names already in use (reported only)
+
+- `docs/plans/202611/849-keep-local-dev-plan.md:1120` TASK 20: `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` already holds a test named "a ship close stopped during the local dev install is run again and finishes" — name the update to it in TEST FIRST, or give the new test a new name
+- `docs/plans/202611/849-keep-local-dev-plan.md:1120` TASK 20: `.bkit/core/engine/commands/workflow/workflows-close.test.ts` already holds a test named "the ship close removes the worktree and releases the lock after the local dev install" — name the update to it in TEST FIRST, or give the new test a new name
+- `docs/plans/202611/849-keep-local-dev-plan.md:1120` TASK 20: `.bkit/core/engine/commands/workflow/workflows-close.test.ts` already holds a test named "a ship close whose comment step fails still removes the worktree and the lock after the sync" — name the update to it in TEST FIRST, or give the new test a new name
+- `docs/plans/202611/849-keep-local-dev-plan.md:1120` TASK 20: `.bkit/core/engine/commands/workflow/workflows-close.test.ts` already holds a test named "a ship close whose PR stays open holds the lock until its comment is posted and keeps the worktree and branch" — name the update to it in TEST FIRST, or give the new test a new name
+
 ## Tests that change hands (reported only)
 
-- `docs/plans/202611/849-keep-local-dev-plan.md:812` TASK 12 takes over "syncLocalDev > an edit to a file the update changes reports blocked: edited-files and keeps the edit and index" in `.bkit/core/engine/commands/workflow/local-dev.test.ts` from TASK 2 — the build records it failing again
+- `docs/plans/202611/849-keep-local-dev-plan.md:813` TASK 12 takes over "syncLocalDev > an edit to a file the update changes reports blocked: edited-files and keeps the edit and index" in `.bkit/core/engine/commands/workflow/local-dev.test.ts` from TASK 2 — the build records it failing again

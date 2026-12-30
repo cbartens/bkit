@@ -106,8 +106,8 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 **Steps:**
 
 1. The owner starts `/bkit-ship 849` → Ship merges the PR at Step 10 and goes straight to Step 11 — Close Workflow; there is no Update Local Dev step.
-2. Close Workflow runs `workflows close --flush` → The engine lands `docs(849-keep-local-dev): ship DONE bkit [skip ci]` on `dev` from a throwaway checkout, removes the worktree and releases the lock.
-3. The same close calls `syncLocalDev` after the landing → It fetches `origin/dev` once, counts 0 ahead / 4 behind (the two plan closes, the squash and `ship DONE`), runs `git merge --ff-only --no-autostash --no-overwrite-ignore -q <tip>` in the main checkout and then the frozen install, which succeeds.
+2. Close Workflow runs `workflows close --flush` → The engine lands `docs(849-keep-local-dev): ship DONE bkit [skip ci]` on `dev` from a throwaway checkout and posts the ship comment.
+3. The same close calls `syncLocalDev` after the landing → It fetches `origin/dev` once, counts 0 ahead / 4 behind (the two plan closes, the squash and `ship DONE`), runs `git merge --ff-only --no-autostash --no-overwrite-ignore -q <tip>` in the main checkout and then the frozen install, which succeeds. Last, the close removes the worktree and releases the lock.
 4. The ship workflow displays `{FINAL_RETURN}` → Its summary ends with `Your work landed on origin/dev (a1b2c3d). Local dev: synced to origin/dev (a1b2c3d).`, just before `## Suggested Replies`.
 
 **Outcome:** `git rev-parse dev` equals `git rev-parse origin/dev`, `git status` is clean, and the close exited 0.
@@ -243,6 +243,7 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | the ship close removes the worktree and releases the lock after the local dev install | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 20 |
 | a ship close whose comment step fails still removes the worktree and the lock after the sync | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 20 |
 | a ship close whose PR stays open holds the lock until its comment is posted and keeps the worktree and branch | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 20 |
+| the ship close's comment file outlives the worktree (added while building TASK 20) | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 20 |
 
 Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing tests of the same surface (`close-squash.integration.test.ts` `lands past another session's uncommitted edit …`, `branches.test.ts:2065` and `:4280`, `worktrees.integration.test.ts:796`, `workflows.test.ts` `--push on dev hands the landed record back …`). The new assertions get new test names; the existing tests are `UPDATE` lines, not `TEST FIRST` tests, because they pass on today's code.
 
