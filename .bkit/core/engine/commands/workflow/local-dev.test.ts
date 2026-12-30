@@ -249,10 +249,97 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
 
     expect(r.state).toBe("blocked");
     expect(r.reason).toBe("edited-files");
-    expect(r.line).toContain("an uncommitted edit touches a file the update changes");
+    expect(r.line).toContain("an uncommitted or ignored file is in the way of the update");
     expect(devTip(clone)).toBe(before);
     expect(read(clone, "src.txt")).toBe("working edit\n");
     expect(git(clone, "ls-files", "-s").out).toBe(index);
+  });
+
+  it("an ignored file at a path the update adds reports blocked: edited-files and stays byte for byte", async () => {
+    const { origin, clone } = withOrigin("local-ignored");
+    landOnDev(origin, { "new.txt": "from dev\n" });
+    write(clone, ".git/info/exclude", "new.txt\n");
+    write(clone, "new.txt", "mine\n");
+    expect(git(clone, "check-ignore", "-q", "new.txt").ok).toBe(true);
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(read(clone, "new.txt")).toBe("mine\n");
+    expect(devTip(clone)).toBe(before);
+    expect(r.state).toBe("blocked");
+    expect(r.reason).toBe("edited-files");
+    expect(git(clone, "ls-files", "--", "new.txt").out).toBe("");
+  });
+
+  it("merge.autoStash=true with an edit in the way reports blocked: edited-files and stashes nothing", async () => {
+    const { origin, clone } = withOrigin("local-autostash-edit");
+    git(clone, "config", "merge.autoStash", "true");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    write(clone, "src.txt", "my edit\n");
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(r.state).toBe("blocked");
+    expect(r.reason).toBe("edited-files");
+    expect(read(clone, "src.txt")).toBe("my edit\n");
+    expect(git(clone, "stash", "list").out).toBe("");
+    expect(git(clone, "ls-files", "-u").out).toBe("");
+    expect(devTip(clone)).toBe(before);
+  });
+
+  it("merge.autoStash=true with an unrelated staged and unstaged file fast-forwards and keeps both texts", async () => {
+    const { origin, clone } = withOrigin("local-autostash-unrelated");
+    git(clone, "config", "merge.autoStash", "true");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    write(clone, "docs/testing.md", "my staged text\n");
+    git(clone, "add", "docs/testing.md");
+    write(clone, "docs/testing.md", "my unstaged text\n");
+
+    const r = await sync(clone);
+
+    expect(r.state).toBe("fast-forwarded");
+    expect(sha(clone)).toBe(devTip(origin));
+    expect(read(clone, "src.txt")).toBe("code v0\nlanded\n");
+    expect(git(clone, "show", ":docs/testing.md").out).toBe("my staged text");
+    expect(read(clone, "docs/testing.md")).toBe("my unstaged text\n");
+    expect(git(clone, "stash", "list").out).toBe("");
+  });
+
+  it("the occupied line says to put that checkout on another branch first", async () => {
+    const { origin, clone } = onFeature("local-occupied-line");
+    const other = path.join(tmp("local-occupied-line-wt"), "wt");
+    expect(git(clone, "worktree", "add", "-q", other, "dev").ok).toBe(true);
+    landOnDev(origin, { "src.txt": "landed\n" });
+
+    const r = await sync(clone);
+
+    expect(r.reason).toBe("occupied");
+    expect(r.line).toBe(
+      `Local dev: not moved — 1 behind; dev is checked out in ${other}. ` +
+        "Run bkit branches sync-dev once that checkout is on another branch.",
+    );
+  });
+
+  it("the edited-files lines say to move the file aside, never to commit it", async () => {
+    const { origin, clone } = withOrigin("local-edited-lines");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    write(clone, "src.txt", "my edit\n");
+
+    const plain = await sync(clone);
+    const handover = await sync(clone, { routine: "failure-handover" });
+
+    expect(plain.reason).toBe("edited-files");
+    expect(plain.line).toBe(
+      "Local dev: not moved — 1 behind; an uncommitted or ignored file is in the way of the update. " +
+        "Move it aside, then run bkit branches sync-dev.",
+    );
+    expect(handover.reason).toBe("edited-files");
+    expect(handover.line).toBe(
+      "Local dev: not moved — the failure record's edits touch files the update changes " +
+        "(expected after a failure handover on dev). Run bkit branches sync-dev once they are moved aside.",
+    );
   });
 
   it("an untracked file at a path the update adds reports blocked: edited-files", async () => {
