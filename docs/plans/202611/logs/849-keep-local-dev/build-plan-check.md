@@ -14,8 +14,11 @@ Plan: `docs/plans/202611/849-keep-local-dev-plan.md`. Caps: 5 tasks and 25 TEST 
 | --- | --- | --- | --- | --- |
 | 1 | Sync core | 2 | 19 | 8.1 |
 | 2 | The two existing sync verbs and stale advice rewording | 2 | 13 | 9.5 |
-| 3 | Every other `dev`-pushing verb reports `localDev` | 4 | 25 | 19.0 |
-| 4 | Workflow display, ship Step 11 retirement and generated files | 3 | 7 | 12.0 |
+| 3 | Review fixes to the sync core | 1 | 6 | 3.2 |
+| 4 | Git's own reason for a refused fast-forward | 1 | 2 | 2.1 |
+| 5 | Every other `dev`-pushing verb reports `localDev` | 4 | 25 | 19.2 |
+| 6 | Workflow display, ship Step 11 retirement and generated files | 3 | 7 | 12.3 |
+| 7 | Review fixes to the own commit and the debug run in place | 2 | 3 | 3.2 |
 
 ## Tasks
 
@@ -26,13 +29,17 @@ Plan: `docs/plans/202611/849-keep-local-dev-plan.md`. Caps: 5 tasks and 25 TEST 
 | 2 | 1 | 10 | 1 |
 | 3 | 2 | 8 | 2 |
 | 4 | 2 | 5 | 3 |
-| 5 | 3 | 5 | 1 |
-| 6 | 3 | 8 | 2 |
-| 7 | 3 | 10 | 3 |
-| 8 | 3 | 2 | 1 |
-| 9 | 4 | 3 | 1 |
-| 10 | 4 | 4 | 3 |
-| 11 | 4 | 0 | 0 |
+| 12 | 3 | 6 | 1 |
+| 13 | 4 | 2 | 1 |
+| 5 | 5 | 5 | 1 |
+| 6 | 5 | 8 | 2 |
+| 7 | 5 | 10 | 3 |
+| 8 | 5 | 2 | 1 |
+| 9 | 6 | 3 | 1 |
+| 10 | 6 | 4 | 3 |
+| 11 | 6 | 0 | 0 |
+| 14 | 7 | 2 | 1 |
+| 15 | 7 | 1 | 1 |
 
 ## Problems
 
@@ -41,3 +48,7 @@ None.
 ## Existence (reported only)
 
 None.
+
+## Tests that change hands (reported only)
+
+- `docs/plans/202611/849-keep-local-dev-plan.md:798` TASK 12 takes over "syncLocalDev > an edit to a file the update changes reports blocked: edited-files and keeps the edit and index" in `.bkit/core/engine/commands/workflow/local-dev.test.ts` from TASK 2 — the build records it failing again

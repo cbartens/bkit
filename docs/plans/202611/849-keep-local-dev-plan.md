@@ -24,7 +24,7 @@ Verdict: PASS
 | --- | --- | --- |
 | WS-6 Automatic sync core (`syncLocalDev`) | none (the ahead / behind count comes from `rev-list --left-right --count`, not from WS-1) | Groups 1 to 4 |
 | WS-5 Advice text (`git pull --rebase` + the 4 "publish `dev`" sites) | none | Group 2 |
-| WS-7 Engine caller wiring + reachability contract test | WS-6 | Group 5 |
+| WS-7 Engine caller wiring + reachability contract test | WS-6 | Groups 5 and 7 |
 | WS-8 Workflow display of the sync line | WS-7 | Group 6 |
 | WS-9 Ship Step 11 retirement | WS-7 | Group 6 |
 
@@ -142,6 +142,8 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | Runtime that cannot push `dev` (cloud session), or no local `dev` branch | `not-applicable` with reason `no-dev-push-runtime` or `no-local-dev`; nothing fetched or moved. |
 | Git refuses the move for a reason of its own (index lock, unfinished merge) | `blocked: git-refused`; git's error text is logged at warn level on stderr, so the owner sees why; the close still exits 0. |
 | An unexpected exception inside the sync | `unavailable: internal`; the stack is logged at warn level on stderr; the sync never throws into the caller. |
+| A debug run in place on `dev` closes before its own `branches push --mode=dev` | The close does no sync, emits `localDev: null` and adds no `Local dev:` line; the push that follows reports the one result. |
+| `dev` is fast-forwarded in the same checkout while a run makes its own commit | The commit's parent is always the commit whose files it was built from: `HEAD` cannot move meanwhile, or the commit is made again on the new `HEAD`. What landed stays. |
 | A push verb whose target is not `dev` (feature-branch push, `branches force-build`), or a held local-only build close (`publish: false` / `ending: held`) | `localDev: null`; no fetch, no sync, and no `Local dev:` line added to `finalReturn`. |
 
 ### Derived Test Matrix
@@ -203,7 +205,7 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | ship close starts the detached `min` disk clean-up and logs it | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 6 |
 | build close re-observes local `dev` and adds the line to `finalReturn` before `## Suggested Replies` | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
 | held local-only build close (`--publish=false` / `--ending=held`) skips `syncLocalDev`, emits `localDev: null` and adds no `Local dev:` line to `finalReturn` | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
-| debug close re-observes local `dev` and adds the line to `finalReturn` before `## Suggested Replies` | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
+| debug close in its own worktree or on a feature branch re-observes local `dev` and adds the line to `finalReturn` before `## Suggested Replies` | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
 | `workflows handover --push` on `dev` that lands a second time for its comment receipt fast-forwards onto the second landing and emits `localDev` with its SHA | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 7 |
 | `workflows handover --push` on `dev` with a kept staged ledger → routine failure-handover line, exit 0 | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 7 |
 | `workflows handover --flush` (ship) from a feature worktree emits `localDev` with the plain wording, not the failure-handover one | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 7 |
@@ -224,6 +226,9 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | a ship run whose last DONE is `ship-switch-to-dev` resumes at Close Workflow (Step 11) | Unit | `.bkit/core/engine/commands/workflow/step-table.test.ts` | 10 |
 | ship runs no `branches sync-dev`; the close brings local `dev` level | Unit | `.bkit/core/engine/audits/workflows/ship-invariants.test.ts` | 10 |
 | typecheck, lint, format, prose lint, `dist/` and mirror drift | Static | `pnpm bkit:gate:static`, `pnpm bkit:check:dist`, `pnpm bkit check` | 11 |
+| a fast-forward of the checked-out `dev` between reading `HEAD` and committing ledger rows → the landed file stays in `HEAD`, the run's rows are committed or refused | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 14 |
+| a fast-forward of the checked-out `dev` during `retriggerCommit` → the landed file stays in `HEAD` | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 14 |
+| debug close in place on `dev` with an unpushed fix commit emits `localDev: null` and no line; `branches push --mode=dev` afterwards reports `dev` level | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 15 |
 
 Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing tests of the same surface (`close-squash.integration.test.ts` `lands past another session's uncommitted edit …`, `branches.test.ts:2065` and `:4280`, `worktrees.integration.test.ts:796`, `workflows.test.ts` `--push on dev hands the landed record back …`). The new assertions get new test names; the existing tests are `UPDATE` lines, not `TEST FIRST` tests, because they pass on today's code.
 
@@ -247,7 +252,7 @@ Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing 
 | `bkit branches sync-dev` catalog use (`.bkit/cli.md`) | `workflow` (a workflow step only) | `by-hand` | Agents reading the CLI catalog: after this plan no workflow step runs it, and every `blocked`, `pending` and `unavailable` line tells the owner to run it by hand. |
 | `bkit branches land` output field `localDev` | a string (`fast-forwarded`, `current`, `skipped`, `none`) or `null` | the same `LocalDevSync` object, always present (`not-applicable` replaces `null`) | No workflow reads it today; design / plan start reading `localDev.line` (Task 9). |
 | New `localDev` output field | absent | a `LocalDevSync` or `null` on `branches push`, `branches force-build`, `workflows close`, `workflows handover`, `roadmap mirror`, `runs dispatch` | Additive. |
-| `workflows close` `finalReturn` text | summary parts (summary, `--line`s, issue link), `## Suggested Replies`, then `## bkit Tips` | summary parts, the `Local dev:` line, `## Suggested Replies`, then `## bkit Tips` (ship always; published build / debug when the runtime pushes `dev`; held local-only build closes with `publish: false` / `ending: held` skip `syncLocalDev` and emit `localDev: null`; a `not-applicable` line is never folded) | Ship / build / debug display it verbatim. |
+| `workflows close` `finalReturn` text | summary parts (summary, `--line`s, issue link), `## Suggested Replies`, then `## bkit Tips` | summary parts, the `Local dev:` line, `## Suggested Replies`, then `## bkit Tips` (ship always; published build / debug when the runtime pushes `dev`; held local-only build closes with `publish: false` / `ending: held` and debug closes in place on `dev` skip `syncLocalDev` and emit `localDev: null`; a `not-applicable` line is never folded) | Ship / build / debug display it verbatim. |
 | Ship Step 11 — Update Local Dev (was Step 13 pre-#911) | `branches sync-dev`, step key `ship-switch-to-dev`, exit 16 on install failure → Failure Path | removed; Close Workflow becomes Step 11 / Gate 11 (`--number=11`); install failure after the close's fast-forward → exit 0 and the line | Old status logs that hold `ship-switch-to-dev` still validate, and a run whose last DONE is that key resumes at Close Workflow (`RETIRED_STEPS`). |
 | `pushOwnCommits` replay log and the old `fastForwardDev` ahead log | advise `git pull --rebase origin dev && git push origin dev` | no `git pull --rebase`; the `localDev` line gives the counts and `git log --oneline origin/dev..dev` | stderr only. |
 | Four "publish `dev`" advice strings (`branches.ts:3304`, `worktrees.ts:391`, `:404`, `:1940`) | advise `publish dev (git push origin dev)` / `Publish dev separately (git push origin dev)` / `publish dev, then re-run` | point at inspecting local-only commits with `git log --oneline origin/dev..dev` and bringing local `dev` level with `origin/dev` by hand (publish or drop them), then re-running | stderr and `bkit worktrees setup --help`; closes deferral `849-publish-dev-advice-stays-with-842`. |
@@ -512,7 +517,7 @@ None — bkit has no database.
 - **Existence Check:** exists.
 - `closePr` (`:1883`, shared by `shipClose` and #811's `landFailedRecord`, including #1042's leftover-branch merge and open-PR reuse): return `prNumber: number` alongside `{ ref, via, sha }` (`:1963`), so both callers can pass `pendingPr: pr.prNumber` to `syncLocalDev` when `via === "close-pr-open"`.
 - `shipClose` (`:1975`): after `releaseLock` (`:2071`) succeeded (so a failing fetch never holds the workflow lock through the retry backoff), `syncLocalDev(root, { runtimeDevPushes: true, landed }, ctx.log)`. `landed` is the `pushToDev` result's `sha` on a head-push landing (`res.kind === "landed"`); a merged close PR (`via === "close-pr"`, including #1042's reused open PR) passes no `landed` and `fetched: true` when its existing `fetchDev(root)` (`:2060`) succeeded. An open close PR (`via === "close-pr-open"`) → `syncLocalDev(root, { runtimeDevPushes: true, pendingPr: pr.prNumber }, …)`. Result returned beside the existing output; the exit code is computed before it. Then `maybePruneDisk(root, ctx.log)`, exported from `branches.ts`: `shipClose` lands through `pushToDev`, which skips git hooks, and never through `landVerb`, so with Step 11 gone nothing else in ship starts the clean-up.
-- The `close` verb's `run` (`:3014`, calling `finalReturnParts` at `:3042`, `shipClose` at `:3045`, `finalReturnText` at `:3052` / `:3058`): passes `localDev.line` into `finalReturnText` (`:2397`) and `finalReturnParts` (`:2349`), which place it after the summary parts (summary, `--line`s, issue link) and before `## Suggested Replies` (`:2374`); emits `localDev`. A `not-applicable` result is emitted but its line is never folded. Non-flush closes for `build` and `debug` derive `runtimeDevPushes` from the run's `runtime-resolved` status row when present, falling back to `classifyAt(root)` (`runtime.ts:132`: `LOCAL | GITHUB_ACTION | CLOUD_CURSOR`, never calling `detect()` so `close` does not spawn `gh auth status`), re-observe with `syncLocalDev(root, { runtimeDevPushes }, ctx.log)` (no landing of their own), fold its line the same way and emit `localDev` — EXCEPT held local-only `build` closes (`input.publish === false || input.ending === "held"`, `bkit-build.md:1335-1340`), which skip `syncLocalDev` and emit `localDev: null` so they push and fetch nothing; design / plan / ship non-flush closes also emit `localDev: null`.
+- The `close` verb's `run` (`:3014`, calling `finalReturnParts` at `:3042`, `shipClose` at `:3045`, `finalReturnText` at `:3052` / `:3058`): passes `localDev.line` into `finalReturnText` (`:2397`) and `finalReturnParts` (`:2349`), which place it after the summary parts (summary, `--line`s, issue link) and before `## Suggested Replies` (`:2374`); emits `localDev`. A `not-applicable` result is emitted but its line is never folded. Non-flush closes for `build` and `debug` derive `runtimeDevPushes` from the run's `runtime-resolved` status row when present, falling back to `classifyAt(root)` (`runtime.ts:132`: `LOCAL | GITHUB_ACTION | CLOUD_CURSOR`, never calling `detect()` so `close` does not spawn `gh auth status`), re-observe with `syncLocalDev(root, { runtimeDevPushes }, ctx.log)` (no landing of their own), fold its line the same way and emit `localDev` — EXCEPT held local-only `build` closes (`input.publish === false || input.ending === "held"`, `bkit-build.md:1335-1340`), which skip `syncLocalDev` and emit `localDev: null` so they push and fetch nothing; a debug run in place on `dev` (its own shared-checkout record names `dev`) also skips the sync and emits `localDev: null`, because its `branches push --mode=dev` follows the close and reports (Task 15); design / plan / ship non-flush closes also emit `localDev: null`.
 - `landFailedRecord` (`:918`) and `handoverVerb` (`:1061`):
   - `landFailedRecord` carries `via` and `prNumber` from #811's `closePr` fallback (`ship-failed/{FID}` at `:967`, including #1042's leftover-branch merge and PR reuse) alongside its direct `pushToDev` result.
   - In `handoverVerb`, hoist `let landedSha: string | undefined` whenever `r.sha !== undefined` (independent of `r.carried`, because `landFailedRecord` only populates `carried` when `o.shared === true` (`:977-989`), whereas ship's direct-push `--flush` from a feature worktree has `shared === false` and still sets `r.sha` at `:1019`); keep `handed` (`r.sha !== undefined && r.carried !== undefined`) strictly for `handBack` (`:1164-1166`).
@@ -657,7 +662,7 @@ Code-only — `git revert` sufficient.
 
 ## Agent Execution Runbook
 
-Build order: the sync core (Group 1), then the two existing sync verbs and the replay log (Group 2), then the review fixes to the sync core, before any later caller (Group 3), then git's own reason for a refusal in the log (Group 4), then every other engine caller and the contract test (Group 5), then the workflow prose, ship's step retirement and the generated files (Group 6). One PR for all tasks is fine. Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so a commit of any group carries its `dist/` (`.agents/rules.md` § Engine builds), and the integration tests that run `dist/cli.js` see the task's code.
+Build order: the sync core (Group 1), then the two existing sync verbs and the replay log (Group 2), then the review fixes to the sync core, before any later caller (Group 3), then git's own reason for a refusal in the log (Group 4), then every other engine caller and the contract test (Group 5), then the workflow prose, ship's step retirement and the generated files (Group 6), then two review fixes: an own commit never undoes what landed meanwhile, and a debug run in place on `dev` reports once (Group 7). One PR for all tasks is fine. Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so a commit of any group carries its `dist/` (`.agents/rules.md` § Engine builds), and the integration tests that run `dist/cli.js` see the task's code.
 
 **Implementation Tasks:**
 
@@ -851,7 +856,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
   - **UPDATE:** `.bkit/core/.bkit/templates.md`: § Disk prune, the `Wiring` bullet names `bkit workflows close --flush` beside `bkit branches sync-dev` / `bkit branches land`
   - **READ:** `.bkit/core/engine/commands/workflow/branches-sync.test.ts`: `schedules a detached disk prune sweep when step files exist without blocking sync-dev`, the environment and stamp assertions the new ship test reuses
   - **UPDATE:** `finalReturnText` in `.bkit/core/engine/commands/workflow/workflows.ts`: take an optional `localDevLine` (`:2397`) and place it after the summary parts (summary, `--line`s, issue link) and before `## Suggested Replies`; never fold a `not-applicable` line
-  - **UPDATE:** `finalReturnParts` in `.bkit/core/engine/commands/workflow/workflows.ts`: at its call in the `close` verb's `run` (`:3042`, `:3052`, `:3058`), pass ship's `localDev.line`; for non-flush `build` / `debug` closes derive `runtimeDevPushes` from the run's `runtime-resolved` status row when present, falling back to `classifyAt(root)` (`runtime.ts:132`: `LOCAL | GITHUB_ACTION | CLOUD_CURSOR`, never calling `detect()` so `close` does not spawn `gh auth status`), run `syncLocalDev(root, { runtimeDevPushes })` and pass its line — EXCEPT when `input.publish === false || input.ending === "held"` (a held local-only build close, `bkit-build.md:1335-1340`), which skips `syncLocalDev` so it pushes and fetches nothing and emits `localDev: null`; design / plan / ship non-flush closes also emit `localDev: null`
+  - **UPDATE:** `finalReturnParts` in `.bkit/core/engine/commands/workflow/workflows.ts`: at its call in the `close` verb's `run` (`:3042`, `:3052`, `:3058`), pass ship's `localDev.line`; for non-flush `build` / `debug` closes derive `runtimeDevPushes` from the run's `runtime-resolved` status row when present, falling back to `classifyAt(root)` (`runtime.ts:132`: `LOCAL | GITHUB_ACTION | CLOUD_CURSOR`, never calling `detect()` so `close` does not spawn `gh auth status`), run `syncLocalDev(root, { runtimeDevPushes })` and pass its line — EXCEPT when `input.publish === false || input.ending === "held"` (a held local-only build close, `bkit-build.md:1335-1340`), which skips `syncLocalDev` so it pushes and fetches nothing and emits `localDev: null`; a debug run in place on `dev` (its own shared-checkout record names `dev`) also skips the sync and emits `localDev: null`, because its `branches push --mode=dev` follows the close and reports (Task 15); design / plan / ship non-flush closes also emit `localDev: null`
   - **READ:** `classifyAt` in `.bkit/core/engine/commands/workflow/runtime.ts`: runtime classification without spawning `gh auth status` (`:132`)
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.test.ts`: keep existing `repo()` (`:79-95`) / `closable()` (`:4832`) non-sync `build` / `debug` close tests (~38 calls across `:1827-2469`, `:4423`, `:4853-4970`, whose `origin` points at `https://github.com/cbartens/bkit.git` with no `BKIT_RUNTIME` override) offline and deterministic (set `BKIT_RUNTIME=CLOUD_CLAUDE` in `repo()` / `closable()` or point `origin` at a local bare remote) so zero unit tests ever hit live GitHub; use a local bare remote fixture with `BKIT_RUNTIME=LOCAL` for the new `syncLocalDev` close tests; keep the `close --final-return` assertions at `:4875` (exact `toBe` sequence), `:4897` (`startsWith("# Build Summary\n\nAll green.\n\n## Suggested Replies\n\n")`) and `:4916` (`startsWith("…First.\n\nSecond.\n\n## Suggested Replies")`) deterministic (no `Local dev:` line when `CLOUD_CLAUDE` yields `not-applicable`, or the fixture's `Local dev:` line under `LOCAL` before `## Suggested Replies`)
   - **DEPENDS ON:** 5
@@ -995,6 +1000,36 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 <!-- bkit:task 11 end -->
 
 <!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Review fixes to the own commit and the debug run in place
+
+<!-- bkit:task 14 start -->
+
+- [ ] **TASK 14:** Keep what lands on `dev` while a run makes its own commit
+  - **UPDATE:** `commitOwnSet` in `.bkit/core/engine/commands/workflow/ledgers.ts`: a commit made here has exactly the commit as its parent whose files were read into the index. Today the path for ledger rows or an empty set reads `HEAD` into a temporary index and commits later, so a sync that fast-forwards the checked-out `dev` in between makes the commit delete what landed. First choice: hold the checkout's own `index.lock` from before `read-tree` until after `git commit`, because the sync answers `blocked` while it is held; check that the commit hooks work with it and that every way out removes it. If that does not work, take another way that keeps the invariant and say why in the log. A check after the commit that only warns is not enough. Hooks still run, and foreign staged entries stay staged. `retriggerCommit` gets the same through `commitOwnSet`
+  - **DEPENDS ON:** 7
+  - **DONE WHEN:** no commit of `commitOwnSet` has a parent other than the commit it was built from; no `index.lock` stays behind after a success, a refused hook or an error; the 2 tests below and the rest of `ledgers.test.ts` pass; `pnpm typecheck` passes; `pnpm build` has rebuilt `dist/`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `commitOwnSet > a fast-forward of dev between the read and the commit keeps the landed file` fails on `z.txt` missing from `HEAD` after the commit, or the run's own rows being neither committed nor refused with a clear message
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `commitOwnSet > a fast-forward of dev during a re-trigger commit keeps the landed file` fails on `z.txt` missing from `HEAD` after `retriggerCommit`
+
+<!-- bkit:task 14 end -->
+
+<!-- bkit:task 15 start -->
+
+- [ ] **TASK 15:** Report one local `dev` result for a debug run in place on `dev`
+  - **UPDATE:** `closeLocalDev` in `.bkit/core/engine/commands/workflow/workflows.ts`: when the run is in place on `dev` (its own shared-checkout record exists and names `dev`), do no sync and return `null`; the run's own `branches push --mode=dev` follows the close and reports. A debug run in its own worktree or on a feature branch keeps the line of Task 6
+  - **UPDATE:** `pushes` in `.bkit/core/engine/audits/repo/local-dev-reachability.test.ts`: add `gitRaw` to the git runners it knows, because a push made through it would be missed
+  - **DEPENDS ON:** 6, 9
+  - **DONE WHEN:** the close of a debug run in place on `dev` fetches nothing, emits `localDev: null` and adds no `Local dev:` line; the test below, the rest of `workflows.test.ts` and `local-dev-reachability.test.ts` pass; `pnpm typecheck` passes; `pnpm build` has rebuilt `dist/`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `bkit workflows close --final-return > a debug run in place on dev leaves the localDev report to its push` fails on the close's `finalReturn` holding a "Local dev:" line or its `localDev` not being `null`, or the `branches push --mode=dev` after it not reporting local `dev` as level
+
+<!-- bkit:task 15 end -->
+
+<!-- bkit:group 7 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
