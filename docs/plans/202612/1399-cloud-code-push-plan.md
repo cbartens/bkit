@@ -318,7 +318,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
+- [x] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
   - **UPDATE:** `psBinary` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: a `PATH` folder whose lookup throws counts as not holding `ps` (`statSync` with `throwIfNoEntry: false` still throws `EACCES` and `ELOOP`)
   - **UPDATE:** `readTable` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: resolve `null` on any error, a throw from starting `ps` included
   - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to a live shell's own children outside the wrapper's group, and never a `SIGTERM` to the chain's own shell. TASK 7 holds the rule for a process whose parent has ended
@@ -351,7 +351,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Give leftover processes 5 seconds after a Ctrl-C, then stop each with one `SIGTERM`
+- [x] **TASK 7:** Give leftover processes 5 seconds after a Ctrl-C, then stop each with one `SIGTERM`
   - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: after a Ctrl-C at a terminal, a tracked process whose parent has ended, never the chain's own shell, gets one `SIGTERM` once 5 seconds have passed. The 5 seconds are a fixed constant with no setting. The rule no longer asks whether the parent was a shell, which group the process is in, or what its parent got
   - **UPDATE:** `runAwake` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: when a `--shell` chain closes with exit code 130 or by the signal `SIGINT`, wait 50 ms before `await cleanup`, so that the wrapper handles its own `SIGINT` first. The cancel starts only from the signal, never from the exit code
   - **UPDATE:** `recordTree` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: record and return only the tree. Take out `noteParents`, `SHELL`, `noteShells` and what only they used, for example a `readPs` left with one caller
