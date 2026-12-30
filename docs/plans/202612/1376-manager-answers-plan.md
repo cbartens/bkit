@@ -643,7 +643,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 25 start -->
 
-- [ ] **TASK 25:** A manager approves a guard fix, the fix drops a case from the installed Codex or Antigravity guard's own test, and the answer and the summary both let it through
+- [x] **TASK 25:** A manager approves a guard fix, the fix drops a case from the installed Codex or Antigravity guard's own test, and the answer and the summary both let it through
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:489` · **Round:** 2
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: `CASE_TEST` takes every `*.test.ts` file in `.bkit/core/engine/audits/hooks/`, plus `install/shell-permissions.test.ts` as today. It is a rule for the folder, not three more names, and has no exception. The comment of `mustBlockProblem` still fits
   - **UPDATE:** `dist/cli.js`: run the repo's own build. No word count changes
