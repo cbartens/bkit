@@ -356,22 +356,27 @@ describe("bkit-plan.md close run again after its landing", () => {
     git(wtOf(fx), "commit", "-q", "-m", "new work");
   }
 
-  it("reports the landing and pushes nothing when the branch and worktree were kept", () => {
+  it("lands a kept branch with nothing new again, and keeps it and its uncommitted file", () => {
     const fx = initFixture("plan");
-    const landedSha = landKept(fx);
-    const devAfter = remoteDev(fx.repo);
+    const firstSha = landKept(fx);
+    const tip = git(fx.repo, "rev-parse", `feat/${FID}`);
 
     const res = rerun(fx);
 
     expect(res.status, res.stderr).toBe(0);
     expect(JSON.parse(res.stdout)).toMatchObject({
-      landedSha,
       canonicalRef: "origin/dev",
       worktree: { removed: false, reason: "uncommitted" },
     });
-    expect(remoteDev(fx.repo)).toBe(devAfter);
-    expect(git(fx.repo, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
-    expect(fs.existsSync(path.join(wtOf(fx), "wip.txt"))).toBe(true);
+    // One bookkeeping commit follows the first landing.
+    expect(remoteDev(fx.repo)).toBe(landedShaOf(res.stdout));
+    expect(git(fx.repo, "rev-parse", "origin/dev~1")).toBe(firstSha);
+    expect(git(fx.repo, "diff", "--name-only", firstSha, "origin/dev").split("\n").sort()).toEqual([
+      ".bkit/issues.jsonl",
+      "docs/roadmap.md",
+    ]);
+    expect(git(fx.repo, "rev-parse", `feat/${FID}`)).toBe(tip);
+    expect(fs.readFileSync(path.join(wtOf(fx), "wip.txt"), "utf8")).toBe("wip\n");
   });
 
   it("still lands a kept branch that gained a row, a doc or a hand-written line since its landing", () => {
@@ -425,64 +430,6 @@ describe("bkit-plan.md close run again after its landing", () => {
       expect(remoteDev(fx.repo), name).not.toBe(devAfter);
       landed(fx);
     }
-  });
-
-  it("lands a kept branch whose new commit only reorders or repeats hand-written roadmap lines", () => {
-    const changes: Array<[string, string]> = [
-      ["reordered", `- ${FID}\n# Roadmap\n`],
-      ["repeated", `# Roadmap\n- ${FID}\n- ${FID}\n`],
-    ];
-    for (const [name, content] of changes) {
-      const fx = initFixture("plan");
-      const firstSha = landKept(fx);
-      commitInWorktree(fx, "docs/roadmap.md", content);
-
-      const res = rerun(fx);
-
-      expect(res.status, `${name}: ${res.stderr}`).toBe(0);
-      expect(landedShaOf(res.stdout), name).not.toBe(firstSha);
-      expect(remoteDev(fx.repo), name).toBe(landedShaOf(res.stdout));
-    }
-  });
-
-  it("reports a kept branch's landing after a later landing rewrote the roadmap on dev", () => {
-    const fx = initFixture("plan");
-    const landedSha = landKept(fx);
-    const other = path.join(path.dirname(fx.repo), "other");
-    const remote = path.join(path.dirname(fx.repo), "remote.git");
-    execFileSync("git", ["clone", "-q", "-b", "dev", remote, other]);
-    git(other, "config", "user.email", "t@t.t");
-    git(other, "config", "user.name", "t");
-    write(path.join(other, "docs/roadmap.md"), `- another line\n- ${FID}\n# Roadmap\n`);
-    git(other, "commit", "-q", "-am", "a later landing");
-    git(other, "push", "-q", "origin", "dev");
-    const devAfter = remoteDev(fx.repo);
-
-    const res = rerun(fx);
-
-    expect(res.status, res.stderr).toBe(0);
-    expect(landedShaOf(res.stdout)).toBe(landedSha);
-    expect(remoteDev(fx.repo)).toBe(devAfter);
-  });
-
-  it("logs why a kept branch cannot be compared and does not count it as landed", () => {
-    const fx = initFixture("plan");
-    landKept(fx);
-    const devAfter = remoteDev(fx.repo);
-    // The roadmap the branch forked from is unreadable.
-    const blob = git(fx.repo, "rev-parse", `${fx.devBefore}:docs/roadmap.md`);
-    fs.rmSync(path.join(fx.repo, ".git/objects", blob.slice(0, 2), blob.slice(2)), {
-      force: true,
-    });
-
-    const res = rerun(fx);
-
-    expect(res.stderr).toMatch(
-      /cannot compare feat\/999-close-squash with origin\/dev.*cannot read/,
-    );
-    expect(res.stderr).not.toContain("already landed");
-    expect(git(fx.repo, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
-    expect(remoteDev(fx.repo)).toBe(devAfter);
   });
 
   it("reports the given merge commit on a --pr re-run only when the branch is gone", () => {
