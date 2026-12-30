@@ -119,7 +119,7 @@ One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` �
 The local `dev` sync (`commands/workflow/local-dev.ts`) logs under the calling command's prefix (`[bkit-branches]`, `[bkit-workflows]`, `[bkit-roadmap]`, `[bkit-runs]`). Canonical grep patterns:
 
 - `Local dev:` — the result sentence, in the output's `localDev.line` and wherever a command logs it.
-- `local dev sync` — `warning: local dev sync hit an internal error: {stack}`, `warning: local dev sync could not count {from}...{target}`, `warning: local dev sync: git refused the fast-forward: {git's error text}`, `warning: local dev sync: a staged change to a file the update changes is kept: {files}`, `warning: local dev sync could not list every process of the install; some may still run`, or `warning: local dev sync could not end process {pid} of the install: {error}`; the command's exit code is unchanged.
+- `local dev sync` — `warning: local dev sync hit an internal error: {stack}`, `warning: local dev sync could not count {from}...{target}`, `warning: local dev sync: git refused the fast-forward: {git's error text}`, `warning: local dev sync: a staged change to a file the update changes is kept: {files}`, `warning: local dev sync: an unstaged deletion of a file the update changes is kept: {files}`, `warning: local dev sync could not list every process of the install; some may still run`, or `warning: local dev sync could not end process {pid} of the install: {error}`; the command's exit code is unchanged.
 - `git fetch origin dev failed` — `git fetch origin dev failed: {stderr}`, when the sync's own fetch fails.
 
 ### `[bkit-decisions]` prefix
