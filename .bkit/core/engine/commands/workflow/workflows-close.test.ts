@@ -3720,7 +3720,9 @@ describe("bkit workflows close --flush (ship)", () => {
     const landed = git(remote, "show", `dev:${REL}/status.jsonl`);
     expect(landed).toContain('"workflow-done"');
     expect(landed).toContain('"ship-close-workflow"');
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    // The main checkout is on dev: it follows origin/dev by that one commit.
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "rev-parse", "HEAD^")).toBe(head);
     expect(r.json.landed).toEqual({ ref: "dev", via: "head-push" });
     expect(r.json.worktree).toMatchObject({ removed: true, branchDeleted: true });
     expect(fs.existsSync(wt)).toBe(false);

@@ -1032,7 +1032,7 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
 - macOS clutter the steps leave out (caches, logs and temporary files outside build tools, leftovers of uninstalled apps): run Mole (`brew install mole`) by hand, `mo clean --dry-run` first, then `mo clean`.
   - Keep `mo clean` out of the step files: Mole's own whitelist, not the step, decides what it deletes, and deleted logs do not come back.
   - Keep `mo purge` out as well: it deletes build output in every project folder it scans, including checkouts in use.
-- Wiring: it is the last block of each Husky template, and `bkit branches sync-dev` / `bkit branches land` also trigger detached `--mode=min --auto` after landing to `dev`.
+- Wiring: it is the last block of each Husky template, and `bkit branches sync-dev` / `bkit branches land` / `bkit workflows close --flush` also trigger detached `--mode=min --auto` after landing to `dev`.
   - `pre-commit` → `--mode=min --auto`.
   - `post-merge` → `--mode=min --auto` (covers fast-forward local merges onto `dev`).
   - `pre-push` → `--mode=max --auto`, after every gate (workflow pushes too).

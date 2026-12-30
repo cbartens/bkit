@@ -40,6 +40,7 @@ import {
   type RunContext,
 } from "../lib.js";
 import { landDir, pushToDev } from "../land.js";
+import { syncLocalDev, type LocalDevSync } from "./local-dev.js";
 import { str } from "./status.js";
 
 /** Roadmap status each workflow's close moves the feature to. */
@@ -481,10 +482,14 @@ async function mirror(ctx: RunContext): Promise<number> {
   const root = repoRoot(ctx.cwd);
   const now = refreshStamp();
   const feat = appendFeature(wt, { workflow, fid }, ctx.log, now);
-  const done = (mirrored: boolean, skipped: string | null) => {
+  const done = (
+    mirrored: boolean,
+    skipped: string | null,
+    localDev: LocalDevSync | null = null,
+  ) => {
     if (skipped)
       ctx.log(`skipping the dev-side roadmap mirror — ${skipped} (feat-side row already written)`);
-    ctx.emit({ row: feat.row, appended: feat.appended, mirrored, skipped });
+    ctx.emit({ row: feat.row, appended: feat.appended, mirrored, skipped, localDev });
     return EXIT.OK;
   };
   if (git(wt, ["branch", "--show-current"]) === DEV) return done(false, "on dev");
@@ -515,7 +520,13 @@ async function mirror(ctx: RunContext): Promise<number> {
   });
   switch (res.kind) {
     case "landed":
-      return committed ? done(false, committed) : done(true, null);
+      return committed
+        ? done(false, committed)
+        : done(
+            true,
+            null,
+            await syncLocalDev(root, { runtimeDevPushes: true, landed: res.sha }, ctx.log),
+          );
     case "refused":
       return done(false, `dev push refused: ${res.stderr}`);
     case "push-failed":
@@ -620,6 +631,8 @@ export const roadmapCommand: CommandSpec = {
         mirrored: "the row was committed and pushed on dev",
         skipped:
           "why the dev side was skipped: on dev | row not appended on dev | dev push refused | dev moved before each push | fetch of dev failed | throwaway checkout failed (null when mirrored)",
+        localDev:
+          "when mirrored: local dev afterwards, {state, reason, line, …}; line is the one-sentence report. null otherwise",
       },
       run: (ctx) => mirror(ctx),
     },

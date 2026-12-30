@@ -173,6 +173,16 @@ function onDisk(file: string): boolean {
   }
 }
 
+/** True when the main checkout has a staged change to a file the move changes. */
+function stagedInTheWay(root: string, from: string, target: string): boolean {
+  const diff = (...args: string[]) =>
+    (git(root, ["diff", "--name-only", "--no-renames", "-z", ...args]) ?? "")
+      .split("\0")
+      .filter((p) => p !== "");
+  const changed = new Set(diff(from, target));
+  return diff("--cached").some((p) => changed.has(p));
+}
+
 /**
  * True when the main checkout has an uncommitted edit to a file the move changes,
  * or anything, ignored or not, at a path the move adds.
@@ -213,6 +223,11 @@ async function bringLevel(
   if (behind === 0) return report(o, "equal", seen);
 
   const onDev = git(root, ["symbolic-ref", "-q", "--short", "HEAD"]) === DEV;
+  // git fast-forwards over a staged change that equals the target, and so commits it away.
+  if (onDev && stagedInTheWay(root, from, target)) {
+    log(`warning: local ${DEV} sync: a staged change to a file the update changes is kept`);
+    return report(o, "blocked", { ...seen, reason: "edited-files" });
+  }
   const moved = onDev
     ? // The flags make git refuse instead of stashing an edit or replacing an ignored file.
       runGit(root, ["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "-q", target])

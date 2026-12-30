@@ -18,6 +18,9 @@ beforeEach(() => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-empty-home-")));
   dirs.push(home);
   vi.stubEnv("HOME", home);
+  // `repo()`'s origin is on github.com: under a runtime that never pushes dev, no
+  // close reads it. A test of the local dev sync sets LOCAL and its own remote.
+  vi.stubEnv("BKIT_RUNTIME", "CLOUD_CLAUDE");
 });
 afterEach(() => {
   vi.unstubAllEnvs();

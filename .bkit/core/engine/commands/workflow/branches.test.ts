@@ -1618,6 +1618,7 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
       prNumber: null,
       replayed: false,
       mergedDev: false,
+      localDev: null,
     });
     expect(remoteSha(origin, "feat/1-x")).toBe(sha(clone));
     // A rebased (rewritten) branch still pushes: that is what the lease is for.
@@ -1893,6 +1894,7 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
       prNumber: 12,
       replayed: false,
       mergedDev: false,
+      localDev: null,
     });
     expect(fs.readFileSync(log, "utf-8")).toContain(
       "pr list --head feat/1-x --state open --json number,state",

@@ -66,7 +66,7 @@ import {
   recordOnBranch,
   type SharedCheckoutRecord,
 } from "./ledgers.js";
-import { syncLocalDev } from "./local-dev.js";
+import { syncLocalDev, type LocalDevSync } from "./local-dev.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import {
@@ -986,6 +986,8 @@ export interface PushOutcome {
     /** origin/dev's docs and ledger commits were merged in before the push. */
     mergedDev: boolean;
     lockHolder?: string | null;
+    /** The local dev sync after a push of dev; null when the push was not of dev. */
+    localDev: LocalDevSync | null;
   };
 }
 
@@ -1064,6 +1066,7 @@ export async function pushBranch(
       prNumber: null,
       replayed: false,
       mergedDev: false,
+      localDev: null,
       ...extra,
     },
   });
@@ -1100,7 +1103,31 @@ export async function pushBranch(
       return notPushed(EXIT_SKIP_CI, { skipped: "skip-ci" });
     }
   }
-  if (rec !== null) return pushOwnCommits(cwd, rec, o, log, notPushed);
+  // After a push of dev, or an attempt at one, local dev follows origin/dev.
+  const withLocalDev = async (r: PushOutcome, replayedOwn?: number): Promise<PushOutcome> => {
+    if (branch !== DEV) return r;
+    r.out.localDev = await syncLocalDev(
+      repoRoot(cwd),
+      {
+        runtimeDevPushes: true,
+        landed: r.out.pushed ? (r.out.sha ?? undefined) : undefined,
+        replayedOwn,
+      },
+      log,
+    );
+    return r;
+  };
+  if (rec !== null) {
+    const r = await pushOwnCommits(cwd, rec, o, log, notPushed);
+    // The record lists the commits that went out as copies; local dev holds the originals.
+    const pushed = activeRecord(cwd, rec.fid)?.pushed ?? [];
+    const copied = pushed.filter(
+      (c) =>
+        runGit(cwd, ["merge-base", "--is-ancestor", c, DEV]).ok &&
+        !runGit(cwd, ["merge-base", "--is-ancestor", c, UPSTREAM]).ok,
+    );
+    return withLocalDev(r, copied.length);
+  }
   let mergedDev = false;
   if (mode === "feature" && o.requireCi === true && !shared) {
     const top = topLevel(cwd);
@@ -1137,10 +1164,12 @@ export async function pushBranch(
   const res = runPush(cwd, args, branch, o.fid);
   if (!res.ok) {
     log(`git ${args.join(" ")} failed: ${res.stderr}`);
-    return notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder });
+    return withLocalDev(
+      notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder }),
+    );
   }
   log(`pushed ${branch}${shared ? "" : " (--force-with-lease)"}`);
-  return {
+  return withLocalDev({
     code: EXIT.OK,
     out: {
       pushed: true,
@@ -1151,8 +1180,9 @@ export async function pushBranch(
       prNumber: null,
       replayed: false,
       mergedDev,
+      localDev: null,
     },
-  };
+  });
 }
 
 /**
@@ -1220,6 +1250,7 @@ function pushPlain(
       prNumber: null,
       replayed: false,
       mergedDev: false,
+      localDev: null,
     },
   };
 }
@@ -1367,6 +1398,7 @@ async function pushOwnCommits(
           prNumber: null,
           replayed: false,
           mergedDev: false,
+          localDev: null,
         },
       };
     }
@@ -1408,6 +1440,7 @@ async function pushOwnCommits(
           prNumber: null,
           replayed: true,
           mergedDev: false,
+          localDev: null,
         },
       };
     case "refused":
@@ -1473,6 +1506,7 @@ async function pushVerb(ctx: RunContext): Promise<number> {
         prNumber: null,
         replayed: false,
         mergedDev: false,
+        localDev: null,
       });
       return EXIT_SKIP_CI;
     }
@@ -1965,6 +1999,7 @@ async function forceBuildVerb(ctx: RunContext): Promise<number> {
     pushed: pushed.out.pushed,
     ref: pushed.out.ref,
     sha: pushed.out.sha,
+    localDev: pushed.out.localDev,
   });
   return pushed.code;
 }
@@ -3013,7 +3048,7 @@ function syncVerb(ctx: RunContext): number {
 }
 
 /** Start a best-effort detached `min` disk prune after local dev updates; never throws. */
-function maybePruneDisk(root: string, log: (m: string) => void): void {
+export function maybePruneDisk(root: string, log: (m: string) => void): void {
   try {
     const plan = scheduleDiskPrune({
       cwd: root,
@@ -3967,6 +4002,8 @@ export const branchesCommand: CommandSpec = {
           "why the push did not run: open-pr | skip-ci | no-run-commits (an in-place run on dev with nothing new to push) (null otherwise)",
         prNumber: "the open PR that stopped an abort push (null otherwise)",
         mergedDev: `--require-ci: ${UPSTREAM} was merged in before the push`,
+        localDev:
+          "local dev after a push of dev, or an attempt at one: {state, reason, line, …}; line is the one-sentence report. null otherwise",
         commit: "--commit: the marker commit's sha",
         deduped: "--commit: the marker commit was already made this run (not made again)",
       },
@@ -4109,6 +4146,7 @@ export const branchesCommand: CommandSpec = {
         pushed: "the push ran and succeeded",
         ref: "the branch pushed",
         sha: "HEAD pushed",
+        localDev: "always null: force-build pushes a feature branch only",
       },
       exitCodes: {
         [EXIT_DETACHED]: "no branch checked out",

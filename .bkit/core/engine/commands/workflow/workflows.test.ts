@@ -3177,7 +3177,7 @@ describe("bkit workflows handover", () => {
   }
   const devSubject = (remote: string) => git(remote, "log", "-1", "--format=%s", "dev");
 
-  it("--flush lands ONE FAILED commit on dev from a throwaway checkout, the main checkout untouched", async () => {
+  it("--flush lands ONE FAILED commit on dev from a throwaway checkout, and local dev follows", async () => {
     const { cwd, remote, wt } = withDevRemote();
     write(wt, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "ship" }]));
     const head = git(cwd, "rev-parse", "HEAD");
@@ -3185,7 +3185,8 @@ describe("bkit workflows handover", () => {
     expect(r.code).toBe(0);
     expect(devSubject(remote)).toBe("chore(12-export-csv): ship FAILED bkit [skip ci]");
     expect(git(remote, "show", `dev:${REL}/status.jsonl`)).toContain("workflow-failed");
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "rev-parse", "HEAD^")).toBe(head);
     expect(git(cwd, "branch", "--show-current")).toBe("dev");
     expect(fs.existsSync(path.join(cwd, ".worktrees", `_land-${FID}`))).toBe(false);
     expect(r.json).toMatchObject({ pushed: true, ref: "dev", handover: null, comment: null });
@@ -3206,7 +3207,9 @@ describe("bkit workflows handover", () => {
     const r = await run(cwd, wf("handover", "ship", `--month=${M}`, "--flush", `--worktree=${wt}`));
     expect(r.code).toBe(0);
     expect(git(remote, "show", `dev:${REL}/ship-handover.md`)).toBe("# Handover");
-    expect(fs.existsSync(path.join(cwd, REL, "ship-handover.md"))).toBe(false);
+    // The main checkout holds it only as part of the dev it fast-forwarded to.
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "status", "--porcelain", "--", `${REL}/ship-handover.md`)).toBe("");
     expect(r.json.handover).toBe(`${REL}/ship-handover.md`);
   });
 
@@ -3972,7 +3975,8 @@ describe("bkit workflows handover", () => {
     expect(devSubject(remote)).toBe("chore(12-export-csv): debug FAILED bkit [skip ci]");
     expect(git(remote, "show", `dev:${REL}/debug-handover.md`)).toBe("# Handover");
     expect(git(remote, "ls-tree", "--name-only", "dev")).not.toContain("src.ts");
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "rev-parse", "HEAD^")).toBe(head);
     expect(git(cwd, "status", "--porcelain")).toContain("src.ts");
     expect(r.json).toMatchObject({ pushed: true, ref: "dev" });
     expect(r.json.comment).toContain(`https://github.com/o/r/blob/dev/${REL}/debug-handover.md`);

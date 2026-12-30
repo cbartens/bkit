@@ -93,8 +93,11 @@ import {
   type FlagValue,
   type RunContext,
 } from "../lib.js";
+import { syncLocalDev, type LocalDevSync } from "./local-dev.js";
+import { classifyAt } from "./runtime.js";
 import {
   anchorBkitStatus,
+  maybePruneDisk,
   pushBranch,
   readAnchor,
   restoreBranchRows,
@@ -1311,6 +1314,9 @@ async function landFailedRecord(
   linkRef?: string | null;
   skipped: string | null;
   sha?: string;
+  /** How a refused push was published: through the `ship-failed/{FID}` PR. */
+  via?: string;
+  prNumber?: number;
   carried?: Carried;
 }> {
   const root = repoRoot(ctx.cwd);
@@ -1330,7 +1336,7 @@ async function landFailedRecord(
   const startMs = starts.length > 0 ? Math.max(...starts) : NaN;
   let carried: Carried | undefined;
   let res: DevPush;
-  let pr: { ref: string; via: string; sha: string } | { failed: string } | null = null;
+  let pr: Awaited<ReturnType<typeof closePr>> | null = null;
   let refusal = "";
   try {
     res = await pushToDev({
@@ -1396,7 +1402,7 @@ async function landFailedRecord(
     case "landed":
       return { code: EXIT.OK, pushed: true, ref: DEV, skipped: null, sha: res.sha, carried };
     case "refused": {
-      const landedPr = pr as { ref: string; via: string; sha: string } | { failed: string } | null;
+      const landedPr = pr as Awaited<ReturnType<typeof closePr>> | null;
       if (landedPr === null) return stop(EXIT_PUSH_FAILED, `dev refused the push: ${res.stderr}`);
       if ("failed" in landedPr)
         return stop(
@@ -1409,6 +1415,8 @@ async function landFailedRecord(
         ref: landedPr.ref,
         linkRef: landedPr.via === "close-pr" ? DEV : landedPr.sha,
         skipped: null,
+        via: landedPr.via,
+        prNumber: landedPr.prNumber,
       };
     }
     case "push-failed":
@@ -1485,6 +1493,9 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
     return EXIT.OK;
   }
   let handed: { sha: string; carried: Carried } | undefined;
+  // Where the record last reached dev, or the PR that holds it: what local dev's sync reads.
+  let landing: { sha?: string; via?: string; prNumber?: number } = {};
+  let localDev: LocalDevSync | null = null;
   const rec = shared && (push || flush) ? activeRecord(tree, fid) : null;
   // A run that stays open keeps its commit list, because the record goes below: a parked
   // copy in this clone's git dir, and a row in its status log that lands with the handover.
@@ -1532,6 +1543,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
       viaPr: false,
     });
     if (r.sha !== undefined && r.carried !== undefined) handed = { sha: r.sha, carried: r.carried };
+    landing = { sha: r.sha, via: r.via, prNumber: r.prNumber };
     code = r.code;
     pushed = r.pushed;
     ref = r.ref;
@@ -1546,6 +1558,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
     pushed = r.out.pushed;
     ref = r.out.ref;
     skipped = r.out.skipped;
+    localDev = r.out.localDev;
     code =
       r.code === EXIT.OK
         ? EXIT.OK
@@ -1562,6 +1575,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
       viaPr: true,
     });
     if (r.sha !== undefined && r.carried !== undefined) handed = { sha: r.sha, carried: r.carried };
+    landing = { sha: r.sha, via: r.via, prNumber: r.prNumber };
     code = r.code;
     pushed = r.pushed;
     ref = r.ref;
@@ -1631,6 +1645,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
       pushed = false;
       skipped = receipt.skipped;
     } else if (receipt.pushed && receipt.ref !== null) {
+      landing = { sha: receipt.sha, via: receipt.via, prNumber: receipt.prNumber };
       pushed = true;
       ref = receipt.ref;
       if (receipt.linkRef !== undefined) linkRef = receipt.linkRef;
@@ -1638,6 +1653,19 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
   }
   // The run is over once its record is handed back: the next run starts a fresh one.
   if (rec !== null) removeRecord(tree, fid);
+  // Once, after the last landing and hand-back.
+  if (landing.sha !== undefined || landing.via !== undefined) {
+    localDev = await syncLocalDev(
+      repoRoot(ctx.cwd),
+      {
+        runtimeDevPushes: true,
+        landed: landing.sha,
+        pendingPr: landing.via === "close-pr-open" ? landing.prNumber : undefined,
+        routine: shared && landing.sha !== undefined ? "failure-handover" : undefined,
+      },
+      ctx.log,
+    );
+  }
   if (push && !shared && fs.existsSync(statusAbs)) {
     const statusRel = statusRelPath(month, fid);
     const dirty = git(tree, ["status", "--porcelain", "--", statusRel]) ?? "";
@@ -1668,6 +1696,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
             ctx.log,
           );
           if (receiptPush.code === EXIT.USE_MCP) return receiptPush.code;
+          localDev = receiptPush.out.localDev ?? localDev;
           if (receiptPush.code === EXIT.OK && receiptPush.out.pushed) {
             ref = receiptPush.out.ref;
           } else {
@@ -1723,6 +1752,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
       ? { add: transition.add, remove: transition.remove, labels, trackerState: questionState }
       : {}),
     ...(labelsWrite === undefined ? {} : { labelsWrite }),
+    localDev,
     route: "stop",
     message,
   });
@@ -3084,7 +3114,7 @@ async function closePr(
   ctx: RunContext,
   dir: string,
   o: { title: string; branch: string; subject: string; fid: string; book: string },
-): Promise<{ ref: string; via: string; sha: string } | { failed: string }> {
+): Promise<{ ref: string; via: string; sha: string; prNumber: number } | { failed: string }> {
   const { branch, title, subject } = o;
   // An empty answer is no branch; a failed read is not.
   const tipRead = runGit(dir, ["ls-remote", "origin", `refs/heads/${branch}`]);
@@ -3160,7 +3190,8 @@ async function closePr(
   );
   if (!merged.out.merged)
     ctx.log(`close PR #${number} (${branch}) opened but not merged — merge it by hand`);
-  return { ref: branch, via: merged.out.merged ? "close-pr" : "close-pr-open", sha: head };
+  const via = merged.out.merged ? "close-pr" : "close-pr-open";
+  return { ref: branch, via, sha: head, prNumber: number };
 }
 
 /**
@@ -3185,7 +3216,7 @@ async function shipClose(
   const kept = `close bookkeeping kept in ${book}`;
   const out = closeWorkflow(book, { ...o, recordStep: true, message: undefined }, ctx.log);
 
-  let viaPr: { ref: string; via: string; sha: string } | { failed: string } | null = null;
+  let viaPr: Awaited<ReturnType<typeof closePr>> | null = null;
   let res: DevPush;
   try {
     res = await pushToDev({
@@ -3223,18 +3254,22 @@ async function shipClose(
   }
 
   // A close that did not land keeps the lock: the Failure Path releases it.
-  let landed: { ref: string; via: string; sha?: string } | null = null;
+  let landed: { ref: string; via: string } | null = null;
+  // What local dev's sync is told about the landing.
+  let landing: { landed?: string; pendingPr?: number; fetched?: boolean } = {};
   switch (res.kind) {
     case "landed":
       landed = { ref: DEV, via: "head-push" };
+      landing = { landed: res.sha };
       break;
     case "refused": {
-      const pr = viaPr as { ref: string; via: string; sha: string } | { failed: string } | null;
+      const pr = viaPr as Awaited<ReturnType<typeof closePr>> | null;
       if (pr === null || "failed" in pr) {
         ctx.log(`${pr === null ? "close PR not attempted" : pr.failed} — ${kept}`);
         return { code: EXIT_FLUSH_FAILED, out: null };
       }
       landed = { ref: pr.ref, via: pr.via };
+      if (pr.via === "close-pr-open") landing = { pendingPr: pr.prNumber };
       break;
     }
     case "push-failed":
@@ -3257,10 +3292,13 @@ async function shipClose(
   if (landed.via === "close-pr-open") {
     ctx.log(`close PR not merged — ${kept} until it is`);
   } else {
-    if (landed.via === "close-pr" && !fetchDev(root).ok)
-      ctx.log(
-        `fetch of dev after the close PR failed — origin/${DEV} is stale until the next fetch`,
-      );
+    if (landed.via === "close-pr") {
+      if (fetchDev(root).ok) landing = { fetched: true };
+      else
+        ctx.log(
+          `fetch of dev after the close PR failed — origin/${DEV} is stale until the next fetch`,
+        );
+    }
     try {
       worktree = removeWorktree(root, o.fid, o.branch, ctx.log, { landed: true });
     } catch (err) {
@@ -3277,7 +3315,10 @@ async function shipClose(
     ctx.log("Lock removal failed");
     return { code: EXIT_FLUSH_FAILED, out: null };
   }
-  return { code: EXIT.OK, out: { ...out, landed, worktree } };
+  // The close is on dev or in its PR and the lock is released: the sync only reports.
+  const localDev = await syncLocalDev(root, { runtimeDevPushes: true, ...landing }, ctx.log);
+  maybePruneDisk(root, ctx.log);
+  return { code: EXIT.OK, out: { ...out, landed, worktree, localDev }, localDev };
 }
 
 // ---------------------------------------------------------------------------
@@ -3657,12 +3698,37 @@ function finalReturnText(
   ctx: RunContext,
   workflow: string,
   parts: string[] | null,
+  localDev: LocalDevSync | null,
 ): {
   finalReturn?: string;
 } {
   if (parts === null) return {};
+  const body = [...parts];
+  // A runtime that never pushes dev has nothing to say about its local branch.
+  if (localDev !== null && localDev.state !== "not-applicable")
+    body.splice(body.lastIndexOf("## Suggested Replies"), 0, localDev.line);
   const tips = tipsText(false, workflow as TipsContext, ctx.cwd);
-  return { finalReturn: [...parts, ...(tips ? ["## bkit Tips", tips] : [])].join("\n\n") };
+  return { finalReturn: [...body, ...(tips ? ["## bkit Tips", tips] : [])].join("\n\n") };
+}
+
+/**
+ * A published build / debug close reads local dev against origin/dev again. Other
+ * closes, and a held local-only build, push and fetch nothing: null.
+ */
+async function closeLocalDev(ctx: RunContext, input: CloseInput): Promise<LocalDevSync | null> {
+  const workflow = workflowName(input.workflow);
+  if (workflow !== "build" && workflow !== "debug") return null;
+  if (input.publish === false || input.ending === "held") return null;
+  const root = repoRoot(ctx.cwd);
+  const recorded = readStatusRows(whereInTree(ctx.cwd, input).status)
+    .filter((r) => r.type === "runtime-resolved" && r.workflow === workflow)
+    .at(-1)?.runtimeDevPushes;
+  // With no row, this must answer as `runtime detect` does for `runtimeDevPushes`.
+  const runtimeDevPushes =
+    typeof recorded === "boolean"
+      ? recorded
+      : ["LOCAL", "GITHUB_ACTION", "CLOUD_CURSOR"].includes(classifyAt(root));
+  return syncLocalDev(root, { runtimeDevPushes }, ctx.log);
 }
 
 // ---------------------------------------------------------------------------
@@ -4196,6 +4262,8 @@ export const workflowsCommand: CommandSpec = {
         labels: "--question: full label set, or null after a failed read for MCP fallback",
         trackerState: "--question: Linear or Jira review state; null for GitHub or none",
         labelsWrite: "--question --post: label and state write result",
+        localDev:
+          "local dev after the record reached dev or a ship-failed PR: {state, reason, line, …}; line is the one-sentence report. null when nothing did",
         route:
           "stop: the record is kept (pushed, or left in the run's tree on exit 9, 10 or 11) and the run ends here; workflows route on this, not on the exit code",
         message:
@@ -4349,9 +4417,11 @@ export const workflowsCommand: CommandSpec = {
         landed: "--flush: {ref, via: head-push | close-pr | close-pr-open}",
         worktree:
           "--flush: the `bkit worktrees remove` result once the close is on dev; null while the close PR is unmerged or the removal failed",
+        localDev:
+          "--flush and published build / debug closes: local dev afterwards, {state, reason, line, …}; line is the one-sentence report. null for other closes",
         sessionRemoved: SESSION_REMOVED_OUTPUT,
         finalReturn:
-          "--final-return: the warning, the summary verbatim, the issue link from {session-dir}/issue-facts.json, `## Suggested Replies` (each --suggest, then the plain-English offer) and `## bkit Tips` (what `bkit tips --workflow` prints, when anything)",
+          "--final-return: the warning, the summary verbatim, the issue link from {session-dir}/issue-facts.json, localDev's line (unless not-applicable), `## Suggested Replies` (each --suggest, then the plain-English offer) and `## bkit Tips` (what `bkit tips --workflow` prints, when anything)",
       },
       textOmit: ["row", "counterRow", "outcomeRow"],
       exitCodes: {
@@ -4403,14 +4473,16 @@ export const workflowsCommand: CommandSpec = {
               typeof out.comment === "string"
                 ? await postClose(ctx, input.fid, out)
                 : { ...out, commentFile: null };
-            const final = finalReturnText(ctx, input.workflow, finalParts);
+            const localDev = "localDev" in r ? (r.localDev ?? null) : null;
+            const final = finalReturnText(ctx, input.workflow, finalParts, localDev);
             ctx.emit({ ...posted, ...final, ...sessionRemoval(ctx) });
           }
           return r.code;
         }
         const out = await postClose(ctx, input.fid, { ...closeWorkflow(ctx.cwd, input, ctx.log) });
-        const final = finalReturnText(ctx, input.workflow, finalParts);
-        ctx.emit({ ...out, ...final, ...sessionRemoval(ctx) });
+        const localDev = await closeLocalDev(ctx, input);
+        const final = finalReturnText(ctx, input.workflow, finalParts, localDev);
+        ctx.emit({ ...out, localDev, ...final, ...sessionRemoval(ctx) });
         return EXIT.OK;
       },
     },

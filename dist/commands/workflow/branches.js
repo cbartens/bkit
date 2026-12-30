@@ -835,6 +835,7 @@ export async function pushBranch(cwd, o, log) {
             prNumber: null,
             replayed: false,
             mergedDev: false,
+            localDev: null,
             ...extra,
         },
     });
@@ -868,8 +869,25 @@ export async function pushBranch(cwd, o, log) {
             return notPushed(EXIT_SKIP_CI, { skipped: "skip-ci" });
         }
     }
-    if (rec !== null)
-        return pushOwnCommits(cwd, rec, o, log, notPushed);
+    // After a push of dev, or an attempt at one, local dev follows origin/dev.
+    const withLocalDev = async (r, replayedOwn) => {
+        if (branch !== DEV)
+            return r;
+        r.out.localDev = await syncLocalDev(repoRoot(cwd), {
+            runtimeDevPushes: true,
+            landed: r.out.pushed ? (r.out.sha ?? undefined) : undefined,
+            replayedOwn,
+        }, log);
+        return r;
+    };
+    if (rec !== null) {
+        const r = await pushOwnCommits(cwd, rec, o, log, notPushed);
+        // The record lists the commits that went out as copies; local dev holds the originals.
+        const pushed = activeRecord(cwd, rec.fid)?.pushed ?? [];
+        const copied = pushed.filter((c) => runGit(cwd, ["merge-base", "--is-ancestor", c, DEV]).ok &&
+            !runGit(cwd, ["merge-base", "--is-ancestor", c, UPSTREAM]).ok);
+        return withLocalDev(r, copied.length);
+    }
     let mergedDev = false;
     if (mode === "feature" && o.requireCi === true && !shared) {
         const top = topLevel(cwd);
@@ -906,10 +924,10 @@ export async function pushBranch(cwd, o, log) {
     const res = runPush(cwd, args, branch, o.fid);
     if (!res.ok) {
         log(`git ${args.join(" ")} failed: ${res.stderr}`);
-        return notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder });
+        return withLocalDev(notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder }));
     }
     log(`pushed ${branch}${shared ? "" : " (--force-with-lease)"}`);
-    return {
+    return withLocalDev({
         code: EXIT.OK,
         out: {
             pushed: true,
@@ -920,8 +938,9 @@ export async function pushBranch(cwd, o, log) {
             prNumber: null,
             replayed: false,
             mergedDev,
+            localDev: null,
         },
-    };
+    });
 }
 /**
  * `git fetch` of `ref` when it names a branch of origin (`origin/<b>`); null when
@@ -979,6 +998,7 @@ function pushPlain(cwd, branch, o, log, notPushed) {
             prNumber: null,
             replayed: false,
             mergedDev: false,
+            localDev: null,
         },
     };
 }
@@ -1102,6 +1122,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
                     prNumber: null,
                     replayed: false,
                     mergedDev: false,
+                    localDev: null,
                 },
             };
         }
@@ -1142,6 +1163,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
                     prNumber: null,
                     replayed: true,
                     mergedDev: false,
+                    localDev: null,
                 },
             };
         case "refused":
@@ -1199,6 +1221,7 @@ async function pushVerb(ctx) {
                 prNumber: null,
                 replayed: false,
                 mergedDev: false,
+                localDev: null,
             });
             return EXIT_SKIP_CI;
         }
@@ -1637,6 +1660,7 @@ async function forceBuildVerb(ctx) {
         pushed: pushed.out.pushed,
         ref: pushed.out.ref,
         sha: pushed.out.sha,
+        localDev: pushed.out.localDev,
     });
     return pushed.code;
 }
@@ -2523,7 +2547,7 @@ function syncVerb(ctx) {
     return EXIT.OK;
 }
 /** Start a best-effort detached `min` disk prune after local dev updates; never throws. */
-function maybePruneDisk(root, log) {
+export function maybePruneDisk(root, log) {
     try {
         const plan = scheduleDiskPrune({
             cwd: root,
@@ -3300,6 +3324,7 @@ export const branchesCommand = {
                 skipped: "why the push did not run: open-pr | skip-ci | no-run-commits (an in-place run on dev with nothing new to push) (null otherwise)",
                 prNumber: "the open PR that stopped an abort push (null otherwise)",
                 mergedDev: `--require-ci: ${UPSTREAM} was merged in before the push`,
+                localDev: "local dev after a push of dev, or an attempt at one: {state, reason, line, …}; line is the one-sentence report. null otherwise",
                 commit: "--commit: the marker commit's sha",
                 deduped: "--commit: the marker commit was already made this run (not made again)",
             },
@@ -3433,6 +3458,7 @@ export const branchesCommand = {
                 pushed: "the push ran and succeeded",
                 ref: "the branch pushed",
                 sha: "HEAD pushed",
+                localDev: "always null: force-build pushes a feature branch only",
             },
             exitCodes: {
                 [EXIT_DETACHED]: "no branch checked out",
