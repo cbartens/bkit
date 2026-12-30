@@ -326,7 +326,7 @@ export const guardFilesIn = (...texts) => [
 ];
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
 const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
-const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/(?:guardrails|gateguard)-[^/]*|install\/shell-permissions)\.test\.ts$/;
+const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/[^/]*|install\/shell-permissions)\.test\.ts$/;
 /** A value as JSON with its object keys sorted, so equal data compares equal. */
 const canonical = (value) => JSON.stringify(value, (_key, v) => v !== null && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
