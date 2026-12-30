@@ -3,13 +3,11 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { BKIT_DEBUG_GATES } from "../../install/manifest.js";
-import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledgers/journal.js";
-import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
 import { isPlanAskPoint, readBkitConfig, } from "../../shared/settings.js";
 import { activeCheckRows, checkoutRoot, deriveFindingStatuses, evaluateStaleRejectedChecks, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, tsCompare, } from "../../ledgers/status.js";
-import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
+import { CommandError, EXIT, git, parseJson, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
 import { fixTestStep, gatedCheckStep } from "./loop-defs.js";
 import { gateRerun, gateRerunAtCounts, groupHandoverClosed, hasOpenTakeover, isAutomaticStop, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
 import { WORKFLOW_STEPS, isResumable, recoveryTarget, resumePoint, } from "./step-table.js";
@@ -41,8 +39,6 @@ export const GROUP_FLAG = {
 };
 /** Exit code: status.jsonl missing, unreadable, or not valid NDJSON. */
 export const EXIT_NO_STATUS = 3;
-/** Exit code: the owner-pause friction row was not written; the status row is kept. */
-export const EXIT_PAUSE_FRICTION = 4;
 /** Every row of status.jsonl, whatever its type; exit 3 when the file is missing or a line is not JSON. */
 export function readStatusRows(file) {
     if (!fs.existsSync(file))
@@ -1074,7 +1070,7 @@ export const statusCommand = {
             },
         },
         row: {
-            summary: "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); checks directed-* rows and refuses reserved prefixes (directed-, owner- except owner-pause / owner-answer, manager-, manage-); an owner-pause row also logs a human-confirm friction row.",
+            summary: "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); checks directed-* rows and refuses reserved prefixes (directed-, owner- except owner-pause / owner-answer, manager-, manage-).",
             use: "workflow",
             flags: [
                 FILE_FLAG,
@@ -1095,7 +1091,6 @@ export const statusCommand = {
             output: { row: "the appended row" },
             exitCodes: {
                 [EXIT_NO_STATUS]: "status.jsonl does not exist (a row never starts a log)",
-                [EXIT_PAUSE_FRICTION]: "an owner-pause row was appended but its human-confirm friction row was not written",
             },
             run: (ctx) => {
                 const type = String(ctx.flags.type);
@@ -1136,51 +1131,10 @@ export const statusCommand = {
                     at: statusTimestamp(),
                     ...fields,
                 };
-                const prior = type === "owner-pause" ? fs.readFileSync(file, "utf-8") : "";
                 fs.appendFileSync(file, appendLine(row));
-                if (type === "owner-pause")
-                    recordPause(ctx.cwd, file, row, prior);
                 ctx.emit({ row });
                 return EXIT.OK;
             },
         },
     },
 };
-const pauseReason = (row) => row["reason"] === undefined ? undefined : String(row["reason"]);
-/**
- * Log an owner pause as `human-confirm` friction in the active run's books. A
- * follow-up wait writes nothing: `prior` (the status file before this row) holds an
- * `owner-pause` row with the same workflow and reason and no `step-done` row after it.
- * Nothing is written outside an active run or with `BKIT_ENGINE_JOURNAL=off`.
- */
-function recordPause(cwd, file, row, prior) {
-    if (!journalEnabled())
-        return;
-    const reason = pauseReason(row);
-    let waiting = false;
-    for (const line of prior.split("\n")) {
-        const parsed = parseJson(line);
-        if (!parsed.ok || parsed.value === null || typeof parsed.value !== "object")
-            continue;
-        const r = parsed.value;
-        if (r["type"] === "step-done")
-            waiting = false;
-        else if (r["type"] === "owner-pause" && r["workflow"] === row.workflow) {
-            waiting ||= pauseReason(r) === reason;
-        }
-    }
-    if (waiting)
-        return;
-    const run = resolveActiveRun({ cwd, file });
-    if (run === undefined)
-        return;
-    const wrote = appendFrictionRow(run.bookRoot, pauseFrictionRow({
-        workflow: row.workflow,
-        reason,
-        bookRoot: run.bookRoot,
-        parentSha: resolveGitSha("HEAD", run.bookRoot),
-    }));
-    if (!wrote.ok) {
-        throw new CommandError(EXIT_PAUSE_FRICTION, `owner-pause row kept; its friction row was not written: ${wrote.error}`);
-    }
-}

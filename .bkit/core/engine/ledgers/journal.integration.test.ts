@@ -633,8 +633,8 @@ describe("replay-safe ledger appends on real files", () => {
   const WRITER = `
     const j = await import(process.argv[1]);
     const fs = await import("node:fs");
-    const [, , book, ready, release, workflow, reason] = process.argv;
-    const row = j.pauseFrictionRow({ workflow, reason, bookRoot: book });
+    const [, , book, ready, release, workflow, step] = process.argv;
+    const row = j.frictionRow({ workflow, step, noun: "status", verb: "row", code: 9, bookRoot: book });
     const res = j.appendFrictionRow(book, row, {
       checkpoint: (name) => {
         if (name !== "prepared" || ready === "-") return;

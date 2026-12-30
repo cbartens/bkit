@@ -2427,15 +2427,6 @@ describe("bkit status row owner-pause friction", () => {
     fs.writeFileSync(file, `${JSON.stringify(started(workflow, at(0)))}\n`);
     return { root, file };
   }
-  const friction = (root: string) => {
-    const f = path.join(root, ".bkit", "friction.jsonl");
-    if (!fs.existsSync(f)) return [];
-    return fs
-      .readFileSync(f, "utf-8")
-      .trim()
-      .split("\n")
-      .map((l) => JSON.parse(l) as Record<string, unknown>);
-  };
   const row = (root: string, file: string, workflow: string, type: string, ...fields: string[]) =>
     run(
       [
@@ -2448,88 +2439,18 @@ describe("bkit status row owner-pause friction", () => {
       ],
       root,
     );
-  const pause = (root: string, file: string, workflow: string, reason: string) =>
-    row(root, file, workflow, "owner-pause", `reason=${reason}`);
-  const stepDone = (file: string, workflow: string, step: string) =>
-    fs.appendFileSync(file, `${JSON.stringify(done(workflow, step, at(30)))}\n`);
 
-  it("status row owner-pause appends one human-confirm friction row", async () => {
+  it("an owner pause writes no friction row", async () => {
     const { root, file } = book("debug");
-    const r = await pause(root, file, "debug", "foreign-path");
+    const r = await row(root, file, "debug", "owner-pause", "reason=foreign-path");
     expect(r.code).toBe(0);
     expect(r.json.row).toMatchObject({
       type: "owner-pause",
       workflow: "debug",
       reason: "foreign-path",
     });
-    const rows = friction(root);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      kind: "friction",
-      key: "owner-pause/debug.foreign-path",
-      category: "human-confirm",
-      by: { workflow: "debug", step: "owner-pause" },
-      recurrenceCount: 1,
-    });
-  });
-
-  it("status row owner-pause skips the friction row when no step-done follows the last owner-pause with the same reason", async () => {
-    const { root, file } = book("build");
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    expect((await row(root, file, "build", "owner-answer")).code).toBe(0);
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    expect(friction(root)).toHaveLength(1);
-    const pauses = readStatusRows(file).filter((r) => r.type === "owner-pause");
-    expect(pauses).toHaveLength(3);
-  });
-
-  it("status row owner-pause with a new reason appends its own row with no step-done in between", async () => {
-    const { root, file } = book("design");
-    for (const reason of ["grill", "grill", "draft", "grill", "draft"]) {
-      expect((await pause(root, file, "design", reason)).code).toBe(0);
-    }
-    const rows = friction(root);
-    expect(rows.map((r) => r["key"])).toEqual([
-      "owner-pause/design.grill",
-      "owner-pause/design.draft",
-    ]);
-    expect(rows.map((r) => r["recurrenceCount"])).toEqual([1, 1]);
-  });
-
-  it("status row owner-pause in a later pause appends a same-key recurrence", async () => {
-    const { root, file } = book("build");
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    stepDone(file, "build", "build-decisions");
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    const rows = friction(root);
-    expect(rows.map((r) => r["key"])).toEqual([
-      "owner-pause/build.decision",
-      "owner-pause/build.decision",
-    ]);
-    expect(rows.map((r) => r["recurrenceCount"])).toEqual([1, 2]);
-    expect(rows[0]).not.toHaveProperty("lastConfirmed");
-    expect(rows[1]!["lastConfirmed"]).toBe(rows[1]!["ts"]);
-  });
-
-  it("status row writes no friction row for other types or with BKIT_ENGINE_JOURNAL=off", async () => {
-    const { root, file } = book("ship");
-    expect((await row(root, file, "ship", "ship-gate-refusal", "exitCode=11")).code).toBe(0);
-    expect((await row(root, file, "ship", "owner-answer")).code).toBe(0);
-    expect(friction(root)).toHaveLength(0);
-    vi.stubEnv("BKIT_ENGINE_JOURNAL", "off");
-    expect((await pause(root, file, "ship", "merge")).code).toBe(0);
-    expect(friction(root)).toHaveLength(0);
-    expect(readStatusRows(file).filter((r) => r.type === "owner-pause")).toHaveLength(1);
-  });
-
-  it("status row owner-pause keeps the status row and exits 4 when the friction row cannot be written", async () => {
-    const { root, file } = book("build");
-    fs.writeFileSync(path.join(root, ".bkit"), "not a directory");
-    const r = await pause(root, file, "build", "decision");
-    expect(r.code).toBe(4);
-    expect(r.err).toContain("friction");
-    expect(readStatusRows(file).filter((r) => r.type === "owner-pause")).toHaveLength(1);
+    expect(readStatusRows(file).filter((x) => x.type === "owner-pause")).toHaveLength(1);
+    expect(fs.existsSync(path.join(root, ".bkit", "friction.jsonl"))).toBe(false);
   });
 });
 
