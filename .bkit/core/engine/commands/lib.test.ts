@@ -999,6 +999,24 @@ describe("resolveActiveRun", () => {
     expect(resolveActiveRun({ cwd: root })).toBeUndefined();
   });
 
+  it("selects the checkout-changed run when local dev is behind origin/dev and an unfinished log landed in between", () => {
+    const root = repoWithRuns("902-y");
+    // `origin/dev` moves one commit past local `dev`, landing another feature's unfinished log.
+    sh(root, "checkout", "-q", "-b", "claude/topic");
+    seedRun(root, "903-z");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "landed log");
+    sh(root, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    const own = seedRun(root, "901-x");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "own run");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: own,
+      bookRoot: root,
+    });
+  });
+
   it("journals a --file-less command into the active feat/FID run when three stale IN_PROGRESS logs exist", async () => {
     const root = repoWithRuns("901-x", "902-y", "903-z", "904-w");
     sh(root, "checkout", "-q", "-b", "feat/901-x");

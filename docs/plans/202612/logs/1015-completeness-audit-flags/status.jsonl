@@ -264,3 +264,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:31Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:26:00Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:26:00Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:26:01Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T01:26:01Z","parentSha":"614552fde25903e0f09620d9b1a66fd22b496ffb","artifacts":[],"group":3,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:26:01Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:27:19Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/3/1/comment","hash":"98b4b52679e01a78521987750b5a92e0ebae2f8d598cf551c36aba43b978cac1","ref":"https://github.com/cbartens/bkit/issues/1015#issuecomment-8206101021","at":"2026-12-30T01:27:52Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T01:27:52Z","parentSha":"614552fde25903e0f09620d9b1a66fd22b496ffb","artifacts":["docs/plans/202612/logs/1015-completeness-audit-flags/build-plan-tests-3-log.md"],"verdict":"PASS","attempt":1,"group":3,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

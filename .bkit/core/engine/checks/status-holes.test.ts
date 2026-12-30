@@ -2549,6 +2549,49 @@ describe("check — Step 8 and Step 10 attribution", () => {
     expect(holes(rows)).toEqual([]);
     expect(check(rows, build).verdict).toBe("CLEAN");
   });
+
+  it("reports the verify calls of a group gate rerun when the run restarted after a fix step", () => {
+    const rows = [
+      ...step8(1),
+      ...fix("build-plan-gaps-remediate", 1),
+      stepRow("build-start-workflow"),
+      ...gateRerun(1),
+    ];
+    expect(holes(rows)).toEqual([owedVerify]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports the verify calls of a holistic gate rerun when the run restarted after a fix step", () => {
+    const rows = [
+      ...step10(),
+      ...fix("build-plan-gaps-remediate-holistic"),
+      stepRow("build-start-workflow"),
+      ...holisticRerun(),
+    ];
+    expect(holes(rows)).toEqual([
+      {
+        step: "build-plan-verify-holistic",
+        missing: ["counters derive", "context diff", "steps finish"],
+      },
+    ]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports no hole on a gate rerun when a pause follows the fix step and the restart", () => {
+    const restarted = [stepRow("build-start-workflow"), ...pause()];
+    const group = [...step8(1), ...fix("build-plan-gaps-remediate", 1), ...restarted];
+    expect(holes([...group, ...gateRerun(1)])).toEqual([]);
+    const holistic = [...step10(), ...fix("build-plan-gaps-remediate-holistic"), ...restarted];
+    expect(holes([...holistic, ...holisticRerun()])).toEqual([]);
+  });
+
+  it("reports no hole on a gate rerun when the run restarts after the pause that followed the fix step", () => {
+    const paused = [...pause(), stepRow("build-start-workflow")];
+    const group = [...step8(1), ...fix("build-plan-gaps-remediate", 1), ...paused];
+    expect(holes([...group, ...gateRerun(1)])).toEqual([]);
+    const holistic = [...step10(), ...fix("build-plan-gaps-remediate-holistic"), ...paused];
+    expect(holes([...holistic, ...holisticRerun()])).toEqual([]);
+  });
 });
 
 describe("historical status logs", () => {
