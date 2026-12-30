@@ -29,10 +29,10 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
 
-**Scope:** Every issue below the parent, at every level: its sub-issues, their sub-issues, and so on down to issues that have none. Leave out the parent itself and standing trackers. Write no feature code: delegate every edit, § Unstick by hand included, to a worker or helper.
+**Scope:** Every issue below the parent, at every level, except standing trackers. Write no feature code: delegate every edit, § Unstick by hand included, to a worker or helper.
 
 - Look up the sub-issues of every issue you find, because the tracker lists only one level at a time.
-- **If** the parent is a milestone, or an issue that stands for one → the scope is every issue in that milestone and everything below them, except issues set to another milestone.
+- **If** the parent is a milestone, or an issue that stands for one → take every issue in that milestone and everything below them, except issues set to another milestone.
 - `Until: ship` (`ship` mode) runs every phase. `Until: plan` (`plan` mode) limits the run to the work in § Route and start workers, step 4.
 - `Landing: local` runs workflows with `publish=false` and lands builds on local `dev` (§ Review and land).
 - `Landing: pr` runs builds with `publish=true`, and is the owner's yes for every build branch push and PR under the parent.
@@ -48,12 +48,10 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Host tools:** Take every host action from § Host tools. An action marked `(probe)` is untested: try it on a throwaway worker before you rely on it.
 - **Plain English:** Lead with the answer, name each term once, and keep paths, commands, keys and numbers exact.
 - **Do it yourself first:** Run every check that `direnv`, a local CLI or an MCP server can reach, with repo credentials for read-only checks. Leave the owner only what needs their sign-in, portal or approval.
-- **Subagents:** Keep this chat free for coordination. Hand work that would fill it to a helper (a subagent of your own), and keep only the result:
-  - **Reading:** anything over 200 lines, such as a log, diff, transcript, comment thread or file.
-  - **Research:** sweeping issues, checking plans, tracing a change through the files that depend on it, and gathering evidence for a question or a pause.
-  - **Debugging:** a failed push, pre-push hook, CI run or check on `dev`, with the fixes you are allowed to make.
-  - **Small edits on `dev`:** wording, docs and leftover fixes.
-  - Pushes, landings, approvals and owner questions stay with you.
+- **Subagents:** Hand work that would fill this chat to a helper (your own subagent), and keep only its result. Pushes, landings, approvals and owner questions stay with you.
+  - **Reading (read-only):** anything over 200 lines, such as a log, diff, transcript, comment thread or file.
+  - **Research (read-only):** sweeping issues, checking plans, tracing a change through its dependent files, and gathering evidence for a question or pause.
+  - **Debugging:** a failed push, pre-push hook, CI run or check on `dev`, permitted fixes included.
 - **Reused agents:** Where a step has a worker run a bkit agent (`@bkit-…`), append exact Read / Create paths to its call. **If** the agent reports a missing input or stalls → have the worker do that job from the same paths, and log a friction row.
 - **Failed host tool:** Log it with `bkit ledgers append --ledger=friction --rows={FILE}`, use a permitted fallback and tell the owner which capability is unavailable.
 
@@ -167,7 +165,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 1. Send one preflight summary: your surface (the owner can correct it), keep-awake, mains power, logins, watcher health, competing locks, missing setup, `bkit check` and tips results, the quota reading, and where owner alerts arrive. Say plainly when no alert can reach the owner.
 2. **If** another manager, a competing lock holder or foreign `dev` edits conflict with delivery → recommend `Until: plan`.
 3. Propose related scope additions or postponements with one plain line each, and change scope ONLY on the owner's yes.
-4. Sweep the description and all comments of unblocked issues and of issues blocked only by active work, with one cheap read-only helper per 10 issues. The newest text wins. For the rest, read only priority, size and blockers. Report both counts.
+4. Sweep the description and all comments of unblocked issues and of issues blocked only by active work, with one cheap helper per 10 issues. The newest text wins. For the rest, read only priority, size and blockers. Report both counts.
 5. Verify each swept issue's `next:*` label against `dev`, and explain any departure:
    - `next:design` → whether up to three owner answers can send it straight to plan.
    - `next:plan` → whether a tight `change`-shape spec suffices without `/bkit-plan`.
@@ -224,7 +222,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
      - Never pass `--by=worker` on an owner-required pause.
 5. Ask in rounds. At kickoff and at every later pause, show all pending independent questions together, each once. Never hold back an urgent one to fill a round, and go one at a time when the owner asks.
    - **If** the owner says they are leaving → look ahead, and ask everything in one round before they go:
-     - Have one read-only helper per running or queued build list each point in its remaining tasks that will likely need the owner before they return.
+     - Have one helper per running or queued build list each point in its remaining tasks that will likely need the owner before they return.
      - Include plans ready for review, exact protected edits, landings that could break running builds, foreign commits that would block a push, and commands only the owner can run.
      - Word each predicted question as a condition with a limit. Anything beyond the limit is a new question.
      - Never ask for a word-limit raise in advance, or for acceptance of a finding, gap or failed check that nobody has seen yet.
@@ -332,7 +330,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
     - `.agents/rules.md`, naming its managed-run worker rules (§ Orchestrator Rules, `Workflows & Process`).
     - The worker lines in § Workarounds and any brief lines in § Host tools, copied from `{RUN_DIR}/prompt.md`, not from memory.
     - Under `publish=false`, the stop before remote close (`bkit branches land` for design and plan) and the final branch SHA request.
-    - Under `Landing: local`, for a build: add `--changed-since=feature-base` to the `tests run` command in Step 12 — Run Tests and change nothing else, because the push runs the full suite. Never skip the step, because a build with no test run can still reach landing.
+    - For a build under `Landing: local`: add only `--changed-since=feature-base` to the `tests run` command in Step 12 — Run Tests, because the push runs the full suite. Never skip the step, because an untested build can still reach landing.
 11. Replace a worker without asking in these cases: a host safeguard stopped it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
     - Record its open decisions, unfinished helper work and current commit.
     - Close it, and ignore its late messages.
