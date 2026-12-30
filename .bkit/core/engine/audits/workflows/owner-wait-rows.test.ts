@@ -109,6 +109,39 @@ describe("the debug sensitive-file wait", () => {
   });
 });
 
+describe("an owner wait the manager opens", () => {
+  const MANAGE_FILES = [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/skills/manage/SKILL.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+  ];
+  const ENDING =
+    "As soon as the owner replies to a question that has no decision file, write `bkit status row --file={STATUS} --workflow={WORKFLOW} --type=owner-answer --field=by=owner --field=via=manager`.";
+
+  /** How `rel` breaks the one-pause-line, one-ending-line-below-it shape; empty when it holds. */
+  const violations = (rel: string) => {
+    const lines = fs
+      .readFileSync(path.join(REPO_ROOT, rel), "utf-8")
+      .split("\n")
+      .map((l) => l.trim().replace(/^- /, ""));
+    const pauseAt = lines.findIndex((l) => l.includes("--type=owner-pause"));
+    if (pauseAt < 0) return [`${rel}: no owner-pause line`];
+    const endings = lines.filter((l) => l === ENDING).length;
+    return [
+      ...(endings === 1 ? [] : [`${rel}: ${endings} owner-answer lines, not 1`]),
+      ...(lines[pauseAt + 1] === ENDING
+        ? []
+        : [`${rel}: no owner-answer line directly below the owner-pause line`]),
+    ];
+  };
+
+  it("each manage file that opens an owner wait names the row that ends it", () => {
+    expect(MANAGE_FILES.flatMap(violations)).toEqual([]);
+  });
+});
+
 describe("a wait before the run's status file exists", () => {
   it("a pre-status wait sits before workflows start and names no owner-pause row", () => {
     const lines = workflows.find((w) => w.name === "bkit-debug.md")!.content.split("\n");

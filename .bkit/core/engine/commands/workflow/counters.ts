@@ -1457,6 +1457,15 @@ export const countersCommand: CommandSpec = {
         });
         if (!result.granted) {
           ctx.log(`counter ${String(ctx.flags.name)}: no allowance granted (${result.reason})`);
+          if (result.reason === "owner-answer-required") {
+            if (result.grants > 0 && value < result.max) {
+              ctx.log("an earlier grant's allowance is in place.");
+            } else if (value >= result.max && !headlessRun(ctx.cwd)) {
+              ctx.log(
+                "record owner-pause (reason=escalate) before asking the owner and owner-answer (by=owner) after the reply. Run this grant again only if the owner allows another attempt; if the owner stops, re-run `bkit workflows fail` with --escalate-declined.",
+              );
+            }
+          }
           ctx.emit({
             granted: false,
             reason: result.reason,
@@ -1510,6 +1519,11 @@ export const countersCommand: CommandSpec = {
         if (!res.allowed) {
           ctx.log(
             `escalate cap reached for ${workflow} (${res.used}/${res.max}); route=${res.route}`,
+          );
+        }
+        if (res.route === "ask-owner") {
+          ctx.log(
+            "record owner-pause (reason=escalate) before asking the owner the printed question and owner-answer (by=owner) after the reply. Run grantCommand only if the owner allows another attempt; if the owner stops, re-run `bkit workflows fail` with --escalate-declined.",
           );
         }
         ctx.emit({ ...res });

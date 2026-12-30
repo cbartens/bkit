@@ -282,4 +282,91 @@ describe("time-split", () => {
     expect(lockWaitSpans).toEqual([[T0 + 2 * MIN, T0 + 5 * MIN]]);
     expect(testSpans).toEqual([]);
   });
+
+  it("closes an owner pause on the first owner decision-answer", () => {
+    const answer = (min: number) => ({
+      type: "decision-answer",
+      workflow: "build",
+      at: isoAt(min),
+      file: "build-decision-1-1.md",
+      q: 1,
+      answer: "Accept",
+      by: "owner",
+    });
+    const paused: Array<Record<string, unknown>> = [
+      // No pause is open yet, so this answer adds no stop.
+      answer(1),
+      { type: "owner-pause", workflow: "build", at: isoAt(5), reason: "decision" },
+      answer(12),
+    ];
+    const closed = [
+      {
+        start: T0 + 5 * MIN,
+        end: T0 + 12 * MIN,
+        ms: 7 * MIN,
+        open: false,
+        reason: "decision",
+      },
+    ];
+    expect(ownerStops(paused)).toEqual(closed);
+
+    const later = [
+      ...paused,
+      answer(20),
+      { type: "owner-answer", workflow: "build", at: isoAt(30) },
+    ];
+    expect(ownerStops(later)).toEqual(closed);
+  });
+
+  it("closes an owner pause on a manager decision-answer, not on a worker or rerun row", () => {
+    const unanswered: Array<Record<string, unknown>> = [
+      { type: "owner-pause", workflow: "build", at: isoAt(5), reason: "decision" },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: isoAt(8),
+        point: "plan-review",
+        question: "Which option?",
+        chose: "A",
+        reason: "recommended",
+        by: "worker",
+        why: "headless",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: isoAt(10),
+        file: "build-decision-1-1.md",
+        q: 1,
+        answer: "Try again",
+        by: "owner",
+        why: "rerun",
+      },
+    ];
+    expect(ownerStops(unanswered)).toEqual([
+      { start: T0 + 5 * MIN, end: null, ms: null, open: true, reason: "decision" },
+    ]);
+
+    const answered = [
+      ...unanswered,
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: isoAt(16),
+        file: "build-decision-1-1.md",
+        q: 1,
+        answer: "Accept",
+        by: "manager",
+      },
+    ];
+    expect(ownerStops(answered)).toEqual([
+      {
+        start: T0 + 5 * MIN,
+        end: T0 + 16 * MIN,
+        ms: 11 * MIN,
+        open: false,
+        reason: "decision",
+      },
+    ]);
+  });
 });

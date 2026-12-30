@@ -3595,6 +3595,119 @@ describe("bkit counters escalate and escalate grant", () => {
     expect(r.err).toContain("bkit.workflows.build.escalate");
   });
 
+  it("counters escalate at the cap names the escalate owner-pause and owner-answer rows the grant needs", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const atCap = await escalate(file, "build", cwd);
+    expect(atCap.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    // The manager recorded the wait with another reason, so the grant is refused.
+    fs.appendFileSync(
+      file,
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "decision" })}\n` +
+        `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:03:00Z", by: "owner" })}\n`,
+    );
+    const refused = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${file}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(refused.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    for (const told of [atCap.out + atCap.err, refused.out + refused.err]) {
+      expect(told).toMatch(/owner-pause\b/);
+      expect(told).toMatch(/reason=escalate\b/);
+      // `owner-answer-required` is the refusal code, not the row's name.
+      expect(told).toMatch(/owner-answer(?!-required)/);
+      expect(told).toMatch(/by=owner\b/);
+    }
+  });
+
+  const grantBuildEscalate = (file: string, cwd: string) =>
+    run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${file}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+
+  /** A build at its unstick cap of 1 whose owner allowed another attempt on the recorded rows. */
+  const ownerAllowedAtCap = () =>
+    log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+      { type: "owner-answer", workflow: "build", at: "2026-12-08T10:03:00Z", by: "owner" },
+    ]);
+
+  it("a repeated escalate grant does not tell the agent to ask the owner again", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = ownerAllowedAtCap();
+    const first = await grantBuildEscalate(file, cwd);
+    expect(first.code, first.err).toBe(0);
+
+    const repeat = await grantBuildEscalate(file, cwd);
+    expect(repeat.code).toBe(1);
+    expect(repeat.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+    expect(repeat.err).not.toMatch(/owner-pause\b/);
+    expect(repeat.err).not.toMatch(/owner-answer(?!-required)/);
+    expect(repeat.err).toMatch(/allowance\b.*\bin place\b/);
+  });
+
+  it("a headless escalate grant refusal names no rows to record", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = ownerAllowedAtCap();
+    vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
+    try {
+      const refused = await grantBuildEscalate(file, cwd);
+      expect(refused.code).toBe(1);
+      expect(refused.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+      expect(refused.err).not.toMatch(/owner-pause\b/);
+      expect(refused.err).not.toMatch(/owner-answer(?!-required)/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("counters escalate and a refused escalate grant name the stop route beside the grant", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const atCap = await escalate(file, "build", cwd);
+    expect(atCap.code).toBe(1);
+    expect(atCap.json).toMatchObject({ allowed: false, route: "ask-owner" });
+    const refused = await grantBuildEscalate(file, cwd);
+    expect(refused.code).toBe(1);
+    expect(refused.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // The logged text only: the JSON on stdout is the question, not the instruction.
+    for (const told of [atCap.err, refused.err]) {
+      expect(told).toContain("bkit workflows fail");
+      expect(told).toContain("--escalate-declined");
+      expect(told).toMatch(/\bgrant/);
+      expect(told).toMatch(/owner-pause\b.*reason=escalate\b/s);
+      expect(told).toMatch(/owner-answer(?!-required).*by=owner\b/s);
+    }
+  });
+
   it("counters grant for escalate enforces owner-only escalate pause order on build and non-build workflows and raises maxEscalate 0 by 1", async () => {
     const cwd = pkgDir({
       workflows: {

@@ -3225,6 +3225,32 @@ await test("run row records owner waits and stops", () => {
   assert.deepEqual(w, [], "no roots, no windows");
 });
 
+await test("an owner stop ends at the decision-answer row", () => {
+  const dir = path.join(tmp, "owner-decision", "docs", "plans", "202610", "logs", "650-answer");
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [
+    status(0, "workflow-started", { workflow: "build" }),
+    status(2, "owner-pause", { workflow: "build", reason: "decision" }),
+    status(9, "decision-answer", {
+      workflow: "build",
+      file: "build-decision-1-1.md",
+      q: 1,
+      answer: "Accept",
+      by: "owner",
+    }),
+    step(20, "build", "build-decision"),
+    status(21, "workflow-done", { workflow: "build" }),
+  ];
+  fs.writeFileSync(path.join(dir, "status.jsonl"), rows.join(""));
+  const [build] = runRows(dir, { slug: "acme/widget", root: null }, []);
+  assert.deepEqual(build.owner, {
+    waitBeforeMinutes: null,
+    total: { stops: 1, minutes: 7 },
+    stops: [{ minutes: 7, open: false, reason: "decision" }],
+  });
+  assert.deepEqual(validateTotals(build), { ok: true });
+});
+
 await test("MARK_ROWS is the engine's", async () => {
   const timeSplit = await import("../../.bkit/core/engine/commands/workflow/time-split.ts");
   assert.equal(MARK_ROWS, timeSplit.MARK_ROWS);
