@@ -321,7 +321,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Let the build and debug steps accept the manager's approval
+- [x] **TASK 7:** Let the build and debug steps accept the manager's approval
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: read a manager's `Fix now` on a protected edit, and a manager's `Accept` of a plan review that lists one, as an approval in `APPROVED_SENSITIVE` and in the Decision Pause. Leave #1374's sentence alone
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the same for `Q1 — Sensitive file`, with the new flags in its `decisions record --by=manager` line. Leave #1374's sentence alone
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: accept the same approvals, without asking for `words` and `evidence`
@@ -340,7 +340,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Update the five `manage` prompts
+- [x] **TASK 8:** Update the five `manage` prompts
   - **UPDATE:** `.claude/commands/manage.md`: § Decisions and worker pauses: remove the `Never answer it as the manager` line for plan reviews, and keep the owner's yes for size L and larger. If #1073 has landed, change `.bkit/core/workflows/bkit-manage.md` instead, and none of the five files
   - **UPDATE:** `.claude/commands/manage.md`: § Decisions and worker pauses: replace the `The manager approves` / `The owner still approves` table with the plan's `Who decides what` table and owner-always-decides list, and use the three-part test
   - **UPDATE:** `.claude/commands/manage.md`: § Decisions and worker pauses: before each answer, check `docs/decisions.jsonl` and the owner's earlier answers for one that the choice would overturn, and pass it or `none`. Name the runner-up. Record an answer that carries out an owner decision with `--step=7`, not `--step=2`
@@ -358,7 +358,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Refresh the built and installed copies
+- [x] **TASK 9:** Refresh the built and installed copies
   - **UPDATE:** `dist/cli.js`: run `pnpm build`; the caller stages `dist/`
   - **UPDATE:** `.bkit/version`: run `pnpm tsx .bkit/core/engine/cli.ts upgrade`, which also writes the installed copies
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerate from `render/trackers.test.ts`
@@ -374,7 +374,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Close the two gaps that the landing review of group 1 found
+- [x] **TASK 10:** Close the two gaps that the landing review of group 1 found
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `deployments/prod.yaml`, `releases/v1.yml`, `kubernetes/x.yaml`, `infra/`, `terraform/`, `.github/`, `.github/*`, `.github/**`, `scripts/bkit-release.mjs`, `scripts/prod-deploy.sh`, `scripts/npm-publish.mjs`, `.gitlab-ci.yml`, `.circleci/config.yml`, `Jenkinsfile`, `azure-pipelines.yml`, `config/secrets.yml`, `credentials.json`, `.dev.vars`, `fly.production.toml`, `serverless.yml`, `.github/release-please.yml` and `release-please-config.json`. When a real file is unclear, it goes to the owner
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: do not match `.github/ISSUE_TEMPLATE/bug.md`, `docs/releases.md`, `docs/deployments.md`, `docs/security.md` or `.bkit/core/engine/commands/workflow/decisions.ts`
   - **UPDATE:** `namesGuardFile` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match `tests/fixtures/guard-tiers/` files, `.bkit/core/engine/audits/hooks/guardrails-*.test.ts`, `.bkit/core/engine/install/shell-permissions.test.ts` and the bare folder `.bkit/core/hooks/`
