@@ -250,3 +250,17 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:18:34Z","noun":"challenge","verb":"merge","flags":["report","plan","log","round"]}
 {"type":"challenge-merge","workflow":"build","at":"2026-12-30T01:18:34Z","round":1}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:19:08Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:22:53Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:23:56Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:24:44Z","noun":"decisions","verb":"answers","flags":["file","json"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:29Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"challenge-answer","workflow":"build","at":"2026-12-30T01:25:29Z","by":"manager","round":1,"task":7,"finding":"C1-2","answer":"Fix now","step":4,"goal":"Checks over instructions","reason":"A code or fix step after the last verify row makes the verify calls owed again unless a build-decision follows it; a restart alone does not clear it. This replaces the words \"or restart\" in the rule of issue comment 8204780347. The owner approval of status-holes.ts for Steps 8 and 10 covers it."}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"challenge-answer","workflow":"build","at":"2026-12-30T01:25:30Z","by":"manager","round":1,"task":6,"finding":"C1-1","answer":"Leave out","step":8,"reason":"The owner approvals (Q6 A, Q21 A) name Steps 8, 9 and 10 and the signed plan puts Step 7 under Out of Scope; a scope change is the owner's."}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"challenge-answer","workflow":"build","at":"2026-12-30T01:25:30Z","by":"manager","round":1,"task":8,"finding":"C1-3","answer":"Leave out","step":8,"reason":"Q21 A names two false alarms at Step 10 and this is a third. The check only warns."}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"challenge-answer","workflow":"build","at":"2026-12-30T01:25:30Z","by":"manager","round":1,"task":9,"finding":"C1-4","answer":"Fix now","reason":"It repairs this build's own new code in lib.ts, inside the approved change \"Finds the active run by its branch and lock first\"."}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:30Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:25:31Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
