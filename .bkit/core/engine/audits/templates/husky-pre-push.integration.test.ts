@@ -1467,20 +1467,21 @@ describe(".husky/pre-push direnv", () => {
     return fs.existsSync(p) ? fs.readFileSync(p, "utf-8").trim().split("\n") : [];
   };
 
-  /** A bin dir holding every tool on PATH except `direnv`, so the hook finds none. */
+  /**
+   * PATH with no `direnv`, so the hook finds none: each folder stays in its place, and a folder
+   * that holds `direnv` becomes a folder of links to its other tools.
+   */
   const pathWithoutDirenv = (): string => {
-    const dir = path.join(tmp, "nodirenv");
-    fs.mkdirSync(dir);
-    const linked = new Set<string>();
-    for (const d of (process.env.PATH ?? "").split(path.delimiter)) {
-      if (!d || !fs.existsSync(d)) continue;
+    const folders = (process.env.PATH ?? "").split(path.delimiter).map((d, i) => {
+      if (!d || !fs.existsSync(path.join(d, "direnv"))) return d;
+      const links = path.join(tmp, "nodirenv", String(i));
+      fs.mkdirSync(links, { recursive: true });
       for (const name of fs.readdirSync(d)) {
-        if (name === "direnv" || linked.has(name)) continue;
-        linked.add(name);
-        fs.symlinkSync(path.join(d, name), path.join(dir, name));
+        if (name !== "direnv") fs.symlinkSync(path.join(d, name), path.join(links, name));
       }
-    }
-    return `${path.join(tmp, "bin-pnpm")}:${dir}`;
+      return links;
+    });
+    return [path.join(tmp, "bin-pnpm"), ...folders].join(path.delimiter);
   };
 
   const runHook = (
