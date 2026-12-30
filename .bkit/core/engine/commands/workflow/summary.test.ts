@@ -3353,6 +3353,25 @@ describe("buildSummary", () => {
       );
   };
 
+  it("a guard fix that names only a hook test no list knows gives FAIL when a line of it goes", () => {
+    const hookTest = ".bkit/core/engine/audits/hooks/netguard-new-host.test.ts";
+    const lines = (commands: string[]) =>
+      `const REFUSED = [\n${commands.map((c) => `  "${c}",\n`).join("")}];\n`;
+    const repo = guardRepo({ [hookTest]: lines(["sudo ls", "curl evil.example"]) });
+    try {
+      repo.commit({ [hookTest]: lines(["sudo ls", "curl evil.example", "git stash drop"]) });
+      const summarise = summariseFix(repo, hookTest);
+      expect(summarise().verdict, "lines only added").toBe("CONCERNS");
+
+      repo.commit({ [hookTest]: lines(["sudo ls", "git stash drop"]) });
+      const after = summarise();
+      expect(after.verdict).toBe("FAIL");
+      expect(after.markdown).toContain("curl evil.example");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
   it("workflows summary keeps the guard FAIL after the build is started again", async () => {
     const guard = ".bkit/core/hooks/guardrails-tiers.js";
     const plan = "docs/plans/202611/412-export-csv-plan.md";

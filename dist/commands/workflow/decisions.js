@@ -293,17 +293,23 @@ function shownWorking(flags) {
         throw new CommandError(EXIT.USAGE, "--ruled-out names one option twice");
     return { runnerUp, overturns, ...(ruledOut.length === 0 ? {} : { ruledOut }) };
 }
+/** The folder whose every `*.test.ts` holds must-block cases. */
+const HOOK_CASE_DIR = ".bkit/core/engine/audits/hooks";
+/** `HOOK_CASE_DIR` as a pattern that accepts both slash directions. */
+const HOOK_CASE_PATH = HOOK_CASE_DIR.replace(/\./g, "\\.").replace(/\//g, "[/\\\\]+");
 /**
  * The files that decide what the guards refuse, and the must-block cases that check them: the shell
  * permissions, the shell and edit guard hooks and their installed copies, each named outright, by
- * its folder or by a glob or brace pattern over the hooks, and any file named in a host's hook or
- * plugin folder.
+ * its folder or by a glob or brace pattern over the hooks, the hook test folder with its test files,
+ * and any file named in a host's hook or plugin folder.
  */
 const GUARD_FILE = new RegExp([
     String.raw `\b(?:shell-permissions(?:\.test)?\.ts|(?:guardrails|gateguard)-[\w-]+(?:\.js|(?:\.integration)?\.test\.ts)|(?:shell-lex|antigravity-hook)\.js|bkit-(?:guardrails|gateguard))\b`,
     String.raw `\b(?:(?:guardrails|gateguard)-[\w-]*[*?{[]|(?:guardrails|gateguard)[*?][\w-]*\.c?js\b)`,
     String.raw `\btests[/\\]+fixtures[/\\]+guard-tiers(?![\w-])`,
     String.raw `(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:(?:bkit-)?[*{]|(?![\w*{/\\-]|\.\w))`,
+    // The hook test folder itself, a test file in it, or a pattern over its names.
+    String.raw `${HOOK_CASE_PATH}(?:(?![\w-]|\.\w|[/\\]+(?:\.?[\w-]|[*?{\[]))|[/\\]+(?:[^/\\\s\x60'"()<>;]*\.test\.ts(?![\w-])|[\w.-]*[*?{[]))`,
     // A file named in a host's hook or plugin folder.
     String.raw `(?:\.(?:claude|codex|cursor)[/\\]+hooks|\.opencode[/\\]+plugins?|\.agents[/\\]+plugins[/\\]+[\w.-]+[/\\]+hooks)[/\\]+\.?[\w-]`,
 ].join("|"));
@@ -326,7 +332,7 @@ export const guardFilesIn = (...texts) => [
 ];
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
 const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
-const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/[^/]*|install\/shell-permissions)\.test\.ts$/;
+const CASE_TEST = new RegExp(String.raw `^(?:${HOOK_CASE_PATH}[/\\]+[^/]*\.test\.ts|\.bkit/core/engine/install/shell-permissions\.test\.ts)$`);
 /** A value as JSON with its object keys sorted, so equal data compares equal. */
 const canonical = (value) => JSON.stringify(value, (_key, v) => v !== null && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
@@ -381,7 +387,7 @@ export function mustBlockProblem(top) {
         base,
         "--",
         "tests/fixtures/guard-tiers",
-        ".bkit/core/engine/audits/hooks",
+        HOOK_CASE_DIR,
         SHELL_CASE_TEST,
     ]);
     const files = (listed ?? "").split("\n").filter((f) => CASE_DATA.test(f) || CASE_TEST.test(f));
@@ -1437,7 +1443,7 @@ export const decisionsCommand = {
             output: { recorded: "the number of rows appended" },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl is missing or has a malformed line; nothing written",
-                [EXIT_OWNER_ONLY]: "a manager approval only the owner may give: a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, host permission and hook registration files, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
+                [EXIT_OWNER_ONLY]: "a manager approval only the owner may give: a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, the network allowlist, host permission and hook registration files, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
             },
             run: (ctx) => {
                 const f = ctx.flags;
@@ -1489,7 +1495,7 @@ export const decisionsCommand = {
                         // `./` makes the pattern read `x.key` or `options.env` as a file, not as code.
                         (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(`./${artifact}`))) {
                         ctx.emit({ recorded: 0, refused: [{ point: "workflow:debug.sensitive-file" }] });
-                        ctx.log("only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, or host permission and hook registration files (workflow:debug.sensitive-file)");
+                        ctx.log("only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, the network allowlist, or host permission and hook registration files (workflow:debug.sensitive-file)");
                         return EXIT_OWNER_ONLY;
                     }
                     if (bareName(chose.trim()) !== "Approve")

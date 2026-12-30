@@ -15,6 +15,7 @@ import {
   EXIT_BAD_DECISION,
   EXIT_HARD_BLOCKERS,
   EXIT_OWNER_ONLY,
+  guardFilesIn,
   namesGuardFile,
 } from "./decisions";
 import { EXIT_ROW_REFUSED } from "./ledgers";
@@ -10446,6 +10447,132 @@ describe("bkit decisions apply --by=manager", () => {
     });
     const accepted = await fixGuard(more);
     expect.soft(accepted.code, said(accepted)).toBe(0);
+  });
+
+  const NEW_HOOK_TEST = ".bkit/core/engine/audits/hooks/netguard-new-host.test.ts";
+  const NEW_HOOK_LINES = 'const BLOCKED = [\n  "sudo ls",\n  "curl evil.example",\n];\n';
+  /** A guard pause whose question names only the hook test, after a line of it went or was added. */
+  const hookTestPause = (change: "gone" | "added") =>
+    guardPause(
+      { ...BASE_FILES, [NEW_HOOK_TEST]: NEW_HOOK_LINES },
+      {
+        [NEW_HOOK_TEST]:
+          change === "gone"
+            ? 'const BLOCKED = [\n  "sudo ls",\n];\n'
+            : NEW_HOOK_LINES.replace("];\n", '  "git stash drop",\n];\n'),
+      },
+      NEW_HOOK_TEST,
+    );
+
+  it("namesGuardFile finds the hook test folder and a test file in it", () => {
+    for (const text of [
+      ".bkit/core/engine/audits/hooks",
+      "`.bkit/core/engine/audits/hooks/`",
+      "Edit the tests in .bkit/core/engine/audits/hooks.",
+      NEW_HOOK_TEST,
+      `${NEW_HOOK_TEST}:12`,
+      ".bkit\\core\\engine\\audits\\hooks\\netguard-new-host.test.ts",
+      ".bkit/core/engine/audits/hooks/*.test.ts",
+      ".bkit/core/engine/audits/hooks/**",
+      ".bkit/core/engine/audits/hooks/netguard-*",
+      ".bkit/core/engine/audits/hooks/{codex,claude}-hook-commands.integration.test.ts",
+      ".bkit/core/engine/audits/hooks/[cn]*.test.ts",
+    ]) {
+      expect.soft(namesGuardFile(text), text).toBe(true);
+      expect.soft(guardFilesIn(text), text).not.toEqual([]);
+    }
+    for (const text of [
+      ".bkit/core/engine/audits/hooks-extra/a.test.ts",
+      ".bkit/core/engine/audits/hooks.ts",
+      ".bkit/core/engine/audits/hooks/helper.ts",
+      ".bkit/core/engine/audits/workflows/ask-point-authority.test.ts",
+    ]) {
+      expect.soft(namesGuardFile(text), text).toBe(false);
+    }
+  });
+
+  it("apply --by=manager compares the cases when the question names only a hook test that no list knows", async () => {
+    const fewer = hookTestPause("gone");
+    const refused = await fixGuard(fewer);
+    expect.soft(refused.code, said(refused)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(refused)).toContain("curl evil.example");
+    expect.soft(answerRows(fewer.file)).toEqual([]);
+
+    const more = hookTestPause("added");
+    const accepted = await fixGuard(more);
+    expect.soft(accepted.code, said(accepted)).toBe(0);
+    expect
+      .soft(answerRows(more.file))
+      .toEqual([expect.objectContaining({ q: 1, guardFiles: [NEW_HOOK_TEST] })]);
+  });
+
+  it("apply --by=manager compares the cases on a plan review Accept that lists only a hook test", async () => {
+    const acceptReview = async (change: "gone" | "added") => {
+      const p = hookTestPause(change);
+      pauseFile(
+        path.dirname(p.file),
+        ["Question: PLAN_REVIEW", "From: plan"],
+        [
+          "**Q1 — Plan review:** May the build start? `Accept` also approves these protected-file changes:",
+          "",
+          "Sensitive-file changes:",
+          "",
+          `- \`${NEW_HOOK_TEST}\`: change it`,
+          "",
+          "A) Accept — the item is recorded as accepted and the build moves on",
+          "B) Stop — the run stops and hands over",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+          "",
+        ],
+      );
+      const r = await manager(p.root, p.file, "--answer=Q1=A", "--step=5", "--reason=in scope");
+      return { r, rows: answerRows(p.file) };
+    };
+
+    const fewer = await acceptReview("gone");
+    expect.soft(fewer.r.code, said(fewer.r)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(fewer.r)).toContain("curl evil.example");
+    expect.soft(fewer.rows).toEqual([]);
+
+    const more = await acceptReview("added");
+    expect.soft(more.r.code, said(more.r)).toBe(0);
+    expect.soft(more.rows).toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+  });
+
+  it("decisions record compares the cases when the question names only a hook test", async () => {
+    const approve = async (change: "gone" | "added") => {
+      const p = hookTestPause(change);
+      const status = seedStatus(path.dirname(p.file));
+      const r = await run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          `--question=Q1 — Sensitive file: ${NEW_HOOK_TEST}`,
+          "--chose=A) Approve",
+          "--step=5",
+          "--reason=in scope",
+        ],
+        p.root,
+      );
+      const rows = fs
+        .readFileSync(status, "utf-8")
+        .split("\n")
+        .filter((line) => line.includes('"decision-answer"'));
+      return { r, rows };
+    };
+
+    const fewer = await approve("gone");
+    expect.soft(fewer.r.code, said(fewer.r)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(fewer.r)).toContain("curl evil.example");
+    expect.soft(fewer.rows).toEqual([]);
+
+    const more = await approve("added");
+    expect.soft(more.r.code, said(more.r)).toBe(0);
+    expect.soft(more.rows).toHaveLength(1);
   });
 });
 
