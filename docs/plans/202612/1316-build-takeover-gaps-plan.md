@@ -42,6 +42,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | A group gate fails on one test of a later group and one other test | A fix round, as today, for the other test only |
 | A group gate fails and its report names no failing test, or its list of failing tests is cut | A fix round, as today |
 | The gate runs again after a pause and is red only on tests of a later group | The build goes on to that group |
+| A `Success Criteria` heading follows a code block without its own closing marks in the same part of the input | `plan-check` exits 1, says that it could not read the input and names the line where the block opens |
 
 ## Derived Test Matrix
 
@@ -67,6 +68,8 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | plan-check ignores a multi-line HTML comment in the criteria | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check refuses a condition with words added before or after it | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 9 |
 | plan-check accepts a condition with emphasis marks on part of a word | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 13 |
+| plan-check says it could not read an input whose code block holds a line that leaves its list item | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 14 |
+| plan-check says it could not read an input whose code block closes outside its list item | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 14 |
 | plan-check still finds a lost criterion after an unclosed fence in an earlier part | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 10 |
 | whoMayAnswer keeps a test-wrong hard blocker owner-only when its text mentions a protected file | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 11 |
 | plan-check reads the criteria after a session prompt that leaves a code fence open | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 12 |
@@ -299,7 +302,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 <!-- bkit:task 9 end -->
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
+- [x] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
   - **UPDATE:** `EMPHASIS` in `.bkit/core/engine/commands/workflow/tests.ts`: `*` marks open and close next to a letter, as Markdown allows; `_` marks keep the limit, so names such as `snake_case` stay whole.
   - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused. **Exception (owner, 2026-12-30, "Q63 A"):** a condition that differs from the plan only in literal asterisks may pass, such as `Pass **kwargs and a*b on.` against `Pass *kwargs and ab on.`
   - **TEST FIRST:**
@@ -334,6 +337,16 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the existing plan's criteria after a comment that leaves a code fence open` fails on a plan that lost a criterion of the existing plan being accepted
 
 <!-- bkit:task 12 end -->
+<!-- bkit:task 14 start -->
+
+- [ ] **TASK 14:** A code block in a list item, with one line or its closing marks not indented like its opening marks, hides every later heading of the same part, so a plan that lost a criterion passes
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1392`
+  - **DONE WHEN:** one rule serves this task and Tasks 10 and 12. Each part of the input is read on its own, so a code block left open in one part never reaches the next. Inside one part, a `Success Criteria` heading is ignored only in a code block that has its own closing marks. When such a heading follows a code block without them, `tests plan-check` exits 1 and says that it could not read the input, with the line where that block opens. A heading inside a properly closed block is still ignored, and every existing test keeps its name and assertions.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block holds a line that leaves its list item` fails on exit 0
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block closes outside its list item` fails on exit 0
+
+<!-- bkit:task 14 end -->
 <!-- bkit:group 3 end -->
 
 <!-- bkit:group 4 start -->
