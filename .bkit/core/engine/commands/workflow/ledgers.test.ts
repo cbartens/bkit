@@ -1014,6 +1014,95 @@ describe("commitOwnSet", () => {
     expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
   });
 
+  /**
+   * Write `MERGE_HEAD` for `incoming`, as somebody else's `git merge --no-ff` does
+   * when it cannot write the index.
+   */
+  const THEIR_MERGE =
+    '"$REAL" rev-parse incoming > .git/MERGE_HEAD && printf no-ff > .git/MERGE_MODE';
+
+  /** A refusal that names the merge to run again. */
+  const mergeAgain = (r: string) => ({
+    ok: false,
+    error: expect.stringMatching(
+      new RegExp(`run your merge of ${git(r, "rev-parse", "incoming")} again`),
+    ),
+  });
+
+  it("takes back a rows commit that a merge started after the check made a merge commit", () => {
+    const { r, set } = runRowOnDev();
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_MERGE, () => commitOwnSet(r, set, "chore: rows"));
+
+    expect(head(r)).toBe(before);
+    expect(made).toEqual(mergeAgain(r));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("takes back a re-trigger commit that a merge started after the check made a merge commit", () => {
+    const r = devWithIncoming();
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    const rec = readRecord(r, "849-own")!;
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_MERGE, () =>
+      retriggerCommit(r, rec, "chore: retrigger"),
+    );
+
+    expect(head(r)).toBe(before);
+    expect(made).toEqual(mergeAgain(r));
+    expect(readRecord(r, "849-own")!.commits).toEqual([]);
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("takes back a commit for which git dropped HEAD from the parents of a merge", () => {
+    const { r, set } = runRowOnDev();
+    const before = head(r);
+    // Without `no-ff`, git drops a parent that is an ancestor of the merged commit.
+    const theirs = '"$REAL" rev-parse incoming > .git/MERGE_HEAD && : > .git/MERGE_MODE';
+
+    const { made } = headMovesBeforeCommit(theirs, () => commitOwnSet(r, set, "chore: rows"));
+
+    expect(head(r)).toBe(before);
+    expect(made).toEqual(mergeAgain(r));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("says how to restore when a merge commit cannot be taken back", () => {
+    const { r, set } = runRowOnDev();
+    const hook = path.join(r, ".git/hooks/post-commit");
+    fs.writeFileSync(hook, `#!/bin/sh\nREAL=git\nunset GIT_INDEX_FILE\n${COMMIT_ON_TOP}\n`, {
+      mode: 0o755,
+    });
+
+    const { made } = headMovesBeforeCommit(THEIR_MERGE, () => commitOwnSet(r, set, "chore: rows"));
+
+    const theirs = git(r, "rev-parse", "incoming");
+    expect(git(r, "log", "-1", "--format=%s")).toBe("theirs");
+    expect(made).toEqual({
+      ok: false,
+      error: expect.stringContaining(`git checkout ${theirs} -- <path>`),
+    });
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("refuses a rows commit while a cherry-pick is in progress", () => {
+    const { r, set } = runRowOnDev();
+    git(r, "update-ref", "CHERRY_PICK_HEAD", "incoming");
+    const before = head(r);
+
+    const made = commitOwnSet(r, set, "chore: rows");
+
+    expect(made).toEqual({
+      ok: false,
+      error: expect.stringContaining("cherry-pick is in progress"),
+    });
+    expect(head(r)).toBe(before);
+    expect(git(r, "rev-parse", "CHERRY_PICK_HEAD")).toBe(git(r, "rev-parse", "incoming"));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
   it("refuses a rows commit while a merge is in progress", () => {
     const { r, set } = runRowOnDev();
     git(r, "merge", "-q", "--no-ff", "--no-commit", "incoming");

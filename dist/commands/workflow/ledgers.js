@@ -631,21 +631,39 @@ function commitAt(top, rev) {
     const res = gitRaw(top, ["rev-parse", "-q", "--verify", `${rev}^{commit}`]);
     return res.status === 0 ? res.stdout.trim() : null;
 }
+/** The parents of commit `sha`, in order. */
+function parentsOf(top, sha) {
+    return gitRaw(top, ["rev-list", "--parents", "-n", "1", sha]).stdout.trim().split(" ").slice(1);
+}
+/**
+ * What HEAD named before it moved to `sha`, from the reflog of its branch (or of a
+ * detached HEAD); null when the reflog does not tell.
+ */
+function headBefore(top, sha) {
+    const ref = gitRaw(top, ["symbolic-ref", "-q", "HEAD"]).stdout.trim() || "HEAD";
+    return commitAt(top, `${ref}@{0}`) === sha ? commitAt(top, `${ref}@{1}`) : null;
+}
 /**
  * Commit through the temporary index in `env`: HEAD, plus the plain files named in
  * `list` and the ledger texts of `set`. The caller holds the checkout's
- * `index.lock`. A `git commit` that already wrote its index needs no lock to move
- * HEAD, so the new commit's parent is compared with the commit that was read. On a
- * difference the commit is taken back by compare-and-swap and built again.
+ * `index.lock`. Neither a `git commit` that already wrote its index nor a
+ * `MERGE_HEAD` needs that lock, so the finished commit must have the commit that
+ * was read as its only parent. Otherwise it is taken back by compare-and-swap,
+ * then built again, or refused when a merge added a parent.
  * `sha` is the run's commit when git committed, else empty.
  */
 function commitFromHead(top, set, list, env, tail, o) {
     for (let attempt = 1; attempt <= OWN_COMMIT_ATTEMPTS; attempt++) {
-        // A merge in progress would make this a merge commit without the merged files.
-        if (commitAt(top, "MERGE_HEAD") !== null) {
+        // git would give this commit a merge's parent or a cherry-pick's author, and
+        // drop that state.
+        const busy = [
+            ["MERGE_HEAD", "merge"],
+            ["CHERRY_PICK_HEAD", "cherry-pick"],
+        ].find(([ref]) => commitAt(top, ref) !== null);
+        if (busy !== undefined) {
             return {
                 ok: false,
-                error: "a merge is in progress in this checkout — nothing committed; finish or abort it, then re-run",
+                error: `a ${busy[1]} is in progress in this checkout — nothing committed; finish or abort it, then re-run`,
             };
         }
         const base = commitAt(top, "HEAD");
@@ -686,16 +704,31 @@ function commitFromHead(top, set, list, env, tail, o) {
                 error: `git committed, but its output names no commit, so its parent is unchecked — see 'git log': ${made.stdout.trim()}`,
             };
         }
-        const parent = commitAt(top, `${sha}^1`);
-        if (parent === base)
+        const parents = parentsOf(top, sha);
+        if (parents.join(" ") === (base ?? ""))
             return { made, sha };
-        const undo = gitRaw(top, parent === null
+        // git drops the old HEAD from a merge's parents when it is an ancestor of the merged commit.
+        const was = headBefore(top, sha) ?? parents[0] ?? null;
+        const merged = parents.filter((p) => p !== was);
+        const undo = gitRaw(top, was === null
             ? ["update-ref", "-d", "HEAD", sha]
-            : ["update-ref", "-m", "bkit: take back a commit on a moved HEAD", "HEAD", parent, sha]);
+            : ["update-ref", "-m", "bkit: take back a commit with wrong parents", "HEAD", was, sha]);
         if (undo.status !== 0) {
+            const kept = `it could not be taken back (${undo.stderr}) and nothing else was changed`;
             return {
                 ok: false,
-                error: `commit ${sha} was built from ${base ?? "no commit"}, but git put it on ${parent ?? "no commit"}, so it may delete files that commit holds; it could not be taken back (${undo.stderr}) and nothing else was changed — list what it changed with 'git diff --stat ${parent ?? ""} ${sha}' and restore what it removed with 'git checkout ${parent ?? ""} -- <path>'`,
+                error: merged.length > 0
+                    ? `commit ${sha} is a merge commit without the files of ${merged.join(" and ")}, so git counts them as merged; ${kept} — ${merged
+                        .map((m) => `list what is missing with 'git diff --stat ${was ?? ""}...${m}' and restore it with 'git checkout ${m} -- <path>'`)
+                        .join("; ")}`
+                    : `commit ${sha} was built from ${base ?? "no commit"}, but git put it on ${was ?? "no commit"}, so it may delete files that commit holds; ${kept} — list what it changed with 'git diff --stat ${was ?? ""} ${sha}' and restore what it removed with 'git checkout ${was ?? ""} -- <path>'`,
+            };
+        }
+        // git removed MERGE_HEAD with the commit, so only its owner can start the merge again.
+        if (merged.length > 0) {
+            return {
+                ok: false,
+                error: `a merge started while the commit was being made and turned it into a merge commit without the merged files — it was taken back, nothing committed; run your merge of ${merged.join(" and ")} again, then re-run`,
             };
         }
     }
@@ -708,9 +741,9 @@ function commitFromHead(top, set, list, env, tail, o) {
  * Commit `set` and nothing else: foreign index entries stay staged and foreign
  * files stay out. Plain files go through a pathspec commit, for which git itself
  * holds this checkout's `index.lock`; ledger rows, or an empty set, go through a
- * temporary index read from HEAD while the lock is held here. A commit that does
- * not follow the commit its files were read from is taken back, or reported when
- * git refuses that. With `skipIfEmpty`, no change against HEAD makes no commit
+ * temporary index read from HEAD while the lock is held here. A commit whose only
+ * parent is not the commit its files were read from is taken back, or reported
+ * when git refuses that. With `skipIfEmpty`, no change against HEAD makes no commit
  * (`sha` null). The caller records the SHA.
  */
 export function commitOwnSet(cwd, set, message, o = {}) {
