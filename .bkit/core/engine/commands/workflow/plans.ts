@@ -712,6 +712,18 @@ const HELD_PREFIX = "bkit-prune-";
 export interface Held {
   dir: string;
   files: string[];
+  /** The stamp of each moved file from before `git status`. */
+  read: Map<string, string>;
+}
+
+/** The size and modification time of `file`, or undefined when they cannot be read. */
+function stampOf(file: string): string | undefined {
+  try {
+    const { size, mtimeNs } = fs.lstatSync(file, { bigint: true });
+    return `${size} ${mtimeNs}`;
+  } catch {
+    return undefined;
+  }
 }
 
 function gitDirOf(checkout: string): string {
@@ -724,6 +736,7 @@ function gitDirOf(checkout: string): string {
 const makeHeld = (checkout: string): Held => ({
   dir: fs.mkdtempSync(path.join(gitDirOf(checkout), HELD_PREFIX)),
   files: [],
+  read: new Map(),
 });
 
 /** Removes the folder `dir`. One that stays is logged, so it changes no outcome. */
@@ -733,6 +746,30 @@ function dropHeld(dir: string, log: (message: string) => void): void {
   } catch (err) {
     log(`could not delete ${dir}: ${errorText(err)}`);
   }
+}
+
+/**
+ * Removes the folder of `held` once its files count as deleted. It stays, and the log names
+ * it, while a path of `taken` or a file that changed since its stamp was read needs it.
+ */
+function settleHeld(
+  held: Held,
+  log: (message: string) => void,
+  taken: string[] = [],
+  dropLog = log,
+): void {
+  const changed = held.files.filter(
+    (file) => stampOf(path.join(held.dir, file)) !== held.read.get(file),
+  );
+  if (taken.length > 0)
+    log(
+      `left out of the commit, because something else is there now: ${taken.join(", ")}\nTheir earlier content stays in ${held.dir}`,
+    );
+  if (changed.length > 0)
+    log(
+      `changed during the prune: ${changed.join(", ")}\nTheir newest content stays in ${held.dir}`,
+    );
+  if (taken.length === 0 && changed.length === 0) dropHeld(held.dir, dropLog);
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -855,11 +892,6 @@ export function pruneFeature(
     if (res.status !== 0) throw new CommandError(EXIT.NO, `git ${args[0]} failed: ${res.stderr}`);
     return nulList(res.stdout);
   };
-  const changed = new Set(
-    list(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"]).map((e) =>
-      e.slice(3),
-    ),
-  );
   // `H` only: an assume-unchanged or skip-worktree file can hide an edit from `status`.
   const plain = new Set(
     list(["ls-files", "-v", "-z"])
@@ -867,6 +899,13 @@ export function pruneFeature(
       .map((e) => e.slice(2)),
   );
   const root = fs.realpathSync(checkout);
+  // Read before `status`, so that a write after its answer changes the stamp.
+  const read = new Map([...plain].map((file) => [file, stampOf(path.join(root, file))]));
+  const changed = new Set(
+    list(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"]).map((e) =>
+      e.slice(3),
+    ),
+  );
   const base = git(checkout, ["rev-parse", "HEAD"]);
   if (base === null) throw new CommandError(EXIT.NO, "git rev-parse HEAD failed");
   const found: PrunedFiles = { base, files: [], bytes: 0 };
@@ -891,20 +930,23 @@ export function pruneFeature(
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.renameSync(path.join(root, file), to);
       held.files.push(file);
+      const stamp = read.get(file);
+      if (stamp !== undefined) held.read.set(file, stamp);
     }
   } catch (err) {
     if (opts.held !== undefined) throw err;
     throw withOutcome(err, putBack(checkout, held, log));
   }
   for (const file of found.files) removeEmptied(root, file, folder, log);
-  if (opts.held === undefined) dropHeld(held.dir, log);
+  if (opts.held === undefined) settleHeld(held, log);
   return found;
 }
 
 /**
  * Commits the deletion of the files of `held` and nothing else, then deletes its folder. A
- * path where a file stands again is left out, and the folder stays. When no commit since
- * `base` holds the deletions, the files are moved back and it throws.
+ * path where a file stands again is left out of the commit. The folder stays for such a path
+ * and for a file that changed. When no commit since `base` holds the deletions, the files
+ * are moved back and it throws.
  */
 function commitDeletions(
   checkout: string,
@@ -933,11 +975,7 @@ function commitDeletions(
         `git commit failed, nothing was pruned: ${res.stderr || "git ended without a message"}\n${putBack(checkout, held, log)}`,
       );
   }
-  if (taken.length === 0) dropHeld(held.dir, (m) => log(`the prune succeeded, but ${m}`));
-  else
-    log(
-      `left out of the commit, because something else is there now: ${taken.join(", ")}\nTheir earlier content stays in ${held.dir}`,
-    );
+  settleHeld(held, log, taken, (m) => log(`the prune succeeded, but ${m}`));
   return commit;
 }
 
