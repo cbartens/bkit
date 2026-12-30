@@ -12,7 +12,7 @@ Plan: `docs/plans/202612/1316-build-takeover-gaps-plan.md`. Caps: 5 tasks and 25
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Build workflow hand-off gaps | 5 | 10 | 11.3 |
+| 1 | Build workflow hand-off gaps | 5 | 10 | 11.0 |
 
 ## Tasks
 

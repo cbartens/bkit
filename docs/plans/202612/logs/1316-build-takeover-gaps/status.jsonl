@@ -24,3 +24,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:36:46Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:36:53Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T00:36:53Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-30T00:44:30Z","file":"docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-1.md","type":"decision-counts","provenance":2}
