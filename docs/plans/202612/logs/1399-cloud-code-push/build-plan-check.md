@@ -14,7 +14,7 @@ Plan: `docs/plans/202612/1399-cloud-code-push-plan.md`. Caps: 5 tasks and 25 TES
 | --- | --- | --- | --- | --- |
 | 1 | Remove the causes | 5 | 2 | 10.3 |
 | 2 | Fix what the landing review found | 2 | 1 | 7.2 |
-| 3 | Challenge round 1 findings | 1 | 1 | 1.8 |
+| 3 | Challenge round 1 findings | 1 | 1 | 2.1 |
 
 ## Tasks
 

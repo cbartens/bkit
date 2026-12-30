@@ -10,6 +10,8 @@ Before a push, Git's pre-push hook runs bkit's checks. A commit with code gets t
 
 Measured before any change (`docs/plans/202612/logs/1399-cloud-code-push/before-evidence.md`): 20 tests fail on Claude on the web, one more than the issue's 19. The extra one is a 16th permission test, `run exits 73 naming the queue folder when no ticket can be written` in `machine-lock.integration.test.ts`.
 
+That measurement left out the shell tests. The gate of 30 December 2026 found one more failure there, the 21st: `refresh --worktree cleans up its scratch index and prints its error when snapshotting fails` in `tests/shell/bkit-graphify-refresh.bats`. It locked a file with `chmod 000`, which `root` reads anyway. The start script does not cover it, because `bats` starts without that script. The test itself covers it: it now fails the snapshot with a nested repository without a commit, which Git refuses for `root` too.
+
 The issue numbers its group 1 tasks 1, 2, 6, 7 and 8. This plan numbers them in build order, and each title names the issue task:
 
 <!-- prettier-ignore -->
@@ -26,7 +28,7 @@ The issue numbers its group 1 tasks 1, 2, 6, 7 and 8. This plan numbers them in 
 ## Success Criteria
 
 - The open test cause from Codex in the guard test (TASK 1) no longer depends on the machine's speed. The second one, the wrapper's Ctrl-C test (issue TASK 2, 2 of 80 repeats), is not fixed: it stays open as `awake-cancel-shell-misses-worker-orphaned-before-first-ps` in `docs/failures.jsonl`.
-- The 19 tests that failed on Claude on the web pass there, with no test skipped and no assertion removed. All 20 measured failures pass without the `setpriv` prefix.
+- The 19 tests that failed on Claude on the web pass there, with no test skipped and no assertion removed. All 20 failures of the first measurement pass without the `setpriv` prefix, and so does the shell test found later, which its own change covers and not the start script.
 
 The three criteria marked "After TASK GROUP 2" are under `Out of Scope` with that group.
 
@@ -115,6 +117,11 @@ The return to `723f2aa7f` (TASK 8). The owner decided it with the same "Q35 A", 
 - `.bkit/core/.bkit/templates.md`, with `.bkit/templates.md` and `.bkit/version` as `bkit upgrade` renders them: the sentence on leftover processes goes.
 
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+
+The shell test found by the gate (no task). The manager of run #1147 directed this fix on 30 December 2026, as the smallest change:
+
+- `tests/shell/bkit-graphify-refresh.bats`, test `refresh --worktree cleans up its scratch index and prints its error when snapshotting fails`: `git init -q nested` replaces the unreadable file and its two `chmod` lines. The test's name and its three assertions stay.
+- `package.json`, `scripts/ci/bkit-test-file.mjs` and `scripts/gate/bkit-gate-changed.mjs` get no further change for it: `bats` still starts without the start script.
 
 ## Edge Cases
 
