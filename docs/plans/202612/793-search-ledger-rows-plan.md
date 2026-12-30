@@ -609,7 +609,7 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Count every row given so far in the search notice, and pin the link forms, the listed row the 50 KB cut drops, and the best-version rank
+- [x] **TASK 8:** Count every row given so far in the search notice, and pin the link forms, the listed row the 50 KB cut drops, and the best-version rank
       **Source:** the manager's landing review of `012f15e77..b51f0dc87` (one MEDIUM, two LOW). TASK 6 already lists link-only issue references, so this task adds only their missing cases.
   - **UPDATE:** `query` in `.bkit/core/engine/commands/workflow/ledgers.ts`: the `notice` of `bkit ledgers query --terms` counts the rows of this page and of every page before it
   - **UPDATE:** `.bkit/core/engine/commands/workflow/context.test.ts`: add the first two pinning tests below
