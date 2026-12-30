@@ -449,6 +449,19 @@ describe("bkit status resume", () => {
     });
   });
 
+  it("a ship stopped after ship-switch-to-dev resumes at Close Workflow (Step 11)", async () => {
+    const file = log([
+      ...setUp("ship"),
+      done("ship", "ship-merge-pr"),
+      done("ship", "ship-switch-to-dev"),
+    ]);
+    expect((await resume("ship", file)).json).toMatchObject({
+      step: "ship-close-workflow",
+      number: 11,
+      title: "Close Workflow",
+    });
+  });
+
   it("a retry decision with no loop row before it places no resume point", async () => {
     const file = log([
       ...setUp("build"),

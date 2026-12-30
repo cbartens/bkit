@@ -1073,6 +1073,34 @@ describe("pre-worktree commit", () => {
 });
 
 describe("Failure Path", () => {
+  it("every handover that pushes the record ends the final message with its localDev line", () => {
+    const shows = /^(?=.*`localDev\.line`)(?=.*final message)/im;
+    // The question stops of build and debug may take the Failure Path's route, checked here too.
+    const showsOrDelegates = new RegExp(
+      `${shows.source}|Route:? (?:as )?.*\\*\\*Failure Path\\*\\* step 5`,
+      "im",
+    );
+    const sites: Array<[string, RegExp, RegExp]> = [
+      ["design", /Failure Path/, shows],
+      ["plan", /Failure Path/, shows],
+      ["build", /Failure Path/, shows],
+      ["build", /Decision Pause/, showsOrDelegates],
+      ["debug", /Failure Path/, shows],
+      ["debug", /Loop Question/, showsOrDelegates],
+      ["ship", /Failure Path/, shows],
+      ["ship", /Merge Question/, shows],
+    ];
+    const silent = sites.filter(([name, heading, accepted]) => {
+      const lines = section(workflow(name), heading).split("\n");
+      const push = lines.findIndex((l) =>
+        /"\{BKIT\}" workflows handover --post\b.* --(?:push|flush)\b/.test(l),
+      );
+      expect(push, `${name} ${heading}: no pushing handover`).toBeGreaterThanOrEqual(0);
+      return !accepted.test(lines.slice(push + 1).join("\n"));
+    });
+    expect(silent.map(([name, heading]) => `bkit-${name}.md ${heading.source}`)).toEqual([]);
+  });
+
   it.each(PHASES)("%s records the failure through one `workflows fail` call", (name) => {
     const failure = section(workflow(name), /Failure Path/);
     const calls = commandLines(failure, "workflows fail");
@@ -2664,6 +2692,20 @@ describe("design and plan close", () => {
     expect(offer, name).toHaveLength(2);
     for (const l of offer) expect(l, name).toContain(file);
   });
+
+  it("shows the landing's localDev line after FINAL_RETURN", () => {
+    for (const name of ["design", "plan"]) {
+      const close = section(workflow(name), /Close Workflow/);
+      const landing = close.slice(close.indexOf(`"{BKIT}" branches land --workflow=${name}`));
+      expect(landing, `bkit-${name}.md holds the landing's line`).toMatch(
+        /`localDev\.line`[^\n]*`LOCAL_DEV_LINE`/,
+      );
+      const final = close.split("\n").find((l) => l.includes("Final return:"));
+      expect(final, `bkit-${name}.md final return`).toMatch(
+        /display `\{FINAL_RETURN\}`[^\n]*`\{LOCAL_DEV_LINE\}`/,
+      );
+    }
+  });
 });
 
 describe("PR fallback", () => {
@@ -3322,6 +3364,27 @@ describe("debug on dev", () => {
     expect(line).toContain("**STOP**");
     expect(line).toContain("**Action needed — Foreign path:**");
     expect(line).not.toMatch(/→ \*\*Failure Path\*\*/);
+  });
+
+  it("shows the last dev-pushing verb's localDev line after the close's", () => {
+    const close = section(debug, /Step 11 — Close Workflow/);
+    const push = close.indexOf('"{BKIT}" branches push --mode=dev');
+    const dispatch = close.indexOf('"{BKIT}" runs dispatch --sha="{DEV_SHA}"');
+    const wait = close.indexOf('"{BKIT}" runs wait --head="{DEV_SHA}" --branch=dev --until');
+    expect(push).toBeGreaterThanOrEqual(0);
+    expect(dispatch).toBeGreaterThan(push);
+    expect(wait).toBeGreaterThan(dispatch);
+    expect(close.slice(push, dispatch), "the push holds its line").toMatch(
+      /`localDev\.line`[^\n]*`LOCAL_DEV_LINE`/,
+    );
+    const afterDispatch = close.slice(dispatch, wait);
+    expect(afterDispatch, "the dispatch replaces the line").toContain("`LOCAL_DEV_LINE`");
+    // A resumed dispatch can print null, which must not erase a held line.
+    expect(afterDispatch).toMatch(
+      /(?:non-null|not null)[^\n]*`localDev\.line`|`localDev\.line`[^\n]*(?:non-null|not null)/,
+    );
+    const final = close.split("\n").find((l) => l.includes("Final return:"));
+    expect(final, "final return").toMatch(/display `\{FINAL_RETURN\}`[^\n]*`\{LOCAL_DEV_LINE\}`/);
   });
 });
 

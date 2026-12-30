@@ -765,6 +765,19 @@ describe("bkit-ship.md — dev writes live in commands", () => {
       ),
     ).toBe(true);
   });
+
+  it("no fence runs branches sync-dev; the close and the flush bring local dev level", () => {
+    const lines = fencedLinesByStep(readShip()).map((l) => l.line);
+    expect(lines.filter((l) => /"\{BKIT\}" branches sync-dev\b/.test(l))).toEqual([]);
+    expect(
+      lines.some((l) => /"\{BKIT\}" workflows close --workflow=ship\b.*--flush\b/.test(l)),
+    ).toBe(true);
+    expect(
+      lines.some((l) =>
+        /"\{BKIT\}" workflows handover --post --workflow=ship\b.*--flush\b/.test(l),
+      ),
+    ).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
