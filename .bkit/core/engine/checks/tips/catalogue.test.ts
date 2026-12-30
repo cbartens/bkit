@@ -970,7 +970,7 @@ describe("SETUP_TIPS — detection", () => {
   it("codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved", () => {
     const approvalTip = tip("codex-mcp-approval");
     pkg({ tracker: { default: "github" } });
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\n<!-- mcp-servers:end -->\n",
