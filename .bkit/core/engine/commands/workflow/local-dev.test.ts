@@ -357,6 +357,27 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     expect(devTip(clone)).toBe(before);
   });
 
+  it.each([
+    ["ignored", "x\n"],
+    ["untracked", ""],
+  ])(
+    "an %s file where the update needs a folder reports blocked: edited-files",
+    async (kind, excluded) => {
+      const { origin, clone } = withOrigin(`local-notdir-${kind}`);
+      landOnDev(origin, { "x/y": "from dev\n" });
+      write(clone, ".git/info/exclude", excluded);
+      write(clone, "x", "mine\n");
+      const before = devTip(clone);
+
+      const r = await sync(clone);
+
+      expect(read(clone, "x")).toBe("mine\n");
+      expect(devTip(clone)).toBe(before);
+      expect(r.state).toBe("blocked");
+      expect(r.reason).toBe("edited-files");
+    },
+  );
+
   it("an edit to an unrelated file still fast-forwards and keeps the edit", async () => {
     const { origin, clone } = withOrigin("local-unrelated-edit");
     landOnDev(origin, { "src.txt": "landed\n" });

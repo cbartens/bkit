@@ -121,12 +121,12 @@ function lineFor(r: Omit<LocalDevSync, "line">, o: LocalDevOptions, holder?: str
     case "blocked": {
       const notMoved = `Local ${DEV}: not moved — ${r.behind} behind;`;
       if (r.reason === "occupied")
-        return `${notMoved} ${DEV} is checked out in ${holder}. Run ${rerun} there or after it is free.`;
+        return `${notMoved} ${DEV} is checked out in ${holder}. Run ${rerun} once that checkout is on another branch.`;
       if (r.reason !== "edited-files")
         return `${notMoved} git refused the fast-forward. Run ${rerun} to see why.`;
       return o.routine === "failure-handover"
-        ? `Local ${DEV}: not moved — the failure record's edits touch files the update changes (expected after a failure handover on ${DEV}). Run ${rerun} once they are committed or moved.`
-        : `${notMoved} an uncommitted edit touches a file the update changes. Commit or move it, then run ${rerun}.`;
+        ? `Local ${DEV}: not moved — the failure record's edits touch files the update changes (expected after a failure handover on ${DEV}). Run ${rerun} once they are moved aside.`
+        : `${notMoved} an uncommitted or ignored file is in the way of the update. Move it aside, then run ${rerun}.`;
     }
     case "pending":
       return `Local ${DEV}: not checked — landing pending on close PR #${o.pendingPr}; run ${rerun} after it merges.`;
@@ -163,14 +163,32 @@ function report(
   return { ...r, line: `${prefix}${lineFor(r, o, holder)}` };
 }
 
-/** True when an uncommitted or untracked file of the main checkout is one the move changes. */
+/** True when `file` exists, or a file stands where one of its folders belongs. */
+function onDisk(file: string): boolean {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ENOTDIR") return true;
+    throw err;
+  }
+}
+
+/**
+ * True when the main checkout has an uncommitted edit to a file the move changes,
+ * or anything, ignored or not, at a path the move adds.
+ */
 function editsInTheWay(root: string, from: string, target: string): boolean {
-  const paths = (args: string[]) => (git(root, args) ?? "").split("\n").filter((p) => p !== "");
-  const changed = new Set(paths(["diff", "--name-only", "--no-renames", from, target]));
-  return [
-    ...paths(["diff", "--name-only", "--no-renames", "HEAD"]),
-    ...paths(["ls-files", "--others", "--exclude-standard"]),
-  ].some((p) => changed.has(p));
+  const diff = (...args: string[]) =>
+    git(root, ["diff", "--name-only", "--no-renames", ...args]) ?? "";
+  const changed = new Set(diff(from, target).split("\n"));
+  return (
+    diff("HEAD")
+      .split("\n")
+      .some((p) => p !== "" && changed.has(p)) ||
+    diff("-z", "--diff-filter=A", from, target)
+      .split("\0")
+      .some((p) => p !== "" && onDisk(path.join(root, p)))
+  );
 }
 
 /** Fetch, count and move local `dev` from `from`. */
@@ -196,7 +214,8 @@ async function bringLevel(
 
   const onDev = git(root, ["symbolic-ref", "-q", "--short", "HEAD"]) === DEV;
   const moved = onDev
-    ? runGit(root, ["merge", "--ff-only", "-q", target])
+    ? // The flags make git refuse instead of stashing an edit or replacing an ignored file.
+      runGit(root, ["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "-q", target])
     : runGit(root, ["fetch", "-q", ".", `${target}:${LOCAL_REF}`]);
   const to = git(root, ["rev-parse", "-q", "--verify", LOCAL_REF]) ?? from;
   if (moved.ok) {
