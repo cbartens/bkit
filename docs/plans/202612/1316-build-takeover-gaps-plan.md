@@ -42,6 +42,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | A group gate fails on one test of a later group and one other test | A fix round, as today, for the other test only |
 | A group gate fails and its report names no failing test, or its list of failing tests is cut | A fix round, as today |
 | The gate runs again after a pause and is red only on tests of a later group | The build goes on to that group |
+| The input writes conditions as bare lines, and the plan makes each line a bullet | Refused, because Markdown reads the lines as one paragraph. The converter gets its one retry. |
 | A `Success Criteria` heading follows a code block without its own closing marks in the same part of the input | `plan-check` exits 1, says that it could not read the input and names the line where the block opens |
 
 ## Derived Test Matrix
@@ -66,6 +67,8 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | plan-check accepts a criteria table with other separator padding | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check accepts a condition the plan formatter rewrote | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check ignores a multi-line HTML comment in the criteria | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
+| plan-check accepts rare Markdown forms that change nothing | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
+| plan-check refuses a change inside rare Markdown forms | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check refuses a condition with words added before or after it | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 9 |
 | plan-check accepts a condition with emphasis marks on part of a word | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 13 |
 | plan-check says it could not read an input whose code block holds a line that leaves its list item | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 14 |
@@ -130,6 +133,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 - **Rejected:** running a later group's takeover before the earlier gate, or letting it join a full group above the cap. Task 5 does not start the later group early, and the caps stay (step 7).
 - **Rejected:** a route in `decisions.ts`, a new step in `bkit-build.md`, a group gate for the last group and a separate record of the passed-on tests. `loops next` decides the first red gate, the gate's own `test-run` row already holds the failing tests, and the holistic gate runs with `--changed-since=feature-base`, so it covers the last group (step 6, fewest moving parts).
 - **Future:** check accepted conditions written only in task lines, if the owner wants it (step 4, goal `Quality code out`).
+- **Reader of the plan check:** the owner chose the parser `marked` over the hand-written reader on 30 December 2026 ("Q67 A", [Q67](https://github.com/cbartens/bkit/issues/1316#issuecomment-8214780884)), because six checks of our own reader found ever rarer gaps (`Decision order` steps 5 and 6).
 
 ## Out of Scope
 
@@ -283,12 +287,16 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 8:** A converted plan that kept every condition is refused twice over formatting alone, and the build ends in the Failure Path
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1284` · **Round:** 1
-  - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused. **Exception (owner, 2026-12-30, "Q63 A"):** a condition whose emphasis marks touch an underscore inside a name may be refused, such as `The **snake**_case_name field is kept.` against `The snake_case_name field is kept.`
+  - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused. **How (owner, 2026-12-30, "Q67 A", [Q67](https://github.com/cbartens/bkit/issues/1316#issuecomment-8214780884)):** the Markdown parser `marked` reads both texts, and a short reader over its tokens replaces `markdownBlocks`, `plainText`, `withoutComments`, `EMPHASIS` and every other hand-written Markdown pattern of the plan check. The exceptions of Q63 A no longer apply. **Known limit:** conditions written as bare lines below each other are refused when the plan makes each line a bullet, because Markdown reads such lines as one paragraph
+  - **UPDATE:** `package.json` and `pnpm-lock.yaml`: `marked` as a runtime dependency with the exact version `18.4.4` (approved by the owner with "Q67 A")
+  - **UPDATE:** `docs/technology.md`: name `marked` and what it reads
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition wrapped over two plan lines` fails on an `accepted` problem
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a criteria table with other separator padding` fails on an `accepted` problem
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition the plan formatter rewrote` fails on an `accepted` problem
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check ignores a multi-line HTML comment in the criteria` fails on an `accepted` problem for the comment's text
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts rare Markdown forms that change nothing` fails on an `accepted` problem for a bold mark beside an underscore, and for a wrap before a number or a table bar
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change inside rare Markdown forms` fails on exit 0 for a changed number at a line start, text after an escaped comment marker, underscores in two table cells, marks inside a double-backtick span, and literal asterisks
 
 <!-- bkit:task 8 end -->
 <!-- bkit:task 9 start -->
@@ -304,7 +312,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [x] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
   - **UPDATE:** `EMPHASIS` in `.bkit/core/engine/commands/workflow/tests.ts`: `*` marks open and close next to a letter, as Markdown allows; `_` marks keep the limit, so names such as `snake_case` stay whole.
-  - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused. **Exception (owner, 2026-12-30, "Q63 A"):** a condition that differs from the plan only in literal asterisks may pass, such as `Pass **kwargs and a*b on.` against `Pass *kwargs and ab on.`
+  - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused. The reader of Task 8 now does this (owner, 2026-12-30, "Q67 A")
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition with emphasis marks on part of a word` fails on an `accepted` problem
 
