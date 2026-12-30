@@ -309,6 +309,21 @@ const GUARD_FILE = new RegExp([
 ].join("|"));
 /** Whether one of `texts` names a guard file. */
 export const namesGuardFile = (...texts) => texts.some((t) => typeof t === "string" && GUARD_FILE.test(t));
+/**
+ * The guard files that `texts` name, each once and as written, without the sentence punctuation,
+ * line number or question heading's `:**` at its end where the name still reads as one without
+ * them. Empty only when `namesGuardFile` is false for every text: no `GUARD_FILE` match spans a
+ * character that splits the words here.
+ */
+export const guardFilesIn = (...texts) => [
+    ...new Set(texts
+        .flatMap((t) => (typeof t === "string" ? t.split(/[\s`'"()<>;]+/) : []))
+        .map((word) => {
+        const bare = word.replace(/(?::\d+|:\*\*|[.,:!?])+$/, "");
+        return namesGuardFile(bare) ? bare : word;
+    })
+        .filter((word) => namesGuardFile(word))),
+];
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
 const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
 const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/(?:guardrails|gateguard)-[^/]*|install\/shell-permissions)\.test\.ts$/;
@@ -1471,7 +1486,8 @@ export const decisionsCommand = {
                     if (OWNER_ONLY_PROTECTED_PATH.test(question) ||
                         OWNER_ONLY_PROTECTED_PATH.test(chose) ||
                         OWNER_ONLY_PROTECTED_PATH.test(reason) ||
-                        (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(artifact))) {
+                        // `./` makes the pattern read `x.key` or `options.env` as a file, not as code.
+                        (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(`./${artifact}`))) {
                         ctx.emit({ recorded: 0, refused: [{ point: "workflow:debug.sensitive-file" }] });
                         ctx.log("only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, or host permission and hook registration files (workflow:debug.sensitive-file)");
                         return EXIT_OWNER_ONLY;
@@ -2039,11 +2055,15 @@ export const decisionsCommand = {
                             ![...picked].some(([q, option]) => whoByQ.get(q)?.point === "workflow:build.sensitive-file" && option === "Fix now")) {
                             throw new CommandError(EXIT.USAGE, "--words and --evidence apply only when answering Fix now on a Sensitive files item");
                         }
-                        const guardFix = [...picked].some(([q, option]) => {
+                        // The guard files each approved question names, kept on its row for the summary.
+                        const guardFilesByQ = new Map();
+                        for (const [q, option] of picked) {
                             const it = pause.items.find((i) => i.n === q);
-                            return option !== "Stop" && namesGuardFile(it.title, it.text);
-                        });
-                        const guardProblem = guardFix ? mustBlockProblem(top) : null;
+                            const files = option === "Stop" ? [] : guardFilesIn(it.title, it.text);
+                            if (files.length > 0)
+                                guardFilesByQ.set(q, files);
+                        }
+                        const guardProblem = guardFilesByQ.size > 0 ? mustBlockProblem(top) : null;
                         if (guardProblem !== null) {
                             ctx.emit({ status: statusNow(), refused: [{ guard: guardProblem }] });
                             ctx.log(`the owner decides this guard fix: ${guardProblem}`);
@@ -2052,6 +2072,7 @@ export const decisionsCommand = {
                         const runtime = classifyAt(ctx.cwd);
                         for (const [q, option] of picked) {
                             const it = pause.items.find((i) => i.n === q);
+                            const guardFiles = guardFilesByQ.get(q);
                             const verifiedProof = verifiedProofs.get(q);
                             if (verifiedProof !== undefined) {
                                 answerRow(file, ctx.cwd, q, `Accept (verified) \u2014 ${reason} (manager, ${runtime}, ${today()})`, "manager", {
@@ -2066,6 +2087,7 @@ export const decisionsCommand = {
                                     verified: true,
                                     assumed: false,
                                     proofRef: verifiedProof.proofId,
+                                    ...(guardFiles === undefined ? {} : { guardFiles }),
                                     ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                                 });
                                 continue;
@@ -2088,6 +2110,7 @@ export const decisionsCommand = {
                                     ? { words: carriedOut.words, evidence: carriedOut.evidence }
                                     : {}),
                                 ...(accepted ? { assumed: true } : {}),
+                                ...(guardFiles === undefined ? {} : { guardFiles }),
                                 ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                             });
                         }

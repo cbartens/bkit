@@ -124,6 +124,8 @@ If any of them is false, or the manager is unsure, the owner decides.
 | a guard fix approved before a restart is still checked when workflows start moved its question away | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 22 |
 | apply --by=manager writes the guard files that the question names onto its row | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 22 |
 | record --by=manager tests the artifact as a path | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 22 |
+| Take over workflows summary keeps the guard FAIL after the build is started again from TASK 11 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 23 |
+| Take over an earlier manager answer whose reason alone names a guard file does not fail the next summary from TASK 21 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 24 |
 
 ## Out of Scope
 
@@ -602,3 +604,29 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 22 end -->
 <!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Planned tests the build took over
+
+<!-- bkit:task 23 start -->
+
+- [ ] **TASK 23:** Take over `workflows summary keeps the guard FAIL after the build is started again` from TASK 11
+  - **DEPENDS ON:** 22
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `workflows summary keeps the guard FAIL after the build is started again` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `workflows summary keeps the guard FAIL after the build is started again` fails until TASK 22's code exists: build-plan-tasks in group 7 changed the recorded planned test from TASK 11 at blob d84f2549b2514b8688274b40a6f177fd00497e66
+
+<!-- bkit:task 23 end -->
+
+<!-- bkit:task 24 start -->
+
+- [ ] **TASK 24:** Take over `an earlier manager answer whose reason alone names a guard file does not fail the next summary` from TASK 21
+  - **DEPENDS ON:** 22
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` fails until TASK 22's code exists: build-plan-tasks in group 7 changed the recorded planned test from TASK 21 at blob 991d5d52eb62b32adb726d433e794575928ac562
+
+<!-- bkit:task 24 end -->
+
+<!-- bkit:group 8 end -->

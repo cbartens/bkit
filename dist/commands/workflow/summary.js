@@ -2,7 +2,7 @@
 // verdict, reasons and the recommended next command, from the run's status rows,
 // its log files, the plan and the ledger rows it added. Pure: the caller reads the
 // disk and passes `read` for the log files.
-import { mustBlockProblem, namesGuardFile } from "./decisions.js";
+import { guardFilesIn, mustBlockProblem, namesGuardFile } from "./decisions.js";
 import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
@@ -422,11 +422,6 @@ function choiceLine(row, workflow, read, planReview) {
             : "Not confirmed: ship reports it and defers it.";
     return `${base} ${state}${tail}`;
 }
-/** The guard files that `texts` name, each as written, without sentence punctuation or a line number. */
-const guardFilesIn = (...texts) => texts
-    .flatMap((t) => (typeof t === "string" ? t.split(/[\s`'"()<>;]+/) : []))
-    .map((word) => word.replace(/(?::\d+|[.,:!?])+$/, ""))
-    .filter((word) => namesGuardFile(word));
 /**
  * Whether an earlier run holds a manager's approval of a guard file that no newer owner answer
  * covers. An owner answer covers it when it answers the same file and question number, or a
@@ -453,20 +448,21 @@ function earlierGuardFix(earlier, current, read) {
             return false;
         if (/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? str(r.answer) ?? ""))
             return false;
-        const { item, place, title } = questionOf(r);
-        // A row with a place comes from `decisions apply`, which checks the question and not the reason.
-        const reason = place === undefined ? r.reason : undefined;
-        const texts = [r.question, r.chose, reason, r.artifact, item?.title, item?.text];
-        if (!namesGuardFile(...texts))
+        const { place, title } = questionOf(r);
+        // A row with a place comes from `decisions apply`, which records the guard files its question
+        // names; the question's text moves away with its decision file.
+        const approved = place === undefined
+            ? guardFilesIn(r.question, r.chose, r.reason, r.artifact)
+            : (r.guardFiles ?? []);
+        if (approved.length === 0)
             return false;
-        const approved = guardFilesIn(...texts);
         return !answers.slice(k + 1).some((o) => {
             if (o.by !== "owner" || o.why === "rerun")
                 return false;
             const owned = questionOf(o);
             if (place !== undefined && owned.place === place)
                 return true;
-            if (title === undefined || owned.title !== title || approved.length === 0)
+            if (title === undefined || owned.title !== title)
                 return false;
             const asked = new Set(guardFilesIn(o.question, o.artifact, owned.item?.title, owned.item?.text));
             return approved.every((file) => asked.has(file));

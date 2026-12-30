@@ -3495,7 +3495,7 @@ describe("buildSummary", () => {
       repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
       const { decText, statusText } = managerFix(
         guard,
-        managerRow(guard, { at: "2026-12-29T00:02:00Z" }),
+        managerRow(guard, { at: "2026-12-29T00:02:00Z", guardFiles: [guard] }),
       );
       repo.write(DEC, decText);
       const restarted = {
@@ -3683,7 +3683,11 @@ describe("buildSummary", () => {
       repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
       const { statusText } = managerFix(
         guard,
-        managerRow(guard, { question: "Task 4", at: "2026-12-29T00:02:00Z" }),
+        managerRow(guard, {
+          question: "Task 4",
+          at: "2026-12-29T00:02:00Z",
+          guardFiles: [guard],
+        }),
       );
       repo.write(DEC, taskPause(`Fix \`${guard}\`, which misses a case.`));
       const restarted = {
