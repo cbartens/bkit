@@ -13,6 +13,7 @@ Plan: `docs/plans/202612/1015-completeness-audit-flags-plan.md`. Caps: 5 tasks a
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | Active-Run Scoping, Historical Log Hygiene and Step 8 Attribution | 4 | 16 | 16.0 |
+| 2 | Verify Round Owed Again After a Code or Fix Step | 1 | 4 | 3.0 |
 
 ## Tasks
 
@@ -23,6 +24,7 @@ Plan: `docs/plans/202612/1015-completeness-audit-flags-plan.md`. Caps: 5 tasks a
 | 2 | 1 | 1 | 1 |
 | 3 | 1 | 9 | 2 |
 | 4 | 1 | 0 | 0 |
+| 5 | 2 | 4 | 1 |
 
 ## Problems
 
