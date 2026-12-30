@@ -5265,6 +5265,40 @@ describe("bkit workflows input", () => {
       expect(err).not.toContain("cannot read origin/dev");
     }
   });
+
+  it("a build started again after a failed build gets the handover start moved aside", async () => {
+    const failedBuild = jsonl([started("build", 2), failed("build", 4)]);
+    const moved = `${REL}/build-run-1/build-handover.md`;
+    const movedSection = (date: string) => `## Handover — ${moved} — ${date}\n\n${HANDOVER}\n`;
+
+    const again = withIssue();
+    write(again, STATUS, failedBuild);
+    committedHandover(again, "build", 3);
+    expect((await run(again, wf("start", "build"))).code).toBe(0);
+    expect(fs.existsSync(path.join(again, handoverOf("build")))).toBe(false);
+    expect((await inputOf(again, "build")).text).toBe(`${PROMPT}\n${movedSection(committed(3))}`);
+    // The move is committed: the date stays that of the failed run's own commit.
+    git(again, "add", "-A");
+    git(again, "commit", "-q", "-m", "moved");
+    expect((await inputOf(again, "debug")).text).toBe(`${PROMPT}\n${movedSection(committed(3))}`);
+    // Stopped while still open, the new run writes a handover of its own: none is added.
+    write(again, handoverOf("build"), "The open run's handover.\n");
+    expect((await inputOf(again, "debug")).text).toBe(PROMPT);
+
+    const uncommitted = withIssue();
+    write(uncommitted, STATUS, failedBuild);
+    writtenAt(uncommitted, "build", 3);
+    expect((await run(uncommitted, wf("start", "build"))).code).toBe(0);
+    expect((await inputOf(uncommitted, "build")).text).toBe(
+      `${PROMPT}\n${movedSection(UNCOMMITTED)}`,
+    );
+
+    const older = withIssue();
+    write(older, STATUS, failedBuild);
+    committedHandover(older, "build", 1);
+    expect((await run(older, wf("start", "build"))).code).toBe(0);
+    expect((await inputOf(older, "build")).text).toBe(PROMPT);
+  });
 });
 
 /** What `bkit tips --workflow=build` prints, under its heading; nothing when no tip fires. */

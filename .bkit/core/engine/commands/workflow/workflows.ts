@@ -3748,9 +3748,22 @@ function textAt(cwd: string, ref: string, name: string): string | undefined {
 }
 
 /**
+ * The date of a handover `archiveBuildRun` moved out of `dir`: the author date of the
+ * last commit that wrote `name` there with this text, so the move itself never dates
+ * it. Undefined when no commit holds the text.
+ */
+function movedHandoverDate(dir: string, name: string, text: string): string | undefined {
+  const logged = git(dir, ["log", "-1", "--diff-filter=AM", "--format=%H %aI", "--", name]);
+  if (!logged) return undefined;
+  const [hash = "", at] = logged.split(" ");
+  return textAt(dir, hash, name)?.replace(/\s+$/, "") === text ? utc(at) : undefined;
+}
+
+/**
  * The input section holding the handover of the feature's newest finished run, when
- * that run failed and the file in `dir` is still its own; null otherwise. Runs are
- * read from `status` and from its copy on origin/dev.
+ * that run failed and its handover is still its own, in `dir` or in the folder a later
+ * build start moved it to; null otherwise. Runs are read from `status` and from its
+ * copy on origin/dev.
  */
 function failedRunHandover(ctx: RunContext, status: string): [string, string] | null {
   const dir = path.dirname(status);
@@ -3780,7 +3793,7 @@ function failedRunHandover(ctx: RunContext, status: string): [string, string] | 
   const started = newest(starts.filter((r) => time(r) <= time(last)));
   if (started === undefined) return null;
 
-  const name = `${workflow}-handover.md`;
+  let name = `${workflow}-handover.md`;
   const onlyShared = !local.some(
     (r) => r.type === last.type && r.workflow === last.workflow && r.at === last.at,
   );
@@ -3792,11 +3805,22 @@ function failedRunHandover(ctx: RunContext, status: string): [string, string] | 
     text = textAt(dir, ref, name)?.replace(/\s+$/, "");
     changed = committedAt(dir, name, ref);
     date = `last committed ${changed}`;
-  } else {
-    if (!fs.existsSync(abs)) return null;
+  } else if (fs.existsSync(abs)) {
     text = inputText(dir, name, "handover");
     changed = committedAt(dir, name) ?? fs.statSync(abs).mtime.toISOString();
     date = fileDate(dir, name);
+  } else {
+    if (workflow !== "build") return null;
+    const run = local.filter(
+      (r) => r.type === "workflow-started" && r.workflow === workflow && time(r) <= time(last),
+    ).length;
+    const moved = `build-run-${run}/${name}`;
+    if (!fs.existsSync(path.join(dir, moved))) return null;
+    text = inputText(dir, moved, "handover");
+    const at = movedHandoverDate(dir, name, text);
+    changed = at ?? fs.statSync(path.join(dir, moved)).mtime.toISOString();
+    date = at === undefined ? "uncommitted changes, newer than any commit" : `last committed ${at}`;
+    name = moved;
   }
   if (!text || changed === undefined) return null;
   const at = Date.parse(changed);
