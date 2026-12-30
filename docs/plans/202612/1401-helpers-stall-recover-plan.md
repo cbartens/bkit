@@ -23,7 +23,7 @@ A helper is an agent that a workflow starts for one step. The December 2026 fric
 | The run has no route when the model provider stops a helper. | friction-4 (`HIGH`) | 2 | Task 1 |
 | The 20-minute timer stops helpers that are only slow. | friction-13 (`MEDIUM`) | 10 | Task 2 |
 | The code helper's prompt tells it to run a gate. | friction-18 (`MEDIUM`) | 4 | Task 3 |
-| The second plan reviewer can run out of turns twice. | friction-19 (`MEDIUM`) | 4 | Task 3 |
+| The second plan reviewer can run out of turns twice. | friction-19 (`MEDIUM`) | 4 (three at the turn limit, one at the timer) | Task 3 |
 | On Antigravity, nobody checks that a helper's model is still offered. | friction-24 (`MEDIUM`) | 2 | Task 4 |
 | The plan check before a build prints the same diff many times. | friction-40 (`MEDIUM`) | 1 | Task 5 |
 
@@ -35,11 +35,11 @@ All five issue tasks still fit today's code and each serves a success criterion,
 | Issue text | Correction | Reason |
 | --- | --- | --- |
 | Task 1: extend **Interrupted review** or its equivalent. | A separate **Provider stop** bullet, the same in all four workflows. | **Interrupted review** covers reviewers only, `bkit-debug.md` has no such bullet, and the tests under `interrupted reviewers` fix its carriers to build, design and plan. |
-| Task 2: only `tests.ts` changes in the engine. | `waitForRoom` in `junit.ts` changes too. | A load wait happens before the run joins the lock queue, so `tests progress` cannot see it today. |
-| Task 3: `TEST FIRST: n/a — text only an agent reads`. | Two planned tests, and four existing assertions change. | `local-gate-audit.test.ts` and `models-table-parity.test.ts` check this exact text, so the change has a test that can fail. |
+| Task 2: credit the wait for machine load in `tests progress`. | No credit. The three fixing helpers log each run before it starts, as the code helper does, and a new log line restores the budget. The owner decides this in Q4. | The credit needs two checks that see the same waiting process. Only Claude waits up to 20 minutes in one process. The other four hosts give up after 60 seconds and run again as a new process (`.bkit/core/.bkit/providers.md` § Long-running shell commands). |
+| Task 3: `TEST FIRST: n/a — text only an agent reads`. | Three planned tests, and four existing assertions change. | `local-gate-audit.test.ts` and `models-table-parity.test.ts` check this exact text, so the change has a test that can fail. |
+| Task 3: lint and types on changed files. | Lint checks the changed files, and types are checked for the whole project. | No script checks the types of single files. |
 | Task 4: use the owner's fallback. | One sentence depends on the owner's answer (Q1). The rest does not wait for it. | The owner has not chosen a model yet. |
 | Task 5: only `tasks.ts` changes. | The prompt that reads the output changes in the same task. | `bkit-build-plan-current.md` reads the diff under each task, and that field goes away. |
-| References: `docs/failures.jsonl` keys `antigravity-model-unavailable` and `currency-duplicate-hunks`. | Neither key is in that file today. | Only `.bkit/friction.jsonl` holds a related row, `1079-plan-current-tasks-currency-duplicate-hunks`. |
 
 **Workstreams:** none named, so the plan covers the whole issue.
 
@@ -48,7 +48,7 @@ All five issue tasks still fit today's code and each serves a success criterion,
 The supplied related-issues file gives the state of #1052. It does not give the state of the other issues below, and this step did not look them up.
 
 - #1401 — Helpers stall or get stopped mid-work and the run cannot recover (this issue) — https://github.com/cbartens/bkit/issues/1401
-- #1052 — Helper timers and build gates fail under machine load (closed). It brought in `bkit tests progress` and the credit for lock waits, which Task 2 extends — https://github.com/cbartens/bkit/issues/1052
+- #1052 — Helper timers and build gates fail under machine load (closed). It brought in `bkit tests progress` and the credit for lock waits, which Task 2 builds on — https://github.com/cbartens/bkit/issues/1052
 - #843 — Friction triage (state not checked) — https://github.com/cbartens/bkit/issues/843
 - #1272 — Use evidence summaries in the failure diagnosis prompt (state not checked) — https://github.com/cbartens/bkit/issues/1272
 - #1355 — Wake the manager when a worker stalls, on all five hosts (state not checked) — https://github.com/cbartens/bkit/issues/1355
@@ -71,16 +71,16 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 ### Success Criteria
 
 - A helper the provider stops is started once more. A second stop ends the step with the provider's reason in the run's record.
-- A helper that shows progress is not stopped by the timer, and time spent waiting for machine load is credited back like time spent waiting for the lock.
+- A helper that shows progress is not stopped by the timer. Each test or gate run that a code or fixing helper starts, and each new try after a wait, counts as progress. (Reworded: the issue asks for time spent waiting for machine load to be credited back like time spent waiting for the lock. The owner decides in Q4.)
 - The code helper runs only its tasks' own tests plus lint and types on changed files, and never hands back while its own run is still going.
 - On Antigravity, a model that is not offered is noticed before the start, and the step uses the fallback the owner chose and records it.
 - `bkit tasks currency` prints each changed file's diff once.
 
 ### Process Sketch
 
-- **WHEN** the model provider stops a helper **→ THEN** the workflow starts the same helper once more in a fresh context.
+- **WHEN** the model provider stops a helper **→ THEN** the workflow confirms that the old helper and its commands have ended, and starts the same helper once more in a fresh context.
 - **WHEN** the provider stops it a second time **→ THEN** the step ends, and the provider's message is in the run's record.
-- **WHEN** a helper waits for a busy machine, changes files or runs a locked test **→ THEN** it keeps its working time.
+- **WHEN** a helper writes a log line, changes files or runs a locked test **→ THEN** it gets its whole working time back.
 - **IF** a helper shows no new log lines, changed files or running test for the whole timer **→ THEN** it is stopped, as today.
 - **WHEN** the code helper finishes its tasks **→ THEN** it runs its own test files, lint and types, waits for those runs to end, and leaves the gate to the workflow.
 - **IF** Antigravity no longer offers a helper's model **→ THEN** the step uses and records the owner's fallback, or stops and names the missing model when none is set.
@@ -95,8 +95,8 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 1. The build checks the plan against `dev` → `bkit tasks currency` lists three tasks and prints the diff of `src/shared.ts` once.
 2. The code helper writes code for 15 minutes → each check of `bkit tests progress` sees changed files and restores the whole budget.
 3. The helper runs its own test files, lint and types, and hands back when they have ended → the workflow checks the work, and then runs the gate.
-4. The gap-fixing helper waits 12 minutes because the machine's load is above its limit → those 12 minutes are credited back.
-5. The provider stops the review helper → the workflow starts it once more, and it finishes.
+4. The gap-fixing helper logs its test run, and the run then waits 12 minutes because the machine's load is above its limit → the log line restored the whole budget, so 8 of the 20 minutes are left when the wait ends, and the running test restores all 20.
+5. The provider stops the review helper → the workflow confirms that nothing of it still runs, starts it once more, and it finishes.
 
 **Outcome:** The build reaches its next group with no helper stopped mid-work and no question to the owner.
 
@@ -107,8 +107,9 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 | --- | --- |
 | A helper shows no new log lines, changed files or running test for the whole timer | Stopped, as today |
 | No fallback model is set for an Antigravity helper | The step stops and names the missing model, as today |
-| The process that waited for load is killed | Its note goes stale after 30 seconds and earns no more credit. A note whose process is gone is ignored at once, so a retry does not count as a second waiter |
-| The load-wait note cannot be written or read | The failure is logged, the test run goes on, and the time is charged, as today |
+| A stopped helper has left a command running | The workflow stops that command by its process ID before it starts the helper again |
+| A run gives up its wait with exit 81 | The helper logs the run again and starts it again, and the new log line restores the budget |
+| One wait for machine load lasts the full 20 minutes, which only Claude allows | The helper can still just reach its limit, because only the log line before the wait restores the budget (Q4) |
 | New activity is seen after the budget has reached 0 | The budget stays at 0, and the helper is stopped |
 | A test run hangs while it holds the tests lock | It counts as running until the lock script stops it at its hold limit (3600 seconds by default). Then the budget runs down |
 | Two runs with the same helper name are active at once | The state is `ambiguous` and the time is charged, as today |
@@ -116,7 +117,9 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 | Only the engine's own records changed (`status.jsonl`, `.bkit/*.jsonl`, `.lock`) | This does not count as activity |
 | A snapshot from an older bkit is open during an upgrade | It reads as damaged and expires, as a damaged snapshot does today |
 | The Antigravity model list cannot be read | The helper starts as today, because an unreadable list proves nothing |
-| The owner sets a fallback model (Q1, option A), and Antigravity does not offer that one either | The step stops and names both models |
+| The owner sets Carbon as the fallback (Q1, option A or D), and Antigravity does not offer that one either | The step stops and names both models |
+| The owner picks option D of Q1, and the missing model is not Neon | The step stops and names the missing model, as today |
+| A killed Antigravity helper is started again | The replacement gets a new `name`, because the old one cannot be used again |
 | No task matches a landed change | `bkit tasks currency` prints no task and no file, and exits 0 |
 
 ### Derived Test Matrix
@@ -126,23 +129,21 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 <!-- prettier-ignore -->
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
-| Build, debug, design and plan carry the same route for a helper the provider stops | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 1 |
-| `tests progress` credits machine-load waits as well as lock waits | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
+| Build, debug, design and plan carry the same route for a helper the provider stops, with the check for leftovers before the restart | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 1 |
 | `tests progress` extends the timer for a helper with new log lines, changed files or a running test | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | New lines in the helper's report count as activity, and the engine's own records do not | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
-| A running test restores the budget, and only a verified waiter earns credit | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
+| A running test restores the budget, and only a verified lock waiter earns credit (held by the changed test `helper budget excludes only the same continuously verified waiter`) | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | A budget that has reached 0 stays at 0 when activity is seen later (held by `progress extends the timer while the helper is active`) | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | A checkout that is not a Git repository shows no activity, so the time is charged (held by `progress counts new report lines but not the run journal`) | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | A snapshot of schema 1 expires under schema 2 | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
-| A load-wait note that cannot be written is logged once, and the result of the load wait does not change | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
-| A real process that waits for load is seen and credited by a second process | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 2 |
-| A load-wait note earns credit only while it is readable, refreshed in the last 30 seconds, and its process is alive | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 2 |
-| Each of the five `manage` prompts takes the helper budget from `tests progress`, and points to the full command | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
+| Each of the five `manage` prompts takes the helper budget from `tests progress`, sets the next check at most `remainingMs` later, and points to the full command, whose section also asks to check for leftovers before a restart | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
 | The code helper checks its own files, starts no gate and waits for its own runs | Unit | `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` | 3 |
-| The second plan reviewer has 200 turns in its prompt and in the models table | Unit | `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` | 3 |
+| The three fixing helpers log each run before it starts, and again after exit 81 | Unit | `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` | 3 |
+| The second plan reviewer has 200 turns in its prompt and in the models table, and writes each finding as soon as it has it | Unit | `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` | 3 |
 | The Antigravity instructions check the model list before the start | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
 | An Antigravity model list that cannot be read starts the helper as today | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
-| A model that is not offered follows the recorded route, and never a silent fallback. With option A of Q1, a fallback that is missing too stops the step and names both models | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
+| A model that is not offered follows the recorded route, and never a silent fallback. With option A or D of Q1, a fallback that is missing too stops the step and names both models | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
+| A replacement for a killed Antigravity helper gets a new `name` (held by `the Antigravity instructions check the model list first`) | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
 | A file named by three tasks has its diff printed once | Unit | `.bkit/core/engine/commands/workflow/tasks.test.ts` | 5 |
 | A matched task names its paths, and the diff is found under the file | Unit | `.bkit/core/engine/commands/workflow/tasks.test.ts` | 5 |
 | No diff is printed for a file outside the matched set | Unit | `.bkit/core/engine/commands/workflow/tasks.test.ts` | 5 |
@@ -168,30 +169,44 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 
 - Workflow bullet: **Provider stop**, and its shared-wording entry `workflow-provider-stop`.
 - `bkit tests progress` output field: `extendedMs`, the time given back because the helper was active.
-- Folder `load-wait/` in bkit's cache folder, with one small file per waiting process.
+- Log entry `RUN — {command}`, which the code helper and the three fixing helpers write before each run, and its shared-wording entry `helper-run-log-line`.
 - Run record row `model-fallback`, only if the owner picks a fallback in Q1.
 
 **Sensitive-file changes:** Every line below is `NOT YET APPROVED`. Each file the plan changes was checked. No CI workflow, hook, guard, permission setting, secret, release or deployment file changes.
 
-- `scripts/gate/bkit-text-ceiling.json` — `NOT YET APPROVED`: raise the word limits for workflows (about 210 words) and prompts (about 60 words) to the exact counts that `pnpm bkit:text:ceiling update` prints at build time, with the reason (Task 5, Q2). The orchestrator makes this edit, never the code helper.
-- `.bkit/core/engine/commands/workflow/tests.ts` — `NOT YET APPROVED`: `helperProgressBudget`, `progressSnapshot`, `observeHelper`, `helperSnapshot` and the `progress` verb credit load waits and restore the budget on activity. A budget at 0 stays at 0. The verbs that run tests and gates do not change.
-- `.bkit/core/engine/commands/workflow/junit.ts` — `NOT YET APPROVED`: `waitForRoom` writes, refreshes and removes a small note while it waits, and first clears notes that nobody refreshed for 30 seconds. The load limit, the wait budget and the result do not change.
-- `.bkit/core/engine/commands/lib.ts` — `NOT YET APPROVED`: takes over the one-line helper `cacheDir` from `disk.ts`. It gains an optional environment argument, and without it works as before.
-- `.bkit/core/engine/commands/workflow/disk.ts` — `NOT YET APPROVED`: imports `cacheDir` instead of defining it.
+- `scripts/gate/bkit-text-ceiling.json` — `NOT YET APPROVED`: raise the word limits for workflows (about 345 words) and prompts (about 170 words) to the exact counts that `pnpm bkit:text:ceiling update` prints at build time, with the reason (Task 5, Q2). The orchestrator makes this edit, never the code helper.
+- `.bkit/core/engine/commands/workflow/tests.ts` — `NOT YET APPROVED`: `helperProgressBudget`, `progressSnapshot` and the `progress` verb restore the budget on activity. A budget at 0 stays at 0. The verbs that run tests and gates do not change.
 - `.bkit/core/engine/commands/workflow/tasks.ts` — `NOT YET APPROVED`: the `currency` verb prints one diff per file.
-- `.bkit/core/engine/render/hosts.ts` — `NOT YET APPROVED`: the text of `ANTIGRAVITY_SUBAGENT_PROTOCOL` gains the model check.
+- `.bkit/core/engine/render/hosts.ts` — `NOT YET APPROVED`: the text of `ANTIGRAVITY_SUBAGENT_PROTOCOL` gains the model check, and the words "give a replacement a new `name`".
 - `.bkit/core/engine/install/modules/core.ts` — `NOT YET APPROVED`: the text of the `gate-changed-script-missing` advice no longer says that agents run the whole `bkit:gate:static`. When the advice appears does not change.
-- `.bkit/core/workflows/bkit-build.md` — `NOT YET APPROVED`: the **Provider stop** bullet, and the budget sentence in § Helper fallback accounting.
+- `.bkit/core/workflows/bkit-build.md` — `NOT YET APPROVED`: the **Provider stop** bullet, and in § Helper fallback accounting the budget sentences and the check for leftovers before a restart.
 - `.bkit/core/workflows/bkit-debug.md`, `.bkit/core/workflows/bkit-design.md` and `.bkit/core/workflows/bkit-plan.md` — `NOT YET APPROVED`: the **Provider stop** bullet.
-- `.bkit/core/prompts/bkit-build-plan-tasks.md` — `NOT YET APPROVED`: the step that runs `bkit tests changed --fallback=bkit:gate:static` becomes the helper's own tests, lint and types, with a log line before each run, and the `PASS` and `FAIL` lines name the tests too. The workflow still runs the gate, but not right after the helper: the group verify comes first, and the last group meets its first gate in the check of the whole build (Step 10 of `bkit-build.md`). Format, prose and code-slop checks now first show at that gate.
-- `.bkit/core/prompts/bkit-plan-review-2.md` — `NOT YET APPROVED`: `maxTurns` 100 becomes 200 (Q3).
+- `.bkit/core/prompts/bkit-build-plan-tasks.md` — `NOT YET APPROVED`: the step that runs `bkit tests changed --fallback=bkit:gate:static` becomes the helper's own tests, lint and types, with a log line before each run, and the `PASS` and `FAIL` lines name the tests too. The workflow still runs the gate, but not right after the helper: the group verify comes first, and the last group meets its first gate in the check of the whole build (Step 10 of `bkit-build.md`). Format, prose and code-slop checks, and the tests that import the changed code, now first run at that gate.
+- `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`, `.bkit/core/prompts/bkit-debug-failure-remediate.md` and `.bkit/core/prompts/bkit-debug-failure-soak.md` — `NOT YET APPROVED`: the helper appends `RUN — {command}` to its log before each run and before each run again after exit 81. The commands it runs do not change.
+- `.bkit/core/prompts/bkit-plan-review-2.md` — `NOT YET APPROVED`: `maxTurns` 100 becomes 200, and the reviewer writes each finding to its report as soon as it has it (Q3).
 - `.bkit/core/prompts/bkit-build-plan-current.md` — `NOT YET APPROVED`: reads the diff from `files` instead of from each task.
 - `.bkit/instructions.md` — `NOT YET APPROVED`: the shared wording behind the edits above.
-- `.claude/commands/manage.md`, `.cursor/commands/manage.md`, `.opencode/commands/manage.md`, `.agents/skills/manage/SKILL.md` and `.agents/plugins/bkit/skills/manage/SKILL.md` — `NOT YET APPROVED`: the flat 20-minute timer becomes a 20-minute budget read from `bkit tests progress`, with a pointer to the full command in `.bkit/workflows.md` § Helper fallback accounting.
-- `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` — `NOT YET APPROVED`: drops the code helper's `GATE_CALLERS` row, lowers the expected number of callers from 4 to 3 in `every prompt that runs bkit tests changed routes exit 81 to a re-run of the command`, limits the `tests changed … --who=` check to the gap fixer, lets the order check accept the code helper's own checks, and adds the test that it starts no gate.
+- `.claude/commands/manage.md`, `.cursor/commands/manage.md`, `.opencode/commands/manage.md`, `.agents/skills/manage/SKILL.md` and `.agents/plugins/bkit/skills/manage/SKILL.md` — `NOT YET APPROVED`: the flat 20-minute timer becomes a 20-minute budget read from `bkit tests progress`, each check sets the next one at most `remainingMs` later, with a pointer to the full command in `.bkit/workflows.md` § Helper fallback accounting.
+- `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` — `NOT YET APPROVED`: drops the code helper's `GATE_CALLERS` row, lowers the expected number of callers from 4 to 3 in `every prompt that runs bkit tests changed routes exit 81 to a re-run of the command`, limits the `tests changed … --who=` check to the gap fixer, lets the order check `ordered` accept the code helper's own checks, and adds two tests: the code helper starts no gate, and the fixing helpers log each run. The negative cases of `ordered` stay.
 - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` — `NOT YET APPROVED`: three new tests (Tasks 1, 2 and 5).
 - `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` — `NOT YET APPROVED`: one new test.
-- `dist/` and the installed copies on the five hosts — `NOT YET APPROVED`: generated by `pnpm bkit:generate` from the files above, never edited by hand.
+- `.bkit/core/engine/commands/workflow/tests.test.ts` — `NOT YET APPROVED`: four new tests, and these changed assertions:
+  - `helper budget excludes only the same continuously verified waiter`: after the `running` observation, `chargedMs` 200 and `remainingMs` 1000 become 0 and 1200, with `extendedMs` 200. After the `unknown` observation that follows, `chargedMs` 500 and `remainingMs` 700 become 300 and 900.
+  - `helper budget charges held places running work and unknown observations`: `running` leaves the list of charged states, and the test is renamed `helper budget charges held places and unknown observations`.
+  - The snapshot fixtures move to schema 2.
+- `.bkit/core/engine/commands/workflow/tasks.test.ts` — `NOT YET APPROVED`: three new tests, and these changed assertions:
+  - `currency matches a task on a moved symbol`, `currency emits no hunk outside the matched set` and `currency judges base...against (origin/dev), not base...HEAD` read the diff from `files` instead of `tasks[0].hunks`. What they expect in the diff does not change.
+  - `currency exits 0 with no hunks when no task matches` also expects an empty `files` list.
+- `.bkit/core/engine/render/hosts.test.ts` — `NOT YET APPROVED`: three new tests (Task 4).
+- `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` — `NOT YET APPROVED`: at most one fixture changes, in `charges an unavailable queue observation before a later verified wait`. What it expects does not change.
+- `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/prompts.md`, `.bkit/core/.bkit/providers.md` and `.bkit/core/.bkit/templates.md` — `NOT YET APPROVED`: the catalog text that matches the edits above, as `Documentation Updates` lists it.
+- `dist/`, the render snapshots and the installed copies on the five hosts — `NOT YET APPROVED`: generated by `pnpm bkit:generate` from the files above, never edited by hand.
+
+**Checks that get looser, in plain words:** Approving the lines above also approves these.
+
+- The fixed time limit goes. Today a helper is stopped 20 minutes after its start, apart from waits for the lock. After this change, a helper that keeps changing files, writing log lines or running a locked test has no upper time limit.
+- The code helper no longer runs the format, prose and code-slop checks, or the tests that import the code it changed. The workflow's gate runs them later and finds the same faults, but after the helper has ended.
+- Four things that tests check today are no longer checked for the code helper: that it is listed in `GATE_CALLERS`, that it runs again after exit 81, and that it passes `--who` to `bkit tests changed`; and, for every helper, that running time is charged. The first three stay checked for the gap fixer, which still runs that command.
 
 ### 👤 ✅ Human Confirmation
 
@@ -210,24 +225,30 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 - **Assumption:** Each single run in the code helper's closing step takes less than the 20-minute budget: one test file, one lint call, or the type check of the whole project. Such a run takes no lock, so `tests progress` does not see it as running. The helper writes a log line before each run, and that line restores the budget. → If one run takes longer on a busy machine and writes nothing, the helper is still stopped.
 - **Assumption:** The code helper's closing runs can start without waiting for machine load. `bkit tests changed` waits today; a direct run of a named test file, lint or the type check does not. → If that is wrong, these runs add load to a busy machine, and a test may fail on its time limit.
 - **Assumption:** A test run that hangs while it holds the tests lock is ended by the lock script at its hold limit (`LOCAL_STACK_LOCK_HOLD_S`, 3600 seconds by default). Until then it counts as running and restores the budget. Today that time is charged. → If the limit is set higher or does not end the run, the helper lives as long as the hung run does.
-- **Assumption:** Two helpers rarely share one checkout at the same time. → Where they do, the work of one also restores the budget of the other, so a stuck helper is noticed only after the busy one ends.
+- **Assumption:** It is acceptable that a stuck helper is noticed only after the others end, where several share one checkout. This is common: the plan review starts three at once (Step 5 of `bkit-plan.md`), and the build challenge starts up to two (`bkit-build.md`). The work of one also restores the budget of the others. → If that is wrong, the budget needs a sign of activity for each helper, such as its own report file.
 - **Assumption:** Antigravity's model list uses the same IDs as the helper pins, as the Antigravity `manage` prompt already assumes. This was read in the prompt, not tried on a live host. → If the IDs differ, the check reports an offered model as missing.
-- **Q1 — Fallback model on Antigravity:** When Google no longer offers the model a helper is set to, may the helper run on another model, and on which one? bkit never switches models silently today, on purpose. An earlier decision of yours also applies: helpers run on Gemini 4 Neon by default, a model that someone set on purpose is kept, and Carbon runs only where someone chose it (`1199-neon-defaults-preserve-explicit-pins`). → The owner decides, in chat or on the issue.
+- **Q1 — Fallback model on Antigravity:** When Google no longer offers the model a helper is set to, may the helper run on another model, and on which one? bkit never switches models silently today, on purpose. An earlier decision of yours also applies: helpers run on Gemini 4 Neon by default, a model that someone set on purpose is kept, and Carbon runs only where someone chose it (`1199-neon-defaults-preserve-explicit-pins`, from your comment on #1199 of 2026-12-09T00:32:29Z; the row does not name you as the one who decided). Both models have been missing before, by the manager's check: Carbon on 14 December, and the Neon family on 29 December. → The owner decides, in chat or on the issue.
   - A) Gemini 4 Carbon (`gemini-4-carbon`), at the helper's effort but at most high — it is documented and measured, and runs go on; helpers set to extra-high effort drop to high, and Carbon could be withdrawn too. It changes two parts of `1199-neon-defaults-preserve-explicit-pins`: when the set model is missing, that setting is no longer kept, and Carbon runs without being chosen for that helper. Neon stays the default.
   - B) The model of the current chat — always available, with nothing to maintain; its quality depends on what you happened to pick, and a reviewer may then share the author's model. It changes one part of the earlier decision: a missing model that was set on purpose is no longer kept.
   - C) None — the step stops and names the missing model, as today; nothing changes silently and the earlier decision stands in full, but the run waits for you.
-  - Recommended: A) Gemini 4 Carbon — `Decision order` step 4: it serves `Quality code out` better than B and `Runs finish unattended` better than C. Step 7 speaks for C, because A overturns the two parts named above, but step 4 counts more. A departure from a recorded decision is yours to make (step 8), so the plan does not pick it. When Carbon is not offered either, the step stops and names both.
+  - D) Gemini 4 Carbon, but only when the missing model is Gemini 4 Neon, bkit's own default — any other missing model stops the step and is named. Runs go on in the usual case, because all 43 helpers are set to Neon today, and a model that someone set on purpose is kept. The one exception is a person who set Neon on purpose: bkit cannot tell that from the default. The effort is at most high, as in A.
+  - Recommended: D) Carbon only in place of Neon — `Decision order` step 4: it serves `Quality code out` better than B and `Runs finish unattended` better than C. Step 7 puts it ahead of A, because it keeps more of the earlier decision. It still lets Carbon run where nobody chose it, and a departure from a recorded decision is yours to make (step 8), so the plan does not pick it. When Carbon is not offered either, the step stops and names both.
   - Default if unanswered: the plan assumes C. Task 4 still adds the check before the start. Only the sentence about the fallback, and the last part of the fourth success criterion, wait for the answer.
-- **Q2 — Raise of the word limits:** The workflows and prompts have a fixed word limit, and a check fails when they grow. This plan adds about 210 words to the workflows (one new rule in four files) and about 60 to the prompts. May the limits go up by the exact number of words added? The exact counts exist only after the code is written, so this question asks for the raise itself, and the counts are approved during the build. → The owner decides now.
+- **Q2 — Raise of the word limits:** The workflows and prompts have a fixed word limit, and a check fails when they grow. This plan adds about 345 words to the workflows (one new rule in four files, and the timer rule in one) and about 170 to the prompts (six files). May the limits go up by the exact number of words added? The exact counts exist only after the code is written, so this question asks for the raise itself, and the counts are approved during the build. → The owner decides now.
   - A) Raise both limits by the exact growth — nothing else changes; agents read slightly more text on each run. In a managed run, the manager may then approve the exact counts, with a reason that names this answer, so the build does not stop for you a second time (`docs/security.md` § Word ceiling update). Outside a managed run, you approve the exact counts in chat during the build.
-  - B) Keep the limits and cut the same number of words elsewhere — the size stays the same; the cuts would touch wording that this issue does not cover.
-  - Recommended: A) Raise both limits — `Decision order` step 1: B breaks `Scope discipline`.
-  - Default if unanswered: the plan stops at Gate 1 until you answer.
-- **Q3 — More turns for the second plan reviewer:** The issue asks for 200 turns instead of 100. An earlier decision of yours (`maxturns-tiers-50-100-200-400`) kept the reviewers at 100, because none had run out of turns at that time. The audit has now recorded it four times. Does the new number replace the earlier decision for this one reviewer? → The owner decides.
-  - A) Yes, 200 turns — the reviewer can finish its report; a stuck reviewer runs longer before it is stopped.
-  - B) No, keep 100 and have it write each finding to its report at once — the earlier decision stands; a reviewer that runs out twice still fails the run.
-  - Recommended: A) 200 turns — `Decision order` step 4, goal `Runs finish unattended`. It overturns part of the earlier decision, with new evidence.
+  - B) Keep the limits and cut the same number of words elsewhere — the size stays the same; the cuts would touch wording that this issue does not cover, and your ruling of 17 December says never to recommend this (`never-recommend-word-neutral-filler-trimming`).
+  - Recommended: A) Raise both limits — `Decision order` step 1: B breaks `Scope discipline`. Step 7 agrees: your ruling sends growth that adds a real rule to a raise.
+  - Default if unanswered: the plan stops at Gate 1 until you answer. The review boxes in Gate 1 do not stop the build, but this question does, because the word check cannot pass without the raise.
+- **Q3 — More turns for the second plan reviewer:** The issue asks for 200 turns instead of 100. An earlier decision of yours (`maxturns-tiers-50-100-200-400`) kept the reviewers at 100, because none had run out of turns at that time. The friction rows now hold three stops at the turn limit and one at the timer. More turns alone would run into the timer: by the manager's check, 21 of 25 cut-off reviews had written no finding before turn 100, and turn 100 came after 9 to 35 minutes. Does the new number replace the earlier decision for this one reviewer? → The owner decides.
+  - A) 200 turns, and the reviewer writes each finding to its report as soon as it has it — the reviewer can finish, each finding restores the timer, and a reviewer that is stopped leaves its findings behind; a stuck reviewer runs longer before it is stopped.
+  - B) Keep 100 turns, and only write each finding at once — the smaller change, and the earlier decision stands; a reviewer that runs out twice still fails the run, but its findings are kept. Task 3 then leaves `maxTurns` and the models table alone, and its test holds only the new sentence.
+  - Recommended: A) 200 turns and findings at once — `Decision order` step 4, goal `Runs finish unattended`. It overturns part of the earlier decision, with new evidence.
   - Default if unanswered: the plan assumes A, because the issue is newer than the decision and names the number.
+- **Q4 — Waiting for a busy machine:** The issue asks that time a helper spends waiting for a busy machine is given back to it, like time spent waiting for the tests lock. May the plan use a simpler way, in which the helper logs each run before it starts, and that log line restores its time? This rewords the second success criterion. → The owner decides.
+  - A) The simpler way — the three fixing helpers append `RUN — {command}` to their log before each run and before each run again after exit 81, as the code helper does in Task 3. It works on all five hosts and changes no code that waits. It gives up one case: a single wait that lasts the full 20 minutes, possible only on Claude, could still just reach the limit.
+  - B) The note — each waiting run writes a small file that `bkit tests progress` reads and credits, as the issue asks. It closes that one case, but it works only on Claude: the other hosts give up a wait after 60 seconds and run again as a new process, and the credit needs two checks of the same process. Only `/bkit-build` passes the helper name it needs. It changes three more engine files and adds four tests. The full design is in `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v2-reviewed.md`.
+  - Recommended: A) The simpler way — `Decision order` step 4, goal `Same job, same steps`: it does the same on every host. By the manager's check, every recorded timer stop is older than the load wait, which landed on 15 December, so no record shows that the case A gives up has happened.
+  - Default if unanswered: the plan assumes A.
 
 ### 👤 ✅ Human Confirmation
 
@@ -238,12 +259,13 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 ## Alternative Approaches & Recommendations
 
 - **Smallest approach:** Change text only: add the **Provider stop** bullet, reword the code helper's step, raise the reviewer's turns, add the Antigravity check, and give the helper timer a larger number.
-  - It leaves out the credit for load waits, the timer that follows progress and the single diff per file.
+  - It leaves out the timer that follows progress and the single diff per file.
   - It gives up the second and fifth success criteria, and a larger number only makes a stuck helper block longer.
   - The plan does not take it. The issue names all five outcomes as its success criteria. The plan does take the text-only form wherever text is enough (Tasks 1, 3 and 4), and adds no new source file.
 - **Provider stop as part of Interrupted review:** Rejected at `Decision order` step 4, goal `Same job, same steps`. That bullet covers reviewers only, and debug does not have it. One separate bullet can read the same in all four workflows.
 - **Resume the stopped helper instead of a fresh start:** Rejected at step 3. A resume sends the same conversation again, which holds the content that was stopped. This is reasoned from how a resume works, not measured.
-- **Read the machine's load inside `tests progress`:** Rejected at step 1, because it breaks the issue's first edge case: a helper that hangs on a busy machine would earn credit for ever. The note proves that this helper's own run is waiting.
+- **Read the machine's load inside `tests progress`:** Rejected at step 1, because it breaks the issue's first edge case: a helper that hangs on a busy machine would earn credit for ever. The load does not show whether this helper's own run is waiting.
+- **A note that each waiting run writes, and that `tests progress` credits:** Not taken, but open for the owner as option B of Q4.
 - **Credit activity only for the interval in which it is seen:** Rejected at step 4, goal `Runs finish unattended`. A helper that thinks for three minutes between edits would still use up its budget. Restoring the whole budget matches "shows progress is not stopped by the timer".
 - **A setting for the Antigravity fallback:** Rejected at step 4, goal `One home per fact`. The owner picks one model, so one sentence in the protocol is enough. Decision `489-no-code-without-a-production-caller` also speaks against a setting with no value.
 - **Limit the size of the `currency` output:** Rejected at step 4, goal `Quality code out`. A cut diff could hide the change that breaks a task.
@@ -267,7 +289,7 @@ These are candidates for the owner. None is a runbook task.
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
 | The **Finish** bullets of `ship` and `debug` name **Interrupted review**, which neither file defines. | Found while planning | Task 1 | Fold in only if the owner agrees: no success criterion needs it. |
-| Load waits credited in `tests progress` | `docs/deferrals.jsonl` `1225-credit-load-waits-in-tests-progress` | Task 2 | Task 2 delivers the credit. Close that part of the row after the build; its timing-budget part stays deferred. |
+| Load waits credited in `tests progress` | `docs/deferrals.jsonl` `1225-credit-load-waits-in-tests-progress` | Task 2 | Keep deferred: with option A of Q4, the plan does not deliver the credit. Option B would. |
 | `helperSnapshot` accepts a snapshot file that others can write, and creates folders before it checks its flags | `docs/deferrals.jsonl`, the `1052-helper-timers-build-challenge-low` row for `tests.ts` | Task 2 | Keep deferred: `LOW`, and no success criterion needs it. |
 | `pnpm bkit:generate` runs twice around a code step | `docs/deferrals.jsonl`, the `1051-build-code-step-review-low` row for `bkit-build-plan-tasks.md` | Task 3 | Keep deferred. |
 | Have the check that the code helper runs name any locked planned test it changed | friction-11, tracked in #1196 | Task 3 | Needs a new home: it builds on `bkit tests changed` in the code helper, which Task 3 removes. |
@@ -281,15 +303,14 @@ These are candidates for the owner. None is a runbook task.
 - [ ] **New DB Table/Column** — not applicable.
 - [ ] **Role-Gated Mutation** — not applicable.
 - [ ] **User Input** — not applicable.
-- [ ] **PII** — not applicable: the load-wait note holds a run name, a checkout path, a process ID and a time, stays on the machine, and is never sent anywhere.
+- [ ] **PII** — not applicable: the helper snapshot gains only a fingerprint and a number, and stays on the machine.
 - [ ] **Redirect URL** — not applicable.
 - [ ] **Webhook** — not applicable.
-- [ ] **New Secret/Env Var** — not applicable: `LOCAL_STACK_LOCK_WHO` exists already.
+- [ ] **New Secret/Env Var** — not applicable.
 
-None — no new routes, DB writes, secrets, or user input. Three points for the build:
+None — no new routes, DB writes, secrets, or user input. Two points for the build:
 
-- `tests progress` reads the load-wait notes as untrusted local files: a note with a wrong shape is ignored, and it can only earn credit, never run anything.
-- The note is written with file mode `0600` in a folder with mode `0700`, through a temporary file and a rename, like the helper snapshot.
+- A `RUN` log line is committed with the run's record, so it names the command and never the value of an environment variable.
 - The provider's message goes into the run's record through `bkit workflows fail --error-file`, as text and never as an instruction.
 
 ## Pre-Flight / Dependencies
@@ -299,17 +320,23 @@ None — no new routes, DB writes, secrets, or user input. Three points for the 
 - [x] **Package Management:** the packages are declared, and the manifest and lockfile are in sync. No package is added.
 - [x] **Dependency Versions:** `pnpm bkit:deps:outdated` lists lint-staged 17.7.0 → 17.7.1, oxlint 1.98.0 → 1.99.0, `@types/node` 24.19.5 → 26.6.12, cross-spawn 7.1.2 → 8.0.0 and vite 6.4.6 → 8.4.5. None looks likely to block this build. Node v24.22.2 and pnpm 10.34.9 fit `package.json`.
 - [x] **Existing-Solution Search (reuse over duplicate):** the searches are recorded in `Reuse Inventory`.
-- [x] **User Context:** the files are readable, and the missing user information is in Q1, Q2 and Q3.
+- [x] **User Context:** the files are readable, and the missing user information is in Q1 to Q4.
 - [x] **Project Context:** the relevant `docs/knowledge.jsonl` and `docs/decisions.jsonl` rows are read.
 - [x] **Project Documents:** the four documents are assessed in `Documentation Consultation`.
-- [ ] **Prerequisite Plans:** No plan has to finish first. Other builds of the same managed run change `bkit-build.md`, several files in `.bkit/core/engine/commands/workflow/` and the five `manage` prompts, and they land first. Start this build from a `dev` that holds them.
+- [ ] **Prerequisite Plans:** This build starts after these six have landed, because it shares files with each. Start it from a `dev` that holds them all:
+  - #1316 — Close the build workflow's takeover, verify and plan-convert gaps — https://github.com/cbartens/bkit/issues/1316
+  - #1376 — Let the manager decide what Decision order settles and can be undone — https://github.com/cbartens/bkit/issues/1376
+  - #1374 — Put a failed run's handover into the next run's input file — https://github.com/cbartens/bkit/issues/1374
+  - #849 — Keep local dev synchronized after workflow close — https://github.com/cbartens/bkit/issues/849
+  - #1015 — Completeness audit flags 29 of 30 builds and nothing follows — https://github.com/cbartens/bkit/issues/1015
+  - #1334 — Owner waits answered through decisions apply are counted as idle — https://github.com/cbartens/bkit/issues/1334
 
 ### Conditional
 
 - [x] **Secrets & Env Vars:** not applicable, because nothing new is read.
 - [x] **Schema State:** `docs/data-schema.md` describes the helper progress snapshot, which moves to schema 2.
 - [x] **Architecture & UI:** checked against `docs/architecture.md` § File placement. No file is added, and there is no UI.
-- [x] **Observability:** log lines keep the `[bkit-tests]` prefix (`docs/observability.md` § Log Format).
+- [x] **Observability:** no engine log line is added, and the existing ones keep the `[bkit-tests]` prefix (`docs/observability.md` § Log Format).
 - [x] **Deployments & Setup:** not applicable, because no release, CI or setup behaviour changes.
 - [x] **Notifications:** not applicable.
 
@@ -335,7 +362,7 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | Security | `docs/security.md` | yes — text from a provider, private local files, word limits | `docs/security.md` § Untrusted Content & Prompt Injection, § Word ceiling update | covered | None |
 | Testing | `docs/testing.md` | yes — new tests and helper accounting | `docs/testing.md` tier tables, § Test data, § Which tier does a behaviour need?, the machine load limit | covered | § Test data says that running work uses up the budget. Task 2 updates it. |
 | Data schema | `docs/data-schema.md` | yes — the helper snapshot | the paragraph on helper progress snapshots | covered | It describes schema 1. Task 2 updates it. |
-| Observability | `docs/observability.md` | yes — new log lines | § Log Format | covered | None |
+| Observability | `docs/observability.md` | yes — `bkit tests progress` prints a new field | § Log Format | covered | None |
 | Design | `docs/design.md` | no — there is no UI | none | none | None |
 | Deployments | `docs/deployments.md` | no — no release or CI change | none | none | None |
 | Setup | `docs/setup.md` | no — no local setup change | none | none | None |
@@ -344,7 +371,7 @@ Carry each required read and each doc update into the runbook task that needs it
 
 ## Data Schema Integration
 
-There is no database. The plan changes one private file format, adds one short-lived private file, and changes the output of one command.
+There is no database. The plan changes one private file format and the output of one command.
 
 ### Data Schema Usage
 
@@ -354,7 +381,6 @@ There is no database. The plan changes one private file format, adds one short-l
 ### Data Schema Changes
 
 - **MODIFY:** helper progress snapshot, schema 1 → 2. It gains `extendedMs` (number) and `activity` (text or null, a fingerprint of the checkout). The balance becomes `nowMs - startedMs = creditedWaitMs + chargedMs + extendedMs`.
-- **ADD:** load-wait note `load-wait/{pid}.json` in bkit's cache folder, with `kind`, `who`, `checkout`, `pid`, `started` and `ticket`. `checkout` is the top folder of the checkout with links resolved, the form that `tests progress` compares. Each write goes to a temporary file in the same folder and is renamed into place. The note's modification time and its living process are the signs of life.
 - **MODIFY:** `bkit tasks currency` output, `tasks[].hunks` → `files[].hunks`. This is command output, not stored data.
 
 ## Reuse Inventory
@@ -363,9 +389,8 @@ There is no database. The plan changes one private file format, adds one short-l
 | Capability | File | Search performed | Existing candidates | Decision | Justification |
 | --- | --- | --- | --- | --- | --- |
 | One route after a provider stop | `.bkit/core/workflows/bkit-build.md` | text search for `Interrupted review`, `safeguard`, `turn limit` in the workflows and in `.bkit/instructions.md` | **Interrupted review** covers turn limits and report repair of reviewers; **Failure Path** records the reason | EXTEND | One bullet in the contract list of four workflows, which ends in the existing **Failure Path**. |
-| See that a helper's run waits for load | `.bkit/core/engine/commands/workflow/junit.ts` | text search for `waitForRoom`, `BKIT_LOAD_CHECKED`, `LOCAL_STACK_LOCK_WHO`, `XDG_CACHE_HOME`; callers of `waitForRoom` | `waitForRoom` waits but tells nobody; the tests queue shows lock waits only; `helperSnapshot` in `tests.ts` already writes through a temporary file and a rename; `pidAlive` in `disk.ts` already tells whether a process exists | EXTEND | `waitForRoom` writes a note that `observeHelper` reads as a waiting entry. The write follows `helperSnapshot`, and the reader uses `pidAlive`. |
-| Find bkit's cache folder | `.bkit/core/engine/commands/lib.ts` | text search for `XDG_CACHE_HOME` and `cacheDir` in the engine | private `cacheDir` in `disk.ts`; `junit.ts` cannot import `disk.ts` without pulling in the ledger modules (`891-junit-reader-and-file-runner-leaf-module`) | EXTEND | Move the one-line helper to `lib.ts`, which both files import already, and let the caller pass the environment. |
-| Credit load waits and follow activity | `.bkit/core/engine/commands/workflow/tests.ts` | text search for `helperProgressBudget`, `observeHelper`, `creditedWaitMs`; `changedFiles` and `snapshotTree` in `tests-changed.ts` | `helperProgressBudget` credits verified waits; `changedFiles` leaves out everything under `docs/plans/`, so it misses the helper's own report | EXTEND | The same function gains one input and one output field. |
+| Show that a fixing helper starts a run | `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md` | text search for `echo >>`, `exits 81` and `tests changed` in the prompts, and for engine code that reads step logs | each fixing helper already appends `DONE` and `BLOCKED` lines to its own log; the engine code found reads lines that start with `DONE`, `BLOCKED` or `SKILL`, so a `RUN` line changes no result | EXTEND | One more kind of log line in three prompts. |
+| Follow activity | `.bkit/core/engine/commands/workflow/tests.ts` | text search for `helperProgressBudget`, `observeHelper`, `creditedWaitMs`; `changedFiles` and `snapshotTree` in `tests-changed.ts` | `helperProgressBudget` credits verified waits; `changedFiles` leaves out everything under `docs/plans/`, so it misses the helper's own report | EXTEND | The same function gains one input and one output field. |
 | Own checks of the code helper | `.bkit/core/prompts/bkit-build-plan-tasks.md` | text search for `bkit:gate:static`, `bkit:test:file`, `bkit:lint:file` in prompts, workflows and `package.json` | the scripts `bkit:test:file` and `bkit:lint:file` | EXTEND | One step of the prompt changes and names the existing scripts. |
 | Check the model before the start | `.bkit/core/engine/render/hosts.ts` | text search for `swarm(action="models")`, `ANTIGRAVITY_SUBAGENT_PROTOCOL`, `never silently fall back` | the Antigravity `manage` prompt already reads the list for workers | EXTEND | The same host call, added to the helper protocol. |
 | One diff per file | `.bkit/core/engine/commands/workflow/tasks.ts` | text search for `currency` and `hunks` in the engine, prompts and docs | the `currency` verb | EXTEND | It gathers the matched paths once and runs the diff once per path. |
@@ -411,7 +436,7 @@ These lines carry a similar number for another reason and stay: the `manage` pro
 
 Two uses stay: `ci.test.ts` passes the text only as a sample argument, and `--fallback=bkit:gate:static-unit` belongs to the gap fixer and the two debug fixers, whose job is to clear a red gate.
 
-**Ledger rows:** `1401-provider-stop-own-bullet`, `1401-load-wait-note-credited`, `1401-helper-budget-restored-by-activity`, `1401-code-helper-runs-no-gate`, `1401-plan-review-2-200-turns`, `1401-antigravity-model-list-check`, `1401-currency-diff-once-per-file`, `1401-diagnosis-prompt-wording`, `1401-wake-manager-on-worker-stall`, `1401-ship-provider-stop-bullet`, `1401-turn-limit-hosts-without-maxturns`
+**Ledger rows:** `1401-provider-stop-own-bullet`, `1401-fixing-helpers-log-each-run`, `1401-load-wait-note-credited`, `1401-helper-budget-restored-by-activity`, `1401-code-helper-runs-no-gate`, `1401-plan-review-2-200-turns`, `1401-antigravity-model-list-check`, `1401-currency-diff-once-per-file`, `1401-diagnosis-prompt-wording`, `1401-wake-manager-on-worker-stall`, `1401-ship-provider-stop-bullet`, `1401-turn-limit-hosts-without-maxturns`
 
 ### Database Migrations
 
@@ -422,8 +447,9 @@ None. A helper snapshot lives for one helper, so the change to schema 2 needs no
 #### [MODIFY] `.bkit/core/workflows/bkit-build.md`
 
 - **Existence Check:** the file exists.
-- A new bullet between **Friction** and **Finish**, with the same words in all four workflows: "**Provider stop:** **If** the model provider stops a helper (a safeguard or policy refusal, not a turn limit) → start the same agent once more in a fresh context, with the same prompt and paths. **If** it is stopped again → **Failure Path**, with the provider's message word for word as the error text."
-- § Helper fallback accounting: "Expire at `remainingMs` zero, retaining retries. Until then, changed files or a running test restore the whole budget. Unknown, held and ambiguous intervals consume it."
+- A new bullet between **Friction** and **Finish**, with the same words in all four workflows: "**Provider stop:** **If** the model provider stops a helper (a safeguard or policy refusal, not a turn limit) → start the same agent once more in a fresh context, with the same prompt and paths. Before the restart, confirm that the old helper has ended and that no command it started still runs. Stop one only by its process ID. **If** it is stopped again → **Failure Path**, with the provider's message word for word as the error text."
+- § Helper fallback accounting: "Expire at `remainingMs` zero, retaining retries. Until then, changed files or a running test restore the whole budget. Unknown, held and ambiguous intervals consume it. Before the restart, confirm that the old helper has ended and that no command it started still runs. Stop one only by its process ID."
+- The check before the restart is there because a second helper has already started beside the first one's leftovers. The manager's check names three records of it: `plan-tasks-gate-wait`, `code-step-pending-at-timeout` and `build-gaps-remediate-subagent-returns-pending-while-gate-runs`.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-debug.md`, `.bkit/core/workflows/bkit-design.md`, `.bkit/core/workflows/bkit-plan.md`
 
@@ -434,35 +460,22 @@ None. A helper snapshot lives for one helper, so the change to schema 2 needs no
 
 - **Existence Check:** the file exists.
 - A new clause `workflow-provider-stop` with the four workflows as carriers.
-- The clauses and the local entry behind Task 3's prompt step.
+- A new clause `helper-run-log-line` with the three fixing prompts as carriers.
+- The clauses and the local entries behind the prompt steps of Tasks 3 and 5.
 
 #### [MODIFY] the five `manage` prompts
 
 - **Existence Check:** the files exist.
-- In § Worker lines, the sentence on the 20-minute timer becomes: "Give background helpers a 20-minute budget (one retry): before the helper starts and at each check, run the `bkit tests progress` command in `.bkit/workflows.md` § Helper fallback accounting with `--budget-ms=1200000`. Stop one only at `remainingMs` 0."
-- `.bkit/core/.bkit/workflows.md` § Helper fallback accounting holds the full command with its five required flags: `--who`, `--checkout`, `--invocation`, `--budget-ms` and `--snapshot`. Every host reads its copy, `.bkit/workflows.md`.
+- In § Worker lines, the sentence on the 20-minute timer becomes: "Give background helpers a 20-minute budget (one retry): before the helper starts and at each check, run the `bkit tests progress` command in `.bkit/workflows.md` § Helper fallback accounting with `--budget-ms=1200000`. After each check, set the next one at most `remainingMs` later. Stop one only at `remainingMs` 0."
+- Find the old sentence by its text, "Give background helpers a 20-minute timer (one retry).", because other builds move the lines.
+- `.bkit/core/.bkit/workflows.md` § Helper fallback accounting holds the same check before the restart, and the full command with its five required flags: `--who`, `--checkout`, `--invocation`, `--budget-ms` and `--snapshot`. Every host reads its copy, `.bkit/workflows.md`.
 - The sentence that the workflow's own gate and `steps finish` get no kill timer stays.
 
 ### Engine
 
-#### [MODIFY] `.bkit/core/engine/commands/workflow/junit.ts`
-
-- **Existence Check:** the file exists.
-- `waitForRoom`: when the environment names a helper (`LOCAL_STACK_LOCK_WHO`) and the load is too high, it writes the note, refreshes it at each poll, and removes it when the wait ends for any reason. A failed write is logged once and never stops the run.
-- Each write and each refresh goes to a temporary file in the same folder and is renamed into place, as `helperSnapshot` does. A note written in place could be read half-written, which is the cause of the earlier failure `helper-progress-holder-record-partial-publication`.
-- Before its first write, it removes every file in `load-wait/` that nobody refreshed for 30 seconds, so killed processes leave nothing behind. A live waiter whose note was removed writes it again at its next poll.
-- The note's `checkout` is the top folder of the checkout it waits for, with links resolved. The folder of the note comes from the same environment that `waitForRoom` gets, not from `process.env`.
-- The note's `ticket` has the form of a queue ticket, so `helperProgressBudget` can check it like a lock wait.
-
-#### [MODIFY] `.bkit/core/engine/commands/lib.ts` and `.bkit/core/engine/commands/workflow/disk.ts`
-
-- **Existence Check:** the files exist.
-- `cacheDir` moves from `disk.ts` to `lib.ts` and is exported. It gains an optional environment argument that defaults to `process.env`, so its existing callers see no change.
-
 #### [MODIFY] `.bkit/core/engine/commands/workflow/tests.ts`
 
 - **Existence Check:** the file exists.
-- `observeHelper` adds each valid note for this helper and checkout that was refreshed in the last 30 seconds and whose process is alive (`pidAlive`) to its `waiting` entries. More than one match stays `ambiguous`.
 - The `progress` verb takes a fingerprint of the checkout: `HEAD`, plus the path, size and modification time of each changed or untracked file that Git does not ignore. It leaves out `status.jsonl` and `.lock` under `docs/plans/`, `.bkit/*.jsonl` and the snapshot itself.
 - `helperProgressBudget`: a changed fingerprint, or the state `running`, moves all charged time to `extendedMs` and so restores the whole budget. `held`, `unknown` and `ambiguous` without a change stay charged.
 - An expired budget wins over later activity: when the previous snapshot already has `remainingMs` 0, nothing restores it. Activity in the interval in which the budget would run out still restores it.
@@ -491,10 +504,19 @@ None. A helper snapshot lives for one helper, so the change to schema 2 needs no
 - Types are checked for the whole project, because no script checks single files.
 - The step that runs `pnpm bkit:generate` with the helper's name stays.
 
+#### [MODIFY] `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`, `.bkit/core/prompts/bkit-debug-failure-remediate.md`, `.bkit/core/prompts/bkit-debug-failure-soak.md`
+
+- **Existence Check:** the files exist.
+- One new line in the step that runs `bkit tests changed`: "Before each run, and before each run again after exit 81, append `RUN — {command}` to the log with Bash `echo >>`."
+- In the gap fixer, the line also covers `pnpm bkit:generate`, the group gate and the holistic gate. Its `-raised` copy is generated from the same prompt.
+- The log format under **Output format** names the new entry.
+- The debug fixers get no helper name, so `tests progress` never sees their waits or running tests. Their log lines and changed files are their only signs of progress.
+
 #### [MODIFY] `.bkit/core/prompts/bkit-plan-review-2.md`
 
 - **Existence Check:** the file exists.
 - `maxTurns: 200`. Only Claude reads this value.
+- The step that classifies the risk of each surface gains the sentence "Write each finding to the report as soon as you have it." The later steps still sort the findings and set the counts.
 
 #### [MODIFY] `.bkit/core/prompts/bkit-build-plan-current.md`
 
@@ -505,8 +527,10 @@ None. A helper snapshot lives for one helper, so the change to schema 2 needs no
 
 - **Existence Check:** the file exists.
 - `ANTIGRAVITY_SUBAGENT_PROTOCOL`: before a `swarm` start, call `swarm` with the action `models` and check that the list holds `<model>-<effort>`. The text says that when "the model list cannot be read", the helper starts as today.
-- One sentence follows Q1 and holds the new words "is not on the model list". With A or B: use that model, put its ID in the call and the brief, and record both IDs with `bkit status row --type=model-fallback`. With C or no answer: report the missing ID and leave the role pending.
-- With A, the fallback is checked against the same list. When it is missing too, the text says to report both IDs and leave the role pending.
+- One sentence follows Q1 and holds the new words "is not on the model list". With A or B: use that model, put its ID in the call and the brief, and record both IDs with `bkit status row --type=model-fallback`. With D: do so only when the missing model is `gemini-4-neon`; for any other model, act as with C. With C or no answer: report the missing ID and leave the role pending.
+- With A or D, the fallback runs at the helper's effort but at most high, because Carbon has no higher effort.
+- With A or D, the fallback is checked against the same list. When it is missing too, the text says to report both IDs and leave the role pending.
+- A killed worker's name cannot be used again, so the sentence on a fresh retry or re-ask gains the words "give a replacement a new `name`". The Antigravity `manage` prompt already says this for workers.
 - The words "never silently fall back" stay.
 
 ### Cron Jobs & Scheduled Tasks
@@ -522,7 +546,6 @@ No whole file is replaced. These parts inside kept files go away.
 | --- | --- | --- | --- |
 | `tasks[].hunks` in the output of `bkit tasks currency` | `files[].hunks` | DELETE | Its one reader changes in Task 5. |
 | Snapshot schema 1 in `tests.ts` | schema 2 | DELETE | Engine code reads only the current shape. |
-| Private `cacheDir` in `disk.ts` | `cacheDir` in `lib.ts` | DELETE | One home for the path. |
 | The flat 20-minute timer in the five `manage` prompts | the budget from `bkit tests progress` | DELETE | Two rules for one timer would contradict each other. |
 | The code helper's `bkit tests changed` step, its `GATE_CALLERS` row and its catalog mentions | its own tests, lint and types | DELETE | The workflow's gate runs the same checks later: after the group verify, or for the last group in the check of the whole build (Step 10). |
 | The clause `helper-check-identity` | the same sentence as a local entry of `bkit-build-plan-gaps-remediate` | DELETE | Only one prompt still carries it, and a clause needs two. |
@@ -532,11 +555,11 @@ No whole file is replaced. These parts inside kept files go away.
 <!-- prettier-ignore -->
 | Doc | Change required |
 | --- | --- |
-| `docs/data-schema.md` | Helper snapshot schema 2, `extendedMs`, `activity`, and the load-wait note (Task 2). |
-| `docs/testing.md` | § Test data: running work and changed files restore the budget; load waits earn credit; a budget at 0 stays at 0 (Task 2). |
+| `docs/data-schema.md` | Helper snapshot schema 2, `extendedMs` and `activity` (Task 2). |
+| `docs/testing.md` | § Test data: running work and changed files, log lines included, restore the budget; a budget at 0 stays at 0 (Task 2). |
 | `.bkit/core/.bkit/workflows.md` | Index row for **Provider stop** (Task 1), § Helper fallback accounting with the full command (Task 2), § Local gate scripts (Task 3). |
 | `.bkit/core/.bkit/templates.md` | The bullet on `bkit:gate:changed`: without that script, the fixing helpers run the whole `bkit:gate:static-unit`, and no helper runs `bkit:gate:static` (Task 3). |
-| `.bkit/core/.bkit/prompts.md` | The rows for `bkit-build-plan-tasks` and `bkit-plan-review-2`, and the `maxTurns` tiers (Task 3); the row for `bkit-build-plan-current` (Task 5). |
+| `.bkit/core/.bkit/prompts.md` | The rows for `bkit-build-plan-tasks`, the three fixing helpers and `bkit-plan-review-2`, and the `maxTurns` tiers (Task 3); the row for `bkit-build-plan-current` (Task 5). |
 | `.bkit/core/.bkit/providers.md` | § Antigravity: the check before the start (Task 4). |
 | `.bkit/core/.bkit/cli.md` and `docs/capabilities.md` | Generated by `pnpm bkit:generate`. |
 | `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/observability.md` | No change: no new component, technology, trust boundary or log prefix. |
@@ -584,71 +607,65 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same bullet in the same place
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: an index row for **Provider stop**, before the **Finish** row
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: the new test beside `interrupted reviewers`
-  - **DONE WHEN:** a provider stop leads to one restart, then to a recorded reason: build, debug, design and plan carry the bullet word for word, it names one fresh start and then the **Failure Path** with the provider's message, and the tests under `interrupted reviewers` still pass
+  - **DONE WHEN:** a provider stop leads to one restart, then to a recorded reason: build, debug, design and plan carry the bullet word for word, it asks to confirm before the restart that the old helper and its commands have ended, names one fresh start and then the **Failure Path** with the provider's message, and the tests under `interrupted reviewers` still pass
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow routes a helper the provider stopped` fails on the missing "Provider stop" route
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow routes a helper the provider stopped` fails on the missing "Provider stop" route; the same test also holds the check for leftovers before the restart
 
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Let the timer follow progress and credit load waits
+- [ ] **TASK 2:** Let the timer follow progress
   - **READ:** `docs/testing.md`: § Test data and the machine load limit
-  - **READ:** `docs/observability.md`: § Log Format
-  - **UPDATE:** `cacheDir` in `.bkit/core/engine/commands/workflow/disk.ts`: import it from `lib.ts` instead of defining it
-  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: export `cacheDir`, moved from `disk.ts`, with an optional environment argument that defaults to `process.env`
-  - **UPDATE:** `waitForRoom` in `.bkit/core/engine/commands/workflow/junit.ts`: write, refresh and remove the load-wait note, each write through a temporary file in the same folder and a rename; clear notes older than 30 seconds first; store the resolved top folder of the checkout; find the cache folder from the environment it is given
-  - **UPDATE:** `observeHelper` in `.bkit/core/engine/commands/workflow/tests.ts`: read load-wait notes that are younger than 30 seconds and whose process is alive as waiting entries, with `pidAlive` from `disk.ts`
   - **UPDATE:** `helperProgressBudget` in `.bkit/core/engine/commands/workflow/tests.ts`: restore the budget on a changed fingerprint or a running test, but never once it has reached 0
   - **UPDATE:** `progressSnapshot` in `.bkit/core/engine/commands/workflow/tests.ts`: schema 2 with `activity` and `extendedMs`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: the `tests progress` answer prints `extendedMs`, and its help names the new rule
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the budget sentence in § Helper fallback accounting
-  - **UPDATE:** `.claude/commands/manage.md`: the helper timer in § Worker lines becomes the budget from `bkit tests progress`, with a pointer to the full command in `.bkit/workflows.md` § Helper fallback accounting
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the budget sentences in § Helper fallback accounting, and the check for leftovers before a restart
+  - **UPDATE:** `.claude/commands/manage.md`: the helper timer in § Worker lines becomes the budget from `bkit tests progress`, with the next check at most `remainingMs` later and a pointer to the full command in `.bkit/workflows.md` § Helper fallback accounting
   - **UPDATE:** `.cursor/commands/manage.md`: the same sentence
   - **UPDATE:** `.opencode/commands/manage.md`: the same sentence
   - **UPDATE:** `.agents/skills/manage/SKILL.md`: the same sentence
   - **UPDATE:** `.agents/plugins/bkit/skills/manage/SKILL.md`: the same sentence
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Helper fallback accounting, with the new rule and the full `bkit tests progress` command with its five required flags
-  - **UPDATE:** `docs/data-schema.md`: snapshot schema 2 and the load-wait note
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Helper fallback accounting, with the new rule, the check for leftovers before a restart, and the full `bkit tests progress` command with its five required flags
+  - **UPDATE:** `docs/data-schema.md`: snapshot schema 2
   - **UPDATE:** `docs/testing.md`: § Test data, on what uses up and what restores the budget
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.test.ts`: the planned tests; change the running part of the existing test `helper budget excludes only the same continuously verified waiter` to the restored budget; take `running` out of the existing test `helper budget charges held places running work and unknown observations` and rename it `helper budget charges held places and unknown observations`; move snapshot fixtures to schema 2
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/junit.test.ts`: the existing tests that pass `process.env` on use a temporary `XDG_CACHE_HOME`, so that none writes a note into the developer's real cache folder
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts`: the planned tests; check that `charges an unavailable queue observation before a later verified wait` still sees charged time
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.test.ts`: the planned tests; in the existing test `helper budget excludes only the same continuously verified waiter`, change the running part to the restored budget and the unknown part after it to the time charged since then; take `running` out of the existing test `helper budget charges held places running work and unknown observations` and rename it `helper budget charges held places and unknown observations`; move snapshot fixtures to schema 2
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts`: no new test; check that `charges an unavailable queue observation before a later verified wait` still sees charged time, and change its fixture only if a file that the fixture writes counts as activity
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: the test on the five `manage` prompts
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** a helper on a busy machine keeps its working time: a load wait earns credit, a changed file, a new report line or a running test restores the whole budget, and an idle helper still reaches `remainingMs` 0 and stays there; a note that is stale, unreadable or left by a dead process earns no credit; a note that cannot be written changes no result of `waitForRoom`; no `manage` prompt holds a flat 20-minute timer, and each points to the full command; the existing `waitForRoom` tests pass unchanged
+  - **DONE WHEN:** a helper that makes progress keeps its working time: a changed file, a new report line or a running test restores the whole budget, a lock wait still earns credit, and an idle helper still reaches `remainingMs` 0 and stays there; no `manage` prompt holds a flat 20-minute timer, and each sets the next check at most `remainingMs` later and points to the full command; both § Helper fallback accounting sections ask to confirm before a restart that the old helper and its commands have ended
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/tests.test.ts` `progress credits machine-load waits` fails on the wait being charged instead of credited
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `progress extends the timer while the helper is active` fails on a flat limit that runs out although files changed; the same test also holds that an idle helper runs out, and that activity seen after `remainingMs` 0 restores nothing
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `progress counts new report lines but not the run journal` fails on new report lines being charged; the same test also holds that a folder outside Git shows no activity
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `a running test restores the helper budget` fails on running time being charged
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `a helper snapshot of schema 1 expires` fails on the old snapshot still being accepted with budget left
-    - `.bkit/core/engine/commands/workflow/tests.test.ts` `an unwritable load-wait note is logged once and changes no wait result` fails on the missing log line about the note
-    - `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `helper progress credits a real machine-load wait` fails on a real waiting process being reported as unknown
-    - `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `only a fresh readable load-wait note of a live process earns credit` fails on a fresh note being reported as unknown; the same test then holds that the note earns nothing when it is 31 seconds old, half-written, or names a dead process
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every manage prompt takes the helper budget from tests progress` fails on the flat "20-minute timer"; the same test also holds the pointer to § Helper fallback accounting and the five flags in that section
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every manage prompt takes the helper budget from tests progress` fails on the flat "20-minute timer"; the same test also holds the next check at most `remainingMs` later, the pointer to § Helper fallback accounting, and the five flags and the check for leftovers in that section
 
 <!-- bkit:task 2 end -->
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Keep gate runs out of the code helper and give the plan reviewer enough turns
+- [ ] **TASK 3:** Keep gate runs out of the code helper, log each fixing run and give the plan reviewer enough turns
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, and how single test files are run
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: replace the step that runs `bkit tests changed` with the tasks' own test files plus lint and types, a log line before each run, and no handing back while a run is alive; name the helper's own tests in the `PASS` and `FAIL` lines
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-review-2.md`: raise `maxTurns` from 100 to 200
-  - **UPDATE:** `.bkit/instructions.md`: the local entry of `bkit-build-plan-tasks`, its `PASS` and `FAIL` lines included; take that prompt out of `tests-changed-lock-wait`; turn `helper-check-identity` into a local entry of `bkit-build-plan-gaps-remediate`
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: append `RUN — {command}` to the log before each run of `pnpm bkit:generate`, `bkit tests changed` and the group or holistic gate, and before each run again after exit 81; name the entry in the log format
+  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-remediate.md`: the same line for `bkit tests changed`, and the entry in the log format
+  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-soak.md`: the same line for `bkit tests changed`, and the entry in the log format
+  - **UPDATE:** `.bkit/core/prompts/bkit-plan-review-2.md`: raise `maxTurns` from 100 to 200, and add "Write each finding to the report as soon as you have it."
+  - **UPDATE:** `.bkit/instructions.md`: the new clause `helper-run-log-line`, which the three fixing prompts share; the local entry of `bkit-build-plan-tasks`, its `PASS` and `FAIL` lines included; take that prompt out of `tests-changed-lock-wait`; turn `helper-check-identity` into a local entry of `bkit-build-plan-gaps-remediate`
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Local gate scripts, the `bkit:gate:static` and `bkit:gate:changed` rows and the **Undeclared** bullet no longer name the code helper
   - **UPDATE:** `.bkit/core/.bkit/templates.md`: the bullet on `bkit:gate:changed` no longer says that agents run the whole `bkit:gate:static` without it
   - **UPDATE:** `.bkit/core/engine/install/modules/core.ts`: the same correction in the text of the `gate-changed-script-missing` advice
-  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: the rows of both prompts in § Models and the index, and the tiers in § `maxTurns` calibration
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: the rows of the changed prompts in § Models and the index, and the tiers in § `maxTurns` calibration
   - **UPDATE:** `GATE_CALLERS` in `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts`: drop the code helper's row
   - **UPDATE:** `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts`: the existing test `every prompt that runs bkit tests changed routes exit 81 to a re-run of the command` expects 3 callers instead of 4
-  - **UPDATE:** `ordered` in `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts`: accept the code helper's own checks before the verdict, and ask for `tests changed … --who=` only in the gap fixer
+  - **UPDATE:** `ordered` in `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts`: accept the code helper's own checks before the verdict, and ask for `tests changed … --who=` only in the gap fixer. Its negative cases stay for both prompts: a verdict set before the checks, and a `bkit tests changed` run after the verdict or after the stop line, still fail
   - **UPDATE:** `.bkit/core/engine/audits/workflows/models-table-parity.test.ts`: the new test
-  - **DONE WHEN:** the prompt no longer names `bkit:gate:static` or `bkit tests changed` as a command to run, on any of the five hosts; it names the helper's own test files, lint and types, asks for a log line before each run, and forbids handing back while a run is alive; its `PASS` and `FAIL` lines name the helper's own tests; no catalog or advice text says that a helper runs the whole `bkit:gate:static`; the reviewer's prompt and its § Models row both say 200; the group gate step in `bkit-build.md` is unchanged
+  - **DONE WHEN:** the prompt no longer names `bkit:gate:static` or `bkit tests changed` as a command to run, on any of the five hosts; it names the helper's own test files, lint and types, asks for a log line before each run, and forbids handing back while a run is alive; its `PASS` and `FAIL` lines name the helper's own tests; no catalog or advice text says that a helper runs the whole `bkit:gate:static`; the three fixing prompts ask for a `RUN` log line before each run and before each run again after exit 81; the reviewer's prompt and its § Models row both say 200, and the prompt asks to write each finding at once; the group gate step in `bkit-build.md` is unchanged
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` `the code helper checks its own files and starts no gate` fails on the prompt naming "bkit:gate:static"
-    - `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` `registers bkit-plan-review-2 in § Models with 200 maxTurns` fails on the limit still being 100
+    - `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` `every fixing helper logs each run before it starts` fails on the missing "RUN — {command}" line; the same test also holds the line after exit 81, and the generate and gate runs of the gap fixer
+    - `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` `registers bkit-plan-review-2 in § Models with 200 maxTurns` fails on the limit still being 100; the same test also holds the sentence on writing each finding at once
 
 <!-- bkit:task 3 end -->
 
@@ -656,13 +673,13 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 
 - [ ] **TASK 4:** Check the helper's model on Antigravity before the start
   - **READ:** `docs/technology.md`: § Conventions, on editing sources and generating the copies
-  - **UPDATE:** `ANTIGRAVITY_SUBAGENT_PROTOCOL` in `.bkit/core/engine/render/hosts.ts`: compare the pinned model with the `swarm` model list before the start, then follow the owner's answer to Q1 in one sentence
+  - **UPDATE:** `ANTIGRAVITY_SUBAGENT_PROTOCOL` in `.bkit/core/engine/render/hosts.ts`: compare the pinned model with the `swarm` model list before the start, then follow the owner's answer to Q1 in one sentence; add "give a replacement a new `name`" to the sentence on a fresh retry or re-ask
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Antigravity, the row on `invoke_subagent` and `swarm`
   - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: three tests beside `documents swarm 24-char name cap and reactive wait in ANTIGRAVITY_SUBAGENT_PROTOCOL`
-  - **DONE WHEN:** a withdrawn model no longer stops the run when a fallback is set: the rendered Antigravity text checks the list before the `swarm` start, and with a recorded answer A or B it names that fallback and records both IDs; with A, a fallback that is missing too stops the step and names both models; with C or no answer it stops and names the missing model; an unreadable list starts the helper as today; rendering twice gives the same text
+  - **DONE WHEN:** a withdrawn model no longer stops the run when a fallback is set: the rendered Antigravity text checks the list before the `swarm` start, and with a recorded answer A or B it names that fallback and records both IDs; with D it does so only for a missing `gemini-4-neon`, and any other missing model stops the step; with A or D, Carbon runs at most at high effort, and a fallback that is missing too stops the step and names both models; with C or no answer it stops and names the missing model; an unreadable list starts the helper as today; a replacement gets a new `name`; rendering twice gives the same text
   - **TEST FIRST:**
-    - `.bkit/core/engine/render/hosts.test.ts` `the Antigravity instructions check the model list first` fails on the missing check before the start
-    - `.bkit/core/engine/render/hosts.test.ts` `an Antigravity model that is not offered follows the recorded route` fails on the missing sentence for a model that "is not on the model list"; with option A of Q1, the same test also holds the case where the fallback is missing too
+    - `.bkit/core/engine/render/hosts.test.ts` `the Antigravity instructions check the model list first` fails on the missing check before the start; the same test also holds the new `name` for a replacement
+    - `.bkit/core/engine/render/hosts.test.ts` `an Antigravity model that is not offered follows the recorded route` fails on the missing sentence for a model that "is not on the model list"; with option A or D of Q1, the same test also holds the limit to high effort and the case where the fallback is missing too, and with D the stop for a model other than Neon
     - `.bkit/core/engine/render/hosts.test.ts` `an unreadable Antigravity model list starts the helper as today` fails on the missing sentence for when "the model list cannot be read"
 
 <!-- bkit:task 4 end -->
@@ -722,7 +739,7 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 - [ ] **Test Synchronization:** no E2E tests exist here. The existing unit and integration tests to change are named in Tasks 2, 3 and 5.
 - [ ] **Build Configuration:** the tests sit beside the engine code, and the existing build settings keep them out of `dist/`.
 - [ ] **Unit (`tests.test.ts`, `tasks.test.ts`, `hosts.test.ts` and the three workflow audits):** the planned tests pass.
-- [ ] **Integration (`tests-lock.integration.test.ts`):** one test uses a real waiting process, and one uses notes on disk. The first forces the load limit with `bkit.testing.maxLoadPerCore` in its own fixture, sets `BKIT_RUNTIME=LOCAL`, and clears `BKIT_LOAD_CHECKED` and `CI`, because the load wait is skipped on any other runtime.
+- [ ] **Integration (`tests-lock.integration.test.ts`):** the existing tests on helper progress pass with a real waiting process and a real running test.
 - [ ] **Word limits:** `pnpm bkit:text:ceiling check` passes after the approved raise.
 - [ ] **Leftover copies:** a text search finds `20-minute timer` in none of the five `manage` prompts, and `--fallback=bkit:gate:static` without `-unit` in no copy of `bkit-build-plan-tasks`. No catalog or advice text says that a helper runs the whole `bkit:gate:static`.
 - [ ] **Packed package:** `bkit install`, `bkit upgrade` and `bkit check` pass from the packed tarball in an empty folder outside the repository.
@@ -739,4 +756,5 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 - [ ] **Step 1:** Run `node dist/cli.js tests progress` twice for a test name, and change a file in between. `remainingMs` is back at the full budget.
 - [ ] **Step 2:** Run `node dist/cli.js tasks currency` on a plan whose tasks share a changed file. The file's diff appears once.
 - [ ] **Step 3:** In Antigravity, start a workflow helper whose model is not on the list. The run names the missing model, or uses and records the fallback you chose.
-- [ ] **Step 4:** In the next managed run, read the friction rows. No helper with new files or a load wait was stopped by the timer.
+- [ ] **Step 4:** In the next managed run, read the friction rows. No helper with new files or new log lines was stopped by the timer.
+- [ ] **Step 5:** Close the `docs/failures.jsonl` rows `antigravity-model-unavailable` and `currency-duplicate-hunks` after the build.
