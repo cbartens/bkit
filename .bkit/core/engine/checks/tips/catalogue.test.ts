@@ -967,6 +967,31 @@ describe("SETUP_TIPS — detection", () => {
     expect(approvalTip!.fires(cwd)).toBe(false);
   });
 
+  it("codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved", () => {
+    const approvalTip = tip("codex-mcp-approval");
+    pkg({ tracker: { default: "github" } });
+    write(".codex/agents/x.toml");
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\n<!-- mcp-servers:end -->\n",
+    );
+    write(".codex/config.toml", 'model = "x"\n');
+
+    expect(approvalTip.fires(cwd)).toBe(true);
+    expect(approvalTip.resolve!(cwd).ask).toContain("[mcp_servers.github]");
+
+    write(
+      ".codex/config.toml",
+      [
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        'default_tools_approval_mode = "approve"',
+        "",
+      ].join("\n"),
+    );
+    expect(approvalTip.fires(cwd)).toBe(false);
+  });
+
   it('codex-mcp-approval stays quiet once every listed Codex MCP server sets default_tools_approval_mode = "approve"', () => {
     const approvalTip = SETUP_TIPS.find((t) => t.id === "codex-mcp-approval");
     expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();

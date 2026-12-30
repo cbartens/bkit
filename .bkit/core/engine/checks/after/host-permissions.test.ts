@@ -534,6 +534,170 @@ describe("host-permissions", () => {
       expect(finding?.action).toMatch(/~\/\.codex\/bkit\.config\.toml.*codex --profile bkit/);
     }
   });
+
+  it("flags a home default_permissions profile the home file never defines and names the file", () => {
+    for (const content of [
+      'default_permissions = "bkit"\n',
+      "default_permissions = 'work'\n",
+      'default_permissions = "bkit"\n\n[permissions.other]\nextends = ":workspace"\n',
+    ]) {
+      const file = writeUser("BKIT_CODEX_USER_CONFIG", content);
+
+      const findings = detectUserHostSettings(tmpDir);
+
+      expect(findings, content).toHaveLength(1);
+      expect(findings[0]?.severity).toBe("advisory");
+      expect(findings[0]?.detect).toContain(file);
+      expect(findings[0]?.detect).toContain("default_permissions");
+      expect(findings[0]?.action).toContain(file);
+      expect(findings[0]?.action).toContain('default_permissions = ":workspace"');
+      expect(fs.readFileSync(file, "utf-8")).toBe(content);
+    }
+
+    // A selector the home file does define, a built-in one, or none at all is quiet.
+    for (const content of [
+      'model = "x"\n',
+      'default_permissions = ":workspace"\n\n[permissions.bkit]\nextends = ":workspace"\n',
+      'default_permissions = "bkit"\n\n[permissions.bkit]\nextends = ":workspace"\n',
+      'default_permissions = "bkit"\n\n[permissions.bkit.network]\nenabled = true\n',
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", content);
+      expect(detectUserHostSettings(tmpDir), content).toEqual([]);
+    }
+
+    // The selector in the project file alone says nothing about the home file.
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, ".codex", "config.toml"), 'default_permissions = "bkit"\n');
+    writeUser("BKIT_CODEX_USER_CONFIG", "");
+    expect(detectUserHostSettings(tmpDir)).toEqual([]);
+  });
+
+  it("never recommends approval_policy never or on-failure or home network and Git exceptions", () => {
+    for (const content of [
+      'approval_policy = "untrusted"\napprovals_reviewer = "user"\n',
+      'approval_policy = "on-request"\napprovals_reviewer = "user"\n',
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", content);
+      expect(detectUserHostSettings(tmpDir), content).toEqual([]);
+    }
+
+    for (const content of [
+      'sandbox_mode = "workspace-write"\n',
+      "sandbox_mode = 'workspace-write'\n",
+      'sandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+      "sandbox_mode = 'workspace-write'\ndefault_permissions = 'bkit'\n",
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", content);
+
+      const findings = detectUserHostSettings(tmpDir);
+      const sandbox = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+      expect(sandbox, content).toBeDefined();
+      expect(sandbox?.action).toContain("sandbox_mode");
+      expect(sandbox?.action).toContain("[sandbox_workspace_write]");
+      expect(sandbox?.action).toContain(".codex/config.toml");
+      expect(sandbox?.action).toContain("**`bkit`**");
+      for (const finding of findings) {
+        expect(finding.action).not.toMatch(/"never"|"on-failure"/);
+        expect(finding.action).not.toMatch(/network\.enabled|"\.git"|\.git\/hooks/);
+      }
+    }
+  });
+
+  it("flags Claude defaultMode manual beside default and plan", () => {
+    for (const mode of ["manual", "default", "plan"]) {
+      const file = writeUser(
+        "BKIT_CLAUDE_USER_CONFIG",
+        JSON.stringify({ permissions: { defaultMode: mode } }),
+      );
+
+      const findings = detectUserHostSettings(tmpDir);
+
+      expect(findings, mode).toHaveLength(1);
+      expect(findings[0]?.id).toMatch(/^host-user-permission-mode-/);
+      expect(findings[0]?.severity).toBe("advisory");
+      expect(findings[0]?.detect).toContain(file);
+      expect(findings[0]?.detect).toContain(`"${mode}"`);
+      expect(findings[0]?.action).toContain("acceptEdits");
+      expect(findings[0]?.action).toContain("Bypass permissions");
+    }
+    for (const mode of ["acceptEdits", "bypassPermissions", "auto"]) {
+      writeUser("BKIT_CLAUDE_USER_CONFIG", JSON.stringify({ permissions: { defaultMode: mode } }));
+      expect(detectUserHostSettings(tmpDir), mode).toEqual([]);
+    }
+  });
+
+  it("flags the Antigravity Request Review preset AGENT_PERMISSION_PRESET_DEFAULT and not Auto or Turbo", () => {
+    const preset = (value: string): string =>
+      JSON.stringify({ userSettings: { permissionPreset: value } });
+    const file = writeUser(
+      "BKIT_ANTIGRAVITY_USER_CONFIG",
+      preset("AGENT_PERMISSION_PRESET_DEFAULT"),
+    );
+
+    const findings = detectUserHostSettings(tmpDir);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-user-permission-preset-/);
+    expect(findings[0]?.detect).toContain(file);
+    expect(findings[0]?.detect).toContain("Request Review");
+    expect(findings[0]?.action).toContain("AGENT_PERMISSION_PRESET_AUTO");
+    expect(findings[0]?.action).toContain("AGENT_PERMISSION_PRESET_TURBO");
+
+    for (const value of ["AGENT_PERMISSION_PRESET_AUTO", "AGENT_PERMISSION_PRESET_TURBO"]) {
+      writeUser("BKIT_ANTIGRAVITY_USER_CONFIG", preset(value));
+      expect(detectUserHostSettings(tmpDir), value).toEqual([]);
+    }
+  });
+
+  it("lists missing Antigravity Deny grants only when the project installs Antigravity", () => {
+    const grants = [
+      "command(git push --force)",
+      "command(git push -f)",
+      "command(git push origin main)",
+      "command(git stash drop)",
+      "command(git stash clear)",
+      "command(bkit manage end)",
+      "command(./node_modules/.bin/bkit manage end)",
+      "command(sudo)",
+    ];
+    const config = (deny: string[]): string =>
+      JSON.stringify({
+        userSettings: {
+          permissionPreset: "AGENT_PERMISSION_PRESET_TURBO",
+          globalPermissionGrants: { deny },
+        },
+      });
+    writeUser("BKIT_ANTIGRAVITY_USER_CONFIG", config([]));
+    expect(detectUserHostSettings(tmpDir)).toEqual([]);
+
+    fs.mkdirSync(path.join(tmpDir, ".agents", "plugins", "bkit"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, ".agents", "plugins", "bkit", "plugin.json"), "{}\n");
+
+    const file = writeUser("BKIT_ANTIGRAVITY_USER_CONFIG", config([]));
+    const none = detectUserHostSettings(tmpDir);
+
+    expect(none).toHaveLength(1);
+    expect(none[0]?.severity).toBe("advisory");
+    for (const grant of grants) expect(text(none)).toContain(grant);
+    expect(none[0]?.action).toContain("Tool Permissions");
+    expect(none[0]?.action).toContain("~/.gemini/config/projects/");
+    expect(none[0]?.action).toMatch(/bkit does not write/);
+    expect(text(none)).not.toMatch(/\bAsk\b|command\([^)]*\*/);
+    expect(fs.readFileSync(file, "utf-8")).toBe(config([]));
+
+    const present = grants.filter((_, i) => i % 2 === 0);
+    const missing = grants.filter((_, i) => i % 2 === 1);
+    writeUser("BKIT_ANTIGRAVITY_USER_CONFIG", config(present));
+    const some = detectUserHostSettings(tmpDir);
+
+    expect(some).toHaveLength(1);
+    for (const grant of missing) expect(text(some)).toContain(grant);
+    for (const grant of present) expect(text(some)).not.toContain(grant);
+
+    writeUser("BKIT_ANTIGRAVITY_USER_CONFIG", config(grants));
+    expect(detectUserHostSettings(tmpDir)).toEqual([]);
+  });
 });
 
 it("a missing Grok owner-answer row raises no advisory", () => {

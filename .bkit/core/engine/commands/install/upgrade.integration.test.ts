@@ -896,6 +896,39 @@ describe("generated cloud setup docs through install, upgrade, check and uninsta
     expect(combinedOutput(install) + combinedOutput(upgrade)).not.toContain("known-secret");
   });
 
+  it(
+    "upgrade merges bkit keys into existing .codex/config.toml without dropping consumer mcp_servers",
+    () => {
+      expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--codex"]).status).toBe(0);
+      const servers = [
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        'bearer_token_env_var = "BKIT_GH_TOKEN"',
+        "",
+      ].join("\n");
+      const config = path.join(tmpDir, ".codex", "config.toml");
+      fs.writeFileSync(config, servers, "utf-8");
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const merged = fs.readFileSync(config, "utf-8");
+      expect(merged).toContain(servers);
+      const root = merged.slice(0, merged.indexOf("\n["));
+      expect(root).toContain('default_permissions = "bkit"');
+      expect(root).toContain('approval_policy = "on-request"');
+      expect(merged).toContain("[permissions.bkit]");
+      expect(merged).toContain('extends = ":workspace"');
+    },
+    localLimit(180_000),
+  );
+
   it("a repo without the Antigravity host gets no Antigravity doc from install or upgrade", () => {
     expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
     const pkgPath = path.join(tmpDir, "package.json");

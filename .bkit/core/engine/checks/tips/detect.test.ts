@@ -710,6 +710,41 @@ describe("codexUnapprovedMcpServers", () => {
     expect(codexUnapprovedMcpServers(noContextDir)).toEqual([]);
   });
 
+  it("names the configured tracker when its Codex mcp_servers table is missing or not approved", () => {
+    const tracker = (name: string) =>
+      write("package.json", JSON.stringify({ bkit: { tracker: { default: name } } }));
+    const table = (name: string, ...lines: string[]) =>
+      write(
+        ".codex/config.toml",
+        [`[mcp_servers.${name}]`, 'url = "https://example.com/mcp"', ...lines, ""].join("\n"),
+      );
+    const approved = 'default_tools_approval_mode = "approve"';
+    writeMcpServersBlock([]);
+    tracker("github");
+
+    table("stripe", approved);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github", 'default_tools_approval_mode = "prompt"');
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github", "enabled = false", approved);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github", approved);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual([]);
+
+    // Listed under mcp-servers as well, the tracker is named once.
+    writeMcpServersBlock(["github"]);
+    table("github");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+
+    writeMcpServersBlock([]);
+    tracker("linear");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["linear"]);
+    tracker("none");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual([]);
+  });
+
   it("codexUnapprovedMcpServers ignores [mcp_servers.<name>.tools.<tool>] keys, inline comments and disabled servers", () => {
     writeMcpServersBlock([
       "subtable_only",

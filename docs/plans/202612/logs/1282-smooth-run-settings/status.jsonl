@@ -36,3 +36,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:54:51Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-install-skills/-/1/comment","hash":"89999e27e175ec3408266f8fad1bd1c4051b3617ce7232240a2dfbd1648336a5","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8207940892","at":"2026-12-30T02:54:52Z"}
 {"type":"step-done","workflow":"build","step":"build-install-skills","status":"DONE","at":"2026-12-30T02:54:52Z","parentSha":"c35de38ba113055f14e880815ff789c97449091e","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-install-skills.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:54:55Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:54:59Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:54:59Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T02:54:59Z","parentSha":"8b66a1d72598073f654980e5d1cc0c4b732aca8c","artifacts":[],"group":1,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:54:59Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:04:37Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/1/1/comment","hash":"9310cfa62083d556caa88849341d51b7dd83a489769ffbcb0c95a8b69b85e947","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8208144751","at":"2026-12-30T03:04:38Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T03:04:38Z","parentSha":"8b66a1d72598073f654980e5d1cc0c4b732aca8c","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-plan-tests-1-log.md"],"verdict":"PASS","attempt":1,"group":1}
