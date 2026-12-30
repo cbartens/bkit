@@ -5,14 +5,9 @@ Plan: docs/plans/202612/1316-build-takeover-gaps-plan.md
 Group: 2
 Verify attempt: 5
 
-**Q2 — Task 8:** The check that compares the plan with the accepted conditions refuses a good condition when bold marks stand right beside an underscore inside a name (for example "**snake**_case_name" in the issue and "snake_case_name" in the plan). It only refuses a good plan, and none of the 361 stored input and plan files holds this form. The manager's limit forbids another repair of this pattern in this run. May it stay as it is?
-A) Accept — the item is recorded as accepted and the build moves on
-B) Fix now — one more fix round runs before the build moves on
-Recommended: A) Accept — step 6: no stored file holds this form, a refusal prints the exact condition to copy, and each repair of this pattern so far left another rare form open
-Default if unanswered: the run waits for you; taken as A when nobody can be asked
+The engine takes no questions per gap at this second used-up pause, so the two gaps stand here as text. Both are in `EMPHASIS` in `.bkit/core/engine/commands/workflow/tests.ts`. The manager's limit for Task 13 forbids another repair of it in this run.
 
-**Q3 — Task 13:** The same check lets a changed condition pass when only its asterisks differ in one rare way (for example "Pass **kwargs and a*b on." in the issue and "Pass *kwargs and ab on." in the plan). Letters and digits are still compared, a missing condition is still refused, and none of the 361 stored files holds this form. The fix of Task 13 introduced it. The manager's limit forbids another repair of this pattern in this run. May it stay as it is?
-A) Accept — the item is recorded as accepted and the build moves on
-B) Fix now — one more fix round runs before the build moves on
-Recommended: A) Accept — step 6: no stored file holds this form, and no word of a condition can be lost through it
-Default if unanswered: the run waits for you; taken as A when nobody can be asked
+- Task 8: a good condition is refused when bold marks stand right beside an underscore inside a name. The input `The **snake**_case_name field is kept.` and the plan `The snake_case_name field is kept.` do not match. It only refuses a good plan. None of the 361 stored input and plan files holds this form. The code before group 2 accepted the pair.
+- Task 13: a changed condition passes when only its asterisks differ in one rare way. The input `Pass **kwargs and a*b on.` and the plan `Pass *kwargs and ab on.` match. Letters and digits are still compared, and a missing condition is still refused. None of the 361 stored files holds this form. The code before Task 13 refused the pair.
+
+The worker recommends leaving both as they are (step 6): no stored file holds either form, no word of a condition can be lost through them, and most repairs of this function left another rare form open.
