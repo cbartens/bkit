@@ -3553,6 +3553,19 @@ describe("bkit tests plan-check", () => {
     ],
   });
 
+  /** An input of a session prompt heading and then `lines`. */
+  const writeRaw = (...lines: string[]) =>
+    fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+  /** The plan check could not read the input and names its line `line`. */
+  const unreadAt = (line: number) => ({
+    code: 1,
+    problems: [
+      expect.objectContaining({
+        message: expect.stringMatching(new RegExp(`could not read the input.*\\b${line}\\b`)),
+      }),
+    ],
+  });
+
   it("plan-check accepts a condition wrapped over two plan lines", async () => {
     writeInput([KEPT], [DECIDED]);
     converted(
@@ -3704,9 +3717,6 @@ describe("bkit tests plan-check", () => {
   it("plan-check says it could not read an input whose criteria heading the parser misses", async () => {
     const criteria = ["", "- A b c.", "- D e f.", ""];
     converted("## Success Criteria", ...criteria);
-    const writeRaw = (...lines: string[]) =>
-      fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
-
     for (const [before, heading] of [
       // The heading is part of the HTML block that `</details>` starts.
       [["Build it.", "", "</details>"], "## Success Criteria"],
@@ -3775,6 +3785,51 @@ describe("bkit tests plan-check", () => {
     // A changed link text is still refused.
     converted("## Success Criteria", "", see("the a \\[c\\]"));
     expect(await compared()).toEqual(lostOnly("See"));
+  });
+
+  it("plan-check says it could not read an input whose open code block is closed by a later one", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+    // The indented closing marks leave the list item, so they open a block that hides the criteria.
+    const open = ["1. Run the command:", "   ```bash", "npm test", "   ```", ""];
+    const criteria = ["## Success Criteria", "", "- A b c.", "- D e f.", ""];
+
+    for (const marks of ["```js", "```"]) {
+      writeRaw(...open, ...criteria, marks, "x();", "```");
+      // The first missed line of the input is the hidden heading.
+      const at = lineOf("input.md", "## Success Criteria");
+      expect(await compared(), marks).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check reports a missed heading between comment marks that are no comment", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+
+    // Marks in a code span, or behind a backslash, open no comment.
+    for (const opening of ["Write `<!--` here.", "Write \\<!-- here."]) {
+      // The heading is part of the HTML block that `</details>` starts.
+      writeRaw(
+        ...[opening, "", "</details>"],
+        ...["## Success Criteria", "", "- A b c.", "- D e f.", ""],
+        "End it with `-->`.",
+      );
+      const at = lineOf("input.md", "## Success Criteria");
+      expect(await compared(), opening).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check accepts a criteria heading quoted in an indented or a four-mark code block", async () => {
+    converted("## Success Criteria", "", "- A b c.", "- D e f.");
+    const criteria = ["", "## Success Criteria", "", "- A b c.", "- D e f.", ""];
+
+    for (const quoted of [
+      // The four marks close only at four marks, so the three-mark block inside is text.
+      ["````md", "```md", "## Success Criteria", "- X y z.", "```", "````"],
+      // An indented block has no closing marks to miss.
+      ["    ## Success Criteria", "    - X y z."],
+    ]) {
+      writeRaw("Build it.", "", ...quoted, ...criteria);
+      expect(await compared(), JSON.stringify(quoted)).toEqual(HELD);
+    }
   });
 
   it("plan-check ignores a comment that runs on after text or a list marker", async () => {

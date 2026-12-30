@@ -30,3 +30,7 @@ SOURCE — TASK 8: "could not read the input" and the line number of the unread 
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose criteria heading the parser misses`
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change in a wide table row, a link title or a decision below a table`
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a link text with emphasis and an escaped bracket`
+SOURCE — TASK 8: "could not read the input: its line {n}" and the unread-line rule from .bkit/core/engine/commands/workflow/tests.ts unreadLine; how marked 18.4.4 reads each form checked by running the plan check
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose open code block is closed by a later one`
+WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reports a missed heading between comment marks that are no comment`
+WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a criteria heading quoted in an indented or a four-mark code block`
