@@ -22,6 +22,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { lexer, type Token, type Tokens } from "marked";
+
 import {
   BKIT_GATE_CHANGED_SCRIPT,
   BKIT_LINT_FILE_SCRIPT,
@@ -71,7 +73,6 @@ import {
   derivedTestMatrix,
   fenceNeverClosed,
   isEngineAppendedGroupTitle,
-  nextFence,
   parsePlanBlocks,
   reuseInventory,
   spanValue,
@@ -1241,214 +1242,59 @@ function ledgerRowProblems(root: string, text: string): PlanProblem[] {
   ];
 }
 
-/** A line with its tabs as spaces up to the next Markdown tab stop. */
-function expandTabs(line: string): string {
-  let out = "";
-  for (const char of line) out += char === "\t" ? " ".repeat(4 - (out.length % 4)) : char;
-  return out;
-}
-
-/** The start of a quote or a list item, with the spaces before its content. */
-const CONTAINER_START = /^ {0,3}(?:(>) ?|(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=\S)| |$))/;
-
-/** The container starts that end an open paragraph: a quote, or an item with text, numbered 1 if at all. */
-const INTERRUPTS_PARAGRAPH = /^ *(?:>|(?:[-*+]|1[.)]) +\S)/;
-
-/** A blank line, heading, fence, thematic break or comment: none of them continues a paragraph. */
-const ENDS_PARAGRAPH = /^ {0,3}(?:#{1,6}(?: |$)|`{3,}[^`]*$|~{3}|<!--|([-*_])(?: *\1){2,} *$)|^ *$/;
-
-/** A line's text inside the open containers, and how many of them it continues. */
-function insideContainers(line: string, containers: RegExp[]): { rest: string; depth: number } {
-  let rest = line;
-  let depth = 0;
-  for (const prefix of containers) {
-    const m = prefix.exec(rest);
-    if (m === null) break;
-    rest = rest.slice(m[0].length);
-    depth++;
-  }
-  return { rest, depth };
-}
+/** An HTML comment, up to the first `-->` that no other `<!--` precedes. */
+const COMMENT = /<!--(?:-?>|(?:(?!<!--)[\s\S])*?-->)/g;
 
 /**
- * The last line of a comment block opened at line `at`, and the text after its `-->`: null when
- * another comment opens on a later line first. Null when its containers end before a `-->`.
+ * Inline Markdown as its visible text: no comments, emphasis marks or escapes. Code spans and
+ * other marks stay as written, and so does a link whose address differs from its text.
  */
-function commentEnd(
-  lines: string[],
-  at: number,
-  containers: RegExp[],
-): { last: number; tail: string | null } | null {
-  const opener = lines[at]!;
-  const same = opener.indexOf("-->", opener.indexOf("<!--") + 2);
-  if (same >= 0) return { last: at, tail: opener.slice(same + 3) };
-  let nested = false;
-  for (let i = at + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (insideContainers(line, containers).depth < containers.length) return null;
-    const [before, ...after] = line.split("-->");
-    nested ||= before!.includes("<!--");
-    if (after.length > 0) return { last: i, tail: nested ? null : after.join("-->") };
-  }
-  return null;
+function inlineText(tokens: Token[]): string {
+  const parts = tokens.map((token) => {
+    if (token.type === "br") return "\n";
+    if (token.type === "checkbox") return "";
+    if (token.type === "html") return token.raw.replace(COMMENT, "");
+    if (token.type === "escape") return token.text;
+    const inner = "tokens" in token ? inlineText(token.tokens ?? []) : "";
+    if (token.type === "strong" || token.type === "em") return inner;
+    if (token.type === "link" && (inner === token.href || !token.raw.startsWith("["))) return inner;
+    if (inner === "" || !("text" in token)) return token.raw;
+    return token.raw.replace(token.text, () => inner);
+  });
+  return parts.join("");
 }
-
-/**
- * A paragraph or heading without its HTML comments. A marker in a code span stays, and so does
- * one that no `-->` follows before the next `<!--`.
- */
-const withoutComments = (text: string) =>
-  text.replace(/(`+)[^`]*\1|<!--(?:-?>|(?:(?!<!--)[\s\S])*?-->)/g, (m) =>
-    m.startsWith("`") ? m : "",
-  );
-
-/**
- * A pair of emphasis marks and the text between them. A `*` mark between two letters or digits
- * can open or close a pair, as in Markdown; a `_` mark inside a word is text.
- */
-const EMPHASIS =
-  /(?<![\p{L}\p{N}\\*_])(\*{1,3}|_{1,3})(?!\s)(.*?)(?<![\s\\])\1(?![*_])(?:(?![\p{L}\p{N}])|(?<=[\p{L}\p{N}]\*{1,3})(?<=[\p{L}\p{N}]\1))|(?<=[\p{L}\p{N}])(\*{1,3})(?=[\p{L}\p{N}])(.*?)(?<![\s\\*])\3(?![*_])(?:(?![\p{L}\p{N}])|(?<=[\p{L}\p{N}]\*{1,3}))/gu;
-
-/** A condition without emphasis marks, link brackets and escapes outside code spans, its spaces collapsed. */
-function plainText(text: string): string {
-  const spans: string[] = [];
-  let plain = text.replace(/(`+)[^`]*\1/g, (span) => `\u0000${spans.push(span) - 1}\u0000`);
-  for (let before = ""; before !== plain;) {
-    before = plain;
-    plain = plain.replace(EMPHASIS, "$2$4");
-  }
-  return plain
-    .replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/g, "$1")
-    .replace(/\\(?=[!-/:-@[-`{-~])/g, "")
-    .replace(/\u0000(\d+)\u0000/g, (_, n: string) => spans[Number(n)]!)
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** A table row with one space of padding per cell and one dash per separator run. */
-const tableRow = (line: string) =>
-  `| ${line
-    .trim()
-    .replace(/^\||(?<!\\)\|$/g, "")
-    .split(/(?<!\\)\|/)
-    .map((cell) => cell.trim().replace(/^(:?)-+(:?)$/, "$1-$2"))
-    .join(" | ")} |`;
-
-const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])(?:\s+|$)/;
-
-const TASK_BOX = /^\s*\[[ xX]\](?:\s+|$)/;
-
-const THEMATIC_BREAK = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 
 type MarkdownBlock = { level: number; title: string } | { item: string };
 
 /**
- * The headings and items of a Markdown text in order. An item is a list item or a paragraph with
- * its wrapped lines, one table row or one fenced line; a `Decided (owner` line starts its own.
- * A code fence ends with the quote or list item it opens in, and a heading inside one is an item.
- * Quote marks and HTML comments are left out. A comment that starts its line, list item or quote
- * may run over any lines inside it; one that opens after text ends with its paragraph. A comment
- * that is never closed stays as text.
+ * The headings and items of a Markdown text in order. An item is a paragraph, table row or code
+ * line; a line that starts with `Decided (owner` starts its own. A heading that is underlined or
+ * inside a quote or list is an item, and an indented one is left out. A comment that is never
+ * closed stays as text.
  */
-function markdownBlocks(text: string): MarkdownBlock[] {
-  const blocks: MarkdownBlock[] = [];
-  let item: string[] = [];
-  /** Whether `item` holds an open paragraph, which a plain line continues. */
-  let paragraph = false;
-  const add = (value: string) => {
-    if (value !== "") blocks.push({ item: value });
-  };
-  const isRow = (line: string) => line.trimStart().startsWith("|");
-  const close = () => {
-    let part: string[] = [];
-    const flush = () => {
-      add(plainText(part.join(" ")));
-      part = [];
-    };
-    for (const line of withoutComments(item.join("\n")).split("\n")) {
-      if (isRow(line)) {
-        flush();
-        add(plainText(tableRow(line)));
-        continue;
-      }
-      if (plainText(line).startsWith("Decided (owner")) flush();
-      part.push(line);
+function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
+  const items = (lines: string[]): MarkdownBlock[] =>
+    lines.map((line) => ({ item: line.replace(/\s+/g, " ").trim() })).filter((b) => b.item !== "");
+  const row = (cells: Tokens.TableCell[]) =>
+    `| ${cells.map((cell) => inlineText(cell.tokens).replaceAll("|", "\\|")).join(" | ")} |`;
+  return tokens.flatMap((token): MarkdownBlock[] => {
+    if (["space", "hr", "checkbox"].includes(token.type)) return [];
+    if (token.type === "heading" && !nested && /^ *#/.test(token.raw))
+      return token.raw.startsWith("#")
+        ? [{ level: token.depth, title: inlineText(token.tokens ?? []).trim() }]
+        : [];
+    if (token.type === "list") return markdownBlocks(token.items, true);
+    if (token.type === "blockquote" || token.type === "list_item")
+      return markdownBlocks(token.tokens ?? [], true);
+    if (token.type === "table") return items([token.header, ...token.rows].map(row));
+    if (token.type === "code") return items(token.text.split("\n"));
+    if (token.type === "html" && /^ *<!--/.test(token.raw)) {
+      const rest = token.raw.replace(COMMENT, "").replaceAll("<!--", "\\<!--");
+      return markdownBlocks(lexer(rest), nested);
     }
-    flush();
-    item = [];
-    paragraph = false;
-  };
-  const lines = text.split(/\r?\n/).map(expandTabs);
-  /** The prefix that continues each open quote and list item, outermost first. */
-  let containers: RegExp[] = [];
-  let fence: string | null = null;
-  /** Whether the line above opened a container and holds nothing else. */
-  let emptyStart = false;
-  /** The last line of a comment kept as text because another one opens inside it. */
-  let keptUntil = -1;
-  for (let i = 0; i < lines.length; i++) {
-    let { rest, depth } = insideContainers(lines[i]!, containers);
-    // A fence ends with the quote or list item it opens in, and with a comment kept as text.
-    if (depth < containers.length || i === keptUntil + 1) fence = null;
-    if (fence === null) {
-      // A blank line right after an empty list marker ends that item.
-      if (emptyStart && depth === containers.length && rest.trim() === "") depth--;
-      const inParagraph = paragraph && depth === containers.length;
-      const inner = containers.slice(0, depth);
-      while (!THEMATIC_BREAK.test(rest)) {
-        const start = CONTAINER_START.exec(rest);
-        if (start === null) break;
-        if (inParagraph && inner.length === depth && !INTERRUPTS_PARAGRAPH.test(rest)) break;
-        const width = Math.max(start[0].length, start[0].trimEnd().length + 1);
-        inner.push(start[1] === undefined ? new RegExp(`^(?: {${width}}| *$)`) : /^ {0,3}> ?/);
-        rest = rest.slice(start[0].length);
-      }
-      if (inner.length > depth) close();
-      emptyStart = inner.length > depth && rest.trim() === "";
-      // A plain line below an open paragraph continues it, whatever its indentation.
-      if (!paragraph || ENDS_PARAGRAPH.test(rest)) containers = inner;
-      if (/^ {0,3}<!--/.test(rest)) {
-        close();
-        const end = commentEnd(lines, i, containers);
-        if (typeof end?.tail === "string") {
-          if (end.tail.trim() !== "") item.push(end.tail);
-          i = end.last;
-        } else {
-          add(plainText(rest));
-          keptUntil = Math.max(keptUntil, end?.last ?? -1);
-        }
-        continue;
-      }
-    }
-    // Four spaces make a line code or text, not a fence.
-    const next: string | null = rest.startsWith("    ") ? fence : nextFence(rest, fence);
-    if (next !== null || fence !== null) {
-      close();
-      if (next === fence) add(rest.replace(/\s+/g, " ").trim());
-      fence = next;
-      continue;
-    }
-    const heading = /^ {0,3}(#{1,6})\s+(.*)$/.exec(rest);
-    if (heading !== null) {
-      close();
-      const title = withoutComments(heading[2]!).trim();
-      if (containers.length > 0) add(plainText(title));
-      // An indented heading neither opens nor ends a section.
-      else if (rest.startsWith("#")) blocks.push({ level: heading[1]!.length, title });
-    } else if (rest.trim() === "" || THEMATIC_BREAK.test(rest)) {
-      close();
-    } else {
-      // Indented code is an item, but not a paragraph.
-      const continued: boolean = paragraph || !rest.startsWith("    ");
-      const bare = rest.replace(LIST_MARKER, "");
-      // A comment never runs from one table row into the next.
-      if (bare !== rest || isRow(item[0] ?? "")) close();
-      item.push(item.length === 0 ? bare.replace(TASK_BOX, "") : bare);
-      paragraph = continued;
-    }
-  }
-  close();
-  return blocks;
+    const text = inlineText("tokens" in token ? (token.tokens ?? []) : [token]);
+    return items(text.split(/\n(?=\s*Decided \(owner)/));
+  });
 }
 
 /**
@@ -1460,7 +1306,7 @@ function acceptedConditions(input: string): string[] {
   const decided: string[] = [];
   /** The heading level of the open `Success Criteria` section; 0 outside one. */
   let level = 0;
-  for (const block of markdownBlocks(input)) {
+  for (const block of markdownBlocks(lexer(input))) {
     if ("title" in block) {
       if (/^\**Success Criteria\**:?$/i.test(block.title)) {
         level = block.level;
@@ -1484,7 +1330,7 @@ function acceptedProblems(input: string, plan: string): PlanProblem[] {
   const held = new Set<string>();
   const dropped: string[] = [];
   let level = 0;
-  for (const block of markdownBlocks(plan)) {
+  for (const block of markdownBlocks(lexer(plan))) {
     if ("title" in block) {
       if (/^\**Dropped\**:?$/i.test(block.title)) level = block.level;
       else if (block.level <= level) level = 0;

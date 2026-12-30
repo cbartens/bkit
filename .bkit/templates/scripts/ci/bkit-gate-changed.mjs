@@ -399,8 +399,9 @@ function failingReports(reportDir) {
   for (const name of fs.readdirSync(reportDir, { recursive: true })) {
     if (!name.endsWith(".xml")) continue;
     const file = path.join(reportDir, name);
-    if (/<(?:failure|error)\b/.test(fs.readFileSync(file, "utf-8")))
-      found.set(file, fs.statSync(file, { bigint: true }).mtimeNs);
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    if (stat?.isFile() && /<(?:failure|error)\b/.test(fs.readFileSync(file, "utf-8")))
+      found.set(file, stat.mtimeNs);
   }
   return found;
 }

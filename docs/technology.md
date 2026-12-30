@@ -30,6 +30,7 @@ For tools supplied by a host, the version column identifies the file that declar
 | Project memory and reporting | JSON Lines and Markdown | `.bkit/core/.bkit/jsonl.md` declares the record schema. | Stores status, decisions, findings and measurements, then projects them into reports and the roadmap. |
 | Verification and cloud continuation | GitHub Actions | `.github/workflows/bkit-ci.yml` and `.github/workflows/bkit-cloud.yml` pin the actions. | Runs project checks and routes eligible cloud work. |
 | Process launching | cross-spawn | `package.json` | Launches commands from the sleep-prevention wrapper, including Windows command shims. |
+| Markdown reading in the plan check | marked | `package.json` | Reads the build input and the plan for `bkit tests plan-check --input`, which compares their accepted conditions. |
 | TypeScript execution | tsx | `package.json` | Runs engine source and fixture CLIs directly. |
 | Engine tests | Vitest and its V8 coverage provider | `package.json` | Runs unit and integration suites and measures coverage by tier. |
 | Test fixture parsing | yaml | `package.json` | Parses workflow and configuration fixtures in tests. |

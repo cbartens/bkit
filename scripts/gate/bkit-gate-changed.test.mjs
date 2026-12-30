@@ -942,3 +942,15 @@ test("the template gate writes a JUnit case for a failing stage without a report
   assert.equal(both.res.status, 1, both.out);
   assertOwnCaseAndStage(both.names, "licences", both.out);
 });
+
+test("both gates stay green with a folder named like a report in the report folder", (t) => {
+  const fx = mechanicalGateFixture(t);
+  const reports = reportDirectory(t);
+  mkdirSync(join(reports, "x.xml"));
+  const env = { BKIT_TEST_REPORT_DIR: reports };
+  for (const [label, res] of [
+    ["repo gate", fx.run(["docs/changed.md"], "", env)],
+    ["template gate", templateGateFixture(t)(env).res],
+  ])
+    assert.equal(res.status, 0, `${label}: ${res.stdout}${res.stderr}`);
+});
