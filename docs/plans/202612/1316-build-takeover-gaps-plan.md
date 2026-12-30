@@ -1,0 +1,243 @@
+# Close the build workflow's takeover, verify and plan-convert gaps Implementation Plan
+
+## Context
+
+Five gaps in how `/bkit-build` hands work between its steps let a run lose work it still owes, skip a check or stop on a red it cannot clear. Issue: [#1316](https://github.com/cbartens/bkit/issues/1316).
+
+## Narrative
+
+Five gaps in how `/bkit-build` hands work between its steps. Each one lets a run lose track of work it still owes, skip a check it should run, or stop on a red it cannot clear.
+
+A takeover is a later task that rewrites a test an earlier task already wrote. A borrowed Step 7 is the tests step of a takeover group, run while another group is still being worked on.
+
+1. **A takeover interrupted inside another group's tests can lose its way back.** After the borrowed test writer records its completion, `status resume` returns Step 7 of the takeover group, not the step the run came from. Ordinary and borrowed Step 7 write the same rows, so the log cannot say who called, or which group to return to. **The owner keeps this fallback** (see Open Questions & Assumptions), so this issue records the decision and changes no code for it.
+2. **A takeover group that a `Fix now` task adds is never pending.** `pendingTakeoverGroups` in `.bkit/core/engine/commands/workflow/open-decision.ts` counts only tasks that a `build-takeover` status row names. Only `addTakeoverTasks` in `.bkit/core/engine/commands/workflow/tasks.ts` writes that row, when `steps finish` refuses a change to an earlier test. When the owner answers `Fix now` and the new plan task takes over an earlier test, no such row is written, so `tasks takeover --pending` does not list the group and its tests are not written first.
+3. **Verify has no route for a planned test that is itself wrong.** Step 9 sends work back to the tests step only when `VERIFY_LOOSENED` is not `none`. Every other fixable gap goes to the fixer, and no code step may rewrite a planned test. So a planned test that looks in the wrong place has nowhere to go. In the build of #1208, a planned test read the wrong table row and could not pass however correct the code was.
+4. **Plan convert can drop a condition the owner accepted.** `tests plan-check` reads the plan alone, so it cannot compare a converted plan with the conditions in the issue. A converted plan that loses one passes.
+5. **A group gate has no route for a red that only a later group clears (`HIGH`).** The gate of one group can fail on a test that a later group's task rewrites or makes pass. No code step may edit a planned test, and a gate re-run looks for pending takeovers in the current group only. So the build spends its fix rounds on a red that no step of this group can clear. The plan reviewer is told to catch such a plan, but can miss it.
+
+## Success Criteria
+
+- A takeover group that a `Fix now` task adds, with no `build-takeover` row, is reported pending until its tests are recorded.
+- A planned test that is itself wrong goes back to the tests step once. The second time, the owner decides.
+- `tests plan-check` refuses a converted plan that lost a line of Success Criteria or a recorded `Decided (owner …)` line.
+- The kept fallback for an interrupted takeover is recorded in `docs/decisions.jsonl`.
+- A group gate whose every failing test is named by a later group's task is recorded, and the build goes on to that group without a fix round. Those tests must pass in that group's gate.
+
+## Edge Cases
+
+<!-- prettier-ignore -->
+| Scenario | Expected Behavior |
+| --- | --- |
+| Takeover group that already has a `build-takeover` row | Counted once, as today |
+| A takeover planned from the start, in a later group | Not pending early. It keeps its own turn in the Group Loop. |
+| Verify gap where the planned test is right and the code is wrong | Still goes to the fixer |
+| The same planned test is found wrong a second time | `Fixable: false`, so the owner decides |
+| Converted plan that changes only spaces, list markers or bold marks of an accepted condition | Accepted |
+| Converted plan that rewords an accepted condition | Refused. The converter gets its one retry, and copies the line word for word. |
+| A newer comment replaced a condition | The plan quotes the old line under `### Dropped` with a link to the comment, and the check accepts it |
+| Input with no Success Criteria and no `Decided (owner …)` line | `plan-check` behaves as today |
+| Plan that needed no conversion | `plan-check` behaves as today: Step 4 does not pass the input file |
+| Interruption during a group's own Step 7 (not borrowed) | Unchanged |
+| A group gate fails on one test of a later group and one other test | A fix round, as today, for the other test only |
+| A group gate fails and its report names no failing test | A fix round, as today |
+
+## Derived Test Matrix
+
+<!-- prettier-ignore -->
+| Test description | Type | Target file | Task |
+| --- | --- | --- | --- |
+| A takeover task in a `Fix now` group is pending with no `build-takeover` row, and clears once its tests are recorded | unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 1 |
+| A takeover planned from the start stays out of the pending list while a `Fix now` takeover is in it | unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 1 |
+| Verify logs a wrong planned test as `test-wrong` and names it on the `Loosened` line, and Step 9 sends it to the tests step | contract | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
+| The fixer skips a `test-wrong` gap | contract | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
+| A converted plan that lost a Success Criteria line is refused | unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 3 |
+| A converted plan that lost a `Decided (owner …)` line is refused | unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 3 |
+| A condition with other spaces or markers, or quoted under `### Dropped`, is accepted | unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 3 |
+| Step 4 passes the input file to `plan-check` only after a conversion | contract | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
+| A group gate that is red only on tests of a later group goes on to that group and starts no fix round | integration | `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` | 5 |
+| A group gate that is also red on another test starts a fix round | integration | `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` | 5 |
+
+## Breaking Changes & Naming Review
+
+- **Name:** the optional flag `--input=<build input file>` on `tests plan-check`, and its problem kind `accepted`.
+- **Name:** the gap label `test-wrong`, beside `test-loosened`.
+- **Name:** the recorded decision form `**Decided (owner, {YYYY-MM-DD}):** {decision}`.
+- **Behaviour:** a converted plan that rewords an accepted condition is now refused.
+
+**Sensitive-file changes:**
+
+- `.bkit/core/engine/commands/workflow/open-decision.ts`: count a `Fix now` takeover group as pending, and hold `planTakeovers`, moved from `tests.ts` (Task 1; Q6 A).
+- `.bkit/core/engine/commands/workflow/tests.ts`: import and re-export `planTakeovers` (Task 1), and add `plan-check --input` with the problem kind `accepted` (Task 3; Q6 A).
+- `.bkit/core/engine/commands/workflow/decisions.ts`: the gate re-run compares the failing tests with later groups' tests and prints the route to the next group (Task 5; not decided, Q28).
+- `.bkit/core/engine/commands/workflow/loops.ts`: `loops next` prints `continue` instead of `fix` for a group gate whose every failing test a later group's open task names or takes over (Task 5; not decided, and not named in the issue or in Q28).
+- `.bkit/core/workflows/bkit-build.md`: Step 9 sub-step 2 and the Decision Pause's unfixable gaps name `test-wrong` (Task 2; Q6 A), and Step 4 passes `--input` after a conversion (Task 3; Q6 A).
+- `.bkit/core/workflows/bkit-build.md`: Step 8 follows the route of a red that only a later group clears, and the last group runs a group gate when an earlier group passed tests on to it (Task 5; not decided, Q28 names one more step here).
+- `.bkit/core/prompts/bkit-build-plan-verify.md`: log a wrong planned test as `test-wrong`, once as fixable and the second time for the owner (Task 2; not named in Q6 A).
+- `.bkit/core/prompts/bkit-build-plan-tests.md`: correct a `test-wrong` test without loosening an expectation (Task 2; not named in Q6 A).
+- `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: skip a `test-wrong` gap (Task 2; not named in Q6 A).
+- `.bkit/core/prompts/bkit-build-plan-convert.md`: copy the accepted conditions word for word (Task 3; not named in Q6 A).
+- `.bkit/instructions.md`: the matching lines of the workflow and prompt edits above.
+- `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: the three new planned tests of Tasks 2 and 3, with every existing assertion kept.
+- The installed copies, the snapshot `bkit-build.none.txt`, `.bkit/version` and `dist/`: only what the repo's own commands rebuild from the edits above.
+
+### Human Confirmation
+
+- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+
+## Open Questions & Assumptions
+
+- **Decided (owner, 2026-12-29):** An interrupted takeover keeps today's fallback, and that decision is recorded. The takeover rows do not record a return group.
+- **Decided (owner, 2026-12-29):** A planned test that is itself wrong goes back to the tests step through the existing `Loosened` route.
+- **Decided (owner, 2026-12-29):** `tests plan-check` treats Success Criteria and the recorded `Decided (owner …)` lines as the accepted conditions.
+- **Assumption:** A condition written only in a task line is not checked. In the build of #1234, the lost condition stood in Task 1's `UPDATE` line, so this check finds such a condition only when it is also a Success Criteria or `Decided (owner …)` line.
+- **Overlap:** #1340 changes Step 4 and the converter prompt, and #1271 changes the verify route in `bkit-build.md`. Neither has to land first. The later one merges `dev` before it lands.
+- **Overlap:** #1376 changes `open-decision.ts`, `decisions.ts`, `bkit-build.md` and `workflow-shape.test.ts`, and #1374 changes the sentence of `bkit-build.md` that begins with what the input file holds. Leave their wording alone and change only the lines these tasks need. Whichever lands second merges `dev` and keeps both.
+- **Q28 — Accept the plan of #1316, including Task 5:** not decided. It covers the whole plan, Task 5 and Task 5's protected edit in `.bkit/core/engine/commands/workflow/decisions.ts`, which the recorded answer Q6 A (Tasks 1 to 3, [comment](https://github.com/cbartens/bkit/issues/1147#issuecomment-8186127472)) does not name. Build nothing before the answer is on the branch. The owner answers, in the manager's chat ([question](https://github.com/cbartens/bkit/issues/1316)).
+  - A) Accept all five tasks and the edit in `decisions.ts`. A plan that goes beyond this is asked again.
+  - B) Accept Tasks 1 to 4 only. Task 5 becomes its own issue.
+  - C) Do not start this build now.
+  - Recommended: A) Accept all five tasks: today such a build stops for a person although nothing is wrong with its code.
+  - Default if unanswered: the plan stops at the plan review.
+- **Beyond Q28 — `.bkit/core/engine/commands/workflow/loops.ts` in Task 5:** not decided. `decisions.ts` acts only after a decision pause, so an edit there alone cannot stop the first fix round. The owner answers it with the plan.
+- **Assumption:** the new rules do not apply to this build itself.
+- **Assumption:** [check this first] Task 5 passes on only failing tests that the gate's report names. In the case recorded as `later-group-takeover-invisible-to-gate-rerun`, the red was a type error inside a planned test, which names no failing test, so it still starts a fix round although Task 5 closes that ledger row.
+- **Assumption:** [check this first] A gate report that names only later groups' tests holds the whole red. A gate chain that stops at its first failing step leaves the later steps unrun for that group. The later group's gate, the holistic gate and the full test run must catch what they hid.
+
+## Alternative Approaches & Recommendations
+
+- **Smallest approach (taken):** reuse each existing route: the pending takeover list, the `Loosened` line, `tests plan-check` and the gate re-run. It leaves out a recorded return group for an interrupted takeover (owner choice), conditions written only in task lines, the graph finding `failures-33` and holistic verify rounds. It gives up: the groups between a passed-on red and its owning group are built on code whose check was still red for the named tests. Decided by `Decision order` step 4, goal `Runs finish unattended`.
+- **How it was found (from the issue):** Build challenge findings during [#1038 — Retry the failed gate before starting another fix round](https://github.com/cbartens/bkit/issues/1038) and later build runs; raised by the 202612 deferrals and failures audits. Gap 5 comes from the 202612 friction audit, where each of its two cases was recorded once.
+- **Rejected:** recording the caller and the return group of a borrowed Step 7. The owner keeps today's fallback (step 7, earlier decisions).
+- **Rejected:** running a later group's takeover before the earlier gate, or letting it join a full group above the cap. Task 5 does not start the later group early, and the caps stay (step 7).
+- **Future:** check accepted conditions written only in task lines, if the owner wants it (step 4, goal `Quality code out`).
+
+## Out of Scope
+
+- The graph finding from the same audit row (`failures-33`) is not part of this issue.
+- Holistic verify rounds. They do not use the `Loosened` line, so a wrong planned test found there still goes to the owner or the fixer as today.
+
+## Documentation Consultation
+
+<!-- prettier-ignore -->
+| Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
+| --- | --- | --- | --- | --- | --- |
+| architecture | `docs/architecture.md` | yes | `docs/architecture.md` § Package boundaries, § File placement | covered | None |
+| technology | `docs/technology.md` | yes | `docs/technology.md` § Stack, § Build & Output, § Conventions | covered | None |
+| security | `docs/security.md` | yes | `docs/security.md` § Input validation, § Untrusted Content & Prompt Injection | partial | No row covers `plan-check --input`. The build input holds untrusted issue text: compare it as text only. |
+| testing | `docs/testing.md` | yes | `docs/testing.md` § Which tier does a behaviour need?, § Test first | covered | None |
+| data schema | `docs/data-schema.md` | no — no database change | none | none | None |
+| design | `docs/design.md` | no — no UI | none | none | None |
+| observability | `docs/observability.md` | no — no logging change | none | none | None |
+
+## Reuse Inventory
+
+<!-- prettier-ignore -->
+| Capability | File | Search performed | Existing candidates | Decision | Justification |
+| --- | --- | --- | --- | --- | --- |
+| Report a `Fix now` takeover group as pending | `.bkit/core/engine/commands/workflow/open-decision.ts` | `grep -rn` for `pendingTakeoverGroups`, `openTakeoverGroups`, `hasOpenTakeover` and `planTakeovers` in `.bkit/core/engine`; `docs/capabilities.md` text search for `takeover` (no row); no framework built-in applies | `pendingTakeoverGroups` and `openTakeoverGroups` count only `build-takeover` rows; `planTakeovers` in `tests.ts` finds the takeovers | EXTEND | Count the `Fix now` takeovers too, and hold `planTakeovers` where both files read it without a cycle |
+| Send a wrong planned test to the tests step | `.bkit/core/prompts/bkit-build-plan-verify.md` | `grep -rln` for `test-loosened` and `Loosened` in the prompts, workflows, engine and catalogs | The `test-loosened` label, the `Loosened` header line and the Step 9 restore route | EXTEND | Add the `test-wrong` label to the same route |
+| Compare a converted plan with the accepted conditions | `.bkit/core/engine/commands/workflow/tests.ts` | Read `checkPlanText` and `plan-check`; `grep` for `Success Criteria`, `Dropped` and `plan-check` in `.bkit/instructions.md`; `docs/capabilities.md` text search for `success criteria` (no row) | `tests plan-check` reads the plan alone | EXTEND | Add `--input` and the `accepted` problem kind |
+| Define the recorded owner decision form | `.bkit/core/.bkit/trackers.md` | Text search for headings in `trackers.md`; the issue records that no file defines the form | § Issue shapes holds the body line syntax | EXTEND | Add the form there |
+| Pass a red that only a later group clears | `.bkit/core/engine/commands/workflow/decisions.ts` | `grep -n` for `gateRerun` in `decisions.ts`; read `loops.ts` and `loop-defs.ts`; `docs/capabilities.md` text search for `rerun` and `re-run` (no row); a test runner's expected-failure marker would edit a planned test | `decisions route --rerun` and `loops next` route a red gate, and neither reads later groups' tests | EXTEND | Compare the failing tests with later groups' tasks and print the route |
+
+## Agent Execution Runbook
+
+<!-- bkit:group 1 start -->
+
+### TASK GROUP 1: Build workflow hand-off gaps
+
+<!-- bkit:task 1 start -->
+
+- [ ] **TASK 1:** Report takeover groups that a `Fix now` task adds as pending
+  - **UPDATE:** `pendingTakeoverGroups` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also count an open task when `planTakeovers` lists it **and** its group holds a task that a build `decision-answer` row names as `fixTask`. Tasks named by a `build-takeover` row keep counting as today. Read this when the list is asked for: `decisions apply --fix-task` runs before the plan task is written, so it cannot decide this itself.
+  - **UPDATE:** `openTakeoverGroups` in `.bkit/core/engine/commands/workflow/open-decision.ts`: use the same rule, so that `status resume`, `decisions route` and `steps finish` agree with `tasks takeover --pending`
+  - **UPDATE:** `planTakeovers` in `.bkit/core/engine/commands/workflow/tests.ts`: `tests.ts` already imports from `open-decision.ts`, so move it and `Takeover` there, and import and re-export them in `tests.ts`, with no import cycle
+  - **READ:** `addTakeoverTasks` in `.bkit/core/engine/commands/workflow/tasks.ts`: the only writer of `build-takeover` rows
+  - **READ:** `DecisionAnswerRow` in `.bkit/core/engine/ledgers/status.ts`: its `workflow` and `fixTask` fields
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the text on taking over a recorded test, and keep its rule that regular planned tasks in future groups keep their own turn
+  - **DONE WHEN:** `tasks takeover --pending` lists a `Fix now` takeover group until its tests are recorded, never lists a takeover planned from the start before its turn, and counts a group with a `build-takeover` row once, as today
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a Fix now takeover group with no build-takeover row is pending until its red is recorded` fails on the group missing from the pending list
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `only the Fix now takeover is pending when a later group plans its own takeover` fails on an empty pending list instead of the `Fix now` group alone
+
+<!-- bkit:task 1 end -->
+
+<!-- bkit:task 2 start -->
+
+- [ ] **TASK 2:** Send a planned test that is itself wrong back to the tests step
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-verify.md`: in the step that decides the gaps of the test-first audit report, add the case of a `not-green` gap whose code meets the task's `DONE WHEN` and matrix row, but whose test looks in the wrong place. First time → log ``TASK {N}: `{file}` `{name}` — test-wrong: {what it looks at, and what it should look at} — Fixable: true`` and name the test on the header's `Loosened` line. When an earlier verify report of the group already logged `test-wrong` for that test → `Fixable: false`, so the owner decides. Define the `Loosened` line as holding tests logged `test-loosened` or `test-wrong`.
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: in the restore branch, for a `test-wrong` test correct only what the gap names, keep the behaviour its matrix row asserts, and never loosen an expectation
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: skip a gap logged `test-wrong`, as it skips `test-loosened`
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Step 9 sub-step 2 covers both labels in its text and in the subagent's Context, and the list of unfixable gaps in the Decision Pause names `test-wrong`
+  - **UPDATE:** `.bkit/instructions.md`: the matching lines, then `pnpm instructions:sync`
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the rows that describe `test-loosened`
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: the `bkit-build-plan-verify` entry, and the entries of the tests and gap-fix prompts where their text describes the restored or skipped gaps
+  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerate with the render tests after the workflow edit
+  - **READ:** `scripts/gate/bkit-text-ceiling.json`: all three counts stand at their limits, so trim words in the sentences this task changes. If the new text still passes a limit, stop and post the exact old and new counts, and the owner approves the raise.
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** a `test-wrong` gap reaches the tests step through the existing `Loosened` header line and Step 9 route, with no new header line, verdict, exit code or status row, and every other gap still goes to the fixer
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `verify sends a wrong planned test back to the tests step` fails on the verify prompt and Step 9 having no `test-wrong` route
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the fixer skips a wrong planned test` fails on the fixer prompt skipping only `test-loosened`
+
+<!-- bkit:task 2 end -->
+
+<!-- bkit:task 3 start -->
+
+- [ ] **TASK 3:** Let `tests plan-check` compare a converted plan with the accepted conditions
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: give `tests plan-check` an optional `--input=<build input file>` flag and a problem of kind `accepted` for each accepted condition the plan does not hold. Accepted conditions are each line of the last `Success Criteria` section in the input file, and each line there that starts with `Decided (owner`. Ignore spaces, list markers and bold marks when comparing. The condition may stand anywhere in the plan, so a line quoted under `### Dropped` counts. A missing input file exits 2, as a missing `--plan` does.
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: in Step 4, pass `--input="docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md"` when `CONVERTED` is held, and in the check command given to the converter. Leave the first check and the Decision Pause check as they are.
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-convert.md`: copy each Success Criteria line and each `Decided (owner …)` line word for word, and quote one that a newer comment replaced under `### Dropped` with the comment's link
+  - **UPDATE:** `.bkit/core/.bkit/trackers.md`: in § Issue shapes, give the form of a recorded owner decision, `**Decided (owner, {YYYY-MM-DD}):** {decision}`. No file defines it today.
+  - **UPDATE:** `.bkit/instructions.md`: the matching lines, then `pnpm instructions:sync`
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: the new flag, through `pnpm cli:sync`
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the Step 4 row
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: the `bkit-build-plan-convert` entry
+  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerate with the render tests after the workflow edit
+  - **READ:** `scripts/gate/bkit-text-ceiling.json`: trim words in the sentences this task changes. If the new text still passes a limit, stop and post the exact old and new counts.
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** a converted plan that lost an accepted condition exits 1 with kind `accepted`, and a call without `--input`, or with an input holding no accepted condition, gives the same result as today
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a converted plan that lost a success criterion` fails on `--input` being an unknown flag
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a converted plan that lost an owner decision` fails on `--input` being an unknown flag
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition with other markers or quoted under Dropped` fails on `--input` being an unknown flag
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `Step 4 compares a converted plan with its input` fails on Step 4 passing no `--input` after a conversion
+
+<!-- bkit:task 3 end -->
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** Record the kept fallback and close the ledger rows
+  - **UPDATE:** `docs/decisions.jsonl`: one row, through `bkit ledgers append`: a takeover interrupted inside another group's tests resumes at Step 7 of the takeover group, and its rows do not record a return group
+  - **UPDATE:** `docs/deferrals.jsonl`: close key `1038-pending-takeover-interruption`
+  - **UPDATE:** `docs/failures.jsonl`: close keys `build-plan-added-takeover-never-pending`, `build-verify-no-route-for-wrong-planned-test` and `build-plan-convert-drops-owner-accepted-condition`
+  - **DEPENDS ON:** 1, 2, 3
+  - **DONE WHEN:** the decision row is `ACTIVE` and the four other rows are `CLOSED`
+  - **TEST FIRST:** n/a — ledger rows only
+
+<!-- bkit:task 4 end -->
+
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** Go on to the later group when only its tests keep a group gate red
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: the gate re-run compares the failing tests with the tests that later groups' open tasks name in `TEST FIRST` or take over. When all of them match, it records them with their group and prints the route to the next group. It does not start that group early.
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the red gate of a group follows that route, with no fix round. The later group's gate must pass on those tests.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the row that describes a red group gate
+  - **UPDATE:** `.bkit/instructions.md`: the matching lines, then `pnpm instructions:sync`
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: any new verb or flag, through `pnpm cli:sync`
+  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerate with the render tests after the workflow edit
+  - **UPDATE:** `docs/failures.jsonl`: close keys `later-group-takeover-invisible-to-gate-rerun` and `cross-group-test-dependency`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/loops.ts`: `loops next --loop=verify` sends every first red group gate to a fix round, before `decisions.ts` is reached. Print `continue` for a group whose verify is clean and whose gate fails only on tests that later groups' open tasks name or take over. The comparison stands once, where `loops.ts` and `decisions.ts` both read it.
+  - **READ:** `.bkit/core/engine/commands/workflow/tests.ts`: the `failedTests` and `failedTestsTruncated` fields of the gate's `test-run` row, and what `--changed-since` selects
+  - **READ:** `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts`: the CLI harness for a red gate
+  - **READ:** `scripts/gate/bkit-text-ceiling.json`: trim words in the sentences this task changes. If the new text still passes a limit, stop and post the exact old and new counts.
+  - **DEPENDS ON:** 1, 2, 3
+  - **DONE WHEN:** a build whose first group is red only on tests of its second group finishes without a fix round or a question for the first group. A failing test is matched by file and name. A red with any other failing test, no named failing test or a cut failing-test list starts a fix round as today. The later group's gate runs the recorded tests and stays red while one fails, also when it is the last group, which runs no group gate today.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` `a gate red only on a later group's tests goes on to that group` fails on the fix round
+    - `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` `a gate also red on another test starts a fix round` fails if every red is passed on
+
+<!-- bkit:task 5 end -->
+
+<!-- bkit:group 1 end -->
