@@ -775,7 +775,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 12 start -->
 
-- [ ] **TASK 12:** Keep ignored files and stashed edits safe in the fast-forward, and correct the `occupied` and `edited-files` advice
+- [x] **TASK 12:** Keep ignored files and stashed edits safe in the fast-forward, and correct the `occupied` and `edited-files` advice
   - **UPDATE:** `bringLevel` in `.bkit/core/engine/commands/workflow/local-dev.ts`: the merge on `dev` becomes `git merge --ff-only --no-autostash --no-overwrite-ignore -q <target>`, so git refuses instead of replacing an ignored file or stashing an edit
   - **UPDATE:** `editsInTheWay` in `.bkit/core/engine/commands/workflow/local-dev.ts`: keep the `git diff --name-only --no-renames HEAD` read; replace the `ls-files --others --exclude-standard` read by "a path the update adds (`git diff --name-only --no-renames --diff-filter=A <from> <target>`, read with `-z`) already exists on disk" (`fs.lstatSync` with `throwIfNoEntry: false`; a file where the update needs a folder raises `ENOTDIR` and counts as in the way)
   - **UPDATE:** `lineFor` in `.bkit/core/engine/commands/workflow/local-dev.ts`: the `occupied`, `edited-files` and `failure-handover` wordings of `Architecture & Component Changes`
