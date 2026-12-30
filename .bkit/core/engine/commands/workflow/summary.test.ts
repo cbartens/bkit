@@ -3100,6 +3100,132 @@ describe("buildSummary", () => {
     expect(section).toContain(evidence);
   });
 
+  /** A verify pause asking to fix `target`, and the status log holding it and the manager's `row`. */
+  const managerFix = (target: string, row: object) => ({
+    decText: [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      `**Q1 — ${target} (Sensitive files):** Approve this sensitive-file change?`,
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n"),
+    statusText: [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-29T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      { type: "decision-counts", workflow: "build", at: "2026-12-29T00:01:00Z", file: DEC },
+      row,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n"),
+  });
+  const managerRow = (target: string, over: Record<string, unknown> = {}) =>
+    buildRow(1, {
+      point: "build.sensitive-file",
+      question: `${target} (Sensitive files)`,
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — the gate misses a case (manager, 2026-12-29)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "the gate misses a case",
+      step: 2,
+      runnerUp: "Accept: the missed case would ship",
+      overturns: "none",
+      ...over,
+    });
+
+  /** Reads a file under `root`, or null when it is missing. */
+  const readUnder = (root: string) => (rel: string) => {
+    const file = path.join(root, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
+  };
+
+  it("a manager decision is listed with its runner-up and gives CONCERNS", () => {
+    const target = "scripts/gate/bkit-text-ceiling.mjs";
+    const row = managerRow(target);
+    const { decText, statusText } = managerFix(target, row);
+    const summary = buildSummary(
+      input({
+        rows: [row],
+        decisionFiles: [DEC],
+        read: readFrom({ [DEC]: decText, [`${LOG}/status.jsonl`]: statusText }),
+      }),
+    );
+    expect(summary.verdict).toBe("CONCERNS");
+    expect(summary.markdown).toContain("Fix now");
+    expect(summary.markdown).toContain("the missed case would ship");
+    expect(summary.markdown).toMatch(/\bstep\b[ :]*2\b/i);
+  });
+
+  it("a manager-approved guard fix that changed a must-block case gives FAIL", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-guard-"));
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: root,
+        encoding: "utf-8",
+      });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
+    const commit = (files: Record<string, string>) => {
+      for (const [rel, text] of Object.entries(files)) {
+        write(rel, text);
+        git("add", "--", rel);
+      }
+      git("commit", "-q", "-m", "c");
+    };
+    const hardCases = (verdict: string) =>
+      `${JSON.stringify(
+        { matrix: [{ command: "sudo ls", expect: { "feature/clean/chat": verdict } }] },
+        null,
+        2,
+      )}\n`;
+    try {
+      const guard = ".bkit/core/hooks/guardrails-tiers.js";
+      const cases = "tests/fixtures/guard-tiers/hard.json";
+      git("init", "-q", "-b", "dev");
+      commit({ [guard]: "// guard\n", [cases]: hardCases("deny") });
+      git("update-ref", "refs/remotes/origin/dev", "HEAD");
+      git("switch", "-q", "-c", "feat/412-export-csv");
+      commit({ [guard]: "// guard, fixed\n" });
+      const row = managerRow(guard);
+      const { decText, statusText } = managerFix(guard, row);
+      write(DEC, decText);
+      write(`${LOG}/status.jsonl`, statusText);
+      const summarise = () =>
+        buildSummary(
+          input({
+            root,
+            rows: [row],
+            decisionFiles: [DEC],
+            read: readUnder(root),
+          }),
+        );
+      expect(summarise().verdict, "the cases are untouched").toBe("CONCERNS");
+
+      commit({ [cases]: hardCases("allow") });
+      const weakened = summarise();
+      expect(weakened.verdict).toBe("FAIL");
+      expect(weakened.markdown).toContain("sudo ls");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("a debug run with a manager-approved sensitive-file edit ends CONCERNS and lists the approval", () => {
     const words = "Q199 A";
     const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";

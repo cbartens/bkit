@@ -1561,6 +1561,130 @@ describe("whoMayAnswer", () => {
     }
   });
 
+  /** A Sensitive files gap item for `file`, which carries out no earlier decision. */
+  const protectedItem = (n: number, file: string) =>
+    whoItem(
+      n,
+      `Task 3 — ${file} — Sensitive files`,
+      "none — only you can approve a sensitive-file change",
+    );
+
+  /** A plan review listing `change` as its sensitive-file change, over a plan that declares it. */
+  const listingReview = (change: string) =>
+    whoPause({
+      question: "PLAN_REVIEW",
+      from: "plan",
+      plan: [
+        "# Plan",
+        "",
+        "## Breaking Changes & Naming Review",
+        `**Sensitive-file changes:** ${change}`,
+        "",
+        "### Human Confirmation",
+        "- [ ] **Breaking Changes confirmed**",
+        "",
+      ].join("\n"),
+      items: [
+        [
+          "**Q1 — Plan review:** Is the plan ready?",
+          "",
+          `Sensitive-file changes: ${change}`,
+          "",
+          "A) Accept — the plan is built",
+          "B) Stop — the run ends here",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+  const GATE_CHANGE = "`scripts/gate/bkit-text-ceiling.mjs` — count words per issue";
+  const CI_CHANGE = "`.github/workflows/ci.yml` — add cache step";
+
+  it("a protected-file fix that no earlier decision covers goes to the manager", () => {
+    const d = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [protectedItem(2, "scripts/gate/bkit-text-ceiling.mjs")],
+    });
+    const q2 = d.item(2);
+    expect(q2.recommended).toBeNull();
+    expect(whoMayAnswer(d.read, d.rel, q2, "Fix now")).toEqual({
+      by: "manager",
+      point: "workflow:build.sensitive-file",
+    });
+    expect(whoMayAnswer(d.read, d.rel, q2, "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.sensitive-file",
+    });
+  });
+
+  it("a plan review that lists protected changes goes to the manager", () => {
+    const d = listingReview(GATE_CHANGE);
+    expect(whoMayAnswer(d.read, d.rel, d.item(1), "Accept").by).toBe("manager");
+
+    const statusPath = path.join(d.logDir, "status.jsonl");
+    const acceptedBy = (answer: string, row: { by: string; assumed: boolean }) => {
+      fs.writeFileSync(
+        statusPath,
+        [
+          startRow(true),
+          statusRow("decision-counts", { sourceChanged: false, gate: "PASS" }),
+          answerRow(1, answer, { ...row, questionHash: planReviewHash(d.read(d.rel)!) }),
+        ]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n",
+      );
+      return approvedPlanReviewSensitiveChanges(d.read, d.rel);
+    };
+    expect(acceptedBy("Accept — ready", { by: "owner", assumed: false })).toBe(GATE_CHANGE);
+    expect(acceptedBy("Accept (assumed) — ready", { by: "manager", assumed: true })).toBe(
+      GATE_CHANGE,
+    );
+
+    const ci = listingReview(CI_CHANGE);
+    expect(whoMayAnswer(ci.read, ci.rel, ci.item(1), "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.sensitive-file",
+    });
+  });
+
+  it("CI, environment, serious findings and verify gaps stay with the owner", () => {
+    const gaps = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        protectedItem(2, "scripts/gate/bkit-text-ceiling.mjs"),
+        protectedItem(3, ".github/workflows/ci.yml"),
+        protectedItem(4, ".env.local"),
+        whoItem(5, "Task 4", "B) Fix now — step 1: it is broken"),
+      ],
+    });
+    const who = (n: number, option: string) =>
+      whoMayAnswer(gaps.read, gaps.rel, gaps.item(n), option);
+    expect(who(2, "Fix now").by, "the control: a plain protected fix").toBe("manager");
+    for (const [n, option] of [
+      [2, "Accept"],
+      [3, "Fix now"],
+      [3, "Accept"],
+      [4, "Fix now"],
+      [4, "Accept"],
+      [5, "Accept"],
+    ] as const) {
+      expect(who(n, option).by, `Q${n} ${option}`).toBe("owner");
+    }
+    const serious = whoPause({
+      question: "CHALLENGE",
+      from: "verify",
+      plan: whoPlan([[3, "HIGH", true]]),
+      items: [whoItem(2, "Task 3 [src/a.ts:10]", "B) Fix now — step 1: unsafe")],
+    });
+    expect(whoMayAnswer(serious.read, serious.rel, serious.item(2), "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+  });
+
   it("an unknown pause question is the owner's and reads unclassified", () => {
     const d = whoPause({
       question: "SOMETHING_NEW",

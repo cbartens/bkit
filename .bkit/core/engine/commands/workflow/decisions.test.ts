@@ -52,7 +52,8 @@ afterEach(() => {
   else process.env.BKIT_RUNTIME = runtimeBefore;
 });
 
-async function run(argv: string[], cwd: string) {
+/** Runs `bkit` with `argv` as given: a manager answer gets none of the fields `run` adds. */
+async function runAsGiven(argv: string[], cwd: string) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCommand([...argv, "--json"], COMMANDS, {
@@ -61,6 +62,39 @@ async function run(argv: string[], cwd: string) {
     io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
   });
   return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
+}
+
+/** `runAsGiven`, adding the fields every manager answer carries, so a test names only what it varies. */
+const run = (argv: string[], cwd: string) => runAsGiven(withShownWorking(argv), cwd);
+
+/** `argv` of a manager `apply` or `record`, with each missing show-your-working flag added. */
+function withShownWorking(argv: string[]): string[] {
+  const verb = argv[1];
+  if (!argv.includes("--by=manager") || (verb !== "apply" && verb !== "record")) return argv;
+  const value = (flag: string) =>
+    argv.find((a) => a.startsWith(`--${flag}=`))?.slice(flag.length + 3);
+  const out = [...argv];
+  if (value("runner-up") === undefined) out.push("--runner-up=the other option: it loses");
+  if (value("overturns") === undefined) out.push("--overturns=none");
+  const step = value("step");
+  if ((step === "1" || step === "2" || step === "3") && value("ruled-out") === undefined) {
+    const others = verb === "record" ? ["B"] : otherLetters(value("file"), argv);
+    out.push(...others.map((letter) => `--ruled-out=${letter}=${step}`));
+  }
+  return out;
+}
+
+/** The option letters of the answered questions that `argv`'s `--answer` flags do not pick. */
+function otherLetters(file: string | undefined, argv: string[]): string[] {
+  if (file === undefined || !fs.existsSync(file)) return [];
+  const items = parseDecisionItems(fs.readFileSync(file, "utf-8"));
+  return argv.flatMap((a) => {
+    const picked = /^--answer=Q([0-9]+)=([A-Z])$/.exec(a);
+    const item = items.find((i) => i.n === Number(picked?.[1]));
+    return (item?.options ?? [])
+      .map((_, k) => String.fromCharCode(65 + k))
+      .filter((letter) => letter !== picked![2]);
+  });
 }
 
 /** A git checkout with a feature log directory; returns the checkout and the log dir. */
@@ -8764,14 +8798,6 @@ describe("bkit decisions apply --by=manager", () => {
       ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
       sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
     );
-    const noBoth = await manager(
-      root,
-      file,
-      "--answer=Q1=B",
-      "--step=2",
-      "--reason=carries out owner decision",
-    );
-    expect(noBoth.code).toBe(EXIT_OWNER_ONLY);
     const noEvidence = await manager(
       root,
       file,
@@ -8806,6 +8832,17 @@ describe("bkit decisions apply --by=manager", () => {
     expect(badEvidence.code).toBe(2);
     expect(said(badEvidence)).not.toMatch(/unknown flag/i);
     expect(answerRows(file)).toEqual([]);
+    const noBoth = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+    );
+    expect(noBoth.code, noBoth.err).toBe(0);
+    expect(answerRows(file)).toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+    expect(answerRows(file)[0]!.words).toBeUndefined();
+    expect(answerRows(file)[0]!.evidence).toBeUndefined();
   });
 
   it("apply --by=manager refuses a carried-out decision outside a bound managed run", async () => {
@@ -9385,7 +9422,7 @@ describe("bkit decisions apply --by=manager", () => {
       "--answer=Q1=B",
       "--answer=Q2=B",
       "--answer=Q3=B",
-      "--step=2",
+      "--step=5",
       "--reason=carries out owner decision",
       `--words=${OWNER_WORDS}`,
       `--evidence=${OWNER_EVIDENCE}`,
@@ -9442,7 +9479,7 @@ describe("bkit decisions apply --by=manager", () => {
       mixed,
       "--answer=Q1=A",
       "--answer=Q2=B",
-      "--step=2",
+      "--step=5",
       "--reason=carries out owner decision",
       `--words=${OWNER_WORDS}`,
       `--evidence=${OWNER_EVIDENCE}`,
@@ -9820,6 +9857,223 @@ describe("bkit decisions apply --by=manager", () => {
       expect(applied.code, `safe apply ${safe}: ${said(applied)}`).toBe(0);
     }
   });
+
+  /** `apply --by=manager` with only the flags the call names. */
+  const asGiven = (root: string, file: string, ...extra: string[]) =>
+    runAsGiven(["decisions", "apply", "--by=manager", `--file=${file}`, ...extra], root);
+  const RUNNER_UP = "--runner-up=Decide: asking now stalls a run that one more round finishes";
+
+  it("apply --by=manager refuses an answer with no runner-up", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = verifyPause(logs);
+    const call = [
+      "--answer=Q1=A",
+      "--step=4",
+      "--goal=Fewer tokens",
+      "--reason=go",
+      "--overturns=none",
+    ];
+    const refused = await asGiven(root, file, ...call);
+    expect(refused.code).not.toBe(0);
+    expect(said(refused)).toContain("--runner-up");
+    expect(answerRows(file)).toEqual([]);
+    const ok = await asGiven(root, file, ...call, RUNNER_UP);
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(file)).toHaveLength(1);
+    expect(String(answerRows(file)[0]!.runnerUp)).toContain("asking now stalls a run");
+  });
+
+  it("apply --by=manager refuses a ruling-out step while another option is left", async () => {
+    for (const step of [1, 2, 3]) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        gap(1, "Task 2 gap", "B) Fix now — step 1: fix required", ["C) Stop — the run ends here"]),
+      );
+      const call = [
+        "--answer=Q1=B",
+        `--step=${step}`,
+        "--reason=fix required",
+        "--runner-up=Accept: the gap would ship",
+        "--overturns=none",
+      ];
+      const oneLeft = await asGiven(root, file, ...call, `--ruled-out=A=${step}`);
+      expect(oneLeft.code, `step ${step}`).not.toBe(0);
+      expect(said(oneLeft)).toContain("--ruled-out");
+      expect(said(oneLeft)).not.toMatch(/unknown flag/i);
+      expect(answerRows(file)).toEqual([]);
+      const ok = await asGiven(
+        root,
+        file,
+        ...call,
+        `--ruled-out=A=${step}`,
+        `--ruled-out=C=${step}`,
+      );
+      expect(ok.code, ok.err).toBe(0);
+      expect(answerRows(file)).toHaveLength(1);
+      expect(JSON.stringify(answerRows(file)[0]!.ruledOut)).toMatch(/A.*C/);
+    }
+  });
+
+  it("apply --by=manager refuses an answer that does not say what it overturns", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = verifyPause(logs);
+    const call = ["--answer=Q1=A", "--step=4", "--goal=Fewer tokens", "--reason=go", RUNNER_UP];
+    const refused = await asGiven(root, file, ...call);
+    expect(refused.code).not.toBe(0);
+    expect(said(refused)).toContain("--overturns");
+    expect(answerRows(file)).toEqual([]);
+    const ok = await asGiven(root, file, ...call, "--overturns=none");
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(file)).toEqual([expect.objectContaining({ q: 1, overturns: "none" })]);
+  });
+
+  it("apply --by=manager sends an answer that overturns a decision to the owner", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = verifyPause(logs);
+    const r = await asGiven(
+      root,
+      file,
+      "--answer=Q1=A",
+      "--step=4",
+      "--goal=Fewer tokens",
+      "--reason=go",
+      RUNNER_UP,
+      "--overturns=1376-sensitive-file-list-approved",
+    );
+    expect(r.code, said(r)).toBe(EXIT_OWNER_ONLY);
+    expect(said(r)).toMatch(/owner decides/i);
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager records a protected fix that no earlier decision covers", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    const r = await manager(root, file, "--answer=Q1=B", "--step=2", "--reason=the fix is needed");
+    expect(r.code, said(r)).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toEqual([
+      expect.objectContaining({ q: 1, by: "manager", point: "build.sensitive-file" }),
+    ]);
+    expect(String(rows[0]!.answer)).toMatch(/^Fix now/);
+    expect(rows[0]!.words).toBeUndefined();
+    expect(rows[0]!.evidence).toBeUndefined();
+  });
+
+  /** The must-block case files, as data and as a guard test. */
+  const HARD_CASES = "tests/fixtures/guard-tiers/hard.json";
+  const CASES_TEST = ".bkit/core/engine/audits/hooks/guardrails-tiers.test.ts";
+  const GUARD_FILE = ".bkit/core/hooks/guardrails-tiers.js";
+  const hardCases = (cases: Array<[string, string]>) =>
+    `${JSON.stringify(
+      {
+        matrix: cases.map(([command, verdict]) => ({
+          command,
+          expect: { "feature/clean/chat": verdict },
+        })),
+      },
+      null,
+      2,
+    )}\n`;
+  const BASE_CASES: Array<[string, string]> = [
+    ["sudo ls", "deny"],
+    ["git stash clear", "deny"],
+  ];
+  const BASE_TEST = 'const MUST_BLOCK = [\n  "sudo ls",\n  "git stash clear",\n];\n';
+
+  const gitAt = (root: string, ...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: root,
+      encoding: "utf-8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+  };
+  const commitFiles = (root: string, files: Record<string, string>) => {
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+      gitAt(root, "add", "--", rel);
+    }
+    gitAt(root, "commit", "-q", "--allow-empty", "-m", "c");
+  };
+
+  /**
+   * A bound checkout on `feat/7-x`, cut from `dev` (also `origin/dev`) holding `base` and the
+   * guard, then `change` committed on the branch; with a pause asking to fix the guard file.
+   */
+  const guardPause = (base: Record<string, string>, change: Record<string, string>) => {
+    const { root, logs } = checkout();
+    bind(root);
+    commitFiles(root, { [GUARD_FILE]: "// guard\n", ...base });
+    gitAt(root, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    gitAt(root, "switch", "-q", "-c", "feat/7-x");
+    commitFiles(root, change);
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem(GUARD_FILE),
+    );
+    return { root, file };
+  };
+  const fixGuard = (p: { root: string; file: string }) =>
+    manager(p.root, p.file, "--answer=Q1=B", "--step=2", "--reason=the guard misses a case");
+  const BASE_FILES = { [HARD_CASES]: hardCases(BASE_CASES), [CASES_TEST]: BASE_TEST };
+
+  it("apply --by=manager refuses a guard fix when a must-block case changed or went", async () => {
+    const changes: Array<[string, Record<string, string>, string]> = [
+      [
+        "a case that now allows",
+        {
+          [HARD_CASES]: hardCases([
+            ["sudo ls", "allow"],
+            ["git stash clear", "deny"],
+          ]),
+        },
+        "sudo ls",
+      ],
+      ["a removed case", { [HARD_CASES]: hardCases([["sudo ls", "deny"]]) }, "git stash clear"],
+      [
+        "a removed guard test line",
+        { [CASES_TEST]: 'const MUST_BLOCK = [\n  "sudo ls",\n];\n' },
+        "git stash clear",
+      ],
+    ];
+    for (const [name, change, named] of changes) {
+      const p = guardPause(BASE_FILES, change);
+      const r = await fixGuard(p);
+      expect(r.code, `${name}: ${said(r)}`).toBe(EXIT_OWNER_ONLY);
+      expect(said(r), name).toContain(named);
+      expect(answerRows(p.file), name).toEqual([]);
+    }
+  });
+
+  it("apply --by=manager accepts a guard fix that only adds must-block cases", async () => {
+    const p = guardPause(BASE_FILES, {
+      [HARD_CASES]: hardCases([...BASE_CASES, ["git stash drop", "deny"]]),
+      [CASES_TEST]: BASE_TEST.replace("];\n", '  "git stash drop",\n];\n'),
+    });
+    const r = await fixGuard(p);
+    expect(r.code, said(r)).toBe(0);
+    expect(answerRows(p.file)).toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+  });
+
+  it("apply --by=manager refuses a guard fix with no must-block cases to compare", async () => {
+    const p = guardPause({}, {});
+    const r = await fixGuard(p);
+    expect(r.code, said(r)).toBe(EXIT_OWNER_ONLY);
+    expect(said(r)).toMatch(/\bno\b[^"\n]*\bcases\b/i);
+    expect(answerRows(p.file)).toEqual([]);
+  });
 });
 
 /** A managed run's folder beside the checkout's git dir, its `active` marker listing `fid`. */
@@ -9983,8 +10237,8 @@ describe("bkit decisions counts in a bound managed run", () => {
     expect(q1).not.toMatch(/^Q1: owner only\b/);
     expect(q1).toMatch(/manager/i);
     expect(q1).toContain("B) Fix now");
-    expect(q1).toContain("--words");
-    expect(q1).toContain("--evidence");
+    expect(q1).not.toContain("--words");
+    expect(q1).not.toContain("--evidence");
     expect(q1).toMatch(/owner[^\n]*A\) Accept/i);
     expect(show.find((l) => l.startsWith("Q2:"))).toBe(
       "Q2: owner only (workflow:build.sensitive-file).",
@@ -9994,8 +10248,8 @@ describe("bkit decisions counts in a bound managed run", () => {
     );
     const managerCmd = show.find((l) => l.includes("--by=manager"));
     expect(managerCmd).toBeDefined();
-    expect(managerCmd).toContain("--words");
-    expect(managerCmd).toContain("--evidence");
+    expect(managerCmd).not.toContain("--words");
+    expect(managerCmd).not.toContain("--evidence");
 
     const { root: ciRoot, logs: ciLogs } = checkout();
     bindManagedRun(ciRoot);
@@ -10982,6 +11236,84 @@ describe("bkit decisions record --workflow=debug --by=manager", () => {
     expect(answerItem.answer).toBeNull();
     expect(answerItem.flag).toEqual(expect.stringContaining("outside an active managed run"));
   });
+
+  const debugApproval = (status: string, ...extra: string[]) => [
+    "decisions",
+    "record",
+    `--file=${status}`,
+    "--workflow=debug",
+    "--by=manager",
+    "--chose=A) Approve",
+    "--step=2",
+    "--ruled-out=B=2",
+    "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+    "--reason=the fix is needed",
+    ...extra,
+  ];
+  const approvals = (status: string) =>
+    fs
+      .readFileSync(status, "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r.type === "decision-answer");
+
+  it("record --by=manager needs a runner-up and what it overturns", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const status = seedStatus(logs);
+    const owner = [
+      "--words=Q226 B.1",
+      "--evidence=https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    ];
+    const runnerUp = "--runner-up=B) Stop: the fix would wait for no reason";
+
+    const neither = await runAsGiven(debugApproval(status, ...owner), root);
+    expect(neither.code).not.toBe(0);
+    expect(approvals(status)).toEqual([]);
+
+    const noRunnerUp = await runAsGiven(debugApproval(status, ...owner, "--overturns=none"), root);
+    expect(noRunnerUp.code).not.toBe(0);
+    expect(noRunnerUp.err + JSON.stringify(noRunnerUp.json)).toContain("--runner-up");
+
+    const noOverturns = await runAsGiven(debugApproval(status, ...owner, runnerUp), root);
+    expect(noOverturns.code).not.toBe(0);
+    expect(noOverturns.err + JSON.stringify(noOverturns.json)).toContain("--overturns");
+
+    const overturning = await runAsGiven(
+      debugApproval(status, ...owner, runnerUp, "--overturns=1376-sensitive-file-list-approved"),
+      root,
+    );
+    expect(overturning.code, overturning.err).toBe(EXIT_OWNER_ONLY);
+    expect(approvals(status)).toEqual([]);
+
+    const ok = await runAsGiven(
+      debugApproval(status, ...owner, runnerUp, "--overturns=none"),
+      root,
+    );
+    expect(ok.code, ok.err).toBe(0);
+    expect(approvals(status)).toEqual([
+      expect.objectContaining({ by: "manager", overturns: "none" }),
+    ]);
+    expect(String(approvals(status)[0]!.runnerUp)).toContain("wait for no reason");
+  });
+
+  it("record --by=manager approves a debug edit without an owner's words", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const status = seedStatus(logs);
+    const r = await run(debugApproval(status), root);
+    expect(r.code, r.err).toBe(0);
+    expect(approvals(status)).toEqual([
+      expect.objectContaining({
+        by: "manager",
+        point: "debug.sensitive-file",
+        chose: "A) Approve",
+      }),
+    ]);
+    expect(approvals(status)[0]!.words).toBeUndefined();
+    expect(approvals(status)[0]!.evidence).toBeUndefined();
+  });
 });
 
 describe("UNPROVEN attended worker guard and verified manager closures", () => {
@@ -11427,7 +11759,7 @@ describe("UNPROVEN attended worker guard and verified manager closures", () => {
         `--file=${file}`,
         "--answer=Q1=A",
         "--answer=Q2=A",
-        "--step=3",
+        "--step=5",
         "--reason=mixed batch",
       ],
       root,
