@@ -698,7 +698,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 28 start -->
 
-- [ ] **TASK 28:** A manager answers a question on a guard fix, the fix drops a "must be blocked" case, and nothing compares the cases, because the question gives only the task number, a short file name or a hook source that no list names
+- [x] **TASK 28:** A manager answers a question on a guard fix, the fix drops a "must be blocked" case, and nothing compares the cases, because the question gives only the task number, a short file name or a hook source that no list names
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:467` · **Round:** 3
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: when a question names `Task {N}` or `TASK {N}`, the text of that task in the plan counts as part of the question. Read it with `parsePlanBlocks`, whose task blocks carry their `text`; `planTasks` in `run-facts.ts` returns only counts. Write no second parser. A question without a task number, or a run without a plan, behaves as today
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: every file directly in `.bkit/core/hooks/` and every `*.test.ts` in `.bkit/core/engine/audits/hooks/` is a guard file, named by its full path, by the end of its path or by its file name alone. The names come from the two folders, in the base commit and in the checkout, not from a list in the code. Remove from `GUARD_FILE` every name that this makes unnecessary. The installed copies, the glob forms and `shell-permissions` stay as they are
@@ -723,7 +723,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 28 end -->
 <!-- bkit:task 31 start -->
 
-- [ ] **TASK 31:** A manager approves a new allowed host or a new `mcp-servers` entry by mistake, because the engine does not send `.agents/context.md`, the file that declares both, to the owner
+- [x] **TASK 31:** A manager approves a new allowed host or a new `mcp-servers` entry by mistake, because the engine does not send `.agents/context.md`, the file that declares both, to the owner
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1420` · **Round:** 3
   - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.ts`: the owner-only list takes the whole file `.agents/context.md`. `.bkit/allowlist.json` stays. `allowed-domains` stays as well, because a tested reason names the block without its file
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: the refusal text for a reason in `decisions apply` names the file too
