@@ -322,6 +322,28 @@ command -v serena >/dev/null 2>&1 || {
 
 <!-- context-fetch:end -->
 
+<!-- context-fetch:provision graphify -->
+
+```bash
+# Install graphify in cloud when it is absent or another release. The block does nothing when the
+# pinned release is present. Keep GRAPHIFY_SPEC equal to the one in scripts/graphify/bkit-graphify.sh.
+# A setup script that runs as root would put uv's default paths in /root (mode 0700), which the
+# session user cannot read, so root pins the tool venv and its bin dir to world-readable paths.
+# Any other user is the session user, so uv's defaults under $HOME work.
+GRAPHIFY_SPEC='graphifyy[sql]==0.9.127'
+[ "$(graphify --version 2>/dev/null | awk '{print $2}')" = "${GRAPHIFY_SPEC##*==}" ] || {
+  command -v uv >/dev/null 2>&1 || { echo "graphify unavailable: uv not installed" >&2; exit 1; }
+  if [ "$(id -u)" -eq 0 ]; then
+    UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
+      uv tool install --force "$GRAPHIFY_SPEC" && chmod -R a+rX /opt/uv-tools
+  else
+    uv tool install --force "$GRAPHIFY_SPEC"
+  fi
+}
+```
+
+<!-- context-fetch:end -->
+
 <!-- allowed-domains:start -->
 
 <!-- Model picks (.bkit/providers.md) -->

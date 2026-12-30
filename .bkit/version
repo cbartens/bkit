@@ -190,7 +190,7 @@
     "docs/templates/bkit-audit-cost.md": "0ba886a170c893f606bbd7ef6f74c5af8939c145080c6890f57819c2cc8d4e44",
     "docs/templates/bkit-audit-coverage.md": "266d931603d013c2c2941ede59ba8c181345c803c97e58f3bdd0fdea29728e2c",
     "docs/templates/bkit-audit-deferrals.md": "c495bff5be3b34fb5211488b936b5f72770f50f093872f9eabe89d1202569bdf",
-    "docs/templates/bkit-audit-dependencies.md": "34852d5f6cdc61058348f6bfabf6e324de2551b25a1ca06f5d990e91bb0f5884",
+    "docs/templates/bkit-audit-dependencies.md": "e13d28d04fde2556ef97fb8110adeddbdb1b9b579c171b7a829b7ae269f0fef4",
     "docs/templates/bkit-audit-failures.md": "ea5b60199750191eae57712dc5c02140bf1bd34271eb5af171c58a965bb3cf9b",
     "docs/templates/bkit-audit-flakes.md": "52148467e9d976be27bbf0f8714d83b25c421511f1f3ea1b4b3df6be8984ff9f",
     "docs/templates/bkit-audit-gates.md": "fa12ef09721c36ead41f38999e46cbde102d2ddc1f5f3caa0a2beb7221b505a0",

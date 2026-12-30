@@ -389,6 +389,15 @@ describe(".bkit/templates/context/", () => {
     }
   });
 
+  it("live .agents/context.md graphify block stays synced with the template", () => {
+    const liveDoc = fs.readFileSync(path.join(getPkgRoot(), ".agents", "context.md"), "utf-8");
+    const consumerSection = liveDoc.slice(liveDoc.indexOf("<!-- bkit:end -->"));
+    const template = fs.readFileSync(path.join(CONTEXT_DIR, "bkit-graphify.md"), "utf-8");
+    const shipped = findBlock(template, "provision", "graphify")?.body;
+    expect(shipped).toBeDefined();
+    expect(findBlock(consumerSection, "provision", "graphify")?.body).toBe(shipped);
+  });
+
   it("live .agents/context.md serena and tavily blocks stay synced with the updated templates", () => {
     const liveDoc = fs.readFileSync(path.join(getPkgRoot(), ".agents", "context.md"), "utf-8");
     const consumerSection = liveDoc.slice(liveDoc.indexOf("<!-- bkit:end -->"));
