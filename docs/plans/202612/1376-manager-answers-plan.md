@@ -177,7 +177,8 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Landing review of group 1** (the manager's `Fix now`, 30 December 2026; `Decision order` step 2): the last task of group 2 closes its two findings, and the task before it takes the small fix in the word-limit script, because a task holds at most three test files. Both stay inside the files that Q24 A and Q26 A approved, and the must-block cases are only read.
 - **Host permission files go to the owner** (`Decision order` step 2): one challenge finding wanted the must-block comparison for `.claude/settings.json` and `.codex/rules/bkit.rules`, another wanted them owner-only. The must-block cases test the hook scripts and not these files, so a comparison would not notice a dropped deny rule.
 - **Landing review of group 2** (the manager's order, 30 December 2026; `Decision order` step 6): its three LOW points are one task beside the challenge findings that change the same pattern.
-- **Open: `workflows.ts` for Task 11.** The summary gets only the current run's rows from its caller, `.bkit/core/engine/commands/workflow/workflows.ts`, which is not on the approved file list → Task 11 waits until the manager allows that file.
+- **`workflows.ts` for Task 11** (allowed by the manager, 30 December 2026; `Decision order` step 2): only `summaryVerb` changes, and only what it hands to `summary.ts`. The caller gives the summary the current run's rows alone, so a restart hides a guard `FAIL`.
+- **Scope of groups 3 and 4** (the manager, 30 December 2026): they are the last groups. Tasks 12, 15 and 18 only widen the comparison or hand more edits to the owner. They do not change what a guard blocks or allows.
 
 ## Alternative Approaches & Recommendations
 
@@ -476,6 +477,8 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 - [ ] **TASK 11:** A manager approves a guard fix, the fix drops a "must be blocked" case, the summary reads `FAIL`, and starting the build again makes that `FAIL` disappear
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:864` · **Round:** 1
+  - **UPDATE:** `summaryVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: hand `summary.ts` the earlier runs' rows in one new field. Change nothing else there, and nothing else that reads the active run's rows (the manager's answer, 30 December 2026)
+  - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: use that field only to find manager-approved guard fixes. The comparison stays here
   - **DONE WHEN:** the build and debug summaries compare the "must be blocked" cases when any run in `status.jsonl` holds a manager approval of a guard file, not only the current run, unless a newer owner answer covers the same question
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/summary.test.ts` `workflows summary keeps the guard FAIL after the build is started again` fails on the second run's summary not naming the removed case
