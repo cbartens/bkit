@@ -166,8 +166,8 @@ function inTerminalForeground() {
  * Cancel a shell chain and wait for its descendants, those `recorded` holds too. `signal` goes to
  * the shell, to its children and to each process whose parent has exited; a command that still runs
  * answers for its own descendants. With `atTerminal`, a Ctrl-C has already reached the wrapper's
- * process group, so `signal` is not sent there, and an `&` job of the shell, in that group or not,
- * that is still there once the shell has exited gets a TERM. A process that the chain left in the
+ * process group, so `signal` is not sent there, and each process whose parent has exited, in that
+ * group or not, gets one TERM instead, never the shell itself. A process that the chain left in the
  * background counts as well, even after its parent has exited: a cancel signals it and waits for it.
  */
 async function cancelShell(child, signal, recorded, atTerminal) {
@@ -182,18 +182,13 @@ async function cancelShell(child, signal, recorded, atTerminal) {
   }
   const root = processes?.get(child.pid);
   const tracked = new Map(root ? [[child.pid, root]] : []);
-  // The shell's own children: foreground commands and `&` jobs.
-  const jobs = new Set();
   if (processes) {
     // A recorded process counts while the same pid still has the same start time.
     for (const [pid, entry] of await recorded()) {
       const current = processes.get(pid);
-      if (current?.started !== entry.started) continue;
-      tracked.set(pid, current);
-      if (entry.parent === child.pid) jobs.add(pid);
+      if (current?.started === entry.started) tracked.set(pid, current);
     }
     collectDescendants(processes, tracked);
-    for (const [pid, entry] of tracked) if (entry.parent === child.pid) jobs.add(pid);
   }
   if (tracked.size === 0) {
     if (!processes)
@@ -205,11 +200,11 @@ async function cancelShell(child, signal, recorded, atTerminal) {
   }
   const reached = atTerminal ? processes?.get(process.pid)?.group : undefined;
   const signalled = new Set();
-  const signalProcess = (pid, entry) => {
-    const identity = `${pid}:${entry.started}`;
+  const signalProcess = (pid, entry, sent = signal) => {
+    const identity = `${pid}:${entry.started}:${sent}`;
     if (signalled.has(identity)) return;
     signalled.add(identity);
-    if (entry.group !== reached) signalPid(pid, signal);
+    if (sent !== signal || entry.group !== reached) signalPid(pid, sent);
   };
   // Live command owners retain responsibility for their descendants and locks.
   for (const [pid, entry] of tracked) {
@@ -228,17 +223,12 @@ async function cancelShell(child, signal, recorded, atTerminal) {
       continue;
     }
     updateTree(processes, tracked);
-    // The shell outlasts its foreground command, so a child that outlives it is an `&` job, which
-    // the shell starts with INT ignored: after a Ctrl-C at the terminal it needs a TERM.
-    if (atTerminal && !tracked.has(child.pid) && jobs.size > 0) {
-      const left = new Map([...tracked].filter(([pid]) => jobs.has(pid)));
-      collectDescendants(tracked, left);
-      for (const pid of left.keys()) signalPid(pid, "SIGTERM");
-      jobs.clear();
-    }
-    // An exited intermediary can leave a worker behind; cancel that orphan root.
+    // An exited intermediary can leave a worker behind; cancel that orphan root. After a Ctrl-C
+    // at a terminal it gets a TERM in place of the INT, which a shell's `&` job ignores.
     for (const [pid, entry] of tracked) {
-      if (entry.parent === child.pid || !tracked.has(entry.parent)) signalProcess(pid, entry);
+      const orphan = !tracked.has(entry.parent);
+      if (atTerminal && orphan && pid !== child.pid) signalProcess(pid, entry, "SIGTERM");
+      else if (orphan || entry.parent === child.pid) signalProcess(pid, entry);
     }
   }
 }
@@ -360,7 +350,7 @@ export async function runAwake(
     const forward = (signal) => {
       if (!child?.pid || state.stopping) return;
       // A Ctrl-C at the terminal already reached the command, so it is not sent again; a shell
-      // chain is still waited for, and its processes outside the terminal's group get the INT.
+      // chain is still waited for, and `cancelShell` signals what the Ctrl-C does not end.
       const atTerminal = signal === "SIGINT" && platform !== "win32" && foreground();
       if (shell) {
         cleanup ??= cancelShell(child, signal, recorded, atTerminal);
