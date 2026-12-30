@@ -133,6 +133,7 @@ When an operator or orchestrator finishes a workflow run and inspects its `compl
 | reports the verify calls of a group gate rerun when the run restarted after a fix step | Unit | `.bkit/core/engine/checks/status-holes.test.ts` | 7 |
 | reports the verify calls of a holistic gate rerun when the run restarted after a fix step | Unit | `.bkit/core/engine/checks/status-holes.test.ts` | 7 |
 | selects the checkout-changed run when local dev is behind origin/dev and an unfinished log landed in between | Unit | `.bkit/core/engine/commands/lib.test.ts` | 9 |
+| selects the checkout-changed run when dev and origin/dev have diverged and both are in the branch | Unit | `.bkit/core/engine/commands/lib.test.ts` | 10 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -524,6 +525,21 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 9 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 10 start -->
+
+- [ ] **TASK 10:** A developer's local `dev` holds an unpushed commit, build Step 3 merges `origin/dev` with an unfinished log into the adopted `claude/*` branch, and the run still loses its `bkit` calls made without `--file`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/lib.ts:643` · **Round:** 2
+  - **DONE WHEN:** a log counts as changed by the checkout only when it differs from the merge base with every trunk branch that exists (or is untracked), so a log that landed on `dev` or on `origin/dev` alone never counts, also when both are merged into the branch, and the two existing changed-log tests still pass
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/lib.test.ts` `selects the checkout-changed run when dev and origin/dev have diverged and both are in the branch` fails on `resolveActiveRun` returning `undefined`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
