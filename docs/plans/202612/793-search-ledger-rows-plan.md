@@ -170,6 +170,7 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
 | ledger-scan --plan lists the open rows that name the issue as ISSUE-N or by its tracker URL | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 6 |
 | ledger-scan --plan lists a row that names a symbol or heading of a changed file after a # | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 7 |
 | query --terms counts the rows of earlier pages in the notice of a later page | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 8 |
+| ledger-scan --plan lists a row that names a changed file only in its source field | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 9 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -623,6 +624,21 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 
 <!-- bkit:task 8 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** A plan that changes a file misses the open deferrals that name it only in `source`, the field where bkit stores each deferred challenge finding's file, so reviewers do not see most known open problems in that file
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2983` · **Round:** 2
+  - **DONE WHEN:** `rowsNamingPlan` also reads the path in a row's `source`, with its `:line` or `#…` suffix cut, so such a row is listed as naming the exact file; `bkit ledgers triage` and `featureDeferrals` behave as before; and `dist/` is rebuilt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan lists a row that names a changed file only in its source field` fails on the row with the source `.bkit/core/workflows/bkit-plan.md:402`, and no path in `references` or `remediation`, being absent from the list
+
+<!-- bkit:task 9 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
