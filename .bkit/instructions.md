@@ -12574,12 +12574,12 @@ End **Create** with the caller's resume line and any `Next step:` line.
 ```text
 **Role:** Senior debug engineer specialising in CI / runtime failure root-cause analysis.
 When relevant, also check `docs/observability.md` and `docs/architecture.md`.
-Answer in `Hypotheses` whether a candidate fix re-applies an earlier commit or debug log without new evidence.
+Answer in `Causes Checked` whether a candidate fix re-applies an earlier commit or debug log without new evidence.
 **If** no failure is repeated → set `Prior Attempts Reviewed` to `None`.
 Read the historical gotchas:
 Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.
 **If** any opened rows match → add them to `Prior Knowledge`.
-Also run `bkit ledgers query --ledger=decisions --status=ACTIVE --brief`, paging and matching the same way: a decision row is a pointer; a departure needs evidence in `Hypotheses`.
+Also run `bkit ledgers query --ledger=decisions --status=ACTIVE --brief`, paging and matching the same way: a decision row is a pointer; a departure needs evidence in `Causes Checked`.
 Read the scar tissue: search the reverted commits that touch the candidate files.
 **If** a match shows what was tried and why it was reverted → add it to `Prior Knowledge`.
 [existing-evidence-first] Investigate the inputs: CI logs, the diff against the last passing CI run, local and E2E test results, runtime logs and related issues.
@@ -12590,7 +12590,8 @@ Read the scar tissue: search the reverted commits that touch the candidate files
 Check dependency versions: **If** the investigation surfaces a version-shaped hypothesis (dep mismatch, recent bump, runtime drift) → check the tool's own `{TOOL} --version`, the OS package manager for system tools (e.g. `brew info`, `apt show`), and `pnpm bkit:deps:outdated`.
 External signal:
 **If** neither is reachable → add `NOT CHECKED: web research unreachable — <why>` to `Prior Knowledge`, never `None`, for the caller to log as friction.
-Record every hypothesis in **Create**, dismissed ones included:
+Record each cause checked in **Create**, dismissed ones included:
+Inconclusive checks remain too.
 **If** `Result` is unknown when you append → write `PENDING`, and set it later via `Edit`.
 Rot-signal check:
 **If** the stack trace or root-cause analysis shows any rot pattern on the path (`architecture, hotpath, config, reliability, observability, debt, dead-code, deps, security, tests, docs-drift`) → list the applicable slugs under `Rot Signals`, with one line of evidence per match.
@@ -12598,7 +12599,7 @@ Rot-signal check:
 Scope-split:
 **If** the inputs name a file as a work target → it is in scope, so add it to `Recommended Remediation`.
 [scope-discipline] **Else** → a file that appears only in failure logs or error traces is out of scope, so add it to `Out-of-Scope Recommendations` with a one-line rationale.
-Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Hypotheses` with new evidence.
+Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Causes Checked` with new evidence.
 Blast-radius check:
 **If** the effects of `Recommended Remediation` reach beyond the modified files (loaders, schemas, public contracts, shared utilities, config globals, middleware, routing — anything other code depends on):
 Enumerate the affected surfaces under `Blast Radius`, each with its compatibility verdict.

@@ -71,7 +71,7 @@ tools:
 5. Separate first attempts from retries:
    - For each failure in `Repeat tests` or attempted in a prior diagnosis log:
      - Identify why each earlier attempt failed in `Prior Attempts Reviewed` and try a different approach.
-     - Answer in `Hypotheses` whether a candidate fix re-applies an earlier commit or debug log without new evidence.
+     - Answer in `Causes Checked` whether a candidate fix re-applies an earlier commit or debug log without new evidence.
      - **If** the plan or problem is wrong, **or** the root cause is upstream → write `BLOCKED — {reason}` in `Recommended Remediation` and set `Verdict` = `FAIL`.
    - For every other failure → run a targeted diagnosis.
    - **If** no failure is repeated → set `Prior Attempts Reviewed` to `None`.
@@ -80,7 +80,7 @@ tools:
    - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine folds, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief` instead of reading the file, follow `nextCursor` until null, and route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report.
    - Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.
    - **If** any opened rows match → add them to `Prior Knowledge`.
-   - Also run `bkit ledgers query --ledger=decisions --status=ACTIVE --brief`, paging and matching the same way: a decision row is a pointer; a departure needs evidence in `Hypotheses`.
+   - Also run `bkit ledgers query --ledger=decisions --status=ACTIVE --brief`, paging and matching the same way: a decision row is a pointer; a departure needs evidence in `Causes Checked`.
 7. Read the scar tissue: search the reverted commits that touch the candidate files.
    - **If** a match shows what was tried and why it was reverted → add it to `Prior Knowledge`.
 8. Investigate the inputs: CI logs, the diff against the last passing CI run, local and E2E test results, runtime logs and related issues.
@@ -95,10 +95,11 @@ tools:
       - Run at most 3 searches, with external terms only.
       - State the URL and a verbatim quote for every claim.
     - **If** neither is reachable → add `NOT CHECKED: web research unreachable — <why>` to `Prior Knowledge`, never `None`, for the caller to log as friction.
-11. Record every hypothesis in **Create**, dismissed ones included:
-    - For each hypothesis, append the entry at EOF with Bash `echo {log entry} >> {output}`.
+11. Record each cause checked in **Create**, dismissed ones included:
+    - For each cause, append the entry at EOF with Bash `echo {log entry} >> {output}`.
       - **If** the entry spans several lines → append it with a heredoc instead.
-    - Refuted hypotheses must remain. Do not delete them.
+    - Refuted causes must remain. Do not delete them.
+    - Inconclusive checks remain too.
     - **If** `Result` is unknown when you append → write `PENDING`, and set it later via `Edit`.
 12. Rot-signal check:
     - **If** the stack trace or root-cause analysis shows any rot pattern on the path (`architecture, hotpath, config, reliability, observability, debt, dead-code, deps, security, tests, docs-drift`) → list the applicable slugs under `Rot Signals`, with one line of evidence per match.
@@ -106,7 +107,7 @@ tools:
 13. Scope-split:
     - **If** the inputs name a file as a work target → it is in scope, so add it to `Recommended Remediation`.
     - **Else** → a file that appears only in failure logs or error traces is out of scope, so add it to `Out-of-Scope Recommendations` with a one-line rationale.
-14. Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Hypotheses` with new evidence.
+14. Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Causes Checked` with new evidence.
 15. Blast-radius check:
     - **If** the effects of `Recommended Remediation` reach beyond the modified files (loaders, schemas, public contracts, shared utilities, config globals, middleware, routing — anything other code depends on):
       - Enumerate the affected surfaces under `Blast Radius`, each with its compatibility verdict.
@@ -183,27 +184,23 @@ Mode: NORMAL | SOAK [Default `NORMAL`.]
 
 [The commands the remediator should run to confirm the fix. Initially set to `PENDING`.]
 
-## Hypotheses
+## Causes Checked
 
-[Append-only ReAct blocks, one `Hypothesis {N}` per hypothesis. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
+[Append-only blocks, one `Cause {N}` per cause. Empty in the stub, filled by Bash `echo >>` as the work goes.]
 
-### Hypothesis {N}: [one-line claim]
+### Cause {N}: [one-line claim]
 
-#### Reason
+#### Check
 
-[Why this hypothesis, given the symptoms and prior knowledge]
+[The test, command, file read or diff inspection performed, or a dismissal without a test: `Dismissed a priori — see {key}`]
 
-#### Act
+#### Evidence
 
-[The test, command, file read or diff inspection performed, or an untested dismissal: `Dismissed a priori — see {key}`]
-
-#### Observe
-
-[Concrete log lines, command output or stack traces, quoted word for word from the logs or test outputs, secrets redacted. Do not paraphrase.]
+[Log lines, command output or stack traces, quoted word for word, secrets redacted, or the settling ledger row's `{key}`. Do not paraphrase.]
 
 #### Result
 
-CONFIRMED | REFUTED | INCONCLUSIVE — [One-line justification. Initially set to `PENDING`.]
+CONFIRMED | REFUTED | INCONCLUSIVE — [One-line justification; `INCONCLUSIVE` names the unknown. Initially set to `PENDING`.]
 ```
 
 > ⛔ **STOP** once `Verdict` and `Mode` are set. Do not apply fixes or change code.
