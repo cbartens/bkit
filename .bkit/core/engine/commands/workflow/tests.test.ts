@@ -3554,7 +3554,7 @@ describe("bkit tests plan-check", () => {
   });
 
   /** An input of a session prompt heading and then `lines`. */
-  const writeRaw = (...lines: string[]) =>
+  const writeLines = (...lines: string[]) =>
     fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
   /** The plan check could not read the input and names its line `line`. */
   const unreadAt = (line: number) => ({
@@ -3717,6 +3717,9 @@ describe("bkit tests plan-check", () => {
   it("plan-check says it could not read an input whose criteria heading the parser misses", async () => {
     const criteria = ["", "- A b c.", "- D e f.", ""];
     converted("## Success Criteria", ...criteria);
+    const writeRaw = (...lines: string[]) =>
+      fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+
     for (const [before, heading] of [
       // The heading is part of the HTML block that `</details>` starts.
       [["Build it.", "", "</details>"], "## Success Criteria"],
@@ -3794,7 +3797,7 @@ describe("bkit tests plan-check", () => {
     const criteria = ["## Success Criteria", "", "- A b c.", "- D e f.", ""];
 
     for (const marks of ["```js", "```"]) {
-      writeRaw(...open, ...criteria, marks, "x();", "```");
+      writeLines(...open, ...criteria, marks, "x();", "```");
       // The first missed line of the input is the hidden heading.
       const at = lineOf("input.md", "## Success Criteria");
       expect(await compared(), marks).toEqual(unreadAt(at));
@@ -3807,7 +3810,7 @@ describe("bkit tests plan-check", () => {
     // Marks in a code span, or behind a backslash, open no comment.
     for (const opening of ["Write `<!--` here.", "Write \\<!-- here."]) {
       // The heading is part of the HTML block that `</details>` starts.
-      writeRaw(
+      writeLines(
         ...[opening, "", "</details>"],
         ...["## Success Criteria", "", "- A b c.", "- D e f.", ""],
         "End it with `-->`.",
@@ -3827,7 +3830,7 @@ describe("bkit tests plan-check", () => {
       // An indented block has no closing marks to miss.
       ["    ## Success Criteria", "    - X y z."],
     ]) {
-      writeRaw("Build it.", "", ...quoted, ...criteria);
+      writeLines("Build it.", "", ...quoted, ...criteria);
       expect(await compared(), JSON.stringify(quoted)).toEqual(HELD);
     }
   });

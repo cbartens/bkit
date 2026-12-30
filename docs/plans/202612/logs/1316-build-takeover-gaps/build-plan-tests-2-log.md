@@ -34,3 +34,5 @@ SOURCE — TASK 8: "could not read the input: its line {n}" and the unread-line 
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose open code block is closed by a later one`
 WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reports a missed heading between comment marks that are no comment`
 WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a criteria heading quoted in an indented or a four-mark code block`
+SOURCE — TASK 8: red report from docs/plans/202612/logs/1316-build-takeover-gaps/build-tests-red-2-5.md (criteria-heading test vacuous); its text restored from commit fd1a9e761, and the shared helper of the three new tests renamed to writeLines
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose criteria heading the parser misses`
