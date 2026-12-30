@@ -347,14 +347,22 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
    - Git, the worktrees and the tracker's current state win over the notes, and the notes win over older comments.
    - Never dispatch a task that is already running.
    - Replace lost workers from saved state, on a restart only after § Set up the run is finished.
-6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits. Require >= 40 GB free disk space before a new worktree.
+6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits.
 7. **If** tests or a push stall on the load limit on macOS, or 1-minute load exceeds 15 there → measure load, swap, `fseventsd` CPU and resident memory, and heavy non-bkit watchers (`ps -o pid,pcpu,rss,comm`).
    - **If** `fseventsd` exceeds 100% CPU across three checks 1 minute apart, or exceeds 1 GB resident memory while load is above the test limit or swap is heavily used:
      - Hold new test-heavy builds, and re-measure once the owner has acted.
      - Send the owner one alert with the measurements, `sudo killall fseventsd` (cost: a one-time Time Machine rescan and brief Spotlight re-index) and the heavy watchers to quit (e.g. OrbStack, other coding-app helpers).
      - Never run `sudo` or quit user apps yourself.
    - Refer other hung services to the owner.
-8. Answer status requests or stop an owner-named issue, then continue other eligible work.
+8. Keep disk space free:
+   - Before a new worktree, require at least `bkit.workflows.worktrees.minFreeGb` GB free (`package.json`, 20 by default).
+   - Finish, review and land a build that is nearly done before you start new local work, because its worktree can go only once it has landed. Cloud builds can start meanwhile.
+   - After each landing, after each finished review and at every watchdog, delete what this run made and no longer needs: review copies, test installs, extra checkouts, finished helpers and timers (`Own cleanup only`).
+   - Before you delete something, look at what it holds, and check that nothing uses it and that it has no commit or edit that exists nowhere else. Keep the scripts, results and logs that a later review needs.
+   - Tell every review helper to delete nothing, because a bulk removal can leave it waiting at a permission prompt. Clean up after it yourself.
+   - **If** space still runs short → land first, then clean up, and only then hold new worktrees.
+   - Record the freed space in the manager notes, not in a message to the owner.
+9. Answer status requests or stop an owner-named issue, then continue other eligible work.
 
 ## Stand down
 
@@ -458,8 +466,8 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 9. Post the landing commit on the issue, and add issue and commit to the unpushed list.
    - **If** a build → run `bkit issues labels --phase=merged --write --issue={N}`, close as completed and read back `Done`.
    - **Else** → apply the skipped close's labels and move the board out of `In review` (design → `Backlog`, plan → `Ready`, unless the repo records another rule).
-10. Remove the worktree with `bkit worktrees remove` and `--branch=feat/{FID}`.
-    - **If** refused → record the refusal in the manager notes, never force removal, list it under `Cleanup`, and give paste-ready cleanup commands once free space nears 40 GB or a locally squash-landed branch has no worktree.
+10. Right after the landing, remove the worktree and its branch with `bkit worktrees remove --fid={FID} --branch=feat/{FID}`.
+    - **If** refused → record the refusal in the manager notes, never force removal, list it under `Cleanup`, and give paste-ready cleanup commands once free space nears the limit (§ Watch and recover context, step 8) or a locally squash-landed branch has no worktree.
     - Keep the completed workflow lock for the next run.
     - Close the worker, and queue the issue's next phase (§ Route and start workers, step 5).
 
@@ -556,7 +564,7 @@ Run cloud builds this way until [#1293 — Feature: Let /bkit-manage run cloud w
    - Hand it over early when a check fails there because of the machine and not the change. Start no repair round for that.
    - Keep one writer per branch: tell the session to push and stop, and check that it is idle before a local worker starts.
    - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false`, full test run included. Then follow § Review and land.
-   - List the branch left on GitHub under `Cleanup`, with the command that deletes it.
+   - At § Review and land, step 10, leave out `--branch`, because it also deletes the branch on GitHub, which is the only copy outside this computer until `dev` is pushed. Once `origin/dev` contains the landing, run the command again with `--branch`.
 8. At § Stand down, tell each session to push and stop, and record its ID, SHA and resume step.
 
 ## Reports and finish
