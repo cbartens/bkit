@@ -43,6 +43,10 @@ The fix is in `.lintstagedrc.json`, the file that says what `bkit:gate:format` d
 | refuses a staged engine file with a lint error | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 3 |
 | refuses a badly formatted hook source and leaves it unchanged | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 3 |
 | ignores a lint error in an unstaged file | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 3 |
+| keeps an edit made to another tracked file while it refuses a commit | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 4 |
+| refuses a badly formatted host hook driver and leaves it unchanged | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 5 |
+| passes a clean staged test while an unstaged engine file makes its import async | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 6 |
+| a refused commit keeps an edit saved to another tracked file during the check | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 7 |
 
 ## Breaking Changes & Naming Review
 
@@ -173,3 +177,45 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 3 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** One agent's commit is refused for a lint error, and lint-staged's revert wipes an edit that another agent wrote to a tracked file in the same checkout during the run
+      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.lintstagedrc.json:6` · **Round:** 1
+  - **DONE WHEN:** a refused commit leaves an edit made to another tracked file during the run on disk. No agent can settle how, because each route has a cost and changes a sensitive file (`package.json` `bkit:gate:format`, and a config file for route A), so the owner decides: A) run the two checks (`pnpm bkit:lint:file`, `prettier --check`) in a lint-staged pass of their own with `--no-stash`, apart from the formatting pass: in scratch it exited 1, kept the edit and restored a partially staged file; B) add `--no-revert` to the one pass: in scratch it kept the edit, but with `--continue-on-error` it left conflict markers in a partially staged file whose formatting changed; C) accept the loss window. Recommended: A
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `keeps an edit made to another tracked file while it refuses a commit` fails on the edit missing after the refusal, where the scratch `bkit:lint:file` script appends a line to a tracked, unstaged file and then exits 1
+
+<!-- bkit:task 4 end -->
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** An agent commits a long line in an OpenCode or Antigravity hook driver after rendering, the commit hook rewraps the source, and the committed mirror no longer matches it
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.lintstagedrc.json:7` · **Round:** 1
+  - **DONE WHEN:** staged `.bkit/core/.opencode/plugin/*.js` and `.bkit/core/.agents/plugins/bkit/hooks/*.cjs` files are checked with `prettier --check` and never rewritten; the catch-all leaves both paths out, so each staged file still matches exactly one entry; the `bkit-only` edits in `dogfood-templates.test.ts` record the change; the `Pre-commit:` line of `docs/deployments.md` names both paths. `.lintstagedrc.json` and `dogfood-templates.test.ts` are sensitive files, and the owner's `Q31 A` covers only the globs the plan lists, so the edit needs the owner's approval of these two paths
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `refuses a badly formatted host hook driver and leaves it unchanged` fails on the catch-all entry rewriting the staged `.bkit/core/.opencode/plugin/` and `.bkit/core/.agents/plugins/bkit/hooks/` files and the run exiting 0
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** Another agent makes an engine function async in an unstaged file, and a commit of a clean test that calls it is refused
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.lintstagedrc.json:6` · **Round:** 1
+  - **DONE WHEN:** an unstaged change to an imported engine file no longer decides whether a staged file passes. No agent can settle how, because the two success criteria pull apart, so the owner decides: A) accept the limit, and narrow the first `Edge Cases` row and the `Pre-commit:` line of `docs/deployments.md` to say so; B) lint without `--type-aware` at commit, so a floating promise in a staged test is found only at the push; C) lint a copy of the staged tree, as `scripts/gate/bkit-check-dist.mjs` does for `dist/`. Recommended: A, because the case is rare and the push gate runs the same rule
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `passes a clean staged test while an unstaged engine file makes its import async` fails on the run exiting 1 with `no-floating-promises` (routes B and C; route A needs no test)
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** A refused commit silently deletes an edit that another agent saved in the same checkout while the check ran
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.lintstagedrc.json:7` · **Round:** 1
+  - **DONE WHEN:** a refused commit check leaves every edit saved during it in the working tree, or the owner accepts the loss and `docs/deployments.md` § Pre-push checklist names it. No agent can settle it: the flags belong in the `bkit:gate:format` script of `package.json`, a protected file that the approved list in `build-decision-1-1.md` does not name, and each option has a cost. The owner decides: A) run `lint-staged --no-revert --continue-on-error`, which kept the edit in a scratch run, but leaves Prettier's rewrites and the other agent's edit staged after a refusal; B) accept the window.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `a refused commit keeps an edit saved to another tracked file during the check` fails on the edit being reset: run lint-staged with the flags that `bkit:gate:format` passes, and let the scratch `bkit:lint:file` script append to a committed file and exit 1
+
+<!-- bkit:task 7 end -->
+<!-- bkit:group 3 end -->
