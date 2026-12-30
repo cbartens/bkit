@@ -43,7 +43,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | A group gate fails and its report names no failing test, or its list of failing tests is cut | A fix round, as today |
 | The gate runs again after a pause and is red only on tests of a later group | The build goes on to that group |
 | The input writes conditions as bare lines, and the plan makes each line a bullet | Refused, because Markdown reads the lines as one paragraph. The converter gets its one retry. |
-| The input holds a `Success Criteria` heading or a `Decided (owner …)` line that the reader misses, such as one after a code block without its own closing marks in the same part, or directly below an HTML line | `plan-check` exits 1, says that it could not read the input and names the first such line |
+| The input holds a `Success Criteria` heading or a `Decided (owner …)` line that the reader misses, such as one after a code block without its own closing marks in the same or an earlier part, or directly below an HTML line | `plan-check` exits 1, says that it could not read the input and names the first such line |
 
 ## Derived Test Matrix
 
@@ -342,29 +342,30 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 10:** One unclosed code fence in the session prompt or an older comment hides every later heading, so a plan that lost its success criteria passes
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1261` · **Round:** 1
-  - **DONE WHEN:** a fence left open in one part of the input does not hide the `Success Criteria` section of a later part, or the check says it could not read the input instead of passing. One fix serves this task and Task 12, and all three tests stay.
+  - **DONE WHEN:** when a fence left open in one part of the input hides the `Success Criteria` section of a later part, the check says that it could not read the input instead of passing. One rule, the safety rule of Task 8, serves this task and Tasks 12 and 14.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check still finds a lost criterion after an unclosed fence in an earlier part` fails on exit 0
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check still finds a lost criterion after an unclosed fence in an earlier part` fails on the input being read past the open fence instead of "could not read the input" with the line of the hidden heading, for the plan that lost a criterion and for the complete one
 
 <!-- bkit:task 10 end -->
 <!-- bkit:task 12 start -->
 
 - [ ] **TASK 12:** A code fence left open in the session prompt or in a comment hides every later Success Criteria heading, and the plan check passes a plan that lost those criteria without saying that it compared none
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1263` · **Round:** 1
-  - **DONE WHEN:** a code fence left open in one part of the build input does not change which Success Criteria `tests plan-check --input` reads from a later part, and a `Success Criteria` heading inside a closed fence is still ignored
+  - **Decided by the owner on 2026-12-30 ("Q72 A", https://github.com/cbartens/bkit/issues/1316#issuecomment-8220285818):** the code that reads each part of the input on its own comes out, and the planned tests of this task and Task 10 keep their inputs and expect "could not read the input" instead.
+  - **DONE WHEN:** when a code fence left open in one part of the build input hides a `Success Criteria` heading of a later part, `tests plan-check --input` exits 1 and says that it could not read the input, with the number of the first line that the reader missed, for a plan that lost a criterion and for a complete one. A `Success Criteria` heading inside a closed fence is still ignored. The reader holds no rule for the parts of the input
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: in § Test-first, the sentence "The same route covers Step 9's test-loosened restore" names `test-wrong` too (landing review, point 4)
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-verify.md`: the `test-wrong` bullet no longer reads as a rule for `null` gaps only (landing review, point 5)
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: the `Updated tests` and `Else` bullets apply only to `test-loosened` (landing review, point 5). In both prompts, change only wording, and only when `pnpm bkit:text:ceiling check` still passes with `prompts` at or below 89966 and every existing assertion of `workflow-shape.test.ts` holds. Otherwise leave both prompts and log `LEFT — prompt wording`, because the deferral row for it already exists.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the criteria after a session prompt that leaves a code fence open` fails on a plan that lost a criterion of the description being accepted
-    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the existing plan's criteria after a comment that leaves a code fence open` fails on a plan that lost a criterion of the existing plan being accepted
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the criteria after a session prompt that leaves a code fence open` fails on the description being read past the open fence instead of "could not read the input" with the line of its heading, for both plans
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the existing plan's criteria after a comment that leaves a code fence open` fails on the existing plan being read past the open fence instead of "could not read the input" with the line of its heading, for both plans
 
 <!-- bkit:task 12 end -->
 <!-- bkit:task 14 start -->
 
 - [ ] **TASK 14:** A code block in a list item, with one line or its closing marks not indented like its opening marks, hides every later heading of the same part, so a plan that lost a criterion passes
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1392`
-  - **DONE WHEN:** one rule, the safety rule of Task 8, serves this task and Tasks 10 and 12. Each part of the input is read on its own, so a code block left open in one part never reaches the next. Inside one part, a `Success Criteria` heading is ignored only in a closed code block, and only when no code block of that part is left open. When the reader misses such a heading, `tests plan-check` exits 1 and says that it could not read the input, with the number of the first line that the reader missed. A heading inside a properly closed block is still ignored, and every existing test keeps its name and assertions.
+  - **DONE WHEN:** one rule, the safety rule of Task 8, serves this task and Tasks 10 and 12. A `Success Criteria` heading is ignored only in a closed code block, and only when no code block of the input is left open. When the reader misses such a heading, `tests plan-check` exits 1 and says that it could not read the input, with the number of the first line that the reader missed. A heading inside a properly closed block is still ignored, and every existing test keeps its name and assertions, except the three tests of Tasks 10 and 12 ("Q72 A").
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block holds a line that leaves its list item` fails on exit 0
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block closes outside its list item` fails on exit 0
