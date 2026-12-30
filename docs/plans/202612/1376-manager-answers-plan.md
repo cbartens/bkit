@@ -120,6 +120,7 @@ If any of them is false, or the manager is unsure, the owner decides.
 | code expressions such as ctx.env and row.key do not send a question to the owner | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 20 |
 | record --by=manager names host permission and hook registration files in its refusal | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 20 |
 | the sensitive-file rows name host permission and hook registration files | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 20 |
+| an earlier manager answer whose reason alone names a guard file does not fail the next summary | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 21 |
 
 ## Out of Scope
 
@@ -183,6 +184,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **`workflows.ts` for Task 11** (allowed by the manager, 30 December 2026; `Decision order` step 2): only `summaryVerb` changes, and only what it hands to `summary.ts`. The caller gives the summary the current run's rows alone, so a restart hides a guard `FAIL`.
 - **Scope of groups 3 and 4** (the manager, 30 December 2026): they are the last groups. Tasks 12, 15 and 18 only widen the comparison or hand more edits to the owner. They do not change what a guard blocks or allows.
 - **Landing review of group 3** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its points 1 and 2 are the one task of group 5, before the next challenge round. The rest is one deferral row.
+- **Landing review of group 4** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its two LOW points are the one task of group 6, before the whole-build checks.
 
 ## Alternative Approaches & Recommendations
 
@@ -553,3 +555,21 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 20 end -->
 <!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Landing review of group 4
+
+<!-- bkit:task 21 start -->
+
+- [ ] **TASK 21:** A manager answers an ordinary question, the reason mentions a guard file in passing, and the next run's summary reads `FAIL`
+  - **UPDATE:** `earlierGuardFix` in `.bkit/core/engine/commands/workflow/summary.ts`: leave the row's reason out when the row names a decision file and a question number, because `decisions apply` checks only the question there. Keep it for a row without them, where `decisions record` does check the reason
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.test.ts`: three more rows in `a newer owner answer to the same question ends the guard check of an earlier run`: a worker's answer, an owner's `rerun` row, and an owner answer older than the approval. Each keeps the `FAIL`. The code is already right, so these rows pass from the start
+  - **UPDATE:** `dist/cli.js`: rebuild with the repo's own command
+  - **DEPENDS ON:** 11
+  - **DONE WHEN:** the planned test and the three rows pass, no existing assertion changed, and no other file changed
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` fails on the summary reading `FAIL` for the question "the retry has no cap". It also holds that a row without a decision file whose reason names a guard file, and a row whose question names one, still read `FAIL`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:group 6 end -->
