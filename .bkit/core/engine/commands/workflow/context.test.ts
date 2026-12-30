@@ -1135,6 +1135,39 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     expect(out).not.toContain("names-read-file-heading");
     expect(json).toMatchObject({ named: 3 });
   });
+
+  it("ledger-scan --plan reads an issue link with text after the number", async () => {
+    const url = "https://github.com/o/r/issues";
+    const out = await trackerScan({ default: "github" }, FID, [
+      deferral("link-to-comment", 1, { references: [`${url}/1156#issuecomment-1`] }),
+      deferral("link-with-slash", 2, { references: [`${url}/1156/`] }),
+      deferral("link-to-longer-number", 3, { references: [`${url}/11560`] }),
+    ]);
+    expect(linesWith(out, "link-to-comment")).toHaveLength(1);
+    expect(linesWith(out, "link-with-slash")).toHaveLength(1);
+    expect(out).not.toContain("link-to-longer-number");
+  });
+
+  it("ledger-scan --plan lists a word match that names the issue when the 50 KB cut drops it", async () => {
+    // The oldest of 31 equal word matches ranks last: inside the 40 kept, past the 50 KB cut.
+    const { out, json } = await planScan(
+      [
+        deferral("cut-issue-row", 1, { summary: "clamp artifact", references: ["#1156"] }),
+        ...Array.from({ length: 30 }, (_, i) =>
+          deferral(`match-${i}`, 100 + i, {
+            summary: "clamp artifact",
+            description: "x".repeat(2000),
+          }),
+        ),
+      ],
+      "clamp artifact",
+    );
+    const notice = out.indexOf("TRUNCATED");
+    expect(notice).toBeGreaterThan(-1);
+    expect(linesWith(out, "cut-issue-row")).toHaveLength(1);
+    expect(out.indexOf("cut-issue-row")).toBeGreaterThan(notice);
+    expect(json).toMatchObject({ total: 31, named: 1 });
+  });
 });
 
 // ---------------------------------------------------------------------------

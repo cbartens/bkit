@@ -2086,7 +2086,7 @@ function query(ctx) {
         snapshot,
         total: result.rows.length,
         ...(terms !== undefined && next !== null
-            ? { notice: cutNotice(whole.length, result.rows.length) }
+            ? { notice: cutNotice(offset + whole.length, result.rows.length) }
             : {}),
         diagnostics: result.diagnostics,
         coverage: {

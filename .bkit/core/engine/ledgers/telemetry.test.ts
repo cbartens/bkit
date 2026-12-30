@@ -3316,6 +3316,16 @@ describe("queryLedger — word search over current rows", () => {
     expect(found.rows[0]).toMatchObject({ key: "renamed", ts: 3000, summary: "a later wording" });
   });
 
+  it("ranks a key by its best version, not its current one", () => {
+    const raw = [
+      line("strong-once", 1000, "zebra walrus otter"),
+      line("strong-once", 2000, "zebra walrus"),
+      line("middling", 3000, "walrus otter"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus otter" })).toEqual(["strong-once", "middling"]);
+  });
+
   it("judges status on the current row of a matched key", () => {
     const raw = [
       line("retired", 1000, "zebra walrus", "ACTIVE"),
