@@ -59,6 +59,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | A group gate that is red only on tests of a later group goes on to that group and starts no fix round | integration | `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` | 5 |
 | A group gate that is also red on another test starts a fix round | integration | `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` | 5 |
 | every failing stage writes a JUnit case | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 6 |
+| the template gate writes a JUnit case for a failing stage without a report | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 6 |
 | a bare planned name that fits two failing tests starts a fix round | Integration | `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` | 7 |
 | plan-check accepts a condition wrapped over two plan lines | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check accepts a criteria table with other separator padding | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
@@ -83,6 +84,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 - `.bkit/core/engine/commands/workflow/open-decision.ts`: count a `Fix now` takeover group as pending, and hold `planTakeovers`, moved from `tests.ts` (Task 1; Q6 A).
 - `.bkit/core/engine/commands/workflow/tests.ts`: import and re-export `planTakeovers` (Task 1), and add `plan-check --input` with the problem kind `accepted` (Task 3; Q6 A).
 - `.bkit/core/engine/commands/workflow/loops.ts`: one condition. `loops next --loop=verify` prints `continue` instead of `fix` when the group's verify is clean and its gate failed only on tests that open tasks of later groups name or take over (Task 5; Q29).
+- `scripts/gate/bkit-gate-changed.mjs`, `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` and `scripts/gate/bkit-gate-changed.test.mjs`: every failed stage that has no report of its own writes one that names the stage. What passes and what fails does not change (Task 6; Q50 A, `build-decision-1-2.md` Q2).
 - `.bkit/core/workflows/bkit-build.md`: Step 9 sub-step 2 and the Decision Pause's unfixable gaps name `test-wrong` (Task 2; Q6 A), and Step 4 passes `--input` after a conversion (Task 3; Q6 A).
 - `.bkit/core/prompts/bkit-build-plan-verify.md`: log a wrong planned test as `test-wrong`, once as fixable and the second time for the owner (Task 2; Q29).
 - `.bkit/core/prompts/bkit-build-plan-tests.md`: correct a `test-wrong` test without loosening an expectation (Task 2; Q29).
@@ -258,9 +260,10 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 6:** A group gate that is red on a later group's test and also on a stage that writes no report (`prose`, `slop`, `instructions`, `mirror`, `graph`, `tables`) prints `continue`, so the build leaves the group with its own red unfixed
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/loops.ts:40` · **Round:** 1
-  - **DONE WHEN:** a group gate that failed for any reason besides a later group's planned test starts a fix round. The owner decided how ("Q50 A", `docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-2.md` Q1 and Q2): in both gate scripts, every failed stage that has no report of its own writes a JUnit case that names the stage. What passes and what fails does not change. One sentence in `.bkit/core/.bkit/workflows.md` § Group gate says that a project's own check must report every failed stage
+  - **DONE WHEN:** a group gate that failed for any reason besides a later group's planned test starts a fix round. The owner decided how ("Q50 A", `docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-2.md` Q1 and Q2): in both gate scripts, every failed stage that has no report of its own writes a JUnit case that names the stage. What passes and what fails does not change. One sentence in `.bkit/core/.bkit/workflows.md` § Group gate says that a project's own check must report every failed stage. A stage that wrote its own failing case gets no second one, because an extra failure would start a fix round for a later group's test. In the template, a stage that a consumer adds reports its failure without further code
   - **TEST FIRST:**
     - `scripts/gate/bkit-gate-changed.test.mjs` `every failing stage writes a JUnit case` fails on a red `slop` or `tables` stage leaving no case in `BKIT_TEST_REPORT_DIR`
+    - `scripts/gate/bkit-gate-changed.test.mjs` `the template gate writes a JUnit case for a failing stage without a report` fails on a red stage of a template copy, one added by a consumer included, leaving no case in `BKIT_TEST_REPORT_DIR`
 
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
@@ -288,43 +291,52 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 9:** A converter that keeps a condition's words but adds an exception to them passes the check, so the build drops part of what the owner accepted
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1285` · **Round:** 1
-  - **DONE WHEN:** outside `### Dropped`, a condition counts only when a whole plan item equals it after the formatting differences of Task 3 are removed. Under `### Dropped`, a link to the replacing comment may follow it.
+  - **DONE WHEN:** outside `### Dropped`, a condition counts only when a whole plan item equals it after the formatting differences of Task 8 are removed. Under `### Dropped`, a link to the replacing comment may follow it. Tasks 8 and 9 change the same comparison, so build them together.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a condition with words added before or after it` fails on exit 0 for both plans
 
 <!-- bkit:task 9 end -->
-<!-- bkit:task 10 start -->
-
-- [ ] **TASK 10:** One unclosed code fence in the session prompt or an older comment hides every later heading, so a plan that lost its success criteria passes
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1261` · **Round:** 1
-  - **DONE WHEN:** a fence left open in one part of the input does not hide the `Success Criteria` section of a later part, or the check says it could not read the input instead of passing.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check still finds a lost criterion after an unclosed fence in an earlier part` fails on exit 0
-
-<!-- bkit:task 10 end -->
 <!-- bkit:group 2 end -->
 
 <!-- bkit:group 3 start -->
 
 ### TASK GROUP 3: Challenge round 1 findings
 
-<!-- bkit:task 11 start -->
+<!-- bkit:task 10 start -->
 
-- [ ] **TASK 11:** The manager can answer `Fix now` on a planned test found wrong a second time when the item mentions a protected file, although the owner must decide
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1480` · **Round:** 1
-  - **DONE WHEN:** a `test-wrong` item is answered by the owner alone, as a `test-loosened` item is.
+- [ ] **TASK 10:** One unclosed code fence in the session prompt or an older comment hides every later heading, so a plan that lost its success criteria passes
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1261` · **Round:** 1
+  - **DONE WHEN:** a fence left open in one part of the input does not hide the `Success Criteria` section of a later part, or the check says it could not read the input instead of passing. One fix serves this task and Task 12, and all three tests stay.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `whoMayAnswer keeps a test-wrong hard blocker owner-only when its text mentions a protected file` fails on `by: "manager"`
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check still finds a lost criterion after an unclosed fence in an earlier part` fails on exit 0
 
-<!-- bkit:task 11 end -->
+<!-- bkit:task 10 end -->
 <!-- bkit:task 12 start -->
 
 - [ ] **TASK 12:** A code fence left open in the session prompt or in a comment hides every later Success Criteria heading, and the plan check passes a plan that lost those criteria without saying that it compared none
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1263` · **Round:** 1
   - **DONE WHEN:** a code fence left open in one part of the build input does not change which Success Criteria `tests plan-check --input` reads from a later part, and a `Success Criteria` heading inside a closed fence is still ignored
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: in § Test-first, the sentence "The same route covers Step 9's test-loosened restore" names `test-wrong` too (landing review, point 4)
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-verify.md`: the `test-wrong` bullet no longer reads as a rule for `null` gaps only (landing review, point 5)
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: the `Updated tests` and `Else` bullets apply only to `test-loosened` (landing review, point 5). In both prompts, change only wording, and only when `pnpm bkit:text:ceiling check` still passes with `prompts` at or below 89966 and every existing assertion of `workflow-shape.test.ts` holds. Otherwise leave both prompts and log `LEFT — prompt wording`, because the deferral row for it already exists.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the criteria after a session prompt that leaves a code fence open` fails on a plan that lost a criterion of the description being accepted
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check reads the existing plan's criteria after a comment that leaves a code fence open` fails on a plan that lost a criterion of the existing plan being accepted
 
 <!-- bkit:task 12 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 11 start -->
+
+- [ ] **TASK 11:** The manager can answer `Fix now` on a planned test found wrong a second time when the item mentions a protected file, although the owner must decide
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1480` · **Round:** 1
+  - **DONE WHEN:** a `test-wrong` item is answered by the owner alone, as a `test-loosened` item is. The edit of this protected file waits for the owner's answer to Q51.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `whoMayAnswer keeps a test-wrong hard blocker owner-only when its text mentions a protected file` fails on `by: "manager"`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:group 4 end -->

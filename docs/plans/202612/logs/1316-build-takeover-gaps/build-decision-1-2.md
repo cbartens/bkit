@@ -16,3 +16,9 @@ B) Fix now — approves these edits, and one more fix round runs before the buil
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — only you can approve a sensitive-file change
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2026-12-30):
+
+> Q50 A
+
+Typed in the manager's chat at 03:36Z, and relayed by the manager of run #1147. Question: https://github.com/cbartens/bkit/issues/1316#issuecomment-8208494705.
