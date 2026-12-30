@@ -16,3 +16,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:58:53Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8206755712","at":"2026-12-30T01:58:54Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2026-12-30T01:58:54Z","parentSha":"4907da33227b54416c7196a27d1323c317cd1be5","artifacts":["docs/plans/202612/1282-smooth-run-settings-plan.md","docs/plans/202612/logs/1282-smooth-run-settings/build-plan-check.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:58:58Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:59:10Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"ae5607fd3d150b1ced55695b56e3048b71205cd5a78992645eb492f374a89f7c","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8206761573","at":"2026-12-30T01:59:11Z"}
+{"workflow":"build","at":"2026-12-30T01:59:37Z","file":"docs/plans/202612/logs/1282-smooth-run-settings/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:59:38Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:59:38Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:59:45Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2026-12-30T01:59:45Z","reason":"decision"}
