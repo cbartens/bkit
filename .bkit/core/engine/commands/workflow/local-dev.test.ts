@@ -25,8 +25,26 @@ import {
   write,
 } from "../../../../../vitest.branches-fixture";
 
-// Set by one test: the sync's own fetch then throws, as an unexpected error would.
-const fault = vi.hoisted(() => ({ fetchThrows: false }));
+// Set by one test each: the sync's own fetch then throws, as an unexpected error would; the
+// install's time limit is then this many seconds.
+const fault = vi.hoisted(() => ({
+  fetchThrows: false,
+  installTimeoutS: undefined as number | undefined,
+}));
+
+vi.mock("../../shared/timeouts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../shared/timeouts")>();
+  const real: Record<string, number> = actual.TIMEOUTS;
+  return {
+    ...actual,
+    TIMEOUTS: {
+      ...actual.TIMEOUTS,
+      get LOCAL_DEV_INSTALL_TIMEOUT_S() {
+        return fault.installTimeoutS ?? real.LOCAL_DEV_INSTALL_TIMEOUT_S;
+      },
+    },
+  };
+});
 
 vi.mock("../land", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../land")>();
@@ -41,6 +59,7 @@ vi.mock("../land", async (importOriginal) => {
 
 afterEach(() => {
   fault.fetchThrows = false;
+  fault.installTimeoutS = undefined;
   vi.unstubAllEnvs();
 });
 
@@ -570,5 +589,69 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     expect(devTip(clone)).toBe(before);
     expect(read(clone, "src.txt")).toBe("my edit\n");
     expect(r.logs).toMatch(/local dev sync: git refused the fast-forward: [\s\S]*src\.txt/);
+  });
+
+  it("an unstaged deletion of a file the update changes reports blocked: edited-files and stays deleted", async () => {
+    const { origin, clone } = withOrigin("local-deleted");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    fs.rmSync(path.join(clone, "src.txt"));
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(fs.existsSync(path.join(clone, "src.txt"))).toBe(false);
+    expect(r.state).toBe("blocked");
+    expect(r.reason).toBe("edited-files");
+    expect(r.logs).toContain("src.txt");
+    expect(devTip(clone)).toBe(before);
+
+    // A deletion the update does not touch is no obstacle, and stays.
+    const other = withOrigin("local-deleted-unrelated");
+    landOnDev(other.origin, { "src.txt": "landed\n" });
+    fs.rmSync(path.join(other.clone, "docs/testing.md"));
+
+    const moved = await sync(other.clone);
+
+    expect(moved.state).toBe("fast-forwarded");
+    expect(sha(other.clone)).toBe(devTip(other.origin));
+    expect(fs.existsSync(path.join(other.clone, "docs/testing.md"))).toBe(false);
+  });
+
+  it("a folder replaced by a link keeps the link when the update changes a file of that folder", async () => {
+    const { origin, clone } = withOrigin("local-linked-folder");
+    landOnDev(origin, { "lib/a.txt": "v1\n" });
+    expect((await sync(clone)).state).toBe("fast-forwarded");
+    // The linked folder lacks a.txt, so git takes the tracked file for deleted.
+    const elsewhere = tmp("local-linked-folder-target");
+    write(elsewhere, "other.txt", "mine\n");
+    const lib = path.join(clone, "lib");
+    fs.rmSync(lib, { recursive: true });
+    fs.symlinkSync(elsewhere, lib);
+    landOnDev(origin, { "lib/a.txt": "v2\n" });
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(fs.lstatSync(lib).isSymbolicLink()).toBe(true);
+    expect(fs.readdirSync(elsewhere)).toEqual(["other.txt"]);
+    expect(r.state).toBe("blocked");
+    expect(r.reason).toBe("edited-files");
+    expect(devTip(clone)).toBe(before);
+  });
+
+  it("an install that outlives its time limit reports installed false", async () => {
+    const { origin, clone } = withOrigin("local-install-slow");
+    write(clone, "package.json", "{}\n");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    fault.installTimeoutS = 1;
+    vi.stubEnv("PATH", withBin(stubBin({ [PACKAGE_RUNNER]: "exec sleep 5" })));
+
+    const r = await sync(clone);
+
+    expect(r.installed).toBe(false);
+    expect(r.state).toBe("fast-forwarded");
+    expect(r.line).toContain("the dependency install failed");
+    expect(r.line).toContain(`${PACKAGE_RUNNER} install --frozen-lockfile`);
+    expect(sha(clone)).toBe(devTip(origin));
   });
 });

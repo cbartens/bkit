@@ -3564,6 +3564,41 @@ describe("bkit workflows close --flush (ship)", () => {
     expect(git(cwd, "rev-parse", "dev")).toBe(git(remote, "rev-parse", "dev"));
   });
 
+  it("the ship close posts its comment before the local dev install runs", async () => {
+    const { cwd, wt, close } = shipping(true);
+    const summary = path.join(cwd, ".git", "bkit-outbox", FID, "ship-summary.md");
+    fs.writeFileSync(summary, "# Ship Summary\n\nShipped.\n");
+    const tracked = { ...gatePackage, bkit: { tracker: { default: "github" } } };
+    write(cwd, "package.json", JSON.stringify(tracked));
+    const gateRunner = path.resolve(__dirname, "../../../../../tests/fixtures/gates/pnpm.cjs");
+    // One log for both tools: each comment write by gh, and the main checkout's install.
+    const gh = ghScript((bin) => [
+      `  "api "*) case "$*" in *"/comments --method POST"*) cat >/dev/null; echo comment >> "${bin}/order"; echo '{"id":1,"html_url":"https://github.com/o/r/issues/12"}' ;; *) echo '[]' ;; esac ;;`,
+    ]);
+    const order = path.join(gh.bin, "order");
+    fs.writeFileSync(
+      path.join(gh.bin, "pnpm"),
+      `#!/bin/sh\nif [ "$1" = install ] && [ "$(pwd -P)" = "${cwd}" ]; then echo install >> "${order}"; exit 0; fi\nexec "${gateRunner}" "$@"\n`,
+      { mode: 0o755 },
+    );
+
+    const r = await withGhOnPath(gh.bin, () =>
+      run(wt, [
+        ...close,
+        "--number=11",
+        "--title=Close Workflow",
+        "--post",
+        "--final-return",
+        `--summary-file=${summary}`,
+      ]),
+    );
+
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", installed: true });
+    expect(fs.readFileSync(order, "utf-8").trim().split("\n")).toEqual(["comment", "install"]);
+    expect(String(r.json.finalReturn)).toContain("Local dev: synced to origin/dev");
+  });
+
   it("starts the detached min disk clean-up after the close", async () => {
     const { cwd, wt, close } = shipping(true);
     write(cwd, "scripts/cleanup/bkit-disk-prune.mjs", "export default [];\n");

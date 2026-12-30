@@ -515,3 +515,11 @@
 {"type":"challenge-merge","workflow":"build","at":"2026-12-30T13:39:54Z","round":1}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T13:40:29Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T13:40:29Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T13:40:40Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T13:40:40Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T13:40:40Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T13:40:40Z","parentSha":"42b32547f9b29140936fb4a237ad8b71aa6f7390","artifacts":[],"group":8,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T13:40:40Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T13:47:51Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/8/1/comment","hash":"ff1bdaaa92e604eb7805e0d4c91c82d7f6db41f380fc308ce58ad953be9b0f8f","ref":"https://github.com/cbartens/bkit/issues/849#issuecomment-8222919328","at":"2026-12-30T13:47:53Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T13:47:53Z","parentSha":"42b32547f9b29140936fb4a237ad8b71aa6f7390","artifacts":["docs/plans/202611/logs/849-keep-local-dev/build-plan-tests-8-log.md"],"verdict":"PASS","attempt":1,"group":8,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1114,6 +1114,83 @@ describe("commitOwnSet", () => {
     expect(head(r)).toBe(before);
     expect(git(r, "rev-parse", "MERGE_HEAD")).toBe(git(r, "rev-parse", "incoming"));
     expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  /** Block this process, as `commitOwnSet` does, until `file` exists or 10 seconds pass. */
+  function blockUntil(file: string) {
+    const until = Date.now() + 10_000;
+    while (!fs.existsSync(file) && Date.now() < until)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+
+  it("a slow fast-forward beside a rows commit lets both end well with a clean tree", async () => {
+    const r = devWithIncoming();
+    git(r, "switch", "-q", "incoming");
+    put(r, ".gitattributes", "z.txt filter=slow\n");
+    commitAll(r, "chore: slow checkout of z.txt");
+    git(r, "switch", "-q", "dev");
+    // No row is dirty before the run, so the tree can end clean; the set names the ledger
+    // as rows, which commits it through the temporary index.
+    add(r, ".bkit/issues.jsonl", row("run"));
+    const set = {
+      plain: [],
+      ledgers: [{ path: ".bkit/issues.jsonl", text: `${row("base")}${row("run")}` }],
+    };
+    // The filter says when it runs, inside the merge's lock, and outlasts a 5 s wait.
+    const running = path.join(tmp(), "smudge-running");
+    git(r, "config", "filter.slow.smudge", `: > "${running}"; sleep 6; cat`);
+
+    const merge = spawn("git", ["merge", "--ff-only", "-q", "incoming"], {
+      cwd: r,
+      stdio: "ignore",
+    });
+    const merged = new Promise<number | null>((resolve) => merge.on("close", resolve));
+    blockUntil(running);
+    expect(fs.existsSync(running), "the merge runs its filter").toBe(true);
+    expect(fs.existsSync(path.join(r, ".git/index.lock")), "the merge holds index.lock").toBe(true);
+
+    const made = commitOwnSet(r, set, "chore: rows");
+
+    expect(await merged).toBe(0);
+    expect(made).toEqual({ ok: true, sha: head(r) });
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+    expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+    expect(git(r, "status", "--porcelain")).toBe("");
+  }, 40_000);
+
+  it("a wrong commit is taken back to its own parent when dev moved without a reflog entry", () => {
+    const { r, set } = runRowOnDev();
+    const logged = head(r);
+    // Both moves write the ref file alone: the first before the run reads HEAD, the second after.
+    const unlogged = (sha: string) => `printf '%s\\n' ${sha} > .git/refs/heads/dev`;
+    const read = git(r, "commit-tree", "HEAD^{tree}", "-p", logged, "-m", "moved before the run");
+    put(r, ".git/refs/heads/dev", `${read}\n`);
+    const theirs = git(r, "commit-tree", "incoming^{tree}", "-p", read, "-m", "theirs");
+    // The reflog's answer for the run's commit is the last commit it knows, not the parent.
+    const reflog = ".git/logs/refs/heads/dev";
+    const rewritten = path.join(r, ".git/reflog-rewritten");
+    fs.writeFileSync(
+      path.join(r, ".git/hooks/post-commit"),
+      [
+        "#!/bin/sh",
+        `[ -e "${rewritten}" ] && exit 0`,
+        `{ sed '$d' ${reflog}; tail -n 1 ${reflog} | sed "s/^[0-9a-f]*/${logged}/"; } > ${reflog}.new`,
+        `mv ${reflog}.new ${reflog}`,
+        `: > "${rewritten}"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const { made } = headMovesBeforeCommit(unlogged(theirs), () =>
+      commitOwnSet(r, set, "chore: rows"),
+    );
+
+    expect(fs.existsSync(rewritten), "the reflog was rewritten").toBe(true);
+    expect(git(r, "rev-list", "dev").split("\n"), "dev holds their commit").toContain(theirs);
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(theirs);
+    expect(made).toEqual({ ok: true, sha: head(r) });
+    expect(git(r, "show", "HEAD:z.txt")).toBe("z");
   });
 });
 
