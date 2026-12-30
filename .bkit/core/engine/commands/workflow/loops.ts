@@ -35,7 +35,8 @@ const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 /**
  * Whether a red gate's `test-run` row names failing tests (`{file} > {name}`), the list is whole,
- * and an unticked task of a group after `group` names each one in TEST FIRST.
+ * and an unticked task of a group after `group` names each one in TEST FIRST. One planned test
+ * covers at most one failing test: a name that fits several covers none.
  */
 function redOnLaterTestsOnly(gate: StatusRow, statusPath: string, group: number): boolean {
   const { failedTests } = gate;
@@ -46,14 +47,16 @@ function redOnLaterTestsOnly(gate: StatusRow, statusPath: string, group: number)
   const later = parsePlanBlocks(plan.text)
     .tasks.filter((t) => !t.done && t.group > group)
     .flatMap((t) => t.testFirst?.tests ?? []);
-  return failedTests.every((label) => {
+  const fits = (planned: (typeof later)[number], label: unknown) => {
     const [file, ...name] = String(label).split(" > ");
-    return later.some(
-      (t) =>
-        path.posix.normalize(t.test) === path.posix.normalize(file!) &&
-        sameTestName(t.name, name.join(" > ")),
+    return (
+      path.posix.normalize(planned.test) === path.posix.normalize(file!) &&
+      sameTestName(planned.name, name.join(" > "))
     );
-  });
+  };
+  return failedTests.every((label) =>
+    later.some((t) => fits(t, label) && failedTests.filter((other) => fits(t, other)).length === 1),
+  );
 }
 
 export const loopsCommand: CommandSpec = {

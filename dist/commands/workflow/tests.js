@@ -910,50 +910,183 @@ function ledgerRowProblems(root, text) {
         },
     ];
 }
-/** A line without its list marker and bold marks, its spaces collapsed. */
-const conditionText = (line) => line
-    .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "")
-    .replace(/\*\*|__/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
 /**
- * The accepted conditions of a build input file: each line of its last `Success Criteria`
- * section, and each line anywhere in it that starts with `Decided (owner`.
+ * The lines of a Markdown text without its HTML comments. A comment marker inside a fence or a
+ * code span stays, and so does a comment that is never closed.
+ */
+function withoutComments(text) {
+    const lines = text.split(/\r?\n/);
+    let lastClose = -1;
+    lines.forEach((line, i) => {
+        if (line.includes("-->"))
+            lastClose = i;
+    });
+    let fence = null;
+    let open = false;
+    return lines.map((line, i) => {
+        let rest = line;
+        let kept = "";
+        if (open) {
+            const end = rest.indexOf("-->");
+            if (end < 0)
+                return "";
+            open = false;
+            rest = rest.slice(end + 3);
+        }
+        else {
+            const fenced = fence !== null;
+            fence = nextFence(line, fence);
+            if (fenced || fence !== null)
+                return line;
+        }
+        for (;;) {
+            const mark = /(`+)[^`]*\1|<!--/.exec(rest);
+            if (mark === null)
+                return kept + rest;
+            const after = mark.index + mark[0].length;
+            const end = mark[1] === undefined ? rest.indexOf("-->", after) : -1;
+            const before = kept + rest.slice(0, mark.index);
+            if (end >= 0) {
+                kept = before;
+                rest = rest.slice(end + 3);
+            }
+            else if (mark[1] === undefined && before.trim() === "" && lastClose > i) {
+                // Only a comment that starts its line runs on over later lines.
+                open = true;
+                return before;
+            }
+            else {
+                kept += rest.slice(0, after);
+                rest = rest.slice(after);
+            }
+        }
+    });
+}
+const EMPHASIS = /(?<![\p{L}\p{N}\\*_])(\*{1,3}|_{1,3})(?!\s)(.*?)(?<![\s\\])\1(?![\p{L}\p{N}*_])/gu;
+/** A condition without emphasis marks, link brackets and escapes outside code spans, its spaces collapsed. */
+function plainText(text) {
+    const spans = [];
+    let plain = text.replace(/(`+)[^`]*\1/g, (span) => `\u0000${spans.push(span) - 1}\u0000`);
+    for (let before = ""; before !== plain;) {
+        before = plain;
+        plain = plain.replace(EMPHASIS, "$2");
+    }
+    return plain
+        .replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/g, "$1")
+        .replace(/\\(?=[!-/:-@[-`{-~])/g, "")
+        .replace(/\u0000(\d+)\u0000/g, (_, n) => spans[Number(n)])
+        .replace(/\s+/g, " ")
+        .trim();
+}
+/** A table row with one space of padding per cell and one dash per separator run. */
+const tableRow = (line) => `| ${line
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replace(/^(:?)-+(:?)$/, "$1-$2"))
+    .join(" | ")} |`;
+const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]\])?(?:\s+|$)/;
+/**
+ * The headings and items of a Markdown text in order. An item is a list item or a paragraph with
+ * its wrapped lines, one table row or one fenced line; a `Decided (owner` line starts its own.
+ * Quote marks and HTML comments are left out.
+ */
+function markdownBlocks(text) {
+    const blocks = [];
+    let item = [];
+    const add = (value) => {
+        if (value !== "")
+            blocks.push({ item: value });
+    };
+    const close = () => {
+        add(plainText(item.join(" ")));
+        item = [];
+    };
+    let fence = null;
+    for (const raw of withoutComments(text)) {
+        const line = raw.replace(/^(?:\s*>)+ ?/, "");
+        const fenced = fence !== null;
+        const next = nextFence(line, fence);
+        const marker = next !== fence;
+        fence = next;
+        if (fenced || marker) {
+            close();
+            if (!marker)
+                add(line.replace(/\s+/g, " ").trim());
+            continue;
+        }
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+        if (heading !== null) {
+            close();
+            blocks.push({ level: heading[1].length, title: heading[2].trim() });
+        }
+        else if (line.trim() === "" || /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+            close();
+        }
+        else if (line.trimStart().startsWith("|")) {
+            close();
+            add(plainText(tableRow(line)));
+        }
+        else {
+            const bare = line.replace(LIST_MARKER, "");
+            if (bare !== line || plainText(line).startsWith("Decided (owner"))
+                close();
+            item.push(bare);
+        }
+    }
+    close();
+    return blocks;
+}
+/**
+ * The accepted conditions of a build input file: each item of its last `Success Criteria`
+ * section, and each item anywhere in it that starts with `Decided (owner`.
  */
 function acceptedConditions(input) {
     let criteria = [];
     const decided = [];
     /** The heading level of the open `Success Criteria` section; 0 outside one. */
     let level = 0;
-    let fence = null;
-    for (const line of input.split(/\r?\n/)) {
-        const fenced = fence !== null;
-        fence = nextFence(line, fence);
-        const heading = fenced || fence !== null ? null : /^(#{1,6})\s+(.*)$/.exec(line);
-        if (heading !== null) {
-            if (/^\**Success Criteria\**:?$/i.test(heading[2].trim())) {
-                level = heading[1].length;
+    for (const block of markdownBlocks(input)) {
+        if ("title" in block) {
+            if (/^\**Success Criteria\**:?$/i.test(block.title)) {
+                level = block.level;
                 criteria = [];
             }
-            else if (heading[1].length <= level)
+            else if (block.level <= level)
                 level = 0;
-            continue;
         }
-        const text = conditionText(line);
-        if (text === "" || text.startsWith("<!--"))
-            continue;
-        if (text.startsWith("Decided (owner"))
-            decided.push(text);
+        else if (block.item.startsWith("Decided (owner"))
+            decided.push(block.item);
         else if (level > 0)
-            criteria.push(text);
+            criteria.push(block.item);
     }
     return [...new Set([...criteria, ...decided])];
 }
-/** One plan-check problem for each accepted condition of the input that no plan line holds. */
+/** The text a `### Dropped` item may add after its condition: a link to the replacing comment. */
+const REPLACEMENT_LINK = /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?:by|in)\s*:?\s*)?(?:\[[^\]]*\]\()?https?:\/\/[^\s)]+[).]*$/i;
+/**
+ * One plan-check problem for each accepted condition of the input that no whole plan item holds.
+ * An item under `Dropped` may add a link to the replacing comment.
+ */
 function acceptedProblems(input, plan) {
-    const held = plan.split(/\r?\n/).map(conditionText);
+    const held = new Set();
+    const dropped = [];
+    let level = 0;
+    for (const block of markdownBlocks(plan)) {
+        if ("title" in block) {
+            if (/^\**Dropped\**:?$/i.test(block.title))
+                level = block.level;
+            else if (block.level <= level)
+                level = 0;
+            continue;
+        }
+        held.add(block.item);
+        if (level > 0)
+            dropped.push(block.item);
+    }
     return acceptedConditions(input)
-        .filter((condition) => !held.some((line) => line.includes(condition)))
+        .filter((condition) => !held.has(condition) &&
+        !dropped.some((item) => item.startsWith(condition) && REPLACEMENT_LINK.test(item.slice(condition.length))))
         .map((condition) => ({
         line: 1,
         kind: "accepted",
@@ -3433,7 +3566,7 @@ export const testsCommand = {
                 {
                     name: "input",
                     type: "string",
-                    help: "the build input file: also refuse a converted plan that lost a line of its last Success Criteria section or a line starting `Decided (owner`, comparing without list markers, bold marks or extra spaces",
+                    help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link",
                 },
                 {
                     name: "no-packing",
