@@ -123,6 +123,10 @@ The winning settings per host and role, which this change ships, checks or docum
 | adds no codex_app tool approval under a stricter server-wide approval mode | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
 | adds no network or write grant to a bkit profile that extends read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
 | adds no write grant below a folder the consumer denied or made read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
+| a bare uninstall preserves a Codex config beside the project's own Codex agents | Unit | `.bkit/core/engine/commands/install/uninstall.test.ts` | 14 |
+| upgrade leaves a Codex config alone when .codex/agents holds only the project's own agents | Integration | `.bkit/core/engine/commands/install/upgrade.integration.test.ts` | 14 |
+| never advises removing a read-only sandbox_mode from a Codex config | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 15 |
+| adds no network entry while the consumer's legacy sandbox table turns the network off | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 16 |
 
 ## Out of Scope
 
@@ -466,3 +470,37 @@ Found while planning:
 
 <!-- bkit:task 13 end -->
 <!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 2 findings
+
+<!-- bkit:task 14 start -->
+
+- [ ] **TASK 14:** A project that has its own Codex agents in `.codex/agents/` but no bkit Codex module gets its `.codex/config.toml` loosened by `bkit upgrade`, and a bare `bkit uninstall` still deletes or edits that file
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/hosts.ts:27` · **Round:** 2
+  - **DONE WHEN:** a `.codex/agents` folder that holds files, none of them named `bkit-*.toml`, does not count as an installed Codex module: `bkit upgrade` and `bkit check` leave `.codex/config.toml` byte-identical, and a bare uninstall decides `preserve`. A folder with a `bkit-*.toml` file still counts, and so does an empty one, as the TASK 8 test of the plan expects. Test fixtures that use `.codex/agents/x.toml` for an installed Codex use a `bkit-` name
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/install/uninstall.test.ts` `a bare uninstall preserves a Codex config beside the project's own Codex agents` fails on `buildDecisionTable` returning `delete` for a file holding only `approval_policy = "on-request"` beside `.codex/agents/reviewer.toml`
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `upgrade leaves a Codex config alone when .codex/agents holds only the project's own agents` fails on the config holding `default_permissions = "bkit"` after `install --claude` and `upgrade`
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [ ] **TASK 15:** A consumer keeps Codex read-only with `sandbox_mode = "read-only"`, `bkit upgrade` writes the `bkit` profile beside it, and the new advisory then says to remove the read-only line, without saying that this turns on network, `.git` and home folder writes
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/after/host-permissions.ts:259` · **Round:** 2
+  - **DONE WHEN:** with `sandbox_mode = "read-only"`, in either quote style, no `bkit check` finding for the project or the home Codex file advises removing it; if a finding is still raised, it says that read-only is stricter than the `bkit` profile and stays. `"workspace-write"` and `"danger-full-access"` keep today's advisory. `.bkit/core/.bkit/providers.md:86` names the same exception. The changed text has the owner's recorded approval as a sensitive-file change, and `dist/` and the mirrors are rebuilt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/after/host-permissions.test.ts` `never advises removing a read-only sandbox_mode from a Codex config` fails on the action "Remove legacy sandbox_mode" being returned for a project file, and for a home file, that holds `sandbox_mode = "read-only"` and `default_permissions`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [ ] **TASK 16:** A consumer turns Codex's network off with `[sandbox_workspace_write] network_access = false`, and `bkit upgrade` adds a selected profile with `network.enabled = true` that takes its place, with no warning
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/install/codex-config.ts:48` · **Round:** 2
+  - **DONE WHEN:** no agent can settle this, because the owner's answer Q66 B limits `codex-config.ts` to its last round: a further gap in that file is reported, not fixed. The owner decides: A) the merge adds no `network.enabled` while the consumer's file holds `network_access = false`, or B) the file stays as it is, and `bkit check` and `providers.md` say that the `bkit` profile opens the network although `network_access = false` is set
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no network entry while the consumer's legacy sandbox table turns the network off` fails on `network.enabled = true` in the merged text of a file that holds `[sandbox_workspace_write]` with `network_access = false`
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 6 end -->
