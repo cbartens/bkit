@@ -19,6 +19,8 @@ Plan: `docs/plans/202612/1376-manager-answers-plan.md`. Caps: 5 tasks and 25 TES
 | 5 | Landing review of group 3 | 1 | 3 | 2.5 |
 | 6 | Landing review of group 4 | 1 | 1 | 1.5 |
 | 7 | Landing review of groups 5 and 6 | 1 | 3 | 3.5 |
+| 8 | Planned tests the build took over | 2 | 2 | 1.5 |
+| 9 | Challenge round 2 findings | 2 | 5 | 3.7 |
 
 ## Tasks
 
@@ -47,6 +49,10 @@ Plan: `docs/plans/202612/1376-manager-answers-plan.md`. Caps: 5 tasks and 25 TES
 | 20 | 5 | 3 | 3 |
 | 21 | 6 | 1 | 1 |
 | 22 | 7 | 3 | 2 |
+| 23 | 8 | 1 | 1 |
+| 24 | 8 | 1 | 1 |
+| 25 | 9 | 3 | 2 |
+| 27 | 9 | 2 | 2 |
 
 ## Problems
 
@@ -55,3 +61,8 @@ None.
 ## Existence (reported only)
 
 None.
+
+## Tests that change hands (reported only)
+
+- `docs/plans/202612/1376-manager-answers-plan.md:624` TASK 23 takes over "workflows summary keeps the guard FAIL after the build is started again" in `.bkit/core/engine/commands/workflow/summary.test.ts` from TASK 11 — the build records it failing again
+- `docs/plans/202612/1376-manager-answers-plan.md:634` TASK 24 takes over "an earlier manager answer whose reason alone names a guard file does not fail the next summary" in `.bkit/core/engine/commands/workflow/summary.test.ts` from TASK 21 — the build records it failing again

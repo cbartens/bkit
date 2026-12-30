@@ -126,6 +126,11 @@ If any of them is false, or the manager is unsure, the owner decides.
 | record --by=manager tests the artifact as a path | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 22 |
 | Take over workflows summary keeps the guard FAIL after the build is started again from TASK 11 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 23 |
 | Take over an earlier manager answer whose reason alone names a guard file does not fail the next summary from TASK 21 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 24 |
+| apply --by=manager refuses a guard fix when a line of a host's hook command test went | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 25 |
+| a guard fix gives FAIL when a line of a host's hook command test went | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 25 |
+| apply --by=manager refuses a guard fix when a line of a hook test that no list names went | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 25 |
+| an edit of the network allowlist stays with the owner | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 27 |
+| record --by=manager refuses an edit of the network allowlist | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 27 |
 
 ## Out of Scope
 
@@ -192,6 +197,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Landing review of group 3** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its points 1 and 2 are the one task of group 5, before the next challenge round. The rest is one deferral row.
 - **Landing review of group 4** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its two LOW points are the one task of group 6, before the whole-build checks.
 - **Landing review of groups 5 and 6** (the manager's `Fix now`, 30 December 2026; `Decision order` step 3): its MEDIUM and its LOW point are the one task of group 7. A row records the guard files instead of a yes/no flag, because the summary compares them with a later owner answer. This is the last round on `earlierGuardFix`: another gap there is reported and not repaired.
+- **Challenge round 2** (the manager's answers, 30 December 2026, not the owner's; `Decision order` steps 2 and 6): Tasks 25 and 27 are the one task group 9, the last fix group of this build. The merge step's Task 28 was the same finding as Task 25 and is folded into it. Its Task 26, a command that records the owner's debug approval of a changed guard fix, is dropped and is a `needs-decision` row in `docs/deferrals.jsonl`. The two kept tasks keep their numbers.
 - **Assumption:** only `decisions apply --by=manager` writes `guardFiles`, as ordered. An owner's answer that ended the check in one run is itself moved away by the next restart, so the check runs again in the run after that → the summary then asks once more instead of missing a dropped case.
 
 ## Alternative Approaches & Recommendations
@@ -630,3 +636,36 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 24 end -->
 
 <!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 2 findings
+
+<!-- bkit:task 25 start -->
+
+- [ ] **TASK 25:** A manager approves a guard fix, the fix drops a case from the installed Codex or Antigravity guard's own test, and the answer and the summary both let it through
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:489` · **Round:** 2
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: `CASE_TEST` takes every `*.test.ts` file in `.bkit/core/engine/audits/hooks/`, plus `install/shell-permissions.test.ts` as today. It is a rule for the folder, not three more names, and has no exception. The comment of `mustBlockProblem` still fits
+  - **UPDATE:** `dist/cli.js`: run the repo's own build. No word count changes
+  - **DEPENDS ON:** 18
+  - **DONE WHEN:** the three tests pass. A changed or removed line in any `*.test.ts` file of that folder refuses a manager's answer on a guard file with exit 7 and makes the summary read `FAIL`. A guard fix that only adds lines is still accepted, for each of the 16 files that the folder holds today. No existing assertion, guard or "must be blocked" case changed. If the comparison cannot read one of the files, stop and report it instead of adding an exception
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a guard fix when a line of a host's hook command test went` fails on exit 0 for each of `antigravity-`, `claude-` and `codex-hook-commands.integration.test.ts`. It also holds that only added lines are accepted
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a guard fix when a line of a hook test that no list names went` fails on exit 0 for a new test file name in that folder
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix gives FAIL when a line of a host's hook command test went` fails on the verdict reading `CONCERNS` instead of `FAIL`
+
+<!-- bkit:task 25 end -->
+<!-- bkit:task 27 start -->
+
+- [ ] **TASK 27:** A manager approves an edit of the network allowlist by mistake, and the shell guard then lets a command send a secret to a host it refused before
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1424` · **Round:** 2
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: it also matches `.bkit/allowlist.json` and the text `allowed-domains`
+  - **UPDATE:** `dist/cli.js`: run the repo's own build. No word count changes
+  - **DEPENDS ON:** 22
+  - **DONE WHEN:** the two tests pass. A manager's answer whose question, reason or artifact names `.bkit/allowlist.json` or the `allowed-domains` block goes to the owner in `decisions apply`, in `decisions record` and in a plan review that lists the change. A question on `.agents/context.md` that does not mention `allowed-domains` stays with the manager. Over `git ls-files`, no old match is lost, and the task log lists every newly matched file
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `an edit of the network allowlist stays with the owner` fails on `whoMayAnswer` returning `manager` for `Fix now` and for a plan review's `Accept`. It also holds that `.agents/context.md` without `allowed-domains` stays with the manager
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `record --by=manager refuses an edit of the network allowlist` fails on exit 0 and a recorded row, for the file as question and as artifact, and for `allowed-domains` in the question or the reason
+
+<!-- bkit:task 27 end -->
+<!-- bkit:group 9 end -->
