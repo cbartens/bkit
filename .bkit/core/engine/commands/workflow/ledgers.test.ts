@@ -18,9 +18,11 @@ import {
   ledgersCommand,
   listRecords,
   newRecord,
+  ownSet,
   readParkedCommits,
   readRecord,
   removeParkedCommits,
+  retriggerCommit,
   unionLedgers,
   writeParkedCommits,
   writeRecord,
@@ -755,6 +757,135 @@ describe("commitOwnSet", () => {
     git(r, "commit", "-q", "-m", "ignore");
     const res = commitOwnSet(r, { plain: ["secret.env"], ledgers: [] }, "m");
     expect(res).toEqual({ ok: false, error: expect.stringContaining("gitignored") });
+  });
+
+  const row = (id: string) => `${JSON.stringify({ id })}\n`;
+
+  /** A checked-out dev, and a branch `incoming` one commit ahead of it that adds z.txt. */
+  function devWithIncoming() {
+    const r = repo();
+    git(r, "switch", "-q", "-c", "dev");
+    put(r, ".bkit/issues.jsonl", row("base"));
+    commitAll(r);
+    git(r, "switch", "-q", "-c", "incoming");
+    put(r, "z.txt", "z\n");
+    commitAll(r, "feat: landed elsewhere");
+    git(r, "switch", "-q", "dev");
+    return r;
+  }
+
+  /**
+   * Run `act` with a `git` first on PATH that, just before the first `git commit`
+   * (or `commit-tree`), fast-forwards the checkout to `incoming` as the sync does,
+   * on the checkout's own index. Returns what `act` made and what that merge did.
+   */
+  function fastForwardBeforeCommit<T>(act: () => T) {
+    const bin = tmp();
+    const status = path.join(bin, "ff-status");
+    const stderr = path.join(bin, "ff-stderr");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        "subcommand() {",
+        '  while [ $# -gt 0 ]; do case "$1" in -c|-C) shift 2 ;; -*) shift ;; *) break ;; esac; done',
+        '  echo "$1"',
+        "}",
+        'case "$(subcommand "$@")" in',
+        "  commit|commit-tree)",
+        `    if [ ! -e "${status}" ]; then`,
+        `      env -u GIT_INDEX_FILE "${real}" merge --ff-only -q incoming >/dev/null 2>"${stderr}"`,
+        `      echo $? > "${status}"`,
+        "    fi ;;",
+        "esac",
+        `exec "${real}" "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    try {
+      const made = act();
+      expect(fs.existsSync(status), "the stand-in tried the fast-forward").toBe(true);
+      const landed = fs.readFileSync(status, "utf-8").trim() === "0";
+      // The only accepted refusal is a lock the run holds on the checkout.
+      const refusal = landed ? "no lock refusal" : fs.readFileSync(stderr, "utf-8");
+      expect(refusal).toMatch(/lock|index/i);
+      return { made, landed };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /** The landed file, when the fast-forward moved dev and HEAD no longer holds it. */
+  function lostFiles(r: string, landed: boolean): string[] {
+    const inHead = git(r, "ls-tree", "-r", "--name-only", "HEAD").split("\n");
+    return landed && !inHead.includes("z.txt") ? ["z.txt"] : [];
+  }
+
+  /**
+   * What is wrong with what the run made: a commit must be HEAD and change only
+   * `own` against its parent; a refusal must say why and leave HEAD where the
+   * fast-forward (or nothing) put it.
+   */
+  function wrongWith(
+    r: string,
+    made: ReturnType<typeof commitOwnSet>,
+    { landed, before, own }: { landed: boolean; before: string; own: string },
+  ): string[] {
+    if (!made.ok) {
+      const at = landed ? git(r, "rev-parse", "incoming") : before;
+      return [
+        ...(made.error.trim() === "" ? ["refused with no message"] : []),
+        ...(head(r) === at ? [] : ["refused, but HEAD moved"]),
+      ];
+    }
+    const changed = git(r, "diff", "--name-only", "HEAD~1", "HEAD");
+    return [
+      ...(made.sha === head(r) ? [] : ["HEAD is not the run's commit"]),
+      ...(changed === own ? [] : [`the commit changes: ${changed}`]),
+    ];
+  }
+
+  /** The ledger HEAD should hold: the run's row only when the commit was made. */
+  const rowsInHead = (made: ReturnType<typeof commitOwnSet>) =>
+    `${row("base")}${made.ok ? row("run") : ""}`.trimEnd();
+
+  it("a fast-forward of dev between the read and the commit keeps the landed file", () => {
+    const r = devWithIncoming();
+    add(r, ".bkit/issues.jsonl", row("foreign"));
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    add(r, ".bkit/issues.jsonl", row("run"));
+    const set = ownSet(r, readRecord(r, "849-own")!);
+    expect(set.ledgers.map((l) => l.path)).toEqual([".bkit/issues.jsonl"]);
+    const before = head(r);
+
+    const { made, landed } = fastForwardBeforeCommit(() => commitOwnSet(r, set, "chore: rows"));
+
+    expect(lostFiles(r, landed)).toEqual([]);
+    expect(wrongWith(r, made, { landed, before, own: ".bkit/issues.jsonl" })).toEqual([]);
+    // A commit holds the run's row and not the one dirty before the run; a refusal adds neither.
+    expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+    expect(fs.readFileSync(path.join(r, ".bkit/issues.jsonl"), "utf-8")).toBe(
+      `${row("base")}${row("foreign")}${row("run")}`,
+    );
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("a fast-forward of dev during a re-trigger commit keeps the landed file", () => {
+    const r = devWithIncoming();
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    const rec = readRecord(r, "849-own")!;
+    const before = head(r);
+
+    const { made, landed } = fastForwardBeforeCommit(() =>
+      retriggerCommit(r, rec, "chore: retrigger"),
+    );
+
+    expect(lostFiles(r, landed)).toEqual([]);
+    expect(wrongWith(r, made, { landed, before, own: "" })).toEqual([]);
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
   });
 });
 

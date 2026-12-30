@@ -5372,6 +5372,68 @@ describe("bkit workflows close --final-return", () => {
     expect(order[1]).toBeLessThan(order[2]!);
   });
 
+  it("a debug run in place on dev leaves the localDev report to its push", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-started", workflow: "debug", at: new Date().toISOString() }]),
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "start");
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-remote-")),
+    );
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-git-")));
+    dirs.push(remote, bin);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    git(cwd, "push", "-q", "origin", "dev");
+    write(cwd, "out/build-summary.md", "# Build Summary\n\nAll green.\n");
+    writeRecord(cwd, newRecord(cwd, FID, "dev"));
+    write(cwd, "fix.txt", "fixed\n");
+    git(cwd, "add", "fix.txt");
+    git(cwd, "commit", "-qm", "fix: the run's commit");
+    appendRecordCommit(cwd, FID, git(cwd, "rev-parse", "HEAD"));
+    write(cwd, `${REL}/verify-1.md`, "Verdict: PASS\n");
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+
+    // A `git` first on PATH that records each call of the close.
+    const calls = path.join(bin, "calls");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\necho "$@" >> "${calls}"\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const savedPath = String(process.env.PATH);
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${savedPath}`);
+    const closed = await run(
+      cwd,
+      wf(
+        "close",
+        "debug",
+        "--message=chore(12-export-csv): close-workflow",
+        "--final-return",
+        "--summary-file=out/build-summary.md",
+      ),
+    );
+    vi.stubEnv("PATH", savedPath);
+
+    expect(closed.code, closed.err).toBe(0);
+    expect(closed.json).toHaveProperty("localDev", null);
+    expect(closed.json.finalReturn).not.toContain("Local dev:");
+    const gitCalls = fs.readFileSync(calls, "utf-8").split("\n");
+    expect(gitCalls.filter((c) => /(^| )fetch( |$)/.test(c))).toEqual([]);
+
+    const pushed = await run(cwd, ["branches", "push", "--mode=dev"]);
+
+    expect(pushed.code, pushed.err).toBe(0);
+    const tip = git(remote, "rev-parse", "dev");
+    expect(git(cwd, "rev-parse", "dev")).toBe(tip);
+    expect(pushed.json.localDev).toMatchObject({ state: "equal", to: tip });
+  });
+
   it("a held local-only build close skips syncLocalDev and emits localDev null", async () => {
     for (const flag of ["--publish=false", "--ending=held"]) {
       const { cwd } = behindDev("build");
