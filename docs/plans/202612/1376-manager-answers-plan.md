@@ -117,6 +117,9 @@ If any of them is false, or the manager is unsure, the owner decides.
 | the owner keeps the CI, secret and script files that the landing review of group 2 listed | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 19 |
 | the sensitive-file Fix now row is the manager's and the pause rows say what the engine cannot recognise | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 19 |
 | a failed word check names the manager's share of a raise | Unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 19 |
+| code expressions such as ctx.env and row.key do not send a question to the owner | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 20 |
+| record --by=manager names host permission and hook registration files in its refusal | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 20 |
+| the sensitive-file rows name host permission and hook registration files | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 20 |
 
 ## Out of Scope
 
@@ -179,6 +182,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Landing review of group 2** (the manager's order, 30 December 2026; `Decision order` step 6): its three LOW points are one task beside the challenge findings that change the same pattern.
 - **`workflows.ts` for Task 11** (allowed by the manager, 30 December 2026; `Decision order` step 2): only `summaryVerb` changes, and only what it hands to `summary.ts`. The caller gives the summary the current run's rows alone, so a restart hides a guard `FAIL`.
 - **Scope of groups 3 and 4** (the manager, 30 December 2026): they are the last groups. Tasks 12, 15 and 18 only widen the comparison or hand more edits to the owner. They do not change what a guard blocks or allows.
+- **Landing review of group 3** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its points 1 and 2 are the one task of group 5, before the next challenge round. The rest is one deferral row.
 
 ## Alternative Approaches & Recommendations
 
@@ -527,3 +531,25 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 18 end -->
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Landing review of group 3
+
+<!-- bkit:task 20 start -->
+
+- [ ] **TASK 20:** A question that only quotes code such as `ctx.env` goes to the owner by mistake, and no text says that host permission files are the owner's
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: the named environment files and the key files match file names only, on both slash styles. `config/prod.env`, `prod.env`, `master.key`, `server.key`, `certs/x.key`, `*.key` and `*.pem` still match. `Deno.env.get`, `Bun.env`, `ctx.env`, `options.env`, `event.key`, `row.key` and `x.key ===` do not. Take the smallest rule that does both. A name that could be either goes to the owner. Add no other pattern
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.ts`: the comment above `OWNER_ONLY_PROTECTED_PATH` also names host permission and hook registration files
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: the two refusal texts of `decisions record` (the exit code's description and the logged line) also name host permission and hook registration files
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: rows `workflow:build.sensitive-file` and `workflow:debug.sensitive-file` also name host permission and hook registration files
+  - **UPDATE:** `dist/cli.js`: with the installed copies and `.bkit/version`, run the repo's own commands. The word counts stay at or below `rules` 6095, `prompts` 89731 and `workflows` 59146
+  - **DEPENDS ON:** 14, 16, 17, 19
+  - **DONE WHEN:** the three tests pass, every path that a test names today still matches, and no old match of `OWNER_ONLY_PROTECTED_PATH` at `21aed7fdf` over `git ls-files` is lost
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `code expressions such as ctx.env and row.key do not send a question to the owner` fails on `ctx.env` going to the owner. It also holds one backslash path for each folder pattern that groups 3 and 5 rely on, and the file names above, as texts that must match
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `record --by=manager names host permission and hook registration files in its refusal` fails on the refusal not naming them
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `the sensitive-file rows name host permission and hook registration files` fails on the two rows not naming them
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 5 end -->
