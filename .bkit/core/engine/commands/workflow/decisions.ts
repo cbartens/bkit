@@ -450,7 +450,7 @@ function shownWorking(flags: RunContext["flags"]): ShownWorking {
  * installed copies, each named outright or by a glob or brace pattern over the hooks.
  */
 const GUARD_FILE =
-  /\b(?:shell-permissions\.ts\b|guardrails-[\w-]+\.js\b|bkit-guardrails\b|guardrails-[\w-]*[*?{[]|guardrails[*?][\w-]*\.c?js\b)|(?:\bcore|\.(?:claude|codex|cursor))[/\\]+hooks[/\\]+(?:bkit-)?[*{]/;
+  /\b(?:shell-permissions\.ts\b|guardrails-[\w-]+\.js\b|bkit-guardrails\b|guardrails-[\w-]*[*?{[]|guardrails[*?][\w-]*\.c?js\b)|(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:bkit-)?[*{]/;
 
 /** Whether one of `texts` names a guard file. */
 export const namesGuardFile = (...texts: unknown[]): boolean =>

@@ -10078,10 +10078,21 @@ describe("bkit decisions apply --by=manager", () => {
       ".bkit/core/hooks/guardrails-*",
       ".bkit/core/hooks/*.js",
       ".claude/hooks/bkit-*.cjs",
+      ".{claude,codex,cursor}/hooks/*.cjs",
+      ".opencode/plugin/*.js",
+      ".opencode/plugin/bkit-*.js",
+      ".agents/plugins/bkit/hooks/*.cjs",
+      ".agents/plugins/bkit/hooks/bkit-{gateguard,guardrails}.cjs",
     ]) {
       expect(namesGuardFile(text), text).toBe(true);
     }
-    for (const text of [".husky/pre-push", "src/hooks/useThing.ts", "the guardrails-only note"]) {
+    for (const text of [
+      ".husky/pre-push",
+      "src/hooks/useThing.ts",
+      "src/hooks/*.ts",
+      "src/plugin/*.js",
+      "the guardrails-only note",
+    ]) {
       expect(namesGuardFile(text), text).toBe(false);
     }
   });

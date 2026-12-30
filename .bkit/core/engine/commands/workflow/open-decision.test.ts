@@ -1692,6 +1692,14 @@ describe("whoMayAnswer", () => {
       ".releaserc.json",
       ".npmrc",
       "scripts/deploy.sh",
+      "scripts/deploy/run.sh",
+      "scripts/release/publish.mjs",
+      "scripts/release-tools/tag.mjs",
+      "scripts/publish.sh",
+      "scripts/publish*",
+      "deploy/prod.yaml",
+      "./deployment/prod.yaml",
+      "tools/release/",
       "infra/main.tf",
       "vercel.json",
       "Dockerfile",
@@ -1714,6 +1722,8 @@ describe("whoMayAnswer", () => {
       "scripts/gate/bkit-text-ceiling.mjs",
       ".bkit/core/engine/audits/repo/release-workflow.test.ts",
       "docs/deployments.md",
+      "src/publish.ts",
+      "https://github.com/a/b/releases/tag/v1.0.0",
     ]) {
       expect(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
     }

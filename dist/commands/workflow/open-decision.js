@@ -1223,7 +1223,8 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
     String.raw `\.github[/\\]+release(?:-drafter)?\.ya?ml\b`,
     String.raw `(?:^|[^A-Za-z0-9_-])(?:\.releaserc(?![A-Za-z0-9_-])|release\.config\.[cm]?[jt]s\b|\.goreleaser\.ya?ml\b|\.changeset[/\\]+config\.json\b|\.npmrc(?![A-Za-z0-9_-]))`,
     // Deployment and infrastructure.
-    String.raw `(?:^|[^A-Za-z0-9$_-])scripts[/\\]+(?:[\w.-]+[/\\]+)*(?:deploy|release)[\w-]*\.(?:sh|[cm]?[jt]s|py)\b`,
+    String.raw `(?:^|[^A-Za-z0-9$_-])scripts[/\\]+(?:[\w.-]+[/\\]+)*(?:deploy|release|publish)`,
+    String.raw `(?:^|[^A-Za-z0-9_.-])(?:release|deploy|deployment)[/\\]`,
     String.raw `(?:^|[^A-Za-z0-9_.-])(?:infra|infrastructure|terraform|k8s|helm)[/\\]+[\w.*{-]`,
     String.raw `[\w*-]\.tf(?:vars)?(?![A-Za-z0-9_])`,
     String.raw `(?:^|[^A-Za-z0-9_-])(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|fly\.toml|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|Dockerfile)(?![A-Za-z0-9_])`,
