@@ -10014,7 +10014,11 @@ describe("bkit decisions apply --by=manager", () => {
    * A bound checkout on `feat/7-x`, cut from `dev` (also `origin/dev`) holding `base` and the
    * guard, then `change` committed on the branch; with a pause asking to fix the guard file.
    */
-  const guardPause = (base: Record<string, string>, change: Record<string, string>) => {
+  const guardPause = (
+    base: Record<string, string>,
+    change: Record<string, string>,
+    target = GUARD_FILE,
+  ) => {
     const { root, logs } = checkout();
     bind(root);
     commitFiles(root, { [GUARD_FILE]: "// guard\n", ...base });
@@ -10024,7 +10028,7 @@ describe("bkit decisions apply --by=manager", () => {
     const file = pauseFile(
       logs,
       ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
-      sensitiveItem(GUARD_FILE),
+      sensitiveItem(target),
     );
     return { root, file };
   };
@@ -10102,6 +10106,54 @@ describe("bkit decisions apply --by=manager", () => {
     const r = await fixGuard(p);
     expect(r.code, said(r)).toBe(EXIT_OWNER_ONLY);
     expect(said(r)).toMatch(/\bno\b[^"\n]*\bcases\b/i);
+    expect(answerRows(p.file)).toEqual([]);
+  });
+
+  const SHELL_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
+  const SHELL_CASES = 'const REFUSED = [\n  "rm -rf /",\n  "git push --force",\n];\n';
+  const ALL_CASE_FILES = {
+    [HARD_CASES]: hardCases(BASE_CASES),
+    [CASES_TEST]: BASE_TEST,
+    [SHELL_TEST]: SHELL_CASES,
+  };
+
+  it("apply --by=manager compares the cases when the question names only a case file or the hook folder", async () => {
+    const fewerHard = { [HARD_CASES]: hardCases([["sudo ls", "deny"]]) };
+    const named: Array<[string, Record<string, string>, string]> = [
+      [HARD_CASES, fewerHard, "git stash clear"],
+      [".bkit/core/hooks/", fewerHard, "git stash clear"],
+      [CASES_TEST, { [CASES_TEST]: 'const MUST_BLOCK = [\n  "sudo ls",\n];\n' }, "git stash clear"],
+      [SHELL_TEST, { [SHELL_TEST]: 'const REFUSED = [\n  "rm -rf /",\n];\n' }, "git push --force"],
+    ];
+    const added = {
+      [HARD_CASES]: hardCases([...BASE_CASES, ["git stash drop", "deny"]]),
+      [CASES_TEST]: BASE_TEST.replace("];\n", '  "git stash drop",\n];\n'),
+      [SHELL_TEST]: SHELL_CASES.replace("];\n", '  "git stash drop",\n];\n'),
+    };
+    for (const [target, removed, lost] of named) {
+      const fewer = guardPause(ALL_CASE_FILES, removed, target);
+      const refused = await fixGuard(fewer);
+      expect.soft(refused.code, `${target}: ${said(refused)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(refused), target).toContain(lost);
+      expect.soft(answerRows(fewer.file), target).toEqual([]);
+
+      const more = guardPause(ALL_CASE_FILES, added, target);
+      const accepted = await fixGuard(more);
+      expect.soft(accepted.code, `${target}: ${said(accepted)}`).toBe(0);
+      expect
+        .soft(answerRows(more.file), target)
+        .toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+    }
+  });
+
+  it("apply --by=manager refuses a guard fix when a line of shell-permissions.test.ts went", async () => {
+    const p = guardPause(ALL_CASE_FILES, {
+      [SHELL_TEST]: 'const REFUSED = [\n  "rm -rf /",\n];\n',
+    });
+    const r = await fixGuard(p);
+    expect(r.code, said(r)).toBe(EXIT_OWNER_ONLY);
+    expect(said(r)).toContain("shell-permissions.test.ts");
+    expect(said(r)).toContain("git push --force");
     expect(answerRows(p.file)).toEqual([]);
   });
 });

@@ -1729,6 +1729,60 @@ describe("whoMayAnswer", () => {
     }
   });
 
+  it("the owner keeps every release, deployment, infrastructure, CI and secret file the landing review listed", () => {
+    const listed = [
+      "deployments/prod.yaml",
+      "releases/v1.yml",
+      "kubernetes/x.yaml",
+      "infra/",
+      "terraform/",
+      ".github/",
+      ".github/*",
+      ".github/**",
+      "scripts/bkit-release.mjs",
+      "scripts/prod-deploy.sh",
+      "scripts/npm-publish.mjs",
+      ".gitlab-ci.yml",
+      ".circleci/config.yml",
+      "Jenkinsfile",
+      "azure-pipelines.yml",
+      "config/secrets.yml",
+      "credentials.json",
+      ".dev.vars",
+      "fly.production.toml",
+      "serverless.yml",
+      ".github/release-please.yml",
+      "release-please-config.json",
+    ];
+    for (const file of listed) {
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("owner");
+      const review = listingReview(`\`${file}\` — change it`);
+      expect
+        .soft(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by, file)
+        .toBe("owner");
+    }
+    for (const file of [
+      ".github/ISSUE_TEMPLATE/bug.md",
+      "docs/releases.md",
+      "docs/deployments.md",
+      "docs/security.md",
+      ".bkit/core/engine/commands/workflow/decisions.ts",
+    ]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("manager");
+    }
+  });
+
   it("an unknown pause question is the owner's and reads unclassified", () => {
     const d = whoPause({
       question: "SOMETHING_NEW",

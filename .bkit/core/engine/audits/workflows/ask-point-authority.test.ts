@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { decisionItems, whoMayAnswer } from "../../commands/workflow/open-decision";
 import {
   ASK_POINTS,
   MANAGER_ANSWER_POINTS,
@@ -180,6 +181,9 @@ interface AuthorityDiagnostic {
 const readRepo = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
 
 const stripBackticks = (cell: string): string => cell.trim().replace(/^`+|`+$/g, "");
+
+/** A reader that holds the one file `rel`. */
+const readOnly = (rel: string, text: string) => (file: string) => (file === rel ? text : null);
 
 function hasClosingUnescapedPipe(line: string): boolean {
   const trimmed = line.trim();
@@ -1387,6 +1391,49 @@ describe("managed-run ask-point authority", () => {
         guard.test(bullet!),
         `allowlisted non-ask rule "${ruleId}" (${reason}) gained ask/confirm wording: ${bullet}`,
       ).toBe(false);
+    }
+  });
+
+  it("the table and the engine agree on every point the manager decides", () => {
+    const rel = "docs/plans/202612/logs/7-x/build-decision-1-1.md";
+    const pause = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "",
+      "**Q1 — Task 3 — scripts/gate/check.mjs — Sensitive files:** Approve this change?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const read = readOnly(rel, pause);
+    const [item] = decisionItems(read, rel);
+    const engine = whoMayAnswer(read, rel, item!, "Fix now");
+    expect(engine).toEqual({ by: "manager", point: "workflow:build.sensitive-file" });
+
+    const moved = [
+      engine.point,
+      "workflow:debug.sensitive-file",
+      "rule:sensitive-files",
+      "prompt:sensitive-file-blocked",
+    ];
+    for (const doc of [CORE_WORKFLOWS_DOC, RENDERED_WORKFLOWS_DOC]) {
+      const { rows, diagnostics } = parseAuthorityTable(readRepo(doc), doc);
+      expect(diagnostics, JSON.stringify(diagnostics, null, 2)).toEqual([]);
+      const byPoint = new Map(rows.map((r) => [r.point, r]));
+      for (const point of moved) {
+        const row = byPoint.get(point);
+        expect(row, `${doc}: missing ${point} row`).toBeDefined();
+        expect.soft(row!.group, `${doc}: ${point} group`).toBe("2");
+        expect.soft(stripBackticks(row!.attribution), `${doc}: ${point}`).not.toBe("owner");
+        expect.soft(row!.attribution, `${doc}: ${point}`).toContain("manager");
+      }
+      // What the engine keeps for the owner stays in Group 4.
+      for (const point of Object.values(OWNER_ONLY_QUESTIONS)) {
+        expect(byPoint.get(point)?.group, `${doc}: ${point}`).toBe("4");
+      }
     }
   });
 

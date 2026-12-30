@@ -3226,6 +3226,75 @@ describe("buildSummary", () => {
     }
   });
 
+  it("a guard fix that names only a case file or the hook folder gives FAIL when a case went", () => {
+    const hard = "tests/fixtures/guard-tiers/hard.json";
+    const tiers = ".bkit/core/engine/audits/hooks/guardrails-tiers.test.ts";
+    const shell = ".bkit/core/engine/install/shell-permissions.test.ts";
+    const hardCases = (commands: string[]) =>
+      `${JSON.stringify(
+        {
+          matrix: commands.map((command) => ({
+            command,
+            expect: { "feature/clean/chat": "deny" },
+          })),
+        },
+        null,
+        2,
+      )}\n`;
+    const lines = (commands: string[]) =>
+      `const REFUSED = [\n${commands.map((c) => `  "${c}",\n`).join("")}];\n`;
+    const base = ["sudo ls", "git stash clear"];
+    const more = [...base, "git stash drop"];
+    const named: Array<[string, string, string]> = [
+      [hard, hard, hardCases(["sudo ls"])],
+      [".bkit/core/hooks/", hard, hardCases(["sudo ls"])],
+      [tiers, tiers, lines(["sudo ls"])],
+      [shell, shell, lines(["sudo ls"])],
+    ];
+    for (const [target, weakened, content] of named) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-cases-"));
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+          cwd: root,
+          encoding: "utf-8",
+        });
+        expect(r.status, r.stderr).toBe(0);
+      };
+      const write = (rel: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+        fs.writeFileSync(path.join(root, rel), text);
+      };
+      const commit = (files: Record<string, string>) => {
+        for (const [rel, text] of Object.entries(files)) {
+          write(rel, text);
+          git("add", "--", rel);
+        }
+        git("commit", "-q", "-m", "c");
+      };
+      try {
+        git("init", "-q", "-b", "dev");
+        commit({ [hard]: hardCases(base), [tiers]: lines(base), [shell]: lines(base) });
+        git("update-ref", "refs/remotes/origin/dev", "HEAD");
+        git("switch", "-q", "-c", "feat/412-export-csv");
+        commit({ [hard]: hardCases(more), [tiers]: lines(more), [shell]: lines(more) });
+        const row = managerRow(target);
+        const { decText, statusText } = managerFix(target, row);
+        write(DEC, decText);
+        write(`${LOG}/status.jsonl`, statusText);
+        const summarise = () =>
+          buildSummary(input({ root, rows: [row], decisionFiles: [DEC], read: readUnder(root) }));
+        expect.soft(summarise().verdict, `${target}: cases only added`).toBe("CONCERNS");
+
+        commit({ [weakened]: content });
+        const after = summarise();
+        expect.soft(after.verdict, `${target}: a case went`).toBe("FAIL");
+        expect.soft(after.markdown, target).toContain("git stash clear");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("a debug run with a manager-approved sensitive-file edit ends CONCERNS and lists the approval", () => {
     const words = "Q199 A";
     const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";

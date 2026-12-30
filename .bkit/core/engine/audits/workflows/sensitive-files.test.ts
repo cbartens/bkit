@@ -1080,3 +1080,49 @@ it("build prompts let a manager Fix now carrying words and evidence approve a se
     expect(line, `${name}: PLAN_REVIEW stays owner-only`).toMatch(/owner `PLAN_REVIEW` `Accept`/i);
   }
 });
+
+/** The lines of `content` that hold both `first` and `second`. */
+function linesWith(content: string, first: string, second: string): string[] {
+  return content.split("\n").filter((l) => l.includes(first) && l.includes(second));
+}
+
+it("build and debug accept a manager approval that meets the three-part test", () => {
+  const build = read("workflows/bkit-build.md");
+  const debug = read("workflows/bkit-debug.md");
+  /** An approval that holds only when it carries out an earlier owner decision. */
+  const carriedOutOnly = /carr(?:y|ies|ying|ied)[ -]out|`words` and `evidence`|owner's words/i;
+  /** A plan review a manager accepted also counts. */
+  const managerReview = /manager[^.;]{0,120}PLAN_REVIEW|PLAN_REVIEW[^.;]{0,120}manager/;
+
+  const held = lineWith(build, "Hold as `APPROVED_SENSITIVE`", "bkit-build");
+  const gap = lineWith(build, "- A `Sensitive files` gap", "bkit-build");
+  for (const [name, line] of Object.entries({ held, gap })) {
+    expect.soft(line, name).toMatch(/manager/);
+    expect.soft(line, name).not.toMatch(carriedOutOnly);
+  }
+  expect.soft(held, "held: a manager's plan review").toMatch(managerReview);
+
+  const debugApprovals = linesWith(debug, "`Approve`", "manager");
+  expect(debugApprovals, "the manager's Approve lines in bkit-debug.md").not.toHaveLength(0);
+  for (const line of debugApprovals) {
+    expect.soft(line, "debug approval").not.toMatch(carriedOutOnly);
+  }
+  const record = lineWith(debug, "--by=manager --question='Q1 — Sensitive file", "bkit-debug");
+  expect.soft(record).toContain("--runner-up=");
+  expect.soft(record).toContain("--overturns=");
+
+  // The owner's files stay refused.
+  for (const line of [gap, ...debugApprovals]) {
+    expect.soft(line).toMatch(/CI workflows/);
+    expect.soft(line).toMatch(/environment/);
+    expect.soft(line).toMatch(/secrets/);
+  }
+
+  for (const name of ["tasks", "tests", "gaps-remediate", "verify"]) {
+    const line = lineWith(read(`prompts/bkit-build-plan-${name}.md`), "approvedSensitive", name);
+    expect.soft(line, name).toMatch(/manager/);
+    expect.soft(line, name).not.toMatch(carriedOutOnly);
+    expect.soft(line, `${name}: a manager's plan review`).toMatch(managerReview);
+    expect.soft(line, `${name}: PLAN_REVIEW`).not.toMatch(/\bowner `PLAN_REVIEW`/);
+  }
+});

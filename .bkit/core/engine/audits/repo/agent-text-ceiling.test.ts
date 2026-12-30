@@ -1288,4 +1288,19 @@ describe("bkit-text-ceiling manager raises per issue", () => {
     expect(r.out).toMatch(/\b250\b/);
     expect(r.out).toMatch(/\bissue\b/i);
   });
+
+  it("update refuses the manager-issue flag with an equals sign", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const asked = run(["update", "--reason", "needed"], fx);
+    const approved = String(/--approved (\S+)/.exec(asked.out)?.[1]);
+    expect(approved, asked.out).toBe("workflows=20");
+    const before = fs.readFileSync(fx.record, "utf-8");
+    const r = run(
+      ["update", "--reason", "needed", "--manager-issue=1376", "--approved", approved],
+      fx,
+    );
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(/--manager-issue (?:<N>|1376)/);
+    expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+  });
 });
