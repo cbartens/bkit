@@ -519,7 +519,7 @@ Found while planning:
 
 <!-- bkit:task 17 start -->
 
-- [ ] **TASK 17:** Take over `codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved` from TASK 3
+- [x] **TASK 17:** Take over `codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved` from TASK 3
   - **DEPENDS ON:** 16
   - **DONE WHEN:** `.bkit/core/engine/checks/tips/catalogue.test.ts` `codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved` passes
   - **TEST FIRST:**
