@@ -21,6 +21,7 @@ Plan: `docs/plans/202612/1376-manager-answers-plan.md`. Caps: 5 tasks and 25 TES
 | 7 | Landing review of groups 5 and 6 | 1 | 3 | 3.5 |
 | 8 | Planned tests the build took over | 2 | 2 | 1.5 |
 | 9 | Challenge round 2 findings | 2 | 5 | 3.7 |
+| 10 | Challenge round 3 findings | 2 | 15 | 8.5 |
 
 ## Tasks
 
@@ -53,6 +54,8 @@ Plan: `docs/plans/202612/1376-manager-answers-plan.md`. Caps: 5 tasks and 25 TES
 | 24 | 8 | 1 | 1 |
 | 25 | 9 | 3 | 2 |
 | 27 | 9 | 2 | 2 |
+| 28 | 10 | 10 | 2 |
+| 31 | 10 | 5 | 2 |
 
 ## Problems
 
@@ -64,5 +67,7 @@ None.
 
 ## Tests that change hands (reported only)
 
-- `docs/plans/202612/1376-manager-answers-plan.md:624` TASK 23 takes over "workflows summary keeps the guard FAIL after the build is started again" in `.bkit/core/engine/commands/workflow/summary.test.ts` from TASK 11 — the build records it failing again
-- `docs/plans/202612/1376-manager-answers-plan.md:634` TASK 24 takes over "an earlier manager answer whose reason alone names a guard file does not fail the next summary" in `.bkit/core/engine/commands/workflow/summary.test.ts` from TASK 21 — the build records it failing again
+- `docs/plans/202612/1376-manager-answers-plan.md:643` TASK 23 takes over "workflows summary keeps the guard FAIL after the build is started again" in `.bkit/core/engine/commands/workflow/summary.test.ts` from TASK 11 — the build records it failing again
+- `docs/plans/202612/1376-manager-answers-plan.md:653` TASK 24 takes over "an earlier manager answer whose reason alone names a guard file does not fail the next summary" in `.bkit/core/engine/commands/workflow/summary.test.ts` from TASK 21 — the build records it failing again
+- `docs/plans/202612/1376-manager-answers-plan.md:733` TASK 31 takes over "an edit of the network allowlist stays with the owner" in `.bkit/core/engine/commands/workflow/open-decision.test.ts` from TASK 27 — the build records it failing again
+- `docs/plans/202612/1376-manager-answers-plan.md:734` TASK 31 takes over "record --by=manager refuses an edit of the network allowlist" in `.bkit/core/engine/commands/workflow/decisions.test.ts` from TASK 27 — the build records it failing again
