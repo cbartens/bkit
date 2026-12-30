@@ -229,6 +229,12 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | a fast-forward of the checked-out `dev` between reading `HEAD` and committing ledger rows → the landed file stays in `HEAD`, the run's rows are committed or refused | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 14 |
 | a fast-forward of the checked-out `dev` during `retriggerCommit` → the landed file stays in `HEAD` | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 14 |
 | debug close in place on `dev` with an unpushed fix commit emits `localDev: null` and no line; `branches push --mode=dev` afterwards reports `dev` level | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 15 |
+| an unstaged deletion of a file the update changes reports blocked: edited-files and stays deleted | Unit | `.bkit/core/engine/commands/workflow/local-dev.test.ts` | 16 |
+| a folder replaced by a link keeps the link when the update changes a file of that folder | Unit | `.bkit/core/engine/commands/workflow/local-dev.test.ts` | 16 |
+| an install that outlives its time limit reports installed false | Unit | `.bkit/core/engine/commands/workflow/local-dev.test.ts` | 17 |
+| the ship close posts its comment before the local dev install runs | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 17 |
+| commitOwnSet > a slow fast-forward beside a rows commit lets both end well with a clean tree | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 18 |
+| commitOwnSet > a wrong commit is taken back to its own parent when dev moved without a reflog entry | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 18 |
 
 Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing tests of the same surface (`close-squash.integration.test.ts` `lands past another session's uncommitted edit …`, `branches.test.ts:2065` and `:4280`, `worktrees.integration.test.ts:796`, `workflows.test.ts` `--push on dev hands the landed record back …`). The new assertions get new test names; the existing tests are `UPDATE` lines, not `TEST FIRST` tests, because they pass on today's code.
 
@@ -1031,6 +1037,44 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 <!-- bkit:task 15 end -->
 
 <!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Challenge round 1 findings
+
+<!-- bkit:task 16 start -->
+
+- [ ] **TASK 16:** The owner (or a debug run in place on `dev`) deletes or moves a tracked file without staging it, another close lands a change to that file, and the sync silently puts the file back and reports `synced`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/local-dev.ts:227` · **Round:** 1
+  - **DONE WHEN:** When the main checkout is on `dev` and an unstaged deletion touches a file the update changes, the sync moves nothing and reports `blocked: edited-files` with the file named in the log. An unrelated deletion still fast-forwards and stays deleted. The staged check stays as it is.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/local-dev.test.ts` `an unstaged deletion of a file the update changes reports blocked: edited-files and stays deleted` fails on the file coming back and `state` being `fast-forwarded`
+    - `.bkit/core/engine/commands/workflow/local-dev.test.ts` `a folder replaced by a link keeps the link when the update changes a file of that folder` fails on the link being replaced by a real folder
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [ ] **TASK 17:** A dependency install that hangs or outlives the host's command limit stops `workflows close --flush` after `ship DONE` is on `dev`, so the ship comment and the final message never appear
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/local-dev.ts:88` · **Round:** 1
+  - **DONE WHEN:** The install of the sync ends after a named `TIMEOUTS` bound and is then reported as `installed: false` with the existing re-run line and an unchanged exit code. `workflows close --flush --post` posts its comment before the sync starts, and `finalReturn` still carries the `Local dev:` line.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/local-dev.test.ts` `an install that outlives its time limit reports installed false` (limit mocked to 1 s, stub install that sleeps 5 s and exits 0) fails on `installed` being `true` after the full sleep
+    - `.bkit/core/engine/commands/workflow/workflows-close.test.ts` `the ship close posts its comment before the local dev install runs` (stub `gh` and stub `pnpm` write to one log) fails on the install standing before the comment
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [ ] **TASK 18:** The run's own commit gives up after 5 seconds beside a slow merge, and can move `dev` behind somebody else's commit when the reflog misses the last move
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:752` · **Round:** 1
+  - **UPDATE:** `commitOwnSet` in `.bkit/core/engine/commands/workflow/ledgers.ts`: the three LOW points of the landing review of Group 7. 1) Wait 30 seconds for a foreign `index.lock` instead of 5, as a named entry of `TIMEOUTS`. 2) In `commitFromHead`, use the reflog answer of `headBefore` only when it is one of `parents` or equals `base`, else `parents[0]`
+  - **UPDATE:** `commitOwnSet` in `.bkit/core/engine/commands/workflow/ledgers.test.ts`: add the regression test `commitOwnSet > a foreign index.lock stays in place and nothing is committed`, with the wait mocked to a short time. It passes on today's code, so it is not a `TEST FIRST` test
+  - **DONE WHEN:** a foreign `index.lock` is waited for up to 30 seconds and never removed. A take-back never moves the branch to a commit that is neither a parent of the wrong commit nor the commit that was read. At least one test of `commitOwnSet` fails when `lockIndex` creates no lock and one fails when it removes a foreign lock, each shown once with a temporary change that is then undone
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `commitOwnSet > a slow fast-forward beside a rows commit lets both end well with a clean tree` (a real `git merge --ff-only` whose `smudge` filter sleeps longer than 5 seconds) fails on `made.ok` being `false`, because the wait ends after 5 seconds
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `commitOwnSet > a wrong commit is taken back to its own parent when dev moved without a reflog entry` fails on `dev` standing behind somebody else's commit
+
+<!-- bkit:task 18 end -->
+<!-- bkit:group 8 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
