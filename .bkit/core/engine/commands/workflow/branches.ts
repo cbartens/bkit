@@ -3328,32 +3328,75 @@ function handLines(lines: string[]): string[] {
 }
 
 /**
+ * Whether `landed` has the lines of `mine` in their order and as often, where
+ * `mine` differs from `before`. A line of `before` that `landed` dropped is not
+ * required.
+ */
+function carriesInOrder(before: string[], mine: string[], landed: string[]): boolean {
+  if (mine.join("\n") === before.join("\n")) return true;
+  const count = (lines: string[], line: string) => lines.filter((l) => l === line).length;
+  let next = 0;
+  const inOrder = mine.every((line) => {
+    const at = landed.indexOf(line, next);
+    if (at === -1) return !landed.includes(line) && count(mine, line) <= count(before, line);
+    next = at + 1;
+    return true;
+  });
+  return (
+    inOrder &&
+    before.every(
+      (line) =>
+        count(mine, line) >= count(before, line) || count(landed, line) <= count(mine, line),
+    )
+  );
+}
+
+/**
  * Whether origin/dev holds everything `branch` changed. `notOnDev` skips
  * docs/roadmap.md and passes a ledger that only lost rows, so each line the branch
- * added to or removed from the roadmap or a ledger is compared here too. False
- * when a comparison cannot be made.
+ * added to or removed from the roadmap or a ledger is compared here too. The
+ * order and number of hand-written roadmap lines are compared with the landing
+ * `sha`, which later landings leave as it is. False, with the reason logged, when
+ * the branch holds more or a comparison cannot be made.
  */
-function devHoldsBranch(root: string, branch: string): boolean {
-  if (notOnDev(root, branch).length) return false;
-  const base = git(root, ["merge-base", UPSTREAM, branch]);
-  if (base === null) return false;
-  const changed = gitRaw(root, ["diff", "--name-only", "-z", "--no-renames", base, branch]);
-  if (changed.status !== 0) return false;
+function devHoldsBranch(
+  root: string,
+  branch: string,
+  sha: string,
+  log: (m: string) => void,
+): boolean {
+  const unlanded = notOnDev(root, branch);
+  if (unlanded.length) {
+    log(`${branch} does not count as landed — not on ${UPSTREAM}: ${unlanded.join(", ")}`);
+    return false;
+  }
   try {
-    return nulList(changed.stdout)
+    const base = git(root, ["merge-base", UPSTREAM, branch]);
+    if (base === null) throw new Error("they have no merge base");
+    const changed = gitRaw(root, ["diff", "--name-only", "-z", "--no-renames", base, branch]);
+    if (changed.status !== 0) throw new Error(`git diff failed: ${changed.stderr}`);
+    const differs = nulList(changed.stdout)
       .filter((p) => p === "docs/roadmap.md" || p.endsWith(".jsonl"))
-      .every((p) => {
+      .filter((p) => {
+        const roadmap = p === "docs/roadmap.md";
         const read = (rev: string) => {
           const lines = committedLines(root, rev, p);
-          return new Set(p.endsWith(".jsonl") ? lines : handLines(lines));
+          return roadmap ? handLines(lines) : lines;
         };
         const [before, mine, dev] = [read(base), read(branch), read(UPSTREAM)];
-        return (
-          [...mine].every((l) => before.has(l) || dev.has(l)) &&
-          [...before].every((l) => mine.has(l) || !dev.has(l))
-        );
+        const [had, has, onDev] = [new Set(before), new Set(mine), new Set(dev)];
+        const held =
+          mine.every((l) => had.has(l) || onDev.has(l)) &&
+          before.every((l) => has.has(l) || !onDev.has(l));
+        return !held || (roadmap && !carriesInOrder(before, mine, read(sha)));
       });
-  } catch {
+    if (differs.length)
+      log(`${branch} does not count as landed — its lines differ in: ${differs.join(", ")}`);
+    return differs.length === 0;
+  } catch (error) {
+    log(
+      `cannot compare ${branch} with ${UPSTREAM}, so it does not count as landed: ${(error as Error).message}`,
+    );
     return false;
   }
 }
@@ -3370,6 +3413,7 @@ function devHoldsBranch(root: string, branch: string): boolean {
 function landedCommit(
   root: string,
   o: { workflow: string; fid: string; month: string; branch: string },
+  log: (m: string) => void,
   merged?: string,
 ): string | null {
   const gone = branchGone(root, o.branch);
@@ -3407,7 +3451,7 @@ function landedCommit(
       subject: line.slice(line.indexOf(" ") + 1).replace(/ \(#\d+\)$/, ""),
     }))
     .find((c) => titles.includes(c.subject) && holdsDoc(c.sha))?.sha;
-  if (sha === undefined || (!gone && !devHoldsBranch(root, o.branch))) return null;
+  if (sha === undefined || (!gone && !devHoldsBranch(root, o.branch, sha, log))) return null;
   return sha;
 }
 
@@ -3652,6 +3696,7 @@ async function landVerb(ctx: RunContext): Promise<number> {
         ? landedCommit(
             root,
             { workflow, fid, month, branch },
+            ctx.log,
             pr === undefined ? undefined : mergedSha,
           )
         : null;
