@@ -165,6 +165,8 @@ export interface SummaryInput {
   ref?: string;
   /** This run's status rows, in `at` order. */
   rows: Row[];
+  /** build and debug: every status row outside this run, read only for manager-approved guard fixes. */
+  earlierRows?: Row[];
   /** Active-run status rows for manager unstick extraction (including workflow-less rows). */
   unstickRows?: Row[];
   /** The plan files the run worked from, repo-relative path and text. */
@@ -566,6 +568,49 @@ function choiceLine(
   return `${base} ${state}${tail}`;
 }
 
+/**
+ * Whether an earlier run holds a manager's approval of a guard file that no newer owner answer
+ * covers. An owner answer covers it when it answers the same file and question number, or a
+ * question with the same title.
+ */
+function earlierGuardFix(
+  earlier: Row[],
+  current: Row[],
+  read: (rel: string) => string | null,
+): boolean {
+  const questionOf = (r: Row) => {
+    const file = str(r.file);
+    const item =
+      file !== undefined && typeof r.q === "number" && read(file) !== null
+        ? decisionItems(read, file).find((d) => d.n === r.q)
+        : undefined;
+    return {
+      item,
+      place: file !== undefined && typeof r.q === "number" ? `${file}\0${r.q}` : undefined,
+      title: (str(r.question) ?? item?.title)?.replace(/^Q\d+\s*—\s*/, ""),
+    };
+  };
+  const answers = [...earlier, ...current]
+    .filter((r) => r.type === "decision-answer")
+    .sort((a, b) => Date.parse(String(a.at)) - Date.parse(String(b.at)));
+  const outside = new Set(earlier);
+  return answers.some((r, k) => {
+    if (!outside.has(r) || r.by !== "manager") return false;
+    if (/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? str(r.answer) ?? "")) return false;
+    const { item, place, title } = questionOf(r);
+    if (!namesGuardFile(r.question, r.chose, r.reason, r.artifact, item?.title, item?.text))
+      return false;
+    return !answers.slice(k + 1).some((o) => {
+      if (o.by !== "owner" || o.why === "rerun") return false;
+      const owned = questionOf(o);
+      return (
+        (place !== undefined && owned.place === place) ||
+        (title !== undefined && owned.title === title)
+      );
+    });
+  });
+}
+
 export function buildSummary(input: SummaryInput): Summary {
   const { workflow } = input;
   const groups = stepGroups(input.rows);
@@ -887,6 +932,7 @@ export function buildSummary(input: SummaryInput): Summary {
     }
   }
   // The fix is often written after the answer, so the cases are compared again here.
+  guardFix ||= earlierGuardFix(input.earlierRows ?? [], input.rows, read);
   if (guardFix) {
     const problem = mustBlockProblem(input.root ?? process.cwd());
     if (problem !== null) fails.push(`Manager-approved guard fix: ${problem}`);

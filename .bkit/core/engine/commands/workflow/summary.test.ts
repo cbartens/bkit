@@ -3416,6 +3416,115 @@ describe("buildSummary", () => {
     }
   });
 
+  /** `workflows summary --workflow={workflow}` over the status file of `repo`, and the file it wrote. */
+  const summaryOf = async (repo: ReturnType<typeof guardRepo>, workflow: "build" | "debug") => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand(
+      [
+        "workflows",
+        "summary",
+        `--workflow=${workflow}`,
+        `--file=${path.join(repo.root, LOG, "status.jsonl")}`,
+        "--json",
+      ],
+      COMMANDS,
+      {
+        cwd: repo.root,
+        classicVerbs: new Set(),
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+      },
+    );
+    expect(code, err.join("")).toBe(0);
+    const { verdict } = JSON.parse(out.join("")) as { verdict: string };
+    const file = path.join(repo.root, LOG, `${workflow}-summary.md`);
+    return { verdict, markdown: fs.readFileSync(file, "utf-8") };
+  };
+
+  it("workflows summary keeps the guard FAIL after debug is started again", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    const started = (at: string) => ({ type: "workflow-started", workflow: "debug", at });
+    try {
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write(
+        `${LOG}/status.jsonl`,
+        [
+          started("2026-12-29T00:00:00Z"),
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-29T00:02:00Z",
+            point: "debug.sensitive-file",
+            by: "manager",
+            question: `Q1 — Sensitive file: ${guard}`,
+            chose: "A) Approve",
+            reason: "the gate misses a case",
+          },
+          started("2026-12-30T00:00:00Z"),
+        ]
+          .map((r) => `${JSON.stringify(r)}\n`)
+          .join(""),
+      );
+      repo.commit({ [guard]: "// guard, fixed\n" });
+      expect((await summaryOf(repo, "debug")).verdict, "the cases are untouched").not.toBe("FAIL");
+
+      repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+      const after = await summaryOf(repo, "debug");
+      expect(after.verdict).toBe("FAIL");
+      expect(after.markdown).toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("a newer owner answer to the same question ends the guard check of an earlier run", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const status = `${LOG}/status.jsonl`;
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    const line = (r: object) => `${JSON.stringify(r)}\n`;
+    try {
+      repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
+      const { decText, statusText } = managerFix(
+        guard,
+        managerRow(guard, { at: "2026-12-29T00:02:00Z" }),
+      );
+      repo.write(DEC, decText);
+      const restarted = {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-30T00:00:00Z",
+        decisionLayout: "rows",
+      };
+      repo.write(status, `${statusText}\n${line(restarted)}`);
+      expect((await summaryOf(repo, "build")).markdown).toContain("git stash clear");
+
+      fs.appendFileSync(
+        path.join(repo.root, status),
+        line({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-30T00:01:00Z",
+          file: DEC,
+          q: 1,
+          answer: "Stop — the owner's choice (owner, 2026-12-30)",
+          by: "owner",
+        }),
+      );
+      expect((await summaryOf(repo, "build")).markdown).not.toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
   it("a guard fix that names the shell lexer gives FAIL when a case went", () => {
     const lexer = ".bkit/core/hooks/shell-lex.js";
     const repo = guardRepo({

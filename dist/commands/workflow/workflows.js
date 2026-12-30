@@ -2844,6 +2844,9 @@ function summaryVerb(ctx) {
         fid,
         ref: refOf(fid, readIssueTracker(tree)),
         rows,
+        earlierRows: workflow === "build" || workflow === "debug"
+            ? events.filter((e) => !rows.includes(e))
+            : undefined,
         unstickRows,
         plans: plans.map((p) => ({ path: rel(p), text: fs.readFileSync(p, "utf-8") })),
         deferrals,

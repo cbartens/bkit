@@ -294,16 +294,24 @@ function shownWorking(flags) {
     return { runnerUp, overturns, ...(ruledOut.length === 0 ? {} : { ruledOut }) };
 }
 /**
- * The files that decide what the guard refuses, and the must-block cases that check it: the shell
- * permissions, the guard hooks and their installed copies, each named outright, by its folder or by
- * a glob or brace pattern over the hooks.
+ * The files that decide what the guards refuse, and the must-block cases that check them: the shell
+ * permissions, the shell and edit guard hooks and their installed copies, each named outright, by
+ * its folder or by a glob or brace pattern over the hooks, and any file named in a host's hook or
+ * plugin folder.
  */
-const GUARD_FILE = /\b(?:shell-permissions(?:\.test)?\.ts\b|guardrails-[\w-]+(?:\.js|\.test\.ts)\b|bkit-guardrails\b|guardrails-[\w-]*[*?{[]|guardrails[*?][\w-]*\.c?js\b)|\btests[/\\]+fixtures[/\\]+guard-tiers(?![\w-])|(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:(?:bkit-)?[*{]|(?![\w*{/\\-]|\.\w))/;
+const GUARD_FILE = new RegExp([
+    String.raw `\b(?:shell-permissions(?:\.test)?\.ts|(?:guardrails|gateguard)-[\w-]+(?:\.js|(?:\.integration)?\.test\.ts)|(?:shell-lex|antigravity-hook)\.js|bkit-(?:guardrails|gateguard))\b`,
+    String.raw `\b(?:(?:guardrails|gateguard)-[\w-]*[*?{[]|(?:guardrails|gateguard)[*?][\w-]*\.c?js\b)`,
+    String.raw `\btests[/\\]+fixtures[/\\]+guard-tiers(?![\w-])`,
+    String.raw `(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:(?:bkit-)?[*{]|(?![\w*{/\\-]|\.\w))`,
+    // A file named in a host's hook or plugin folder.
+    String.raw `(?:\.(?:claude|codex|cursor)[/\\]+hooks|\.opencode[/\\]+plugins?|\.agents[/\\]+plugins[/\\]+[\w.-]+[/\\]+hooks)[/\\]+\.?[\w-]`,
+].join("|"));
 /** Whether one of `texts` names a guard file. */
 export const namesGuardFile = (...texts) => texts.some((t) => typeof t === "string" && GUARD_FILE.test(t));
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
 const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
-const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/guardrails-[^/]*|install\/shell-permissions)\.test\.ts$/;
+const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/(?:guardrails|gateguard)-[^/]*|install\/shell-permissions)\.test\.ts$/;
 /** A value as JSON with its object keys sorted, so equal data compares equal. */
 const canonical = (value) => JSON.stringify(value, (_key, v) => v !== null && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
