@@ -26,3 +26,8 @@
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T00:36:53Z","reason":"decision"}
 {"workflow":"build","at":"2026-12-30T00:44:30Z","file":"docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-1.md","type":"decision-counts","provenance":2}
 {"workflow":"build","at":"2026-12-30T01:59:55Z","file":"docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-30)","by":"owner","questionHash":"a757bdd774c7d33f68604233c63af60455771037d58da2ee3ff6ccd9141122ad"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:05:34Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2026-12-30T02:05:34Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:05:38Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"ff7cd33a5a571277bf61af1d258de7e7b218bf8c3cbc1c3ae6be036267cff921","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8206899231","at":"2026-12-30T02:05:39Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T02:05:39Z","parentSha":"736f644bff0e51276b8d387608a46b5c84ccf3a7","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-1.md"],"attempt":1,"route":"plan"}
