@@ -94,7 +94,7 @@ tools:
    - `delete-still-referenced` → read each hit:
      - **If** the hit is a different thing with the same name → no gap.
      - **Else** → `Fixable: true`.
-   - `not-green` gap whose code meets `DONE WHEN` and the matrix row, but whose test looks in the wrong place → append ``TASK {N}: `{file}` `{name}` — test-wrong: {what it reads, what it should} — Fixable: true`` and name it on the `Loosened` line.
+   - `not-green` gap, even non-`null`, whose code meets `DONE WHEN` and the matrix row, but whose test looks in the wrong place → append ``TASK {N}: `{file}` `{name}` — test-wrong: {what it reads, what it should} — Fixable: true`` and name it on `Loosened`.
      - **If** an earlier group verify report logged `test-wrong` for it → log `Fixable: false` instead, so the owner decides.
    - `Taken over` section → an earlier planned test a later task rewrote. No gap by itself: judge its line diff against that task's `DONE WHEN` and `Derived Test Matrix` row, and list it in `Notes`.
    - `Unproven` section → list each test in `Notes`. No gap: the owner answers it once, at the end of the build.

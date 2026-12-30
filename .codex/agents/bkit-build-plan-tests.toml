@@ -73,8 +73,8 @@ developer_instructions = """
    - **If** the caller asks you to restore tests instead of supplying a brief (verify logged each `test-loosened` or `test-wrong`) → for each test named:
      - **If** `test-wrong` → fix only what its gap names, keep its matrix row's behaviour, and never loosen an expectation.
      - **Else** → read its `Updated tests` or `Changed by a code step` entry in the supplied green report; its diff compares the test's baseline lines to now.
-     - **If** `Updated tests` → restore every expectation the update removed or loosened from `base` (`git show {base}:{file}`).
-     - **Else** (a `Changed by a code step` entry) → remove added lines that disable or loosen the test, keeping all baseline lines and other additions.
+       - **If** `Updated tests` → restore every expectation the update removed or loosened from `base` (`git show {base}:{file}`).
+       - **Else** (a `Changed by a code step` entry) → remove added lines that disable or loosen the test, keeping all baseline lines and other additions.
      - Keep the expectations the update added.
      - Lint the file and run it, as for a test you write.
      - Append ``WROTE — TASK {N}: `{file}` `{name}` `` with Bash `echo >>`.

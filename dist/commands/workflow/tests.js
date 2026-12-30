@@ -994,13 +994,13 @@ function markdownBlocks(tokens, nested = false) {
     });
 }
 /**
- * The accepted conditions of a build input file: each item of its last `Success Criteria`
- * section, and each item anywhere in it that starts with `Decided (owner`. `read` counts those
+ * The accepted conditions of a text: the items of its last `Success Criteria` section, undefined
+ * without one, and each item anywhere in it that starts with `Decided (owner`. `read` counts those
  * items and the `Success Criteria` lines read as a heading or a criterion. It also counts those
- * lines in closed code, but only when the input leaves no code block open.
+ * lines in closed code, but only when the text leaves no code block open.
  */
 function acceptedConditions(input) {
-    let criteria = [];
+    let criteria;
     const decided = [];
     let read = 0;
     /** The heading level of the open `Success Criteria` section; 0 outside one. */
@@ -1023,12 +1023,12 @@ function acceptedConditions(input) {
         }
         else {
             if (level > 0 && block.item)
-                criteria.push(block.item);
+                criteria?.push(block.item);
             if (CRITERIA_LINE.test(block.item) && (level > 0 || (block.closed && !open)))
                 read++;
         }
     }
-    return { conditions: [...new Set([...criteria, ...decided])], read };
+    return { criteria, decided, read };
 }
 /**
  * A Markdown text without the comments that the parser reads as such, each line in its place. For
@@ -1064,6 +1064,50 @@ function unreadLine(input, read) {
     });
     return at < 0 ? undefined : at + 1;
 }
+/** A part heading line as `workflow input` writes it. */
+const PART_HEADING = /^## (?:Session Prompt — this run's, newer than everything below|Issue description — oldest|Issue comment — (?:no date, counts as oldest|posted \d{4}-\d\d-\d\dT[\d:.]+Z)|(?:Plan|Design|Audit Report) — .+ — (?:uncommitted changes, newer than any commit|last committed \d{4}-\d\d-\d\dT[\d:.]+Z))$/m;
+/** A fenced code block that has closing marks. */
+const FENCE_END = /^ {0,3}(`{3,}|~{3,})[\s\S]*\n {0,3}\1[`~]*\s*$/;
+/** Whether a closing code block or an HTML block of the whole text holds a part heading line. */
+function quotesPartHeading(text) {
+    let quoted = false;
+    walkTokens(lexer(text), (token) => {
+        if (token.type === "html" || (token.type === "code" && FENCE_END.test(token.raw)))
+            quoted ||= PART_HEADING.test(token.raw);
+    });
+    return quoted;
+}
+/**
+ * The accepted conditions of a build input file, each part read on its own from its part heading
+ * to the next: the criteria of the last part that has a `Success Criteria` section, and the owner
+ * decisions of every part. A part heading that may be quoted leaves the parts unsure, so then the
+ * criteria of every part and of the input read as one text count too. `unread` is the input line
+ * that the reader misses.
+ */
+function inputConditions(input) {
+    const lines = input.split(/\r\n|\r|\n/);
+    const starts = [0, ...lines.flatMap((line, i) => (i > 0 && PART_HEADING.test(line) ? [i] : []))];
+    const sections = [];
+    const decided = [];
+    for (const [n, start] of starts.entries()) {
+        const text = lines.slice(start, starts[n + 1]).join("\n");
+        const part = acceptedConditions(text);
+        const unread = unreadLine(text, part.read);
+        if (unread !== undefined)
+            return { conditions: [], unread: start + unread };
+        if (part.criteria)
+            sections.push(part.criteria);
+        decided.push(...part.decided);
+    }
+    let criteria = sections.at(-1) ?? [];
+    // Read from each part on, so that a block left open in an earlier part hides no quote.
+    if (starts.some((start) => quotesPartHeading(lines.slice(start).join("\n")))) {
+        const whole = acceptedConditions(input);
+        criteria = [...sections.flat(), ...(whole.criteria ?? [])];
+        decided.push(...whole.decided);
+    }
+    return { conditions: [...new Set([...criteria, ...decided])] };
+}
 /** The text a `### Dropped` item may add after its condition: a link to the replacing comment. */
 const REPLACEMENT_LINK = /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?:by|in)\s*:?\s*)?(?:\[[^\]]*\]\()?https?:\/\/[^\s)]+[).]*$/i;
 /**
@@ -1072,8 +1116,7 @@ const REPLACEMENT_LINK = /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?
  * the replacing comment.
  */
 function acceptedProblems(input, plan) {
-    const { conditions, read } = acceptedConditions(input);
-    const unread = unreadLine(input, read);
+    const { conditions, unread } = inputConditions(input);
     if (unread !== undefined)
         return [
             {
