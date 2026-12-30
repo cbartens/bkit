@@ -170,7 +170,7 @@ The first 14 rows are the issue's, word for word. The rows after them are added 
 | The helper leaves a handover that still holds `PENDING` text | It counts as missing and is not posted. |
 | The engine cannot write to the tracker on this host | The workflow posts the printed comment file and sets the printed labels through the tracker MCP, as today. |
 | A run failed before it had a lock or a log folder | Only the last call runs, without the flags that have no value yet. It posts the failed step and the label, and writes no handover, row or commit. The comment holds no error text, as today, because there is no log folder for the error file. |
-| A run that waits during an upgrade still offers `Stop` | Read as `Pause`, as Q2 option A describes. |
+| A run that waits during an upgrade still offers `Stop` | Read as `Pause` (Q2). |
 | A debug or ship run paused before the upgrade, and its question stands only in the old handover | The run still waits, and its workflow asks the question again. What `bkit workflows waiting` shows until then is Q4. |
 | A chat that is open during the upgrade still holds the old workflow text and calls `workflows handover` | The command is unknown, so the record of a stop is not pushed. It stays in the run's worktree. The old text's own next step releases the lock, or the lock expires after 30 idle minutes, and the next run resumes. |
 
@@ -226,7 +226,7 @@ The first 14 rows are the issue's, word for word. The rows after them are added 
 | `bkit-auto` fails through `workflows fail` and starts no helper | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
 | A build whose plan has to change takes the Pause Path from any step, and on resume it checks the changed plan without a `steps finish` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
 | The questions offer `Pause`, and no option or reply line promises a handover | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 7 |
-| `fail` records which run its handover belongs to (only with answer B to Q80 of #1374) | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 8 |
+| `fail` records which run its handover belongs to | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 8 |
 | No workflow, prompt, `manage` file or doc names `workflows handover`, and the command is gone | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 9 |
 | No workflow, prompt or bkit doc names `bkit-debug-abort-handover` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 9 |
 
@@ -269,7 +269,7 @@ The first 14 rows are the issue's, word for word. The rows after them are added 
 | `question` | field of the row `question-handover` | The text of the open question |
 | `docs({fid}): {workflow} paused bkit [skip ci]` | commit subject | The saved record of a pause |
 
-**Sensitive-file changes:** `NOT YET APPROVED`. The owner approved the behaviour, not this list of files. Each line below needs the owner's yes before the build changes the file.
+**Sensitive-file changes:** Approved by the owner, 30 December 2026, Q82 A, this exact list (decision `1375-end-result-and-sensitive-file-list-approved`). A change to any other protected file needs the owner's yes first.
 
 - `.bkit/core/workflows/bkit-design.md`, `.bkit/core/workflows/bkit-plan.md`: the shared Failure Path and Pause Path, and the reply `pause` to the question about a risky check
 - `.bkit/core/workflows/bkit-build.md`: both paths. § Decision Pause: the option `Pause` in place of `Stop` in steps 2, 3, 4 and 6 (with `loop` = `Pause` and `record` = `pause`), and steps 7 and 8 lead to the Pause Path. § Resume with `planPause`, and a pause for a plan that has to change. The helper's new name
@@ -308,23 +308,14 @@ The first 14 rows are the issue's, word for word. The rows after them are added 
 > 🛑 The owner reads and confirms this section.
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
-- **Q1 — Model choices:** May `bkit upgrade` rename the helper in a project's own model choices? A project can pick its own model for each helper. After the rename, a choice made under the old name matches nothing: bkit reports it as unknown and uses the default model. The fix is one entry in the list of renamed helpers (`RENAMED_AGENTS` in `.bkit/core/engine/install/modules/core.ts`), a test and a row in `docs/migrations.md`. In this repository it rewrites one file, `.bkit/prompts.md`. → The owner decides, because only the owner approves a migration.
-  - A) Rename it during the upgrade — the project's choice keeps working, for one more entry in an existing migration
-  - B) Leave it — nothing is migrated, and each project fixes its own row after the warning
-  - Recommended: A) Rename it — step 7: bkit did the same for `bkit-build-plan-execute`, and the upgrade matches the old name by exact text
-  - Default if unanswered: the plan stops at Gate 1 until you answer, because the rule `bkit migrations` needs your yes first. The tasks are written for A. With B, the entry, its test, its matrix row and the row in `docs/migrations.md` leave Task 2
-- **Q2 — Runs that wait during the upgrade:** What happens to a run that waits at a question which still offers `Stop`? The engine reads that word in the decision file and in the step log. With no care, a loop question would come back without an explanation for its option, or the resumed run would fail. In this clone's `dev`, five runs read as open and hold 15 such decision files. None of these five waits, because their issues are closed. Two runs in other worktrees do wait at a question with `Stop` (30 December 2026): `1334-owner-waits-idle` and `1435-close-remaining-gaps`. → The owner decides, because the rule `bkit migrations` allows no fallback to an old name without approval.
-  - A) Read `stop` as `Pause` in one place — a typed `stop` has to count as `Pause` anyway, so the same function reads the old option too, and no file is rewritten
-  - B) Rewrite the waiting runs during the upgrade — the engine reads one word only, but an upgrade cannot reach a run that waits on another branch, worktree or computer
-  - C) Do nothing — every waiting question has to be answered before the upgrade, or its run fails when it resumes
-  - Recommended: A) One reader — step 3 rules out B, because an upgrade cannot reach those branches, and step 4 lowers C, goal "Runs finish unattended"
-  - Default if unanswered: the plan stops at Gate 1 until you answer, because the same rule needs your yes first. The tasks are written for A. With B or C, a typed `stop` still counts as `Pause`, and the test on a waiting question leaves Task 1
+- **Assumption, Q1 — Model choices** (answered by the owner, 30 December 2026: A)**:** `bkit upgrade` renames the helper in a project's own model choices, because a project can pick its own model for each helper. The rename is one more entry in an existing migration, the list of renamed helpers (`RENAMED_AGENTS` in `.bkit/core/engine/install/modules/core.ts`), with a test and a row in `docs/migrations.md`. In this repository it rewrites one file, `.bkit/prompts.md`. Step: 7, because bkit did the same for `bkit-build-plan-execute`, and the upgrade matches the old name by exact text. Evidence: decision `1375-upgrade-renames-failure-helper-in-model-choices`. → Without the entry, a choice made under the old name matches nothing: bkit reports it as unknown and uses the default model.
+- **Assumption, Q2 — Runs that wait during the upgrade** (answered by the owner, 30 December 2026: A)**:** One function reads `stop` as `Pause`, and no file is rewritten. A typed `stop` has to count as `Pause` anyway, so the same function also reads the option `Stop` in the decision file and in the step log of a run that waits during the upgrade. Two runs in other worktrees wait at such a question (30 December 2026): `1334-owner-waits-idle` and `1435-close-remaining-gaps`. Step: 4, goal "Runs finish unattended". Evidence: decision `1375-stop-is-read-as-pause-no-file-rewritten`. → Without this reader, a loop question would come back without an explanation for its option, or the resumed run would fail.
 - **Assumption, Q3 — Preparing a failure** (answered by the manager, 30 December 2026: A)**:** One call, `bkit workflows fail --prepare`, does three of the issue's steps before the helper writes the handover: it cleans the error text, asks whether the manager takes over, undoes an unfinished rebase and lists the files left behind, always in that order. In the issue's order the rebase is gone before the manager can rescue the run. Step: 4, goal "Engine over agents". Runner-up: B, three steps in the workflows, in the corrected order. It lost because it needs two more calls in each of five workflows, and an agent can get the order wrong. Evidence: decision `1375-one-preparing-call-before-the-failure-handover`. An owner answer overrides it. → With B, Task 5 changes `bkit counters escalate` instead, and Task 7 writes the three steps.
 - **Assumption, Q4 — Old question texts** (answered by the manager, 30 December 2026: A)**:** bkit no longer shows the full text of a question when a debug or ship run paused before the upgrade. Such a run kept its question only in its old handover. It still waits, and its workflow asks the question again when it resumes. Until then `bkit workflows waiting` shows at most the question's title. No run log on this branch holds a pause of that kind. Step: 1, the rule `bkit migrations`, which keeps old layouts out of the engine. Evidence: `.agents/rules.md` § Repo Authoring. An owner answer overrides it. → With B, `waitingPause` in Task 4 also reads the file that the old row's field `handover` names, with one more test and matrix row.
 - **Assumption, Q5 — A wrong step number in debug** (answered by the manager, 30 December 2026: B)**:** This plan does not correct the step number that debug records when it stops on its own at its loop question (5, where the question names 6). The issue does not ask for it (`Scope discipline`), and the number changes nothing in how a run behaves. Step: 1. Evidence: `docs/failures.jsonl`, key `debug-loop-question-records-step-5-for-automatic-stop-engine-says-6`, which stays open. An owner answer overrides it. → With A, Task 7 also sets `LOOP_STEP` to 6 in § Loop Question of `bkit-debug.md`.
 - **Assumption** `[check this first]`**:** Nothing commits between the helper and `bkit workflows fail`, so Git shows the new handover as a change. → If something commits there, `fail` calls a good handover missing and does not post it.
 - **Assumption** `[check this first]`**:** `git rebase --abort` restores tracked files, so `fail --prepare` can put back the error text and add the lost rows of `status.jsonl` afterwards. → If the undo keeps such files, the step adds nothing. If it fails half-way, the error text in the comment can be old.
-- **Assumption:** #1374 lands first, with answer A or B to its question Q80 (https://github.com/cbartens/bkit/issues/1374#issuecomment-8227214127). → With A, Task 8 falls away as a whole: #1374 then judges a handover by its dates, and a handover written before the failure row passes that check. With B, Task 8 moves the row that #1374 adds to `bkit workflows handover` into `fail`. Without Task 8 the row would disappear with the command.
+- **Assumption:** #1374 lands first, and bkit then records in `status.jsonl` which run a failure handover belongs to (Q80 of #1374, answered by the owner, 30 December 2026: B, https://github.com/cbartens/bkit/issues/1374#issuecomment-8227214127). #1374 defines the row's name and fields, and `bkit workflows handover` writes the row. Task 8 moves that writer into `fail`. → Without Task 8 the row would disappear with the command. If #1374 lands without the row, Task 8 has nothing to move.
 - **Assumption:** a wait for the owner opens on an `owner-pause` row, also after #1334 lands. → `bkit workflows pause` writes that row when a question is open and no wait is. If #1334 opens waits on another row, `pause` has to write that one, or the time figures count the wait as idle.
 - **Assumption:** the row type `question-handover` in `status.jsonl` keeps its name. → #1211 writes it when a run stops at a question, and a new name would make open runs lose their place, or need a migration.
 - **Assumption:** the step label `abort-handover` in the `bkit context diff` call becomes `failure-handover`. → No engine code outside the tests names it. If a script outside this repository filters on it, that filter finds nothing.
@@ -436,7 +427,7 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | Observability | `docs/observability.md` | yes — new log lines | `docs/observability.md` §§ Log Format, `[bkit-workflows]` prefix | partial | The section lists only `close`. Task 9 adds the lines of `fail` and `pause`. |
 | Data schema | `docs/data-schema.md` | yes — one status field | `docs/data-schema.md`, the `Status` rows, and `.bkit/core/.bkit/workflows.md` § `status.jsonl` — workflow state SoT | partial | Only the second file describes `question-handover`. Task 3 adds the new field there. |
 | Deployments | `docs/deployments.md` | yes — push rules and the FAILED landing | `docs/deployments.md`, the sentences on a refused ship FAILED flush and on `[skip ci]` heads | covered | Both name the old command or the abort handover. Task 9 updates them. |
-| Migrations | `docs/migrations.md` | yes — Q1 | `docs/migrations.md`, the row on `bkit-build-plan-tasks` | covered | Task 2 adds a row, when Q1 is answered A. |
+| Migrations | `docs/migrations.md` | yes — Q1 | `docs/migrations.md`, the row on `bkit-build-plan-tasks` | covered | Task 2 adds a row. |
 | Authoring | `.bkit/authoring.md` | yes — workflows, prompt and docs | `.bkit/core/.bkit/authoring.md` § Human questions | covered | It holds the `Stop` option and its example. Task 7 changes both. |
 | Design | `docs/design.md` | no — no UI | none | none | None. |
 
@@ -444,19 +435,19 @@ Carry each required read and each doc update into the runbook task that needs it
 
 ## Data Schema Integration
 
-The feature uses the run's step log `status.jsonl`. It adds one optional field and no row type. Only answer B to Q80 of #1374 brings a further row, whose shape #1374 defines.
+The feature uses the run's step log `status.jsonl`. It adds one optional field and no row type. The row that ties a failure handover to its run comes from #1374, which defines its name and fields.
 
 ### Data Schema Usage
 
 - **Input (Read):** `workflow-started.at`, `owner-pause`, `owner-answer`, `decision-counts`, `decision-answer`, `question-handover`, `step-done`
-- **Output (Write):** `workflow-failed`, `question-handover`, `owner-pause`, `run-commits`, `engine-action` (the posted comment), and the `outcome` row in `.bkit/stats.jsonl`
+- **Output (Write):** `workflow-failed`, `question-handover`, `owner-pause`, `run-commits`, `engine-action` (the posted comment), the row of #1374 that ties a failure handover to its run, and the `outcome` row in `.bkit/stats.jsonl`
 
 ### Data Schema Changes
 
 - **ADD:** `question-handover.question` (optional text): the open question, when no decision file holds it. A build that paused because its plan has to change has neither a question nor an open decision file.
 - **REMOVE:** `question-handover.handover`, because a pause writes no handover. An old row that has the field is still read, and the field is ignored.
 - **ADD (output only, not stored):** `planPause` in `bkit status resume`, and `handoverMissing` in `bkit workflows fail` in place of `handoverNeeded`.
-- **Only with answer B to Q80 (Task 8; this line goes with that task):** the row that ties a failure handover to its run, written by `fail`.
+- **MOVE (Task 8):** the row that ties a failure handover to its run. `bkit workflows fail` writes it in place of `bkit workflows handover`, with the name and fields that #1374 defines.
 
 ## Reuse Inventory
 
@@ -479,11 +470,11 @@ The feature uses the run's step log `status.jsonl`. It adds one optional field a
 
 ## Architecture & Component Changes
 
-**Ledger rows:** `1375-one-preparing-call-before-the-failure-handover`, `1375-current-handover-is-an-uncommitted-one`, `1375-open-question-text-comes-from-a-file`, `1375-plan-pause-resumes-where-it-stopped`, `1375-oos-reading-the-handover`, `1375-oos-handover-content`, `1375-oos-manager-of-a-managed-run`, `1375-oos-which-questions-pause-a-run`, `1375-oos-successful-ending`, `1375-oos-run-logs-outside-git`
+**Ledger rows:** `1375-one-preparing-call-before-the-failure-handover`, `1375-current-handover-is-an-uncommitted-one`, `1375-open-question-text-comes-from-a-file`, `1375-plan-pause-resumes-where-it-stopped`, `1375-end-result-and-sensitive-file-list-approved`, `1375-upgrade-renames-failure-helper-in-model-choices`, `1375-stop-is-read-as-pause-no-file-rewritten`, `1375-oos-reading-the-handover`, `1375-oos-handover-content`, `1375-oos-manager-of-a-managed-run`, `1375-oos-which-questions-pause-a-run`, `1375-oos-successful-ending`, `1375-oos-run-logs-outside-git`
 
 ### Database Migrations
 
-None. bkit has no database. The one file migration is the subject of Q1.
+None. bkit has no database. The one file migration is the rename in Q1.
 
 ### How a run ends
 
@@ -668,8 +659,8 @@ None.
 | `docs/deployments.md` | The refused ship FAILED landing and the `[skip ci]` heads name `workflows fail` |
 | `docs/testing.md` | The rows of the changed test files |
 | `docs/observability.md` | § `[bkit-workflows]` prefix: the lines of `fail` and `pause` |
-| `docs/migrations.md` | One row for the renamed helper (Q1 answered A) |
-| `docs/decisions.jsonl` | Four rows, written with this plan |
+| `docs/migrations.md` | One row for the renamed helper (Q1) |
+| `docs/decisions.jsonl` | Seven rows, written with this plan |
 
 ## Rollback Strategy
 
@@ -680,7 +671,7 @@ Code-only — `git revert` sufficient.
 | --- | --- | --- |
 | **Code** | `git revert` of the landing commit on `dev`, then `pnpm build` and `bkit upgrade` in this repository | The old engine still reads the new rows, because `question-handover` keeps its name and ignores the new field. |
 | **Risk window** | A run that is open while bkit goes back | A run paused with `Pause` reads as answered to the old engine, which knows only `Stop`. Finish or pause open runs before a rollback. |
-| **Model choices** | Rename the row in `.bkit/prompts.md` back by hand | Only for a project that chose its own model for the helper (Q1 answered A). |
+| **Model choices** | Rename the row in `.bkit/prompts.md` back by hand | Only for a project that chose its own model for the helper (Q1). |
 
 ## Agent Execution Runbook
 
@@ -716,7 +707,7 @@ Code-only — `git revert` sufficient.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: `LOOP_CHOSE` becomes `A) Pause`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts`: the case that reads the recommended option in `decisions.ts` expects `Pause`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/question-option-format.test.ts`: the two cases on debug's loop question run `bkit decisions counts --loop=soak` and expect `Pause`. The cases on workflow text stay until Task 7
-  - **DONE WHEN:** the five tests below pass, the loop question offers `Pause`, and no reader in these files matches the word `Stop` by its own pattern. `Stop` stays in `formatEscalateOwnerQuestion`. With answer B or C to Q2, the shared function knows `stop` only as a typed answer, and the seeded cases change to `Pause`
+  - **DONE WHEN:** the five tests below pass, the loop question offers `Pause`, and no reader in these files matches the word `Stop` by its own pattern. `Stop` stays in `formatEscalateOwnerQuestion`
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `prints the Pause option and no handoverShow` fails on the old option and field being printed
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `a Pause on a guard-file question stores no approved files` fails on the files being stored as approved
@@ -735,7 +726,7 @@ Code-only — `git revert` sufficient.
   - **DELETE:** `.bkit/core/prompts/bkit-debug-abort-handover.md`: the old name
   - **UPDATE:** `DEFERRAL_WRITERS` in `.bkit/core/engine/ledgers/telemetry.ts`: the new name
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: the new name in the writers table, in the same task, because `telemetry.test.ts` compares the two lists
-  - **UPDATE:** `RENAMED_AGENTS` in `.bkit/core/engine/install/modules/core.ts`: the entry from the old to the new name, only when the owner answered Q1 with A
+  - **UPDATE:** `RENAMED_AGENTS` in `.bkit/core/engine/install/modules/core.ts`: the entry from the old to the new name (Q1)
   - **UPDATE:** `docs/migrations.md`: one row for that entry
   - **UPDATE:** `.bkit/instructions.md`: the new name in every list of prompts. The pattern `bkit-utility-*` now matches the helper too, so check that it carries the same rules as before
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the helper's name where it is started, so that no commit starts a missing helper
@@ -895,7 +886,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Record which run a failure handover belongs to (only with answer B to Q80 of #1374; with answer A, before the build starts, remove this task, its matrix row and the line `Only with answer B to Q80` in `Data Schema Integration`, and change `DEPENDS ON` of Task 9 to `7`)
+- [ ] **TASK 8:** Record which run a failure handover belongs to
   - **UPDATE:** `failVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: write the row that #1374 defines, with its name and fields, when a current handover is saved with the record. Write no row when the handover is missing
   - **UPDATE:** `handoverVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: it no longer writes that row
   - **DEPENDS ON:** 6
