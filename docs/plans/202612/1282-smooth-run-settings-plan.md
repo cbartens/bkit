@@ -302,7 +302,7 @@ Found while planning:
 <!-- bkit:task 4 end -->
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Update docs and ledgers, build `dist/`, refresh mirrors, and verify by dogfood and real Codex
+- [x] **TASK 5:** Update docs and ledgers, build `dist/`, refresh mirrors, and verify by dogfood and real Codex
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Docs and § Before You Save
   - **READ:** `docs/technology.md`: § Build & Output
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Codex sandbox profile for worktrees says bkit writes the profile into the project `.codex/config.toml`, adds the `[permissions.bkit.filesystem]` grants (`~/.cache/bkit`, `~/.local/share/direnv/allow`, the pnpm store), says a consumer adds package-cache or `XDG_CACHE_HOME` keys there, which bkit keeps, and removes the `codex-cli 0.166.0` note on `default_permissions` loading. The host facts measured in the field tests are already on `dev` since 2026-12-20; this task adds only what becomes true once this issue's code ships
