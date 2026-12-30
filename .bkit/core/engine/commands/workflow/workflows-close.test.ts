@@ -3510,6 +3510,79 @@ describe("bkit workflows close --flush (ship)", () => {
     return { cwd, remote, wt, close };
   }
 
+  it("fast-forwards local dev after ship DONE and ends finalReturn with the line", async () => {
+    const { cwd, remote, wt, close } = shipping(true);
+    const summary = path.join(cwd, ".git", "bkit-outbox", FID, "ship-summary.md");
+    fs.writeFileSync(summary, "# Ship Summary\n\nShipped.\n");
+    const r = await run(wt, [
+      ...close,
+      "--final-return",
+      `--summary-file=${summary}`,
+      "--line=After the summary.",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    const tip = git(remote, "rev-parse", "dev");
+    expect(git(cwd, "rev-parse", "dev")).toBe(tip);
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip, installed: true });
+    const text = String(r.json.finalReturn);
+    const line = `Local dev: synced to origin/dev (${tip.slice(0, 7)})`;
+    expect(text).toContain(line);
+    expect(text.indexOf(line)).toBeGreaterThan(text.indexOf("After the summary."));
+    expect(text.indexOf(line)).toBeLessThan(text.indexOf("## Suggested Replies"));
+  });
+
+  it("a blocked local dev sync still exits 0", async () => {
+    const { cwd, remote, wt, close } = shipping(true);
+    // `dev` checked out in another worktree: the sync cannot move it.
+    git(cwd, "checkout", "-q", "-b", "elsewhere");
+    git(cwd, "worktree", "add", "-q", path.join(cwd, ".worktrees", "holds-dev"), "dev");
+    const before = git(cwd, "rev-parse", "dev");
+    const r = await run(wt, close);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.landed).toMatchObject({ ref: "dev", via: "head-push" });
+    expect(r.json.localDev).toMatchObject({ state: "blocked", reason: "occupied" });
+    expect(git(cwd, "rev-parse", "dev")).toBe(before);
+    expect(git(remote, "show", `dev:${REL}/status.jsonl`)).toContain('"workflow-done"');
+  });
+
+  it("a failed frozen install after the fast-forward exits 0 and names the re-run", async () => {
+    const { cwd, remote, wt, close } = shipping(true);
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-pnpm-")));
+    dirs.push(bin);
+    const gateRunner = path.resolve(__dirname, "../../../../../tests/fixtures/gates/pnpm.cjs");
+    // Only the main checkout's install fails; every other call runs as usual.
+    fs.writeFileSync(
+      path.join(bin, "pnpm"),
+      `#!/bin/sh\nif [ "$1" = install ] && [ "$(pwd -P)" = "${cwd}" ]; then exit 1; fi\nexec "${gateRunner}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const r = await withGhOnPath(bin, () => run(wt, close));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", installed: false });
+    expect(r.json.localDev.line).toContain("the dependency install failed");
+    expect(r.json.localDev.line).toContain("--frozen-lockfile");
+    expect(git(cwd, "rev-parse", "dev")).toBe(git(remote, "rev-parse", "dev"));
+  });
+
+  it("starts the detached min disk clean-up after the close", async () => {
+    const { cwd, wt, close } = shipping(true);
+    write(cwd, "scripts/cleanup/bkit-disk-prune.mjs", "export default [];\n");
+    const cache = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-cache-")));
+    dirs.push(cache);
+    vi.stubEnv("CI", "");
+    vi.stubEnv("CLAUDE_CODE_REMOTE", "");
+    vi.stubEnv("CURSOR_REMOTE_AGENT", "");
+    vi.stubEnv("XDG_CACHE_HOME", cache);
+    vi.stubEnv("XDG_CONFIG_HOME", path.join(cache, "config"));
+    const r = await run(wt, close);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("disk prune");
+    const stamps = fs
+      .readdirSync(path.join(cache, "bkit"))
+      .filter((n) => /^disk-prune-min-.*\.stamp$/.test(n));
+    expect(stamps.length).toBeGreaterThanOrEqual(1);
+  });
+
   it("preserves newer feature work when closing an already merged PR", async () => {
     const { cwd, remote, wt, close } = shipping(true);
     write(wt, "new-fix.ts", "export const fix = true;\n");
@@ -3772,6 +3845,29 @@ describe("bkit workflows close --flush (ship)", () => {
       const pushed = git(s.remote, "rev-parse", branch);
       expect(pushed).not.toBe(leftover);
       expect(gh.calls().filter((c) => c.includes(`--match-head-commit ${pushed}`))).toHaveLength(1);
+    });
+
+    it("an unmerged close PR reports localDev pending and fetches nothing", async () => {
+      const { cwd, wt, close, bin } = refusedDev("none");
+      const realGit = spawnSync("sh", ["-c", "command -v git"], {
+        encoding: "utf-8",
+      }).stdout.trim();
+      const calls = path.join(bin, "git-calls");
+      fs.writeFileSync(
+        path.join(bin, "git"),
+        `#!/bin/sh\necho "$*" >> "${calls}"\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const before = git(cwd, "rev-parse", "dev");
+      const r = await withGh(bin, () => run(wt, close));
+      expect(r.code, r.err).toBe(0);
+      expect(r.json.localDev).toMatchObject({ state: "pending", reason: "close-pr-open" });
+      expect(r.json.localDev.line).toContain("landing pending on close PR #9");
+      const made = fs.readFileSync(calls, "utf-8").split("\n");
+      const published = made.findIndex((c) => c.includes(`HEAD:refs/heads/ship-close/${FID}`));
+      expect(published).toBeGreaterThanOrEqual(0);
+      expect(made.slice(published + 1).filter((c) => /\bfetch\b.*\bdev\b/.test(c))).toEqual([]);
+      expect(git(cwd, "rev-parse", "dev")).toBe(before);
     });
 
     it("closePr refuses when the PR base is unknown", async () => {
