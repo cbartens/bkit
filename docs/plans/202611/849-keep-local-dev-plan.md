@@ -949,7 +949,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Retire ship Step 11 and renumber Close Workflow to Step 11
+- [x] **TASK 10:** Retire ship Step 11 and renumber Close Workflow to Step 11
   - **DELETE:** `.bkit/core/workflows/bkit-ship.md`: Step 11 — Update Local Dev, its Gate 11 (`:872-885`) and its checklist item
   - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: Close Workflow → Step 11 / Gate 11, `--number=11`; references to Step 12 (`:50`, `:52`, `:889`, `:905`, `:920`) renumbered; the "`state` = MERGED → Step 11" routes (`:326`, `:789`) kept (they now reach Close Workflow). Follows decision `849-refresh-plan-fold-publish-dev-advice` (superseding `849-ship-close-renumbered-step-13`'s pre-#911 step number)
   - **UPDATE:** `.bkit/core/engine/commands/workflow/step-table.ts`: remove the `ship-switch-to-dev` entry (`:193`); `ship-close-workflow` (`:194`) becomes number 11
