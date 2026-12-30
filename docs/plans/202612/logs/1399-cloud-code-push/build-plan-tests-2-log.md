@@ -22,3 +22,8 @@ PASSES — TASK 6: `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl
 PASSES — TASK 6: `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal lets a command under pnpm run finish its cleanup, with no TERM`: guard: `cancelShell` sends nothing to the terminal's own group, and the wrapper waits for it
 PASSES — TASK 6: `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal sends a reused process number no signal`: guard: `cancelShell` drops a recorded pid whose start time changed
 SOURCE — TASK 6: correction of the two line numbers above: `TABLE_ARGS` from .bkit/templates/scripts/ci/bkit-test-awake.mjs:27, the `trap 'exit 130' INT` line from .bkit/templates/scripts/ci/bkit-test-awake.mjs:330
+SOURCE — TASK 6: the `ps` found on PATH, so a stand-in is used by the wrapper, from .bkit/templates/scripts/ci/bkit-test-awake.mjs:16
+SOURCE — TASK 6: exit 130 of an interrupted chain from .bkit/templates/scripts/ci/bkit-test-awake.mjs:320
+WROTE — TASK 6: `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal lets a worker finish its cleanup after its runner has exited, with no TERM`
+WROTE — TASK 6: `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal waits for a nested background job when ps cannot read the commands`
+PASSES — TASK 6: `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background program and its child that both ignore INT, with one TERM each`: guard: `cancelShell` already sends each recorded process whose parent has ended one `SIGTERM`
