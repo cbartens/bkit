@@ -32,6 +32,7 @@ import {
   EMBED_REBUILD,
   record,
   BASE_HASHES,
+  REPO_ROOT,
 } from "../../../../../vitest.branches-fixture";
 
 useGateRunner();
@@ -1462,6 +1463,40 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
     git(clone, "remote", "set-url", "origin", path.join(tmp("gone"), "missing"));
     expect((await run(clone, ["sync-dev"])).code).toBe(10);
   });
+
+  it("emits localDev and keeps exit 16 when the install fails", async () => {
+    const { origin, clone } = shipped("sync-localdev-install-fail");
+    git(clone, "checkout", "-q", "dev");
+    write(clone, "package.json", "{}\n");
+    const r = await run(clone, ["sync-dev"], {
+      PATH: withBin(stubBin({ [PACKAGE_RUNNER]: "exit 1" })),
+    });
+    expect(r.code).toBe(16);
+    expect(r.json).toMatchObject({
+      localDev: { state: "fast-forwarded", installed: false, target: sha(origin, "dev") },
+      branch: "dev",
+      installed: false,
+    });
+    expect(r.json).not.toHaveProperty("devLocal");
+    expect(r.json).toHaveProperty(
+      "localDev.line",
+      expect.stringContaining("the dependency install failed"),
+    );
+  });
+
+  it("ahead: reports the counts and no git pull --rebase advice", async () => {
+    const { origin, clone } = withOrigin("sync-localdev-ahead");
+    commit(clone, { "src.txt": "local code\n" }, "feat: local code");
+    const local = sha(clone, "dev");
+    const r = await run(clone, ["sync-dev"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).not.toContain("git pull --rebase");
+    expect(JSON.stringify(r.json)).not.toContain("git pull --rebase");
+    expect(r.json).toMatchObject({ localDev: { state: "ahead", ahead: 1, behind: 0 } });
+    expect(r.json).toHaveProperty("localDev.line", expect.stringContaining("1 ahead"));
+    expect(sha(clone, "dev")).toBe(local);
+    expect(git(origin, "rev-parse", "dev").out).not.toBe(local);
+  });
 });
 
 const currentBranchOf = (cwd: string) => git(cwd, "branch", "--show-current").out;
@@ -1655,6 +1690,99 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(git(repo, "rev-parse", "-q", "--verify", `refs/heads/feat/${FID}`).ok).toBe(false);
   });
 
+  it("fast-forwards local dev to the fetched origin/dev tip and emits localDev", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    // A second close lands on origin/dev right after this close's push.
+    const base = tmp("tip-after");
+    const bin = stubBin({
+      git: [
+        `case "$*" in *"push origin HEAD:dev"*)`,
+        `  "${REAL_GIT}" "$@"; rc=$?`,
+        `  if [ $rc -eq 0 ] && [ ! -f "${base}/raced" ]; then`,
+        `    : > "${base}/raced"; d="${base}/c$$"`,
+        `    "${REAL_GIT}" clone -q "${remote}" "$d" && (cd "$d" && "${REAL_GIT}" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "second close" && "${REAL_GIT}" push -q origin HEAD:dev)`,
+        `  fi`,
+        `  exit $rc ;;`,
+        `esac`,
+        `exec "${REAL_GIT}" "$@"`,
+      ].join("\n"),
+    });
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL", PATH: withBin(bin) });
+    expect(r.code, r.err).toBe(0);
+    const tip = sha(remote, "dev");
+    expect(r.json?.landedSha).not.toBe(tip);
+    expect(sha(repo, "dev")).toBe(tip);
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded", target: tip, to: tip } });
+    expect(r.json).toHaveProperty(
+      "localDev.line",
+      expect.stringContaining(`landed on origin/dev (${String(r.json?.landedSha).slice(0, 7)})`),
+    );
+  });
+
+  it("a runtime that cannot push dev emits localDev not-applicable", async () => {
+    const { repo, remote } = fixture();
+    const merged = squashOnRemote(repo);
+    // origin/dev moves on, so a sync that ran anyway would move local dev.
+    landOnDev(remote, { "later.txt": "later\n" });
+    const gh = ghMergingOnRetry(merged);
+    write(gh.base, "merged", "");
+    const r = await land(
+      repo,
+      { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(gh.bin) },
+      "--pr=5",
+      `--branch=feat/${FID}`,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      localDev: { state: "not-applicable", reason: "no-dev-push-runtime" },
+    });
+    expect(sha(repo, "dev")).toBe(merged);
+  });
+
+  it("a failed frozen install on the main checkout on dev keeps exit 0 and reports installed false", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    // Only the main checkout's install fails; the throwaway checkout and the gate scripts still run.
+    const runner = path.join(REPO_ROOT, "tests/fixtures/gates/pnpm.cjs");
+    const bin = stubBin({
+      [PACKAGE_RUNNER]: `[ "$1" = install ] && [ "$(pwd -P)" = "${repo}" ] && exit 1\nexec node "${runner}" "$@"`,
+    });
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL", PATH: withBin(bin) });
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded", installed: false } });
+    expect(r.json).toHaveProperty(
+      "localDev.line",
+      expect.stringContaining("the dependency install failed"),
+    );
+    expect(sha(repo, "dev")).toBe(sha(remote, "dev"));
+  });
+
+  it("the landPr fallback on a runtime that pushes dev emits localDev", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    git(repo, "worktree", "add", "-q", `.worktrees/${FID}`, `feat/${FID}`);
+    protectDev(remote);
+    // `pr merge` squashes the pushed branch onto the remote's dev, past the pre-receive hook.
+    const base = tmp("gh-pr-route");
+    const inRemote = `"${REAL_GIT}" -c user.email=t@t -c user.name=t -C "${remote}"`;
+    const bin = stubBin({
+      gh: [
+        `case "$1 $2" in`,
+        `  "pr list") echo '[{"number":5,"url":"https://github.com/o/r/pull/5","title":"docs(${FID}): design DONE"}]' ;;`,
+        `  "pr merge") oid=$(${inRemote} commit-tree "refs/heads/feat/${FID}^{tree}" -p refs/heads/dev -m "docs(${FID}): design DONE bkit [skip ci]") &&`,
+        `    ${inRemote} update-ref refs/heads/dev "$oid" && echo "$oid" > "${base}/merged" ;;`,
+        `  "pr view") if [ -f "${base}/merged" ]; then echo "{\\"number\\":5,\\"state\\":\\"MERGED\\",\\"baseRefName\\":\\"dev\\",\\"mergeCommit\\":{\\"oid\\":\\"$(cat "${base}/merged")\\"}}"; else echo '{"number":5,"state":"OPEN","baseRefName":"dev"}'; fi ;;`,
+        `esac`,
+      ].join("\n"),
+    });
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL", PATH: withBin(bin) }, "--issue=12");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ shape: "pr", transport: "gh", prNumber: 5 });
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded" } });
+    expect(sha(repo, "dev")).toBe(sha(remote, "dev"));
+  });
+
   it("local: lands with files staged in the main checkout and leaves them staged", async () => {
     const { repo, remote } = fixture();
     git(repo, "checkout", "-q", "dev");
@@ -1740,6 +1868,22 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(r.err).toContain("1 commit(s) ahead of origin/dev");
     expect(r.err).toContain("publish dev (git push origin dev)");
     expect(git(repo, "log", "--format=%s", "origin/dev")).not.toContain(DONE);
+  });
+
+  it("unpushedDevCause advises git log --oneline origin/dev..dev and manual level-up, not git push origin dev", async () => {
+    const { repo } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    write(repo, "src/app.ts", "export {};\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "unpushed dev work");
+    git(repo, "checkout", "-q", `feat/${FID}`);
+    git(repo, "rebase", "-q", "dev");
+
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL" });
+    expect(r.code).toBe(17);
+    expect(r.err).not.toContain("git push origin dev");
+    expect(r.err).toContain("git log --oneline origin/dev..dev");
+    expect(r.err).toMatch(/by hand/);
   });
 
   it("local: separates this run's own non-doc file from the unpushed dev work it inherited", async () => {

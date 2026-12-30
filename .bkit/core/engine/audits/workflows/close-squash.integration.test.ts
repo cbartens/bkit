@@ -110,7 +110,7 @@ function initFixture(
 function runClose(
   workflow: "design" | "plan",
   repo: string,
-  opts: { fid?: string; issue?: string; env?: Record<string, string> } = {},
+  opts: { fid?: string; issue?: string; env?: Record<string, string>; json?: boolean } = {},
 ): { status: number | null; stdout: string; stderr: string } {
   const FID = opts.fid ?? DEFAULT_FID;
   const script = landLine(workflow)
@@ -123,7 +123,7 @@ function runClose(
     .replaceAll("{BRANCH}", `feat/${FID}`);
   expect(script).not.toMatch(/\{[A-Z_]+\}/);
   // The worktree is the cwd the orchestrator runs the close from; the line cds to the main checkout.
-  const res = spawnSync("bash", ["-c", script], {
+  const res = spawnSync("bash", ["-c", opts.json ? `${script} --json` : script], {
     cwd: path.join(repo, ".worktrees", FID),
     encoding: "utf-8",
     env: { ...process.env, BKIT_RUNTIME: "LOCAL", ...opts.env },
@@ -134,6 +134,12 @@ function runClose(
 function remoteDev(repo: string): string {
   git(repo, "fetch", "-q", "origin");
   return git(repo, "rev-parse", "origin/dev");
+}
+
+/** The lines the gate fixture's package runner appended to `.git/{name}`; none when absent. */
+function gateLog(repo: string, name: string): string[] {
+  const file = path.join(repo, ".git", name);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8").trim().split("\n") : [];
 }
 
 function expectBranchKept(fx: Fixture): void {
@@ -158,6 +164,38 @@ describe.each(["design", "plan"] as const)("bkit-%s.md local close squash", (wor
     expect(fs.readFileSync(path.join(fx.repo, "docs/roadmap.md"), "utf-8")).toContain(
       "another session",
     );
+  });
+
+  it("the close JSON reports localDev blocked: edited-files and exits 0", () => {
+    const fx = initFixture(workflow);
+    write(path.join(fx.repo, "docs/roadmap.md"), "# Roadmap\n- edited by another session\n");
+
+    const res = runClose(workflow, fx.repo, { json: true });
+
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      localDev: { state: "blocked", reason: "edited-files" },
+    });
+    expect(git(fx.repo, "rev-parse", "dev")).toBe(fx.devBefore);
+    expect(fs.readFileSync(path.join(fx.repo, "docs/roadmap.md"), "utf-8")).toContain(
+      "another session",
+    );
+  });
+
+  it("a close that moves local dev under the main checkout runs one frozen install", () => {
+    const fx = initFixture(workflow);
+
+    const res = runClose(workflow, fx.repo);
+
+    expect(res.status, res.stderr).toBe(0);
+    expect(git(fx.repo, "rev-parse", "dev")).toBe(remoteDev(fx.repo));
+    // The throwaway landing checkout logs its own install there too: count the main checkout's.
+    const main = fs.realpathSync(fx.repo);
+    const runs = gateLog(fx.repo, "fixture-install-runs");
+    expect(runs.filter((cwd) => cwd === main)).toEqual([main]);
+    // The main checkout's install follows the landing, so its args are the last line.
+    expect(runs.at(-1)).toBe(main);
+    expect(gateLog(fx.repo, "fixture-install-args").at(-1)).toContain("--frozen-lockfile");
   });
 
   it("lands without pushing local dev's own commits, and leaves local dev where it was", () => {

@@ -14,6 +14,7 @@ import { COMMANDS } from "../registry";
 import { newRecord, writeParkedCommits, writeRecord } from "./ledgers";
 import {
   addAllButCopied,
+  assertShipEligible,
   EXIT_FETCH,
   EXIT_REBASE_CONFLICT,
   EXIT_REFUSED,
@@ -2149,5 +2150,63 @@ describe("bkit worktrees setup — detached-HEAD linked worktree and read-only .
     } finally {
       fs.chmodSync(gitDir, 0o755);
     }
+  });
+});
+
+/** A repo on `dev` with a bare origin and one local `dev` commit origin lacks. */
+function unpushedDev() {
+  const cwd = repo("dev");
+  const origin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-origin-")));
+  dirs.push(origin);
+  git(origin, "init", "-q", "--bare");
+  git(cwd, "remote", "add", "origin", origin);
+  git(cwd, "push", "-q", "-u", "origin", "dev");
+  fs.writeFileSync(path.join(cwd, "unpushed.txt"), "local dev work\n");
+  git(cwd, "add", "unpushed.txt");
+  git(cwd, "commit", "-qm", "unpushed dev commit");
+  return cwd;
+}
+
+describe("assertShipEligible", () => {
+  it("advises git log --oneline origin/dev..dev and manual level-up, not git push origin dev", () => {
+    const cwd = unpushedDev();
+    let refusal = "";
+    try {
+      assertShipEligible(cwd, "HEAD");
+    } catch (err) {
+      refusal = (err as Error).message;
+    }
+    expect(refusal).toContain("unpushed dev commit");
+    expect(refusal).not.toContain("git push origin dev");
+    expect(refusal).toContain("git log --oneline origin/dev..dev");
+    expect(refusal).toMatch(/by hand/);
+  });
+});
+
+describe("bkit worktrees setup --help", () => {
+  it("EXIT_REFUSED help drops publish dev, then re-run for manual level-up", async () => {
+    const out: string[] = [];
+    const code = await runCommand(["worktrees", "setup", "--help"], [worktreesCommand], {
+      classicVerbs: new Set(),
+      cwd: repo(),
+      io: { stdout: (t) => out.push(t), stderr: (t) => out.push(t) },
+    });
+    const help = out.join("").replace(/\s+/g, " ");
+    expect(code).toBe(0);
+    expect(help).not.toContain("publish dev, then re-run");
+    expect(help).toContain("bring local dev level with origin/dev by hand, then re-run");
+  });
+});
+
+describe("worktrees setup", () => {
+  it("inheritedDevRefusal advises git log --oneline origin/dev..dev and manual level-up, not git push origin dev", async () => {
+    const cwd = unpushedDev();
+    const wt = hostDetachedWorktree(cwd, FID);
+    const r = await setup(wt, "design", "--worktrees");
+    expect(r.code, r.err).toBe(EXIT_REFUSED);
+    expect(r.err).toContain("unpushed dev");
+    expect(r.err).not.toContain("git push origin dev");
+    expect(r.err).toContain("git log --oneline origin/dev..dev");
+    expect(r.err).toMatch(/by hand/);
   });
 });

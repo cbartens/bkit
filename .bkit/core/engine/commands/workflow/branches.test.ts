@@ -1963,6 +1963,22 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
     const { clone } = feature("push-mode");
     expect((await run(clone, ["push", "--mode=sideways"])).code).toBe(2);
   });
+
+  it("the own-commit replay log names a manual step, not git pull --rebase", async () => {
+    const fid = "650-own-push";
+    const { origin, clone } = withOrigin("replay-advice", true);
+    // A foreign commit ahead of the run makes the push replay the run's commit as a copy.
+    commit(clone, { "foreign-before.txt": "f\n" }, "foreign: made before the run");
+    writeRecord(clone, newRecord(clone, fid, "dev"));
+    commit(clone, { "run.txt": "r\n" }, "fix: the run's commit");
+    appendRecordCommit(clone, fid, sha(clone));
+    const r = await run(clone, ["push", "--mode=dev"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ pushed: true, replayed: true, sha: sha(origin, "dev") });
+    expect(r.err).not.toContain("git pull --rebase");
+    expect(r.err).toContain("still holds the originals");
+    expect(r.err).toContain("localDev");
+  });
 });
 
 describe(
