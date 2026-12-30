@@ -3835,6 +3835,21 @@ describe("bkit tests plan-check", () => {
     }
   });
 
+  it("plan-check accepts a bold Success criteria line that is no heading", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+
+    // A line without a `#` is no missed heading.
+    for (const line of ["- **Success criteria:**", "**Success Criteria**"]) {
+      writeLines("Build it.", "", line);
+      expect(await compared(), line).toEqual(HELD);
+    }
+
+    // Control: the heading that `</details>` hides holds a `#`, so it is still reported.
+    writeLines("Build it.", "", "</details>", "## Success Criteria", "", "- A b c.");
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
   it("plan-check ignores a comment that runs on after text or a list marker", async () => {
     converted("## Success Criteria", "", "- A b c. Then d.", "- e");
 
