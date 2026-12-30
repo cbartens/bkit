@@ -747,7 +747,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 32 start -->
 
-- [ ] **TASK 32:** Take over `a manager-approved guard fix that changed a must-block case gives FAIL` from TASK 4
+- [x] **TASK 32:** Take over `a manager-approved guard fix that changed a must-block case gives FAIL` from TASK 4
   - **DEPENDS ON:** 31
   - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `a manager-approved guard fix that changed a must-block case gives FAIL` passes
   - **TEST FIRST:**
@@ -757,7 +757,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 33 start -->
 
-- [ ] **TASK 33:** Take over `a guard fix that names only a case file or the hook folder gives FAIL when a case went` from TASK 10
+- [x] **TASK 33:** Take over `a guard fix that names only a case file or the hook folder gives FAIL when a case went` from TASK 10
   - **DEPENDS ON:** 31
   - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix that names only a case file or the hook folder gives FAIL when a case went` passes
   - **TEST FIRST:**
@@ -767,7 +767,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 34 start -->
 
-- [ ] **TASK 34:** Take over `an earlier manager answer whose reason alone names a guard file does not fail the next summary` from TASK 24
+- [x] **TASK 34:** Take over `an earlier manager answer whose reason alone names a guard file does not fail the next summary` from TASK 24
   - **DEPENDS ON:** 31
   - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` passes
   - **TEST FIRST:**
