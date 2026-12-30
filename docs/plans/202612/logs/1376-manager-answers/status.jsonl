@@ -394,3 +394,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T06:54:16Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/7/1/comment","hash":"fda90ed4310a203ea642f70abf8b3f75b137c23dcbe677e1eab80d053949b2d8","ref":"https://github.com/cbartens/bkit/issues/1376#issuecomment-8212886853","at":"2026-12-30T06:55:14Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2026-12-30T06:55:14Z","parentSha":"a1f46ce64406ad9c1bcfcf958e21efd1f721dac5","artifacts":["docs/plans/202612/logs/1376-manager-answers/build-plan-tasks-7-log.md"],"verdict":"PASS","attempt":1,"group":7}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T06:55:21Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T06:55:21Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T06:55:21Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T06:55:31Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T06:55:31Z","parentSha":"3bb4b2a869adbb39aea61bc9fabf7d23337c7c5d","artifacts":[],"group":8,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T06:56:26Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/8/1/comment","hash":"ff1bdaaa92e604eb7805e0d4c91c82d7f6db41f380fc308ce58ad953be9b0f8f","ref":"https://github.com/cbartens/bkit/issues/1376#issuecomment-8212912598","at":"2026-12-30T06:56:27Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T06:56:27Z","parentSha":"3bb4b2a869adbb39aea61bc9fabf7d23337c7c5d","artifacts":["docs/plans/202612/logs/1376-manager-answers/build-plan-tests-8-log.md"],"verdict":"PASS","attempt":1,"group":8}

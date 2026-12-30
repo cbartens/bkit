@@ -3365,7 +3365,7 @@ describe("buildSummary", () => {
       repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
       repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
       repo.write(plan, donePlan);
-      const row = managerRow(guard, { at: "2026-12-29T00:02:00Z" });
+      const row = managerRow(guard, { at: "2026-12-29T00:02:00Z", guardFiles: [guard] });
       const { decText, statusText } = managerFix(guard, row);
       repo.write(DEC, decText);
       repo.write(status, `${statusText}\n`);
@@ -3621,7 +3621,10 @@ describe("buildSummary", () => {
       expect(recorded.verdict).toBe("FAIL");
 
       const title = `Task 4 [${guard}:3]`;
-      const asked = await nextSummary(title, applied(title, "fixes the retry"));
+      const asked = await nextSummary(title, {
+        ...applied(title, "fixes the retry"),
+        guardFiles: [guard],
+      });
       expect(asked.markdown).toContain("no must-block cases");
       expect(asked.verdict).toBe("FAIL");
 
