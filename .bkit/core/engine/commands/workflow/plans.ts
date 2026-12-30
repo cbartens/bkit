@@ -9,7 +9,6 @@
 // write itself stays an MCP call in the workflow; this prepares its body.
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
 import {
@@ -706,54 +705,57 @@ export interface PrunedFiles {
   bytes: number;
 }
 
-/**
- * A temporary folder for `restore`. Make it before the first deletion, so that a run which
- * cannot have one deletes nothing.
- */
-const makeScratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-"));
+/** The start of the name of a folder that holds moved files, inside the Git folder. */
+const HELD_PREFIX = "bkit-prune-";
 
-/** Removes `scratch`. A folder that stays is logged, so it hides no error. */
-function dropScratch(scratch: string, log: (message: string) => void): void {
+/** Files moved out of a checkout into the folder `dir`, at the same paths below it. */
+export interface Held {
+  dir: string;
+  files: string[];
+}
+
+function gitDirOf(checkout: string): string {
+  const dir = git(checkout, ["rev-parse", "--absolute-git-dir"]);
+  if (dir === null) throw new CommandError(EXIT.NO, "git rev-parse --absolute-git-dir failed");
+  return dir;
+}
+
+/** Make it before the first move, so that a run which cannot have one moves nothing. */
+const makeHeld = (checkout: string): Held => ({
+  dir: fs.mkdtempSync(path.join(gitDirOf(checkout), HELD_PREFIX)),
+  files: [],
+});
+
+/** Removes the folder `dir`. One that stays is logged, so it changes no outcome. */
+function dropHeld(dir: string, log: (message: string) => void): void {
   try {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   } catch (err) {
-    log(`kept the temporary folder ${scratch}: ${errorText(err)}`);
+    log(`could not delete ${dir}: ${errorText(err)}`);
   }
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** One error with all that `parts` say, so that none hides the files another names. */
-const allOf = (...parts: unknown[]) =>
-  new CommandError(
-    EXIT.NO,
-    parts
-      .filter((p) => p !== undefined && p !== "")
-      .map(errorText)
-      .join("\n"),
-  );
-
-/** What is at `file`: nothing, a plain file reached through real folders, or something else. */
-function standsAt(checkout: string, file: string): "nothing" | "file" | "other" {
-  let at = checkout;
-  const parts = file.split("/");
-  for (const [i, part] of parts.entries()) {
-    at = path.join(at, part);
-    let stat: fs.Stats | undefined;
-    try {
-      stat = fs.lstatSync(at, { throwIfNoEntry: false });
-    } catch {
-      return "other"; // A path that cannot be inspected is not written to.
-    }
-    if (stat === undefined) return "nothing";
-    if (i === parts.length - 1) return stat.isFile() ? "file" : "other";
-    if (!stat.isDirectory()) return "other";
-  }
-  return "other";
-}
+/** The error `err` followed by what happened to the moved files. */
+const withOutcome = (err: unknown, outcome: string) =>
+  new CommandError(EXIT.NO, `${errorText(err)}\n${outcome}`);
 
 /** Whether nothing is at `file` and no file or symbolic link stands where its folders go. */
-const isFree = (checkout: string, file: string) => standsAt(checkout, file) === "nothing";
+function isFree(checkout: string, file: string): boolean {
+  let at = checkout;
+  for (const part of file.split("/")) {
+    at = path.join(at, part);
+    try {
+      const stat = fs.lstatSync(at, { throwIfNoEntry: false });
+      if (stat === undefined) return true;
+      if (!stat.isDirectory()) return false;
+    } catch {
+      return false; // A path that cannot be inspected is not written to.
+    }
+  }
+  return false;
+}
 
 /** The log folders, `docs/plans/{YYYYMM}/logs/{FID}`, that hold `files`. */
 const logFoldersOf = (files: string[]) => [
@@ -778,77 +780,31 @@ function recoveryCommand(checkout: string, folders: string[]): string {
   ].join("; ");
 }
 
-const RESTORE_ATTEMPTS = 5;
-const RESTORE_WAIT_MS = 200;
-
-const HASH_BATCH = 500;
-
-/** The `files` whose path does not hold, as a plain file, what commit `base` has there. */
-function notAsIn(checkout: string, base: string, files: string[]): string[] {
-  if (files.length === 0) return [];
-  const listing = ["--literal-pathspecs", "ls-tree", "-r", "-z", base, "--"];
-  const held = new Map(
-    nulList(gitRaw(checkout, [...listing, ...logFoldersOf(files)]).stdout).map((entry) => {
-      const [meta, file] = entry.split("\t");
-      return [file!, meta!.split(" ")[2]!];
-    }),
-  );
-  const plain = files.filter((f) => standsAt(checkout, f) === "file");
-  const same = new Set<string>();
-  for (let at = 0; at < plain.length; at += HASH_BATCH) {
-    const batch = plain.slice(at, at + HASH_BATCH);
-    const res = gitRaw(checkout, ["hash-object", "--", ...batch]);
-    const hashes = res.status === 0 ? res.stdout.split("\n") : [];
-    for (const [i, file] of batch.entries()) if (hashes[i] === held.get(file)) same.add(file);
-  }
-  return files.filter((f) => !same.has(f));
-}
-
-/** Deleted files, grouped by the commit they were listed from, earliest listing first. */
-type Listed = ReadonlyMap<string, string[]>;
-
 /**
- * Writes the `listed` files back, each as its own commit has it, through an index of its own
- * in `scratch`, so a held index lock does not stop it. It never writes over what now stands
- * at a path. Returns a sentence on what happened; throws with the recovery command when files
- * stay missing.
+ * Moves the files of `held` back, each only to a path that is free, and removes its folder
+ * when all are back. A file that cannot go back stays in the folder. Returns what happened,
+ * naming every such file with the command that brings it back.
  */
-function restore(scratch: string, checkout: string, listed: Listed): string {
-  const files = [...listed.values()].flat();
-  if (files.length === 0) return "";
-  let missing = files.filter((f) => isFree(checkout, f));
-  for (let attempt = 0; attempt < RESTORE_ATTEMPTS && missing.length > 0; attempt++) {
-    if (attempt > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RESTORE_WAIT_MS);
-    for (const [i, [base, from]] of [...listed].entries()) {
-      const wanted = from.filter((f) => isFree(checkout, f));
-      const env = { GIT_INDEX_FILE: path.join(scratch, `index-${attempt}-${i}`) };
-      if (wanted.length > 0 && gitRaw(checkout, ["read-tree", base], env).status === 0) {
-        const list = wanted.map((f) => `${f}\0`).join("");
-        gitRaw(checkout, ["checkout-index", "-z", "--stdin"], env, list);
-      }
+function putBack(checkout: string, held: Held, log: (message: string) => void): string {
+  const stuck = held.files.filter((file) => {
+    // `renameSync` replaces a file, so the path is checked right before each move.
+    if (!isFree(checkout, file)) return true;
+    try {
+      fs.mkdirSync(path.join(checkout, path.dirname(file)), { recursive: true });
+      fs.renameSync(path.join(held.dir, file), path.join(checkout, file));
+      return false;
+    } catch (err) {
+      log(`could not move back ${file}: ${errorText(err)}`);
+      return true;
     }
-    missing = missing.filter((f) => isFree(checkout, f));
+  });
+  if (stuck.length === 0) {
+    dropHeld(held.dir, log);
+    return held.files.length === 0 ? "Nothing was changed." : "The moved files are restored.";
   }
-  // Read after the last attempt, so a path that another run filled meanwhile is named too.
-  const taken = [...listed].flatMap(([base, from]) =>
-    notAsIn(
-      checkout,
-      base,
-      from.filter((f) => !missing.includes(f)),
-    ),
-  );
-  const left =
-    taken.length === 0
-      ? ""
-      : `\nLeft alone, because something else is there now:\n${taken.join("\n")}`;
-  if (missing.length > 0) {
-    const command = recoveryCommand(checkout, logFoldersOf(missing));
-    throw new CommandError(
-      EXIT.NO,
-      `could not restore ${missing.length} deleted files. Bring them back with:\n${command}${left}`,
-    );
-  }
-  return `The ${taken.length === 0 ? "" : "other "}deleted files are restored.${left}`;
+  const others = stuck.length < held.files.length ? "The other moved files are restored.\n" : "";
+  const command = recoveryCommand(checkout, logFoldersOf(stuck));
+  return `${others}could not restore ${stuck.length} files, which stay in ${held.dir}:\n${stuck.join("\n")}\nBring them back with:\n${command}`;
 }
 
 /** Removes `dir` when it is empty. Returns whether it did, or why it could not. */
@@ -882,14 +838,16 @@ function removeEmptied(
 /**
  * Deletes the run files of one feature's log folder in `checkout`: each regular file
  * that is in `HEAD`, has no staged or unstaged change, is not kept and is reached
- * through no symbolic link, so Git can bring every one back. A failed deletion puts
- * the others back. It commits nothing and checks no lock or worktree: the caller owns both.
+ * through no symbolic link, so Git can bring every one back. A failed deletion leaves
+ * no file moved. It commits nothing and checks no lock or worktree: the caller owns both.
+ * With `held`, the files are moved there and recorded, and the caller deletes that folder
+ * or moves them back, after a failure too.
  */
 export function pruneFeature(
   checkout: string,
   fid: string,
   month: string,
-  opts: { dryRun?: boolean; log?: (message: string) => void } = {},
+  opts: { dryRun?: boolean; held?: Held; log?: (message: string) => void } = {},
 ): PrunedFiles {
   const folder = `docs/plans/${month}/logs/${fid}`;
   const list = (args: string[]) => {
@@ -926,62 +884,61 @@ export function pruneFeature(
   }
   if (opts.dryRun === true) return found;
   const log = opts.log ?? (() => {});
-  const scratch = makeScratch();
-  const removed: string[] = [];
+  const held = opts.held ?? makeHeld(checkout);
   try {
     for (const file of found.files) {
-      fs.unlinkSync(path.join(root, file));
-      removed.push(file);
+      const to = path.join(held.dir, file);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(path.join(root, file), to);
+      held.files.push(file);
     }
   } catch (err) {
-    let outcome: unknown;
-    try {
-      outcome = restore(scratch, checkout, new Map([[base, removed]]));
-    } catch (failed) {
-      outcome = failed;
-    }
-    throw allOf(err, outcome);
-  } finally {
-    dropScratch(scratch, log);
+    if (opts.held !== undefined) throw err;
+    throw withOutcome(err, putBack(checkout, held, log));
   }
-  for (const file of removed) removeEmptied(root, file, folder, log);
+  for (const file of found.files) removeEmptied(root, file, folder, log);
+  if (opts.held === undefined) dropHeld(held.dir, log);
   return found;
 }
 
 /**
- * Commits the deletion of the `listed` files and nothing else. A path where a file stands
- * again is left out. A commit that did not land puts the files back.
+ * Commits the deletion of the files of `held` and nothing else, then deletes its folder. A
+ * path where a file stands again is left out, and the folder stays. When no commit since
+ * `base` holds the deletions, the files are moved back and it throws.
  */
 function commitDeletions(
-  scratch: string,
   checkout: string,
-  listed: Listed,
+  base: string,
+  held: Held,
   subject: string,
   log: (message: string) => void,
 ): string | null {
-  const files = [...listed.values()].flat();
-  const gone = files.filter((f) => isFree(checkout, f));
-  const taken = files.filter((f) => !gone.includes(f));
-  if (taken.length > 0)
-    log(`left out of the commit, because something else is there now: ${taken.join(", ")}`);
-  if (gone.length === 0) return null;
-  const commit = ["--literal-pathspecs", "commit", "-m", `${subject} bkit [skip ci]`];
-  const res = gitRaw(
-    checkout,
-    [...commit, "--pathspec-from-file=-", "--pathspec-file-nul"],
-    {},
-    gone.map((p) => `${p}\0`).join(""),
-  );
-  if (res.status === 0) return git(checkout, ["rev-parse", "HEAD"]);
-  // The range from the earliest listing holds every commit since any of them.
-  const [since] = listed.keys();
-  const landed = landedCommit(checkout, since!, gone);
-  if (landed !== null) return landed;
-  const outcome = restore(scratch, checkout, listed);
-  throw new CommandError(
-    EXIT.NO,
-    `git commit failed, nothing was pruned: ${res.stderr || "git ended without a message"}\n${outcome}`,
-  );
+  const gone: string[] = [];
+  const taken: string[] = [];
+  for (const file of held.files) (isFree(checkout, file) ? gone : taken).push(file);
+  let commit: string | null = null;
+  if (gone.length > 0) {
+    const args = ["--literal-pathspecs", "commit", "-m", `${subject} bkit [skip ci]`];
+    const res = gitRaw(
+      checkout,
+      [...args, "--pathspec-from-file=-", "--pathspec-file-nul"],
+      {},
+      gone.map((p) => `${p}\0`).join(""),
+    );
+    commit =
+      res.status === 0 ? git(checkout, ["rev-parse", "HEAD"]) : landedCommit(checkout, base, gone);
+    if (res.status !== 0 && commit === null)
+      throw new CommandError(
+        EXIT.NO,
+        `git commit failed, nothing was pruned: ${res.stderr || "git ended without a message"}\n${putBack(checkout, held, log)}`,
+      );
+  }
+  if (taken.length === 0) dropHeld(held.dir, (m) => log(`the prune succeeded, but ${m}`));
+  else
+    log(
+      `left out of the commit, because something else is there now: ${taken.join(", ")}\nTheir earlier content stays in ${held.dir}`,
+    );
+  return commit;
 }
 
 /** The commit since `since` that deleted `files`, when `HEAD` holds none of them; else null. */
@@ -1291,7 +1248,6 @@ export const plansCommand: CommandSpec = {
         const dryRun = ctx.flags.dryRun === true;
         const features: { fid: string; month: string; files: number; bytes: number }[] = [];
         const skipped: { fid: string; month: string; reason: string }[] = [];
-        const deleted = new Map<string, string[]>();
         const ready: (LogFolder & { files: number })[] = [];
         let unread = false;
         let commit: string | null = null;
@@ -1321,18 +1277,23 @@ export const plansCommand: CommandSpec = {
           ctx.log(
             `deleted earlier and not committed:\n${names.join("\n")}\nBring them back with:\n${leftover.restore}`,
           );
+        const gitDir = gitDirOf(checkout);
+        for (const name of fs.readdirSync(gitDir).filter((n) => n.startsWith(HELD_PREFIX)))
+          ctx.log(`left in place, from an earlier prune: ${path.join(gitDir, name)}`);
         if (!dryRun && ready.some((f) => f.files > 0)) requireFreeIndex(checkout);
-        const remove = () => {
+        const remove = (held?: Held) => {
           for (const { fid: id, month } of ready) {
             const reason = inUse(root, id);
             if (reason !== null) {
               skipped.push({ fid: id, month, reason });
               continue;
             }
-            const found = pruneFeature(checkout, id, month, { dryRun, log: ctx.log });
-            const { base, files, bytes } = found;
+            const { files, bytes } = pruneFeature(checkout, id, month, {
+              dryRun,
+              held,
+              log: ctx.log,
+            });
             if (all && files.length === 0) continue;
-            if (files.length > 0) deleted.set(base, [...(deleted.get(base) ?? []), ...files]);
             features.push({ fid: id, month, files: files.length, bytes });
           }
         };
@@ -1341,33 +1302,28 @@ export const plansCommand: CommandSpec = {
           remove();
           report();
         } else {
-          // SIGINT and SIGTERM wait for this. What is already deleted is committed or
-          // restored, even when a later feature fails.
-          const scratch = makeScratch();
+          // Read before the first move: a commit that landed is one after this.
+          const base = git(checkout, ["rev-parse", "HEAD"]);
+          if (base === null) throw new CommandError(EXIT.NO, "git rev-parse HEAD failed");
+          const held = makeHeld(checkout);
+          // SIGINT and SIGTERM wait for this: every moved file is committed or moved back.
           let failure: unknown;
           await withCleanup(
             () => {
               try {
-                remove();
+                remove(held);
               } catch (err) {
                 failure = err;
               }
             },
             () => {
-              try {
-                if (deleted.size > 0) {
-                  const pruned = features.filter((f) => f.files > 0);
-                  const what = pruned.length === 1 ? pruned[0]!.fid : `${pruned.length} features`;
-                  const subject = `docs(plans): prune run files of ${what}`;
-                  commit = commitDeletions(scratch, checkout, deleted, subject, ctx.log);
-                }
-              } catch (err) {
-                throw allOf(failure, err);
-              } finally {
-                dropScratch(scratch, ctx.log);
-              }
+              if (failure !== undefined)
+                throw withOutcome(failure, putBack(checkout, held, ctx.log));
+              const pruned = features.filter((f) => f.files > 0);
+              const what = pruned.length === 1 ? pruned[0]!.fid : `${pruned.length} features`;
+              const subject = `docs(plans): prune run files of ${what}`;
+              commit = commitDeletions(checkout, base, held, subject, ctx.log);
               report();
-              if (failure !== undefined) throw failure;
             },
           );
         }

@@ -953,21 +953,31 @@ describe("bkit plans prune that hits a second failure", () => {
     feature(c.root, "11-closed");
     feature(c.root, "12-closed");
     commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
     const block = blockLogFolder(c, "11-closed");
-    fakeGit(c, "commit", `${block.body}; echo "refused by the fake" >&2; exit 1`);
+    // The log folder of 11-closed is blocked as the move in 12-closed that fails starts.
+    const env = onRename(
+      c,
+      [
+        '  if (String(from).endsWith("12-closed/build-run-1/test.log") && held.test(String(to)))',
+        `    process.getBuiltinModule("node:child_process").execSync(${JSON.stringify(block.body)});`,
+      ].join("\n"),
+    );
     const locked = path.join(c.root, logRel("12-closed", "build-run-1"));
     fs.chmodSync(locked, 0o555);
     const wrapper = enforcingModes(locked);
 
     let result: ReturnType<typeof cli>;
     try {
-      result = cli(c, ["plans", "prune", "--all"], { FAKE_GH_CLOSED: "11,12" }, wrapper);
+      const args = ["plans", "prune", "--all"];
+      result = cli(c, args, { ...env, FAKE_GH_CLOSED: "11,12" }, wrapper);
     } finally {
       fs.chmodSync(locked, 0o755);
     }
     block.undo();
 
     expect(result.code, result.text).not.toBe(0);
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
     runPrinted(c.root, restoreCommands(result));
     expectRunFiles(c.root, "11-closed");
     expectRunFiles(c.root, "12-closed");
