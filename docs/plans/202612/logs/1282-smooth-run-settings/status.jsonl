@@ -285,3 +285,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T08:08:45Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T08:11:07Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T08:11:07Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:13:04Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
