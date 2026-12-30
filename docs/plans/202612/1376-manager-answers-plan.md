@@ -198,7 +198,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Make a manager answer show its working
+- [x] **TASK 1:** Make a manager answer show its working
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: `decisions apply --by=manager` and `decisions record --by=manager` take `--runner-up="{option}: {why it lost}"`, and refuse an answer without it
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: both commands refuse step 1, 2 or 3 as the deciding step unless `--ruled-out={letter}={step}`, repeated, covers every other option. A call with such a step answers one question
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: both commands take `--overturns=none`, or the decision key or link that the choice overturns. Refuse an answer that leaves it out. Refuse one that names a decision with exit 7, and say that the owner decides
@@ -259,7 +259,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Show each manager decision in the summary
+- [x] **TASK 4:** Show each manager decision in the summary
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: list the pick, the runner-up and the deciding step beside the manager answers it already lists, and keep the verdict at `CONCERNS`
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: run Task 3's comparison again for each guard fix that the manager approved, because the fix is often written after the answer. The verdict is `FAIL` when a case changed or went, and the summary names the case
   - **DEPENDS ON:** 1, 3
@@ -272,7 +272,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Count the manager's words per issue
+- [x] **TASK 5:** Count the manager's words per issue
   - **UPDATE:** `updateCeilings` in `scripts/gate/bkit-text-ceiling.mjs`: `update` takes `--manager-issue <N>` for a raise that the manager approves for in-scope wording. It adds the raise to that issue's count, prints the count beside the 250, refuses a raise that would pass 250, and keeps the flag in the command it prints to run after approval
   - **UPDATE:** `writeRecord` in `scripts/gate/bkit-text-ceiling.mjs`: keep the counts in `scripts/gate/bkit-text-ceiling.json` under `managerRaises`, one number per issue
   - **UPDATE:** `next` in `scripts/gate/bkit-text-ceiling.mjs`: `lower` keeps the counts
