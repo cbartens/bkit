@@ -280,7 +280,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 8:** A converted plan that kept every condition is refused twice over formatting alone, and the build ends in the Failure Path
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1284` · **Round:** 1
-  - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused.
+  - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused. **Exception (owner, 2026-12-30, "Q63 A"):** a condition whose emphasis marks touch an underscore inside a name may be refused, such as `The **snake**_case_name field is kept.` against `The snake_case_name field is kept.`
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition wrapped over two plan lines` fails on an `accepted` problem
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a criteria table with other separator padding` fails on an `accepted` problem
@@ -301,7 +301,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
   - **UPDATE:** `EMPHASIS` in `.bkit/core/engine/commands/workflow/tests.ts`: `*` marks open and close next to a letter, as Markdown allows; `_` marks keep the limit, so names such as `snake_case` stay whole.
-  - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused.
+  - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused. **Exception (owner, 2026-12-30, "Q63 A"):** a condition that differs from the plan only in literal asterisks may pass, such as `Pass **kwargs and a*b on.` against `Pass *kwargs and ab on.`
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition with emphasis marks on part of a word` fails on an `accepted` problem
 

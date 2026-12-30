@@ -237,3 +237,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T07:40:15Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T07:40:26Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T07:40:29Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"workflow":"build","at":"2026-12-30T07:47:42Z","file":"docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-5.md","type":"decision-answer","q":1,"answer":"Try again — the owner's choice (owner, 2026-12-30)","by":"owner"}
