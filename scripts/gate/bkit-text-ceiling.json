@@ -8,7 +8,7 @@
     "reason": "manager-approves-edits-carrying-out-owner-decision (by owner, https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762): the tests and verify prompts accept the same approvals as the other build prompts"
   },
   "workflows": {
-    "ceiling": 59159,
+    "ceiling": 59156,
     "reason": "1192: merge dev + raised fix-loop tier wording (Q224 A, Q229 A, Q232 A)"
   }
 }
