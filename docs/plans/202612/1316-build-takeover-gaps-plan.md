@@ -288,7 +288,8 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 - [ ] **TASK 8:** A converted plan that kept every condition is refused twice over formatting alone, and the build ends in the Failure Path
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1284` · **Round:** 1
   - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused. **How (owner, 2026-12-30, "Q67 A", [Q67](https://github.com/cbartens/bkit/issues/1316#issuecomment-8214780884)):** the Markdown parser `marked` reads both texts, and a short reader over its tokens replaces `markdownBlocks`, `plainText`, `withoutComments`, `EMPHASIS` and every other hand-written Markdown pattern of the plan check. The exceptions of Q63 A no longer apply. **Known limit:** conditions written as bare lines below each other are refused when the plan makes each line a bullet, because Markdown reads such lines as one paragraph
-  - **UPDATE:** `package.json` and `pnpm-lock.yaml`: `marked` as a runtime dependency with the exact version `18.4.4` (approved by the owner with "Q67 A")
+  - **UPDATE:** `package.json`: `marked` as a runtime dependency with the exact version `18.4.4` (approved by the owner with "Q67 A")
+  - **UPDATE:** `pnpm-lock.yaml`: the entries of `marked`, written by pnpm (approved by the owner with "Q67 A")
   - **UPDATE:** `docs/technology.md`: name `marked` and what it reads
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition wrapped over two plan lines` fails on an `accepted` problem
