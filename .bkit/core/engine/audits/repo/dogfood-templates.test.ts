@@ -342,15 +342,9 @@ const ADOPTED: Record<string, Entry> = {
     edits: [
       {
         kind: "bkit-only",
-        what: "staged engine files are linted, and staged hook sources are only checked, so their rendered mirrors cannot drift",
-        fill: '  "!(docs/',
-        with: '  ".bkit/core/engine/**/*.ts": ["prettier --write --ignore-unknown", "pnpm bkit:lint:file"],\n  ".bkit/core/hooks/*.js": "prettier --check",\n  "!(docs/',
-      },
-      {
-        kind: "bkit-only",
-        what: "the catch-all leaves both out, so each staged file matches exactly one entry",
+        what: "the catch-all leaves hook sources out: the staged check of bkit:gate:format only checks them, so their rendered mirrors cannot drift",
         fill: '"!(docs/{plans,audits}/**/*.md)"',
-        with: '"!(docs/{plans,audits}/**/*.md|.bkit/core/engine/**/*.ts|.bkit/core/hooks/*.js)"',
+        with: '"!(docs/{plans,audits}/**/*.md|.bkit/core/hooks/*.js|.bkit/core/.opencode/plugin/*.js|.bkit/core/.agents/plugins/bkit/hooks/*.cjs)"',
       },
     ],
   },
