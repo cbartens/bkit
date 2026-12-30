@@ -802,7 +802,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** Log git's error text when it refuses the fast-forward, and cover the sync call of `branches land`
+- [x] **TASK 13:** Log git's error text when it refuses the fast-forward, and cover the sync call of `branches land`
   - **UPDATE:** `bringLevel` in `.bkit/core/engine/commands/workflow/local-dev.ts`: after the parallel-sync check and the `occupied` report, and before the reports `edited-files` and `git-refused`, make one `log` call: `warning: local dev sync: git refused the fast-forward: {git's error text}`. The text is only logged: the reason still comes from git state and the disk. The result, its line and every exit code stay as they are
   - **UPDATE:** `docs/observability.md`: add the new line under § Local dev sync lines
   - **UPDATE:** `.bkit/core/engine/commands/workflow/branches-sync.test.ts`: an existing `branches land` case also asserts `Local dev:` on stderr; one new case makes the fetch after the landing fail and asserts `localDev` `unavailable` with reason `fetch-failed` and exit 0. The code is right today, so neither can fail first: show in the log that the first fails with `ctx.log(localDev.line)` removed from `landVerb`, and the second with `fetched: true` always passed, then restore the code
