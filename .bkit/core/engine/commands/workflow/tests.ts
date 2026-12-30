@@ -22,7 +22,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { Lexer, lexer, type Token } from "marked";
+import { Lexer, lexer, walkTokens, type Token } from "marked";
 
 import {
   BKIT_GATE_CHANGED_SCRIPT,
@@ -1248,8 +1248,12 @@ const COMMENT = /<!--(?:-?>|(?:(?!<!--)[\s\S])*?-->)/g;
 /** A line with only the words `Success Criteria` and marks, and one that starts an owner decision. */
 const CRITERIA_LINE = /^[^\p{L}\p{N}]*Success\s+Criteria[^\p{L}\p{N}]*$/iu;
 const DECIDED_LINE = /^(?:[^\p{L}\p{N}]|\d+[.)]|\[[xX]\])*Decided\s+\(owner/u;
-/** A fenced code block that has its own closing marks. */
-const CLOSED_CODE = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))[\s\S]*\n {0,3}\1[`~]*\s*$/;
+/**
+ * A fenced code block with closing marks and no line that opens another block, also behind list or
+ * quote marks: closing marks below such a line belong to that other block.
+ */
+const CLOSED_CODE =
+  /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(?:(?!\n(?:[ \t>*+-]|\d+[.)])*\1[`~]*\s*[^\s`~])[\s\S])*\n {0,3}\1[`~]*\s*$/;
 
 /**
  * Inline Markdown as its visible text: no comments, emphasis marks or escapes. Code spans and
@@ -1274,18 +1278,20 @@ function inlineText(tokens: Token[]): string {
   return parts.join("");
 }
 
-type MarkdownBlock = { level: number; title: string } | { item: string; closed: boolean };
+/** `closed` is set only for a line of a code block. */
+type MarkdownBlock = { level: number; title: string } | { item: string; closed?: boolean };
 
 /**
  * The headings and items of a Markdown text in order. An item is a paragraph, table row or code
  * line; a line that starts with `Decided (owner` starts its own. A heading that is underlined or
  * inside a quote or list is an item, and an indented one is left out. A comment that is never
- * closed stays as text.
+ * closed stays as text. An indented code block is always closed, and one left open keeps its empty
+ * lines, so that it always has an item.
  */
 function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
-  const items = (lines: string[], closed = false): MarkdownBlock[] =>
+  const items = (lines: string[], closed?: boolean): MarkdownBlock[] =>
     lines.flatMap((line) =>
-      line.trim() ? [{ item: line.trim().replace(/\s+/g, " "), closed }] : [],
+      line.trim() || closed === false ? [{ item: line.trim().replace(/\s+/g, " "), closed }] : [],
     );
   return tokens.flatMap((token): MarkdownBlock[] => {
     if (["space", "hr", "checkbox"].includes(token.type)) return [];
@@ -1307,10 +1313,14 @@ function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
       const lines = token.raw.trim().split("\n");
       return items([lines[0]!, ...lines.slice(2)].map(row));
     }
-    if (token.type === "code") return items(token.text.split("\n"), CLOSED_CODE.test(token.raw));
+    if (token.type === "code") {
+      const closed = token.codeBlockStyle === "indented" || CLOSED_CODE.test(token.raw);
+      return items(token.text.split("\n"), closed);
+    }
     if (token.type === "html" && /^ *<!--/.test(token.raw)) {
-      const rest = token.raw.replace(COMMENT, "").replaceAll("<!--", "\\<!--");
-      return markdownBlocks(lexer(rest), nested);
+      // At most one leading space, so that the text after an indented comment is no code block.
+      const rest = token.raw.replace(COMMENT, "").replace(/^ +/, " ");
+      return markdownBlocks(lexer(rest.replaceAll("<!--", "\\<!--")), nested);
     }
     const text = inlineText("tokens" in token ? (token.tokens ?? []) : [token]);
     return items(text.split(/\n(?=\s*Decided \(owner)/));
@@ -1320,7 +1330,8 @@ function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
 /**
  * The accepted conditions of a build input file: each item of its last `Success Criteria`
  * section, and each item anywhere in it that starts with `Decided (owner`. `read` counts those
- * items and the `Success Criteria` lines read as a heading, a criterion or closed code.
+ * items and the `Success Criteria` lines read as a heading or a criterion. It also counts those
+ * lines in closed code, but only when the input leaves no code block open.
  */
 function acceptedConditions(input: string): { conditions: string[]; read: number } {
   let criteria: string[] = [];
@@ -1328,7 +1339,9 @@ function acceptedConditions(input: string): { conditions: string[]; read: number
   let read = 0;
   /** The heading level of the open `Success Criteria` section; 0 outside one. */
   let level = 0;
-  for (const block of markdownBlocks(lexer(input))) {
+  const blocks = markdownBlocks(lexer(input));
+  const open = blocks.some((block) => "item" in block && block.closed === false);
+  for (const block of blocks) {
     if ("title" in block) {
       if (CRITERIA_LINE.test(block.title)) {
         read++;
@@ -1339,23 +1352,39 @@ function acceptedConditions(input: string): { conditions: string[]; read: number
       read++;
       decided.push(block.item);
     } else {
-      if (CRITERIA_LINE.test(block.item) && (level > 0 || block.closed)) read++;
-      if (level > 0) criteria.push(block.item);
+      if (level > 0 && block.item) criteria.push(block.item);
+      if (CRITERIA_LINE.test(block.item) && (level > 0 || (block.closed && !open))) read++;
     }
   }
   return { conditions: [...new Set([...criteria, ...decided])], read };
 }
 
 /**
- * The number of the first input line outside a comment that looks like a `Success Criteria`
- * heading or an owner decision but that the reader misses: the reader's count stays the same
- * when the line's words are changed.
+ * A Markdown text without the comments that the parser reads as such, each line in its place. For
+ * the parser, each comment starts with its own position, which shows the ones that it returns.
+ */
+function withoutComments(text: string): string {
+  const placed = text.replace(COMMENT, (c, at) => c.replace(/^<!--(?!-?>)/, `$&${at}:`));
+  let read = "";
+  walkTokens(lexer(placed), (token) => {
+    if (token.type === "html") read += token.raw.match(COMMENT)?.join("") ?? "";
+  });
+  return text.replace(COMMENT, (c, at) => (read.includes(`<!--${at}:`) ? c.replace(/./g, "") : c));
+}
+
+/**
+ * The number of the first input line outside the parser's comments that looks like a
+ * `Success Criteria` heading or an owner decision but that the reader misses: the reader's count
+ * stays the same when the line's words are changed. A line also counts when it looks like one
+ * without the comment marks that the parser reads as text, such as those in a code block.
  */
 function unreadLine(input: string, read: number): number | undefined {
   const lines = input.split(/\r\n|\r|\n/);
-  const shown = lines.join("\n").replace(COMMENT, (c) => c.replace(/[^\n]/g, ""));
-  const at = shown.split("\n").findIndex((line, i) => {
-    if (!CRITERIA_LINE.test(line) && !DECIDED_LINE.test(line)) return false;
+  const text = lines.join("\n");
+  const bare = text.replace(COMMENT, (c) => c.replace(/./g, ""));
+  const shown = [withoutComments(text), bare].map((t) => t.split("\n"));
+  const at = lines.findIndex((_, i) => {
+    if (!shown.some((s) => CRITERIA_LINE.test(s[i]!) || DECIDED_LINE.test(s[i]!))) return false;
     const changed = lines.map((l, j) => (j === i ? l.replace(/Success|Decided/gi, "x") : l));
     return acceptedConditions(changed.join("\n")).read === read;
   });
