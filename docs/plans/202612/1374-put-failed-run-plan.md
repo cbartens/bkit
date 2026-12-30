@@ -30,6 +30,7 @@ When a build or ship fails, it writes a handover and names `/bkit-debug` as the 
 | The owner stopped a workflow, and its run is still open | No handover is added. That workflow resumes from its step log. |
 | Ship failed, and its handover and failure row are on `dev` but not on the branch of the next run | Both are read from `origin/dev`. |
 | `origin/dev` cannot be read | The file is written without the handover, and a log line says so. The run does not stop. |
+| The clone is shallow, and the commit Git names for the handover is where its history was cut off | The handover's date is unknown, so it is left out, and one log line names the file and `git fetch --unshallow`. The run does not stop. This holds for the local copy and for the copy that is only on `origin/dev`. |
 
 ### Derived Test Matrix
 
@@ -40,6 +41,8 @@ When a build or ship fails, it writes a handover and names `/bkit-debug` as the 
 | A handover is left out after a run that ended well, and when it is older than the failed run | unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 1 |
 | A ship handover that is only on `origin/dev` is added | unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 1 |
 | Without a handover, the input file of every workflow stays the same | unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 1 |
+| A shallow clone leaves out a local handover whose date was cut off, and a clone deep enough to know the date treats it as a full clone does | unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
+| A shallow clone leaves out a handover that is only on `origin/dev` when its date was cut off | unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
 
 ## Out of Scope
 
@@ -146,3 +149,25 @@ The run's `Session Prompt` records the owner's "Q6 A" (29 December 2026) for the
 <!-- bkit:task 2 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Leave out a handover whose date a shallow clone cannot know
+
+<!-- bkit:task 3 start -->
+
+- [ ] **TASK 3:** Take a handover only when its date is known
+  - **UPDATE:** `failedRunHandover` in `.bkit/core/engine/commands/workflow/workflows.ts`: when the commit Git names for the handover is a shallow boundary (listed in the file that `git rev-parse --git-path shallow` points to), its date is unknown: leave the handover out, exit 0, and log one line that names the file and `git fetch --unshallow`. This holds wherever the handover is read from, the local copy and the copy on `origin/dev`. A handover with uncommitted changes, and a clone whose cut lies before the handover's commit, behave as today. Change only how the handover's date is judged; the dates of the other input sections stay as they are. Do not fetch
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the **Inputs** text also names this case
+  - **UPDATE:** `dist/cli.js`: run `pnpm build`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade`; no word ceiling changes
+  - **UPDATE:** `.bkit/version`: as `upgrade` writes it
+  - **READ:** `docs/testing.md`: § Test data
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** the two tests below and the existing tests under `bkit workflows input` pass; `bkit check` reports no drift; `pnpm bkit:text:ceiling check` passes with the record unchanged; and `node dist/cli.js workflows input` in clones of depth 1, 2 and 50 of the reviewed case (https://github.com/cbartens/bkit/issues/1374#issuecomment-8204213559) leaves out the outdated handover
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `a shallow clone leaves out a handover whose date was cut off` fails on the outdated handover being in the input of a `git clone --depth=1 file://` clone; also covers the log line, and a clone deep enough to know the date, which keeps a current handover and leaves out an outdated one without that line
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `a shallow clone leaves out a handover only on origin/dev whose date was cut off` fails on the outdated handover being in the input; also covers the log line
+
+<!-- bkit:task 3 end -->
+
+<!-- bkit:group 2 end -->
