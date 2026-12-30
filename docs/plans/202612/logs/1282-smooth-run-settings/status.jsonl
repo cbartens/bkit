@@ -279,3 +279,9 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T08:08:16Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/4/1/comment","hash":"7cab149b4602599728cf67781d339311aafba05f5d9821747cd085282dc881c7","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8214520057","at":"2026-12-30T08:08:17Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2026-12-30T08:08:17Z","parentSha":"30b516921f8b5e2a9cd8e8d41993cbe8aa54614b","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-plan-verify-4-1.md"],"verdict":"FAIL","attempt":1,"group":4,"failures":2,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:08:20Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:08:20Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"workflow":"build","at":"2026-12-30T08:08:45Z","file":"docs/plans/202612/logs/1282-smooth-run-settings/build-decision-1-4.md","type":"decision-counts","sourceChanged":false,"provenance":2}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:08:45Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:11:07Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2026-12-30T08:11:07Z","reason":"decision"}
