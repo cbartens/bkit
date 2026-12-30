@@ -11,75 +11,59 @@ Lens: Bugs and edge cases — null safety, off-by-one, error paths, data integri
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** `plans prune` runs while Git's index lock is held, or meets a folder it cannot remove, and leaves the files deleted, uncommitted and not restored
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:803` · **Goal:** in · **Confidence:** proven · **Evidence:** `plans.ts:726` restores with `git checkout HEAD`, which needs the lock the commit just failed on: with `.git/index.lock` present, `prune --fid=11-a` exits 1 and `git status` shows ` D` for both run files. `plans.ts:795` calls `removeEmptied` outside the `try`: with a read-only parent folder it exits 1 on `EACCES … rmdir`, both files deleted, no commit. `plans.ts:802` judges by exit status only: with git killed in a post-commit hook, the commit existed and the run still exited 1 with `could not restore the deleted files`
-  - **DONE WHEN:** when the run ends, every file it deleted is committed as deleted or back in place; if neither can be done, it exits with an error and prints the exact command that brings the files back.
-    - Nothing is deleted while the index lock is held.
-    - A failed commit restores the files. A failed restore is retried for a short, limited time before the command is printed.
-    - The printed command brings back only missing files and never overwrites an edited file in the same folder. It still works when `HEAD` has moved.
-    - Before restoring, the run checks whether its commit landed. If it did, it reports the commit.
-    - A folder that cannot be removed does not undo or hide the deletion. `pruneFeature` still commits nothing, and never throws with files deleted that it does not put back, because #1382 calls it directly.
-    - The commit still holds only the run's own deletions, and other staged files stay staged.
-    - Tried for the choice of method: `git rm` with the pathspec file deletes nothing on a held lock (exit 128) and refuses an edited file (exit 1), and the commit after it holds only its paths. But it exits 0 when one folder is read-only and that file stays on disk, so its exit code cannot give the file count. It also stages the deletions, so another agent's plain `git commit` in the gap takes them along. Unlinking leaves the index alone, and `git -C {root} ls-files -z --deleted -- {folder} | git -C {root} checkout-index -z --stdin` then restored the files with the lock held and kept an edited sibling.
-    - `dist/` is rebuilt, and any help or doc sentence that no longer matches is updated.
+- [ ] **TASK 1:** Closing the terminal or losing the SSH connection during `plans prune` leaves the files deleted and uncommitted, with nothing printed
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1311` · **Goal:** in · **Confidence:** proven · **Evidence:** `withCleanup` holds only the signals in `CLEANUP_SIGNALS` (`.bkit/core/engine/commands/ci/ci.ts:103`), SIGINT and SIGTERM. A closed terminal sends SIGHUP. On a throwaway repository with a 3 s pre-commit hook, SIGHUP to the process group ended `prune --fid=11-a` with empty output, ` D` for all three run files, no commit and a `bkit-prune-…` folder left in `.git`. The same run with SIGINT and with SIGTERM put every file back
+  - **DONE WHEN:** SIGHUP during the moves or the commit ends as SIGINT and SIGTERM do: every moved file is committed as deleted or back in place, also when the output can no longer be written. If `CLEANUP_SIGNALS` changes, its other users (`ci.ts:336`, `tests-base.ts:1082` and `tests-base.ts:1492`) still clean up and end. `dist/` is rebuilt.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune deletes nothing or restores everything while the index lock is held` fails on ` D` lines in `git status` after the run
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a failing commit restores the files even when the index lock is left behind` fails on the files staying deleted, with a fake `git` on `PATH` whose `commit` creates `.git/index.lock` and exits 1 (a hook that only exits 1 already restores today, so it cannot be the failing test)
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune prints the command that brings the files back when it cannot restore them` fails on no command in the output, or on the printed command not restoring the files or overwriting an edited one, with a fake `git` that refuses `commit` and every write-back command
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a folder that cannot be removed leaves no uncommitted deletion` fails on ` D` lines after the run, with a read-only parent folder (needs a non-root user or the run's `setpriv` prefix)
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune reports a commit that landed although git ended with an error` fails on exit 1 and `could not restore`, with a post-commit hook that kills its parent git
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a hang-up during the commit hook leaves no uncommitted deletion` fails on ` D` lines after SIGHUP to the CLI's process group, sent once a slow pre-commit hook has written its marker file
 
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Ctrl-C or a shell time limit stops `plans prune --all` between two issue reads, or any prune during the commit hook, and the files stay deleted with nothing printed
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1092` · **Goal:** in · **Confidence:** proven · **Evidence:** the loop at `plans.ts:1076` deletes one feature and then reads the next issue: a fake `gh` saw ` D` for `11-a` while issue 12 was read, and SIGINT to the process group there left both files deleted, no commit and empty output. SIGINT during a 12 s pre-commit hook of `prune --fid` left the same state. SIGTERM to the CLI process alone let git finish the commit, but printed nothing
-  - **DONE WHEN:** every issue state is read before the first file is deleted, and the list of files to delete is taken again after the last read. The deletion and commit then run in one short stretch.
-    - The short stretch alone does not close the gap, because it includes the project's own pre-commit hook. SIGINT or SIGTERM in that stretch therefore also ends with the files committed or restored, and the output says which. `withCleanup` in `.bkit/core/engine/commands/ci/ci.ts:252` already does this for another command.
-    - SIGKILL or a power loss cannot be caught. TASK 3 covers what they leave.
+- [ ] **TASK 2:** Another agent's commit takes in the moved files while `prune --all` still works, and the prune then puts them back as untracked files that no later prune deletes
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:930` · **Goal:** in · **Confidence:** proven · **Evidence:** Git's index is not locked while features are moved, about 5 s for the 186 features of this repository (half of a 10 s `--all --dry-run`, which makes the same Git calls twice). On a throwaway repository, `git commit -a` between two features took in the three deletions of `11-a`. The prune's commit then failed on `pathspec … did not match any file(s) known to git`, and it printed `nothing was pruned` and `The moved files are restored`. The three files stood as `??`, and the next `--all` left them there. `.agents/rules.md` § Git, CI & Merges tells agents not to use `git commit -a`, so this needs a person or a whole-tree task
+  - **DONE WHEN:** a moved file that `HEAD` no longer holds counts as deleted. It is not passed to `git commit` and not moved back, and the output names the commit that took it in. The other moved files are still committed.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --all deletes no file before the last issue state is read` fails on a ` D` line that the fake `gh` records from `git status --porcelain` at the second issue read
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a stop during the commit hook leaves no uncommitted deletion` fails on ` D` lines after SIGINT to the CLI's process group, sent once a slow pre-commit hook has written its marker file
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `files that another commit deleted during the prune do not come back` fails on `??` lines for `11-closed` and on the run files of `12-closed` staying, with a fake `git` that runs `commit -a` at the `status` call for `12-closed`
 
 <!-- bkit:task 2 end -->
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** After a stopped prune the next run answers `files: 0` with exit 0, or leaves the feature out, so nobody learns that its files are deleted and uncommitted
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1078` · **Goal:** in · **Confidence:** proven · **Evidence:** `plans.ts:777` drops a deleted file as "changed". After the run of TASK 1, `--fid=11-a` printed `"files":0`, `"skipped":[]` and exit 0. `--all` printed `"features":[],"skipped":[]` and exit 0, because `plans.ts:1078` skips a folder with nothing to delete without a word
-  - **DONE WHEN:** a run with `--fid`, `--all` or `--dry-run` that finds uncommitted deletions of `HEAD` files in a feature's log folder, staged or not, names each path in its output, with the command that brings them back. It never reports them as a plain `files: 0`. It neither commits nor restores them, because they may be someone else's. The new output field is described in the verb's `output` map.
+- [ ] **TASK 3:** A prune that starts while another one is committing calls that run's files "deleted earlier and not committed", and its printed command brings them back under the first run
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1278` · **Goal:** in · **Confidence:** proven · **Evidence:** `plans.ts:1278` and `plans.ts:1281` do not check whether the `bkit-prune-…` folder belongs to a prune that still runs. With the first prune in a 6 s pre-commit hook, `prune --all --dry-run` named its three files as leftovers and its folder as `from an earlier prune`. The printed command was run at once. The first prune then committed the deletions with exit 0, and the three files stood as `??`. Two prunes can overlap once #1382 prunes at each landing
+  - **DONE WHEN:** a prune that meets the folder of a prune still running says that another prune is running, and prints no restore command for that run's files. The folder of a killed prune is still named and left in place, as the test `prune names the folder of an earlier killed run and leaves it` requires.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --fid names leftover uncommitted deletions and does not commit them` fails on the deleted path missing from the JSON report
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --all names leftover uncommitted deletions of a feature with nothing else to delete` fails on the feature missing from the JSON report
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a prune during another prune's commit does not call its files leftovers` fails on `deleted earlier and not committed` and a restore command in the second run's output, started once the first run's slow pre-commit hook has written its marker file
 
 <!-- bkit:task 3 end -->
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** A run starts on a feature while `prune --all` reads its issue, and its run files are deleted under it
-      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1079` · **Goal:** in · **Confidence:** proven · **Evidence:** `inUse` runs before the tracker read at `plans.ts:1082` and not again. A fake `gh` that wrote a fresh `.lock` into the folder during the read: the feature was pruned and committed, `skipped` was empty, and only `.lock` and `status.jsonl` were left. Reading every issue first (TASK 2) widens this gap to the whole read, 1 min 52 s in this repository by the manager's measurement
-  - **DONE WHEN:** the lock and worktree check runs again for each feature right before its files are deleted, and a feature now in use is listed under `skipped` with its reason.
+- [ ] **TASK 4:** One log file that cannot be read ends `prune --all`, also with `--dry-run`, before any feature is pruned or listed
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1256` · **Goal:** in · **Confidence:** proven · **Evidence:** the listing call at `plans.ts:1256` has no `catch`. With a committed run file whose name is not valid UTF-8 in the second of three closed features, `--all` and `--all --dry-run` both exited 1 with only `Unhandled error: ENOENT … lstat`, thrown at `plans.ts:881`. Nothing was changed. The open row `1383-plans-prune-challenge-low-bkit-core-engine-commands-workflow-plans-ts-1094-7a35a799` in `docs/deferrals.jsonl` records it. Its half about the unreported commit is fixed · **Prior:** C1-5
+  - **DONE WHEN:** a feature whose files cannot be listed is named under `skipped` with the reason, the other features are still pruned or listed, the report is printed, and the exit code is not 0. A file that cannot be moved still puts every file back, as plan TASK 11 directs.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a lock taken while the issues are read keeps the feature` fails on the run files being deleted, with a fake `gh` that writes a fresh `.lock` when asked about the issue
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --all goes on past a feature it cannot list` fails on the run files of the first and third feature staying and on no JSON report, with a committed file named by the bytes `x\xff.log` in the second (Linux only, because macOS refuses such a name)
 
 <!-- bkit:task 4 end -->
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** One feature whose files cannot be deleted ends `prune --all`: later features are never pruned, and the commit already made is not reported
-      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1094` · **Goal:** in · **Confidence:** proven · **Evidence:** three closed features, the second with a read-only subfolder: `11-a` was committed, `13-c` was untouched, and the only output was `Unhandled error: EACCES`, with no report and no commit sha. A run file whose name is not valid UTF-8 stops the command the same way, on `lstat` at `plans.ts:780`
-  - **DONE WHEN:** a feature that cannot be listed or deleted is left whole and named under `skipped` with the reason. The other features are still pruned. The report with the commit sha is always printed, and the exit code is not 0.
+- [ ] **TASK 5:** A file written to a pruned path before the commit is left out of it, but the JSON report still counts it as pruned
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1297` · **Goal:** in · **Confidence:** proven · **Evidence:** `features` is filled at `plans.ts:1297`, before `commitDeletions` leaves out the taken paths at `plans.ts:918`. On a throwaway repository, `11-a/a.log` was written again while `12-b` was listed. The commit deleted two files of `11-a`, and the report said `"files":3` with exit 0. Only a line on stderr named the path
+  - **DONE WHEN:** `files` and `bytes` of each feature count only the files that the commit deleted, and the report names each path that was left out.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --all goes on past a feature it cannot delete and reports its commit` fails on the third feature's run files staying and no JSON report, with a read-only subfolder in the second (needs a non-root user or the run's `setpriv` prefix)
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --all counts only the files its commit deleted` fails on `files: 4` for `11-closed` when the commit deletes three, with a fake `git` that writes `build-diff.patch` of `11-closed` again at the `status` call for `12-closed` after the move
 
 <!-- bkit:task 5 end -->
 
 <!-- bkit:task 6 start -->
 
 - [ ] **TASK 6:** A mistyped `--fid` answers `files: 0` with exit 0, as if the feature were already pruned
-      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1068` · **Goal:** out · **Confidence:** proven · **Evidence:** `--fid=11-aa`, with no such log folder, printed `{"fid":"11-aa","month":"202612","files":0}` and exit 0. `--all --fid=99-typo` did not mention the name at all
-  - **DONE WHEN:** a `--fid` without a log folder is named under `skipped` with that reason, if the output of TASK 3 makes this a one-line change. Otherwise it is recorded as a deferral, as the manager directed.
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1247` · **Goal:** out · **Confidence:** proven · **Evidence:** `--fid=11-aa`, with no such log folder, printed `{"fid":"11-aa","month":"202612","files":0,"bytes":0}`, an empty `skipped` and exit 0. `--all --fid=99-typo` did not mention the name. The open row `1383-plans-prune-challenge-low-bkit-core-engine-commands-workflow-plans-ts-1068-39bc8d54` in `docs/deferrals.jsonl` records it · **Prior:** C1-6
+  - **DONE WHEN:** a `--fid` without a log folder is named under `skipped` with that reason, or the open deferral row stays as the record.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune --fid names a feature that has no log folder` fails on an empty `skipped` list
 
