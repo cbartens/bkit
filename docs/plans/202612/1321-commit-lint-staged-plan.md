@@ -258,7 +258,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** A commit made with `git --literal-pathspecs`, as `bkit ledgers commit --path` makes it, skips the whole staged check without a message, so a lint error or a badly formatted hook source is committed
+- [x] **TASK 9:** A commit made with `git --literal-pathspecs`, as `bkit ledgers commit --path` makes it, skips the whole staged check without a message, so a lint error or a badly formatted hook source is committed
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/gate/bkit-check-staged.mjs:22` · **Round:** 2
   - **DONE WHEN:** the script checks the same staged files whether or not `GIT_LITERAL_PATHSPECS` is set, for example by leaving that variable out of the environment of its `git` calls, and it still inherits `GIT_INDEX_FILE`, so `git commit -- {path}` keeps checking that commit's content
   - **TEST FIRST:**
@@ -267,7 +267,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 9 end -->
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Drop the needless `--no-ignore` flag of the staged check, and test that a check which cannot run refuses the commit (landing review of `bb5cc1c1d..28376f1d0`, two LOW points)
+- [x] **TASK 10:** Drop the needless `--no-ignore` flag of the staged check, and test that a check which cannot run refuses the commit (landing review of `bb5cc1c1d..28376f1d0`, two LOW points)
   - **UPDATE:** `scripts/gate/bkit-check-staged.mjs`: remove `--no-ignore` and its comment; `oxlint` skips git-ignored files only when it walks a folder, and the script passes file names
   - **UPDATE:** `docs/knowledge.jsonl`: supersede the wrong row `oxlint-on-a-private-copy-under-a-gitignored-folder-lints-nothing` with a `SUPERSEDED` row of the same key through `bkit ledgers append`; the manager asked for its removal, the edit guard refused that, so removing the line stays with the manager
   - **UPDATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: add one test, `refuses the commit when the staged files cannot be exported`, and change no other test
