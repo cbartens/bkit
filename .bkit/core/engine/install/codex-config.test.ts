@@ -1,8 +1,16 @@
 // install/codex-config.test.ts — the non-destructive merge and strip of the project
 // `.codex/config.toml`.
 
-import { describe, expect, it } from "vitest";
-import { mergeCodexConfigToml, stripCodexConfigToml } from "./codex-config";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import {
+  CODEX_CONFIG_RELPATH,
+  mergeCodexConfigToml,
+  stripCodexConfigToml,
+  writeCodexConfigToml,
+} from "./codex-config";
 
 const PLUGIN = "codex-app-tools@openai-bundled";
 const PLUGIN_HEADER = `[plugins."${PLUGIN}".mcp_servers.codex_app.tools]`;
@@ -84,6 +92,9 @@ function entries(toml: string): Record<string, string> {
 const entriesHeld = (toml: string | null): Record<string, string> => entries(toml ?? "");
 
 const text = (...lines: string[]): string => `${lines.join("\n")}\n`;
+
+const readIfPresent = (file: string): string | null =>
+  fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
 
 const GITHUB_SERVER = [
   "[mcp_servers.github]",
@@ -273,5 +284,166 @@ describe("codex config merge", () => {
       [CACHE_GRANT]: "read",
       [npm]: "write",
     });
+  });
+
+  it("merges beside root dotted keys and existing tables without defining a table twice", () => {
+    const newTables = [
+      '[permissions.bkit.filesystem.":workspace_roots"]',
+      '".git" = "write"',
+      '".git/hooks" = "read"',
+      "",
+      PLUGIN_HEADER,
+      ...TOOLS.map((tool) => `${tool}.approval_mode = "approve"`),
+    ];
+
+    const dottedBesideSubTable = text(
+      'permissions.bkit.extends = ":workspace"',
+      "",
+      "[permissions.bkit.filesystem]",
+      '"~/.npm" = "write"',
+    );
+    expect(mergeCodexConfigToml(dottedBesideSubTable)).toBe(
+      text(
+        'permissions.bkit.extends = ":workspace"',
+        'default_permissions = "bkit"',
+        'approval_policy = "on-request"',
+        "permissions.bkit.network.enabled = true",
+        "",
+        "[permissions.bkit.filesystem]",
+        '"~/.npm" = "write"',
+        '"~/.cache/bkit" = "write"',
+        '"~/.local/share/direnv/allow" = "write"',
+        "",
+        ...newTables,
+      ),
+    );
+
+    const dottedBesideProfileTable = text(
+      'permissions.mine.extends = ":workspace"',
+      "",
+      "[permissions.bkit]",
+    );
+    expect(mergeCodexConfigToml(dottedBesideProfileTable)).toBe(
+      text(
+        'permissions.mine.extends = ":workspace"',
+        'default_permissions = "bkit"',
+        'approval_policy = "on-request"',
+        "",
+        "[permissions.bkit]",
+        'extends = ":workspace"',
+        "network.enabled = true",
+        "",
+        "[permissions.bkit.filesystem]",
+        '"~/.cache/bkit" = "write"',
+        '"~/.local/share/direnv/allow" = "write"',
+        "",
+        ...newTables,
+      ),
+    );
+
+    // A table bkit needs that is already written as a value gets no second definition.
+    const inlineNetwork = text("[permissions.bkit]", "network = { enabled = false }");
+    const merged = mergeCodexConfigToml(inlineNetwork);
+    expect(merged).toContain("network = { enabled = false }");
+    expect(merged).not.toContain("network.enabled");
+    expect(merged).not.toContain("[permissions.bkit.network]");
+    expect(entries(merged)[at("permissions", "bkit", "extends")]).toBe(":workspace");
+  });
+
+  it("keeps a leading byte order mark at the start through merge, second merge and strip", () => {
+    const BOM = "\uFEFF";
+    const plain = text(GITHUB_SERVER);
+
+    const merged = mergeCodexConfigToml(`${BOM}${plain}`);
+    expect(merged).toBe(`${BOM}${mergeCodexConfigToml(plain)}`);
+    expect(mergeCodexConfigToml(merged)).toBe(merged);
+    expect(stripCodexConfigToml(merged)).toBe(`${BOM}${plain}`);
+    expect(stripCodexConfigToml(`${BOM}${mergeCodexConfigToml(null)}`)).toBeNull();
+  });
+
+  it("keeps a profile name the consumer chose in default_permissions and extends through merge and strip", () => {
+    const ownDefault = text(
+      'default_permissions = "locked"',
+      "",
+      "[permissions.locked]",
+      'extends = ":read-only"',
+    );
+    const ownExtends = text("[permissions.bkit]", 'extends = "locked"');
+    const cases = [
+      { consumer: ownDefault, key: at("default_permissions"), value: "locked" },
+      { consumer: ownExtends, key: at("permissions", "bkit", "extends"), value: "locked" },
+      // The stricter approval policy stays too.
+      {
+        consumer: text('approval_policy = "untrusted"'),
+        key: at("approval_policy"),
+        value: "untrusted",
+      },
+    ];
+
+    for (const { consumer, key, value } of cases) {
+      const merged = mergeCodexConfigToml(consumer);
+      expect(entries(merged)[key]).toBe(value);
+      expect(entries(String(stripCodexConfigToml(merged)))).toEqual(entries(consumer));
+    }
+
+    // A built-in name looser than bkit's is still replaced.
+    const builtIn = mergeCodexConfigToml(text('default_permissions = ":danger-full-access"'));
+    expect(entries(builtIn)[at("default_permissions")]).toBe("bkit");
+  });
+
+  it("leaves a linked config file or .codex folder unchanged with one warning", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-codex-link-"));
+    const body = 'approval_policy = "never"\n';
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      /** A project and a folder outside it to link into, both inside `tmp`. */
+      const setup = (name: string): { project: string; outside: string } => {
+        const project = path.join(tmp, name, "project");
+        const outside = path.join(tmp, name, "outside");
+        fs.mkdirSync(project, { recursive: true });
+        fs.mkdirSync(outside, { recursive: true });
+        return { project, outside };
+      };
+
+      const linkedFile = setup("file");
+      const fileTarget = path.join(linkedFile.outside, "config.toml");
+      fs.writeFileSync(fileTarget, body);
+      fs.mkdirSync(path.join(linkedFile.project, ".codex"));
+      const fileLink = path.join(linkedFile.project, CODEX_CONFIG_RELPATH);
+      fs.symlinkSync(fileTarget, fileLink);
+
+      const linkedFolder = setup("folder");
+      const folderTarget = path.join(linkedFolder.outside, "config.toml");
+      fs.writeFileSync(folderTarget, body);
+      const folderLink = path.join(linkedFolder.project, ".codex");
+      fs.symlinkSync(linkedFolder.outside, folderLink, "dir");
+
+      const dangling = setup("dangling");
+      const missingTarget = path.join(dangling.outside, "config.toml");
+      fs.mkdirSync(path.join(dangling.project, ".codex"));
+      const danglingLink = path.join(dangling.project, CODEX_CONFIG_RELPATH);
+      fs.symlinkSync(missingTarget, danglingLink);
+
+      const cases = [
+        { project: linkedFile.project, link: fileLink, target: fileTarget, held: body },
+        { project: linkedFolder.project, link: folderLink, target: folderTarget, held: body },
+        { project: dangling.project, link: danglingLink, target: missingTarget, held: null },
+      ];
+      for (const { project, link, target, held } of cases) {
+        warn.mockClear();
+
+        const result = writeCodexConfigToml(project, false);
+
+        expect(result, link).toEqual({ path: CODEX_CONFIG_RELPATH, wrote: false });
+        expect(readIfPresent(target), link).toBe(held);
+        expect(fs.lstatSync(link).isSymbolicLink(), link).toBe(true);
+        expect(warn, link).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]?.[0]), link).toContain(CODEX_CONFIG_RELPATH);
+        expect(String(warn.mock.calls[0]?.[0]), link).toContain("left unchanged");
+      }
+    } finally {
+      warn.mockRestore();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

@@ -182,3 +182,23 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T05:43:15Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/2/1/comment","hash":"09ea5b6900cb5a53210ab8873fdb639bd889be07582ea420f3684e01d983b230","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8211388685","at":"2026-12-30T05:43:16Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2026-12-30T05:43:16Z","parentSha":"40f7b6ba908247ab4e2a1578a47dbec35a66898e","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-plan-verify-2-1.md"],"verdict":"PASS","attempt":1,"group":2,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:43:20Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:43:21Z","noun":"context","verb":"brief","flags":["plan","next","dir","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:43:21Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:43:21Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:43:28Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:13Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:29Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:29Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:29Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T05:50:29Z","parentSha":"515ce5576c3e61bb3992e02d9ce7be3c1c21c614","artifacts":[],"group":3,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:29Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"invocation","workflow":"build","at":"2026-12-30T05:50:30Z","id":"inv-f22b2c0aa9a8ccdeb69f4f9c6cb2fbd6","step":"build-group-start","number":7,"title":"Plan Execute","run":1,"statusPath":"docs/plans/202612/logs/1282-smooth-run-settings/status.jsonl","bookRoot":".","group":"3","attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:42Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"correction-rejected","workflow":"build","at":"2026-12-30T05:50:42Z","scope":"ledgers-append:deferrals:append:build:run1:build-group-start:group3","substep":"append","operation":"op-f22b2c0aa9a8-ab271e512575","step":"build-group-start"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:50:42Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:52:46Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:52:47Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:54:11Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/3/1/comment","hash":"98b4b52679e01a78521987750b5a92e0ebae2f8d598cf551c36aba43b978cac1","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8211606047","at":"2026-12-30T05:54:12Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T05:54:12Z","parentSha":"c2ffa65134be7b0b74224be7b486abd7f03884ec","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-plan-tests-3-log.md"],"verdict":"PASS","attempt":1,"group":3}

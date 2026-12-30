@@ -14,6 +14,7 @@ Plan: `docs/plans/202612/1282-smooth-run-settings-plan.md`. Caps: 5 tasks and 25
 | --- | --- | --- | --- | --- |
 | 1 | Ship `.codex/config.toml` and align smooth-run settings and checks across all five hosts | 5 | 18 | 23.3 |
 | 2 | Make the Cursor tracker test pass the type check | 1 | 1 | 0.9 |
+| 3 | Keep a consumer's Codex config valid, stricter and unlinked | 1 | 5 | 4.4 |
 
 ## Tasks
 
@@ -26,6 +27,7 @@ Plan: `docs/plans/202612/1282-smooth-run-settings-plan.md`. Caps: 5 tasks and 25
 | 4 | 1 | 4 | 2 |
 | 5 | 1 | 0 | 0 |
 | 6 | 2 | 1 | 1 |
+| 7 | 3 | 5 | 2 |
 
 ## Problems
 
@@ -37,4 +39,4 @@ None.
 
 ## Tests that change hands (reported only)
 
-- `docs/plans/202612/1282-smooth-run-settings-plan.md:335` TASK 6 takes over "cursor cli.json pre-approves the configured tracker once and skips tracker none" in `.bkit/core/engine/install/cloud-env.test.ts` from TASK 4 — the build records it failing again
+- `docs/plans/202612/1282-smooth-run-settings-plan.md:344` TASK 6 takes over "cursor cli.json pre-approves the configured tracker once and skips tracker none" in `.bkit/core/engine/install/cloud-env.test.ts` from TASK 4 — the build records it failing again

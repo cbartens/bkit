@@ -2818,4 +2818,75 @@ describe("smooth-run host settings", () => {
     },
     localLimit(400_000),
   );
+
+  it(
+    "install and uninstall leave a linked project Codex config and its target unchanged",
+    () => {
+      seedConsumer();
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-linked-codex-home-"));
+      try {
+        // Install would change this file, and uninstall would strip it.
+        const body = 'default_permissions = "bkit"\napproval_policy = "never"\n';
+        const env = {
+          HOME: home,
+          CODEX_HOME: path.join(home, ".codex"),
+          XDG_CONFIG_HOME: path.join(home, ".config"),
+          BKIT_CODEX_USER_CONFIG: path.join(home, ".codex", "config.toml"),
+        };
+        const projectFolder = path.join(tmpDir, ".codex");
+        const projectConfig = path.join(tmpDir, CODEX_CONFIG);
+        const cases = [
+          {
+            link: projectConfig,
+            target: path.join(home, ".codex", "config.toml"),
+            make: (target: string): void => {
+              fs.mkdirSync(projectFolder, { recursive: true });
+              fs.symlinkSync(target, projectConfig);
+            },
+          },
+          {
+            link: projectFolder,
+            target: path.join(home, "linked-codex", "config.toml"),
+            make: (target: string): void => {
+              fs.symlinkSync(path.dirname(target), projectFolder, "dir");
+            },
+          },
+        ];
+
+        for (const { link, target, make } of cases) {
+          // Removes the previous case's link itself, never what it points at.
+          fs.rmSync(projectFolder, { recursive: true, force: true });
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, body);
+          make(target);
+          const unchanged = (after: string): void => {
+            expect(fs.readFileSync(target, "utf-8"), `${target} after ${after}`).toBe(body);
+            expect(fs.lstatSync(link).isSymbolicLink(), `${link} after ${after}`).toBe(true);
+          };
+
+          const install = runBkit(["install", "--codex"], env);
+          expect(install.status, install.out).toBe(0);
+          unchanged("install");
+          const warnings = install.out
+            .split("\n")
+            .filter((line) => line.includes(CODEX_CONFIG))
+            .filter((line) => line.includes("left unchanged"));
+          expect(warnings, install.out).toHaveLength(1);
+
+          for (const args of [
+            ["uninstall", "--codex"],
+            ["uninstall", "--codex", "--nuke", "--yes"],
+          ]) {
+            const run = runBkit(args, env);
+            expect(run.status, run.out).toBe(0);
+            unchanged(args.join(" "));
+            expect(run.out).toContain(`preserve: ${CODEX_CONFIG}`);
+          }
+        }
+      } finally {
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    },
+    localLimit(400_000),
+  );
 });
