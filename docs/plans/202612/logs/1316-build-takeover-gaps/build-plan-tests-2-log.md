@@ -20,3 +20,5 @@ WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-chec
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition the plan formatter rewrote`
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check ignores a multi-line HTML comment in the criteria`
 WROTE — TASK 9: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a condition with words added before or after it`
+SOURCE — TASK 13: accepted problem {line, kind, message}, EMPHASIS and plainText from .bkit/core/engine/commands/workflow/tests.ts:1305
+WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition with emphasis marks on part of a word`
