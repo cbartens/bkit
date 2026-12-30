@@ -121,6 +121,9 @@ If any of them is false, or the manager is unsure, the owner decides.
 | record --by=manager names host permission and hook registration files in its refusal | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 20 |
 | the sensitive-file rows name host permission and hook registration files | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 20 |
 | an earlier manager answer whose reason alone names a guard file does not fail the next summary | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 21 |
+| a guard fix approved before a restart is still checked when workflows start moved its question away | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 22 |
+| apply --by=manager writes the guard files that the question names onto its row | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 22 |
+| record --by=manager tests the artifact as a path | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 22 |
 
 ## Out of Scope
 
@@ -144,6 +147,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 | --- | --- |
 | `--runner-up`, `--ruled-out`, `--overturns` | Flags of both `--by=manager` commands |
 | `runnerUp`, `ruledOut`, `overturns` | Optional fields of a `decision-answer` row in `status.jsonl` |
+| `guardFiles` | Optional field of a manager's `decision-answer` row: the guard files its question names |
 | `--manager-issue <N>` | Flag of `pnpm bkit:text:ceiling update` |
 | `managerRaises` | Key in `scripts/gate/bkit-text-ceiling.json` |
 
@@ -185,6 +189,8 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Scope of groups 3 and 4** (the manager, 30 December 2026): they are the last groups. Tasks 12, 15 and 18 only widen the comparison or hand more edits to the owner. They do not change what a guard blocks or allows.
 - **Landing review of group 3** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its points 1 and 2 are the one task of group 5, before the next challenge round. The rest is one deferral row.
 - **Landing review of group 4** (the manager's order, 30 December 2026; `Decision order` step 4, goal "Runs finish unattended"): its two LOW points are the one task of group 6, before the whole-build checks.
+- **Landing review of groups 5 and 6** (the manager's `Fix now`, 30 December 2026; `Decision order` step 3): its MEDIUM and its LOW point are the one task of group 7. A row records the guard files instead of a yes/no flag, because the summary compares them with a later owner answer. This is the last round on `earlierGuardFix`: another gap there is reported and not repaired.
+- **Assumption:** only `decisions apply --by=manager` writes `guardFiles`, as ordered. An owner's answer that ended the check in one run is itself moved away by the next restart, so the check runs again in the run after that → the summary then asks once more instead of missing a dropped case.
 
 ## Alternative Approaches & Recommendations
 
@@ -573,3 +579,26 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 21 end -->
 <!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Landing review of groups 5 and 6
+
+<!-- bkit:task 22 start -->
+
+- [ ] **TASK 22:** After a restart, a manager-approved guard fix that dropped a "must be blocked" case no longer gives `FAIL`, because the question's text moved away with its decision file
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: `decisions apply --by=manager` writes `guardFiles`, the guard files that the question's title and text name, onto its answer row when the option is not `Stop`. It writes no field when they name none. Both row shapes of that command carry it, and a later `--fix-task` row keeps it. `guardFilesIn` moves here from `summary.ts`, beside `namesGuardFile`
+  - **UPDATE:** `earlierGuardFix` in `.bkit/core/engine/commands/workflow/summary.ts`: a manager's row that names a decision file and a question number is judged by its `guardFiles` alone, so its title, text, choice and reason are no longer read for this. A row without them, from `decisions record`, keeps `question`, `chose`, `reason` and `artifact`. How an owner's answer ends the check stays as it is
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: `decisions record --by=manager` tests `--artifact` as a path (`./` before the relative path), so `x.key` and `options.env` go to the owner. The question, choice and reason are tested as today
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.test.ts`: rows written by hand that stand for a `decisions apply` answer gain `guardFiles`, as the engine now writes it. Input only, every assertion stays
+  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: one bullet for `guardFiles` beside the `runnerUp` bullet. Add the field to the `decision-answer` shape in `.bkit/core/.bkit/workflows.md` and to `docs/data-schema.md`
+  - **UPDATE:** `dist/cli.js`: with the installed copies and `.bkit/version`, run the repo's own commands. The word counts stay at or below `rules` 6095, `prompts` 89731 and `workflows` 59146
+  - **DEPENDS ON:** 11, 20, 21
+  - **DONE WHEN:** the three tests pass, no existing assertion changed, no "must be blocked" case changed, and no path of `git ls-files` that `--artifact` refused before is accepted now
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix approved before a restart is still checked when workflows start moved its question away` fails on the summary reading `CONCERNS`. Each case runs the real `decisions apply --by=manager` and then the real `workflows start`, with the answer at least one second older than the restart. The guard file is named in the text and the reason, in the text only, and in the title: each reads `FAIL`. Named in the reason only: no `FAIL` from this check. Named in the text, and the owner then answers a question with the same title that names the same guard file: no `FAIL` from this check
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager writes the guard files that the question names onto its row` fails on the missing field. It also holds that `Stop`, and a question that names a guard file in the reason only, write none, and that the `--fix-task` row keeps the list
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `record --by=manager tests the artifact as a path` fails on `--artifact=x.key` being recorded. It also holds `options.env` as an artifact refused, an ordinary source file recorded, and `ctx.env` in the question's text still recorded
+
+<!-- bkit:task 22 end -->
+<!-- bkit:group 7 end -->
