@@ -151,7 +151,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Report takeover groups that a `Fix now` task adds as pending
+- [x] **TASK 1:** Report takeover groups that a `Fix now` task adds as pending
   - **UPDATE:** `pendingTakeoverGroups` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also count an open task when `planTakeovers` lists it **and** its group holds a task that a build `decision-answer` row names as `fixTask`. Tasks named by a `build-takeover` row keep counting as today. Read this when the list is asked for: `decisions apply --fix-task` runs before the plan task is written, so it cannot decide this itself.
   - **UPDATE:** `openTakeoverGroups` in `.bkit/core/engine/commands/workflow/open-decision.ts`: use the same rule, so that `status resume`, `decisions route` and `steps finish` agree with `tasks takeover --pending`
   - **UPDATE:** `planTakeovers` in `.bkit/core/engine/commands/workflow/tests.ts`: `tests.ts` already imports from `open-decision.ts`, so move it and `Takeover` there, and import and re-export them in `tests.ts`, with no import cycle
@@ -167,7 +167,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Send a planned test that is itself wrong back to the tests step
+- [x] **TASK 2:** Send a planned test that is itself wrong back to the tests step
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-verify.md`: in the step that decides the gaps of the test-first audit report, add the case of a `not-green` gap whose code meets the task's `DONE WHEN` and matrix row, but whose test looks in the wrong place. First time → log ``TASK {N}: `{file}` `{name}` — test-wrong: {what it looks at, and what it should look at} — Fixable: true`` and name the test on the header's `Loosened` line. When an earlier verify report of the group already logged `test-wrong` for that test → `Fixable: false`, so the owner decides. Define the `Loosened` line as holding tests logged `test-loosened` or `test-wrong`.
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: in the restore branch, for a `test-wrong` test correct only what the gap names, keep the behaviour its matrix row asserts, and never loosen an expectation
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: skip a gap logged `test-wrong`, as it skips `test-loosened`
@@ -187,7 +187,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Let `tests plan-check` compare a converted plan with the accepted conditions
+- [x] **TASK 3:** Let `tests plan-check` compare a converted plan with the accepted conditions
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: give `tests plan-check` an optional `--input=<build input file>` flag and a problem of kind `accepted` for each accepted condition the plan does not hold. Accepted conditions are each line of the last `Success Criteria` section in the input file, and each line there that starts with `Decided (owner`. Ignore spaces, list markers and bold marks when comparing. The condition may stand anywhere in the plan, so a line quoted under `### Dropped` counts. A missing input file exits 2, as a missing `--plan` does.
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: in Step 4, pass `--input="docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md"` when `CONVERTED` is held, and in the check command given to the converter. Leave the first check and the Decision Pause check as they are.
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-convert.md`: copy each Success Criteria line and each `Decided (owner …)` line word for word, and quote one that a newer comment replaced under `### Dropped` with the comment's link
@@ -210,7 +210,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Record the kept fallback and close the ledger rows
+- [x] **TASK 4:** Record the kept fallback and close the ledger rows
   - **UPDATE:** `docs/decisions.jsonl`: one row, through `bkit ledgers append`: a takeover interrupted inside another group's tests resumes at Step 7 of the takeover group, and its rows do not record a return group
   - **UPDATE:** `docs/deferrals.jsonl`: close key `1038-pending-takeover-interruption`
   - **UPDATE:** `docs/failures.jsonl`: close keys `build-plan-added-takeover-never-pending`, `build-verify-no-route-for-wrong-planned-test` and `build-plan-convert-drops-owner-accepted-condition`
@@ -222,7 +222,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Go on to the later group when only its tests keep a group gate red
+- [x] **TASK 5:** Go on to the later group when only its tests keep a group gate red
   - **UPDATE:** `.bkit/core/engine/commands/workflow/loops.ts`: add one condition to `loops next`. For `--loop=verify`, print `continue` when the group's verify is clean and its gate failed only on tests that open tasks of later groups name in `TEST FIRST` or take over. Put it before the `gateRerun` branch, so that it also holds for a gate re-run after a pause. Read the failing tests from the gate's `test-run` row, and match each one by file and name with `sameTestName`. No named failing test, a cut list (`failedTestsTruncated`) or any other failing test starts a fix round as today.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Group gate and the two table rows that describe a red group gate. Today they say that the next group never starts on a broken tree and that there is no expected-red declaration, so name this one exception there.
   - **UPDATE:** `docs/failures.jsonl`: close key `cross-group-test-dependency`. Keep `later-group-takeover-invisible-to-gate-rerun` open, with an updated row that says what is solved, and that a red without a named test is not.
