@@ -21,4 +21,10 @@ The manager of run #1147 wrote the first text in answer to https://github.com/cb
 
 `bkit decisions apply --by=manager` could not record a manager's answer on this machine: "no active managed run lists 1399-cloud-code-push". The list of active runs is on the owner's computer.
 
-Q1 was posted for the owner on 30 December 2026: https://github.com/cbartens/bkit/issues/1399#issuecomment-8206987966. It has no answer yet.
+Q1 was posted for the owner on 30 December 2026: https://github.com/cbartens/bkit/issues/1399#issuecomment-8206987966.
+
+Owner (2026-12-30):
+
+> Q35 A
+
+The owner typed it in the manager's chat on the owner's computer, in answer to https://github.com/cbartens/bkit/issues/1399#issuecomment-8207577156, which replaced the question above. The manager recorded it here as Q1 = B: the rule is changed to the simpler one, in one more fix round.

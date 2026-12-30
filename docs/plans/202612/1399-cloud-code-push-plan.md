@@ -95,9 +95,14 @@ The owner accepted these edits on 29 December 2026: ["Q19 A, Q20 A"](https://git
 
 Corrections from the landing review of `6376d83ab` (TASK 6). The manager of run #1147 approved them on 29 December 2026, because they stay in files the owner accepted ("Q19 A, Q20 A", same link) and make the wrapper do what was accepted:
 
-- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 6), the same bytes: a `PATH` folder that cannot be read counts as not holding `ps`; `readTable` gives `null` on any error; the process list also reads the process group; on a Ctrl-C at a terminal, a live shell's own children outside the wrapper's group get `SIGINT`, and each recorded process whose parent has ended gets one `SIGTERM`, except one that the terminal already told and that a program started. A second small `ps` call reads whether a recorded process is a shell. Decided by the manager on 30 December 2026, not by the owner (the answers to https://github.com/cbartens/bkit/issues/1399#issuecomment-8204486661 and https://github.com/cbartens/bkit/issues/1399#issuecomment-8205509772).
+- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 6), the same bytes: a `PATH` folder that cannot be read counts as not holding `ps`; `readTable` gives `null` on any error; the process list also reads the process group; on a Ctrl-C at a terminal, a live shell's own children outside the wrapper's group get `SIGINT`. What happens to a process whose parent has ended is TASK 7.
 - `scripts/ci/bkit-test-powers.mjs` (TASK 6): it searches for `setpriv` only on Linux as `root`, and a `PATH` folder that cannot be read counts as not holding it.
 - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs`, `scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-powers.test.mjs` (TASK 6): new tests for each rule in `DONE WHEN`. No existing assertion or time limit changes.
+
+The rule after a Ctrl-C (TASK 7). The owner approved it on 30 December 2026: ["Q35 A"](https://github.com/cbartens/bkit/issues/1399#issuecomment-8207577156). The manager of run #1147 passed the answer on, and it is Q1 = B in `docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md`. It replaces the manager's two earlier versions of the rule:
+
+- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 7), the same bytes: after a Ctrl-C at a terminal, a leftover process has 5 seconds to end by itself, then each one still there gets one `SIGTERM`. The code that tells shells from programs goes away, with its second `ps` call. When a chain ends through a `SIGINT`, the wrapper waits 50 ms, so that it handles its own `SIGINT` first.
+- `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-awake.test.mjs` (TASK 7), the same bytes: new tests, and new expectations for tests that this build added. No test that existed at `723f2aa7f` changes.
 
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
@@ -114,8 +119,12 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | A process already started without the two powers starts another through the script | It starts (checked on this machine: nested `setpriv` exits 0) |
 | macOS, Windows or a non-`root` user | The command starts unchanged |
 | A `PATH` folder may not be entered | The run and its exit code are the same as without that folder (TASK 6) |
-| Ctrl-C at a terminal while a helper runs in its own session | The helper gets one `SIGTERM` from the wrapper once its parent has ended, and `SIGINT` when it is a live shell's own child (TASK 6) |
-| A nested script starts a job with `&` and then replaces itself with `exec` | The job's parent is a program by then, so the wrapper waits for the job after a Ctrl-C at a terminal, as the manager's rule says (TASK 6) |
+| Ctrl-C at a terminal while a helper runs in its own session | The helper gets `SIGINT` when it is a live shell's own child. Once its parent has ended, it gets one `SIGTERM` if it still runs 5 seconds after the Ctrl-C (TASK 7) |
+| A shell starts a job with `&` and then replaces itself, with `exec` or by itself (`dash`, `zsh`) | The job gets one `SIGTERM` like any other leftover process (TASK 7) |
+| The chain ends before the wrapper has handled its own `SIGINT` | The wrapper still stops what is left (TASK 7) |
+| A chain exits 130 by itself, with no Ctrl-C | Its background processes are left alone (TASK 7) |
+| A leftover process needs more than 5 seconds of cleanup after a Ctrl-C | It gets its `SIGTERM` before it has finished; the owner accepted that with "Q35 A" (TASK 7) |
+| A leftover process ignores `SIGTERM` | The wrapper waits for it, as after any other cancellation (TASK 7) |
 
 ## Derived Test Matrix
 
@@ -135,7 +144,12 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
 | a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
 | a Ctrl-C at a terminal lets a worker finish its cleanup after its runner has exited, with no TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
-| a Ctrl-C at a terminal waits for a nested background job when ps cannot read the commands | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
+| a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
+| a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
+| a Ctrl-C at a terminal stops the chain's own background job and leaves nothing running | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
+| a Ctrl-C at a terminal stops a background program and its child that both ignore INT, with one TERM each | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
+| a Ctrl-C at a terminal stops the job of a shell that replaced itself with exec | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
+| a Ctrl-C at a terminal lets a nested script's background job finish its cleanup, with no TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
 | starts the command when a PATH folder may not be entered | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 6 |
 
 ## Open Questions & Assumptions
@@ -307,8 +321,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 - [ ] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
   - **UPDATE:** `psBinary` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: a `PATH` folder whose lookup throws counts as not holding `ps` (`statSync` with `throwIfNoEntry: false` still throws `EACCES` and `ELOOP`)
   - **UPDATE:** `readTable` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: resolve `null` on any error, a throw from starting `ps` included
-  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to a live shell's own children outside the wrapper's group, and one `SIGTERM` to each recorded process whose parent has ended, never to the chain's own shell. Exception, where the wrapper only waits: the process is in the terminal's group, its parent was a program and not a shell, and this rule had not sent that parent a `SIGTERM`. This is the loop's rule for orphans, and it replaces the separate rule for the shell's `&` jobs
-  - **UPDATE:** `recordTree` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with `cancelShell`, know for each recorded process whether its parent is a shell. A second small call at the same moment, `ps -o pid= -o args= -p {pids}`, reads only the recorded processes, each time again. Keep one yes or no per process (the last part of the first word is `sh`, `bash`, `dash`, `zsh`, `ksh`, `ash` or `fish`, with or without a leading `-`), and store and print no command line. `TABLE_ARGS` gets no command column. When the call fails, or a parent was never recorded, the parent counts as a program
+  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to a live shell's own children outside the wrapper's group, and never a `SIGTERM` to the chain's own shell. TASK 7 holds the rule for a process whose parent has ended
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the comment above `cancelShell` is true for a Ctrl-C at a terminal and for a passed-on signal
   - **UPDATE:** `scripts/ci/bkit-test-awake.mjs`: the same bytes as the template
   - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test
@@ -317,15 +330,11 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
   - **DEPENDS ON:** 5
   - **DONE WHEN:**
     - keeping the record can never end a run or change its result: as a user without `root`'s file powers, `mkdir locked && chmod 000 locked`, then `PATH="$PWD/locked:$PATH" node scripts/ci/bkit-test-awake.mjs --shell "echo start; sleep 1; echo end"` prints both words and exits 0
-    - a cancel stops every recorded process, on a Ctrl-C at a terminal as with `kill -TERM`, and the wrapper never waits for a process that got no signal: on a pseudo-terminal, a chain that starts a detached 25-second helper and then runs `sleep 60` ends within 2 seconds of a Ctrl-C with exit 130, and the helper is gone
+    - a cancel stops every recorded process, on a Ctrl-C at a terminal as with `kill -TERM`; TASK 7 says when
     - a process in the wrapper's own group still gets the Ctrl-C once, and a normal end still leaves background processes alone
-    - on a pseudo-terminal, a Ctrl-C ends `--shell 'sh nested.sh'` (the script starts `sleep 25 &`, then `sleep 60`) and `sleep 25 & sleep 60` within about a second, and nothing is left running
     - a foreground command that needs 2 seconds of cleanup after `SIGINT` finishes it and gets no `SIGTERM`: directly in the chain, inside a nested script and through `pnpm run`
     - each process gets at most one `SIGTERM` from the rule for orphans, and a reused process number gets none
     - the older test `a Ctrl-C from the terminal is not sent again, but a --shell chain still waits for its descendants` passes unchanged
-    - a background program that ignores `SIGINT`, with a child that ignores it too: both end within about a second after the Ctrl-C
-    - when the call for the commands fails, a Ctrl-C still ends the chain, and the wrapper waits for what is left
-    - limit set by the manager: if one of these points fails again, no further rule is added. The rule before goes back in (only the shell's own `&` jobs get a `SIGTERM`), the comment and `docs/testing.md` say that a nested background job is waited for, and the build stops
     - the wrapper's test file has a test for each of the points above; those that pass before the change guard it and are not in `TEST FIRST`
     - every existing test in both test files passes with its lines and time limits unchanged; both copies of the wrapper and of its test are identical; `pnpm bkit:test:awake` passes
     - `SHIPPED_AWAKE_HASHES` is unchanged, because `6376d83ab` was never released
@@ -335,10 +344,42 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper, whose parent has ended, not getting one `SIGTERM` (a real pseudo-terminal; where the system has no tool for one, the skip names the missing tool)
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM` fails on the wrapper waiting for a job that ignores `SIGINT` and got no `SIGTERM` (the same pseudo-terminal)
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal lets a worker finish its cleanup after its runner has exited, with no TERM` fails on the worker getting a `SIGTERM` during its cleanup (the same pseudo-terminal)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal waits for a nested background job when ps cannot read the commands` fails on the job getting a `SIGTERM` although nothing says that a shell started it (the same pseudo-terminal)
     - `scripts/ci/bkit-test-powers.test.mjs` `starts the command when a PATH folder may not be entered` fails on the script ending with an error instead of starting the command (the same two folders)
     - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once` fails on the unedited 6.4.0 copy being left as it is (taken over from TASK 2 only because its stored copy is now named `.mjs.txt`; TASK 2 already makes it pass, so its failure is shown by the replay against the old code)
 
 <!-- bkit:task 6 end -->
+
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** Give leftover processes 5 seconds after a Ctrl-C, then stop each with one `SIGTERM`
+  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: after a Ctrl-C at a terminal, a tracked process whose parent has ended, never the chain's own shell, gets one `SIGTERM` once 5 seconds have passed. The 5 seconds are a fixed constant with no setting. The rule no longer asks whether the parent was a shell, which group the process is in, or what its parent got
+  - **UPDATE:** `runAwake` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: when a `--shell` chain closes with exit code 130 or by the signal `SIGINT`, wait 50 ms before `await cleanup`, so that the wrapper handles its own `SIGINT` first. The cancel starts only from the signal, never from the exit code
+  - **UPDATE:** `recordTree` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: record and return only the tree. Take out `noteParents`, `SHELL`, `noteShells` and what only they used, for example a `readPs` left with one caller
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the comments above `cancelShell` and `recordTree` say what the code does now
+  - **UPDATE:** `scripts/ci/bkit-test-awake.mjs`: the same bytes as the template
+  - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test
+  - **UPDATE:** `docs/testing.md`: § Local test sleep prevention says plainly that a leftover process has 5 seconds for its cleanup after a Ctrl-C at a terminal, and that a process that ignores `SIGTERM` is still waited for
+  - **DEPENDS ON:** 6
+  - **DONE WHEN:**
+    - on a pseudo-terminal, a Ctrl-C ends each of these with exit 130 about 5 seconds later and leaves nothing running: `sleep 25 & sleep 60`; `sh nested.sh` (the script starts `sleep 25 &`, then `sleep 60`); a chain whose detached helper has lost its parent; `dash -c 'sleep 25 & sleep 60'` (or `zsh`; where the machine has neither, the skip names both); a nested script with `sleep 25 & exec sleep 60`
+    - the same holds when the wrapper is stopped with `SIGSTOP` before the Ctrl-C and continued 0.3 seconds later, once with `sleep 25 & sleep 60` and once with `sh nested.sh`
+    - a worker that needs 2 seconds of cleanup after `SIGINT` finishes it and gets no `SIGTERM`: directly in the chain, in a nested script, and as a nested script's background job
+    - a chain that exits 130 by itself, with no Ctrl-C, leaves its background process alone
+    - a Ctrl-C with nothing left behind takes as long as before, and each process gets at most one `SIGTERM`
+    - the test of the old rule, `a Ctrl-C at a terminal waits for a nested background job when ps cannot read the commands`, is gone, because the owner's decision takes its rule away
+    - `a normal end of a --shell chain sends a recorded background process no signal` learns from the process list, not from the call for the commands, that the job is recorded; its assertions stay
+    - every test that existed at `723f2aa7f` passes with its lines and time limits unchanged; the slow cases run side by side
+    - both copies of the wrapper and of its test are identical; `pnpm bkit:test:awake` passes; `SHIPPED_AWAKE_HASHES` is unchanged
+    - each case ran at least 20 times on Linux, some of them under load, with nothing left running
+    - limit accepted by the owner with "Q35 A": no further rule is added. If the manager's review finds anything above LOW, the wrapper goes back to its state at `723f2aa7f`
+  - **TEST FIRST:**
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper getting its `SIGTERM` at once instead of 5 seconds after the Ctrl-C (taken over from TASK 6)
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM` fails on the job getting its `SIGTERM` at once instead of 5 seconds after the Ctrl-C (taken over from TASK 6)
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops the chain's own background job and leaves nothing running` fails on the wrapper ending at once instead of 5 seconds after the Ctrl-C
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background program and its child that both ignore INT, with one TERM each` fails on the program getting its `SIGTERM` at once instead of 5 seconds after the Ctrl-C
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops the job of a shell that replaced itself with exec` fails on the wrapper still waiting for `sleep 25` 8 seconds after the Ctrl-C (`sleep 25 & exec sleep 60` in a nested script)
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal lets a nested script's background job finish its cleanup, with no TERM` fails on the job getting a `SIGTERM` during its 2 seconds of cleanup
+
+<!-- bkit:task 7 end -->
 
 <!-- bkit:group 2 end -->

@@ -161,3 +161,10 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:09:42Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T02:09:42Z","reason":"decision"}
 {"workflow":"build","at":"2026-12-30T02:45:32Z","file":"docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:58:34Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"workflow":"build","at":"2026-12-30T03:02:52Z","file":"docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner","fixTask":7}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:03:00Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2026-12-30T03:03:00Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:03:00Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"bab00dcba96985c2e1bd10e8e37e9abfa8a0ac8de9cba230a2a14f08e3e280de","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8208110033","at":"2026-12-30T03:03:01Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T03:03:01Z","parentSha":"d338e35d6306cfeeda07cb0ea11124d7c79b0bd8","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md"],"attempt":2,"route":"fix"}
