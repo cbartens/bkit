@@ -240,3 +240,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T05:18:29Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/3/1/comment","hash":"5d6de94c2d93ad9d4200aefc7f9118d10bed90f857c685b3afffe2bba0fc2406","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8210888039","at":"2026-12-30T05:18:30Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2026-12-30T05:18:30Z","parentSha":"dd5f0d426b1b32f1d0aff13f80b412f5b4929883","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-plan-verify-3-1.md"],"verdict":"PASS","attempt":1,"group":3,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:18:33Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:18:33Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:18:33Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:18:33Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:18:33Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T05:30:28Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/2/comment","hash":"204b4b288fa5e5a7f25f6f58515da496b52af62ad4efac983945d22ea8b9c303","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8211130165","at":"2026-12-30T05:30:29Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2026-12-30T05:30:29Z","parentSha":"975cce0c8af98e85960806b247158324158b64ce","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-plan-verify-holistic-1-2.md"],"verdict":"CONCERNS","attempt":2,"failures":1}
