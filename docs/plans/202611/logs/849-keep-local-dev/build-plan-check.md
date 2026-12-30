@@ -12,10 +12,10 @@ Plan: `docs/plans/202611/849-keep-local-dev-plan.md`. Caps: 5 tasks and 25 TEST 
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Sync core | 2 | 19 | 8.0 |
-| 2 | The two existing sync verbs and stale advice rewording | 2 | 13 | 9.3 |
-| 3 | Every other `dev`-pushing verb reports `localDev` | 4 | 25 | 18.8 |
-| 4 | Workflow display, ship Step 11 retirement and generated files | 3 | 7 | 11.9 |
+| 1 | Sync core | 2 | 19 | 8.1 |
+| 2 | The two existing sync verbs and stale advice rewording | 2 | 13 | 9.5 |
+| 3 | Every other `dev`-pushing verb reports `localDev` | 4 | 25 | 19.0 |
+| 4 | Workflow display, ship Step 11 retirement and generated files | 3 | 7 | 12.0 |
 
 ## Tasks
 
