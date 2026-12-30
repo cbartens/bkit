@@ -1945,6 +1945,24 @@ describe("whoMayAnswer", () => {
     ]);
   });
 
+  it("an edit of the network allowlist stays with the owner", () => {
+    expectOwnerOnly([
+      ".bkit/allowlist.json",
+      ".bkit\\allowlist.json",
+      "the allowed-domains block in .agents/context.md",
+    ]);
+
+    const context = ".agents/context.md";
+    const d = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [protectedItem(2, context)],
+    });
+    expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by).toBe("manager");
+    const review = listingReview(`\`${context}\` — change it`);
+    expect.soft(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by).toBe("manager");
+  });
+
   it("an unknown pause question is the owner's and reads unclassified", () => {
     const d = whoPause({
       question: "SOMETHING_NEW",

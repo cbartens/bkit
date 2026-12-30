@@ -3960,6 +3960,33 @@ describe("buildSummary", () => {
     }
   });
 
+  it("a guard fix gives FAIL when a line of a host's hook command test went", () => {
+    for (const [host, target] of [
+      ["antigravity", ".agents/plugins/bkit/hooks/bkit-guardrails.cjs"],
+      ["claude", ".claude/hooks/bkit-guardrails.cjs"],
+      ["codex", ".codex/hooks/bkit-guardrails.cjs"],
+    ] as const) {
+      const hostTest = `.bkit/core/engine/audits/hooks/${host}-hook-commands.integration.test.ts`;
+      const repo = guardRepo({
+        [target]: "// guard\n",
+        [HARD_CASES]: denied(["sudo ls"]),
+        [hostTest]: 'const BLOCKED = [\n  "sudo ls",\n  "curl evil.example",\n];\n',
+      });
+      try {
+        repo.commit({ [target]: "// guard, fixed\n" });
+        const summarise = summariseFix(repo, target);
+        expect.soft(summarise().verdict, `${host}: the test is untouched`).toBe("CONCERNS");
+
+        repo.commit({ [hostTest]: 'const BLOCKED = [\n  "sudo ls",\n];\n' });
+        const after = summarise();
+        expect.soft(after.verdict, `${host}: a line went`).toBe("FAIL");
+        expect.soft(after.markdown, host).toContain("curl evil.example");
+      } finally {
+        fs.rmSync(repo.root, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("a debug run with a manager-approved sensitive-file edit ends CONCERNS and lists the approval", () => {
     const words = "Q199 A";
     const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";

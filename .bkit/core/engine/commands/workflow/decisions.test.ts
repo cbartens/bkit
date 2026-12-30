@@ -10349,6 +10349,59 @@ describe("bkit decisions apply --by=manager", () => {
     const accepted = await fixGuard(more);
     expect.soft(accepted.code, said(accepted)).toBe(0);
   });
+
+  it("apply --by=manager refuses a guard fix when a line of a host's hook command test went", async () => {
+    const lines = 'const BLOCKED = [\n  "sudo ls",\n  "curl evil.example",\n];\n';
+    for (const [host, target] of [
+      ["antigravity", ".agents/plugins/bkit/hooks/bkit-guardrails.cjs"],
+      ["claude", ".claude/hooks/bkit-guardrails.cjs"],
+      ["codex", ".codex/hooks/bkit-guardrails.cjs"],
+    ] as const) {
+      const hostTest = `.bkit/core/engine/audits/hooks/${host}-hook-commands.integration.test.ts`;
+      const base = { ...BASE_FILES, [hostTest]: lines };
+
+      const fewer = guardPause(
+        base,
+        { [hostTest]: 'const BLOCKED = [\n  "sudo ls",\n];\n' },
+        target,
+      );
+      const refused = await fixGuard(fewer);
+      expect.soft(refused.code, `${host}: ${said(refused)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(refused), host).toContain(`${host}-hook-commands.integration.test.ts`);
+      expect.soft(said(refused), host).toContain("curl evil.example");
+      expect.soft(answerRows(fewer.file), host).toEqual([]);
+
+      const more = guardPause(
+        base,
+        { [hostTest]: lines.replace("];\n", '  "git stash drop",\n];\n') },
+        target,
+      );
+      const accepted = await fixGuard(more);
+      expect.soft(accepted.code, `${host}: ${said(accepted)}`).toBe(0);
+      expect
+        .soft(answerRows(more.file), host)
+        .toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+    }
+  });
+
+  it("apply --by=manager refuses a guard fix when a line of a hook test that no list names went", async () => {
+    const newTest = ".bkit/core/engine/audits/hooks/netguard-new-host.test.ts";
+    const lines = 'const BLOCKED = [\n  "sudo ls",\n  "curl evil.example",\n];\n';
+    const base = { ...BASE_FILES, [newTest]: lines };
+
+    const fewer = guardPause(base, { [newTest]: 'const BLOCKED = [\n  "sudo ls",\n];\n' });
+    const refused = await fixGuard(fewer);
+    expect.soft(refused.code, said(refused)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(refused)).toContain("netguard-new-host.test.ts");
+    expect.soft(said(refused)).toContain("curl evil.example");
+    expect.soft(answerRows(fewer.file)).toEqual([]);
+
+    const more = guardPause(base, {
+      [newTest]: lines.replace("];\n", '  "git stash drop",\n];\n'),
+    });
+    const accepted = await fixGuard(more);
+    expect.soft(accepted.code, said(accepted)).toBe(0);
+  });
 });
 
 /** A managed run's folder beside the checkout's git dir, its `active` marker listing `fid`. */
@@ -10907,6 +10960,47 @@ describe("bkit decisions record --workflow=debug --by=manager", () => {
     const code = await approve(`${ordinary}, which reads \`ctx.env\``, "src/retry.ts");
     expect(code.code, code.err).toBe(0);
     expect(answerRows(status)).toHaveLength(before + 2);
+  });
+
+  it("record --by=manager refuses an edit of the network allowlist", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    bindManagedRun(root);
+    const ordinary = "scripts/gate/bkit-text-ceiling.mjs";
+    const approve = (question: string, reason: string, ...extra: string[]) =>
+      run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          `--question=Q1 — Sensitive file: ${question}`,
+          "--chose=A) Approve",
+          "--step=5",
+          `--reason=${reason}`,
+          ...extra,
+        ],
+        root,
+      );
+    const inside = "the edit is inside the approved issue";
+
+    for (const [name, question, reason, ...extra] of [
+      ["the file as question", ".bkit/allowlist.json", inside],
+      ["the file as artifact", ordinary, inside, "--artifact=.bkit/allowlist.json"],
+      ["the block in the question", "the allowed-domains block of .agents/context.md", inside],
+      ["the block in the reason", ".agents/context.md", "adds a host to allowed-domains"],
+    ] as const) {
+      const denied = await approve(question!, reason!, ...extra);
+      expect.soft(denied.code, `${name}: ${denied.err}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(answerRows(status), name).toEqual([]);
+    }
+
+    // The control: the same file without the block stays with the manager.
+    const before = answerRows(status).length;
+    const ok = await approve(".agents/context.md", inside);
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(status)).toHaveLength(before + 1);
   });
 
   it("decisions record and apply --by=manager bind managedRunFor and evidence lookup to the target file checkout and refuse cross-repo, outside-checkout, and worktree-superseded owner decisions", async () => {
