@@ -10036,6 +10036,88 @@ describe("bkit decisions apply --by=manager", () => {
     manager(p.root, p.file, "--answer=Q1=B", "--step=2", "--reason=the guard misses a case");
   const BASE_FILES = { [HARD_CASES]: hardCases(BASE_CASES), [CASES_TEST]: BASE_TEST };
 
+  it("apply --by=manager writes the guard files that the question names onto its row", async () => {
+    /** A checkout with the cases intact and a pause of one question, `title` and `text`. */
+    const asking = (title: string, text: string) => {
+      const { root, logs } = checkout();
+      bind(root);
+      commitFiles(root, { [GUARD_FILE]: "// guard\n", ...BASE_FILES });
+      gitAt(root, "update-ref", "refs/remotes/origin/dev", "HEAD");
+      gitAt(root, "switch", "-q", "-c", "feat/7-x");
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        [
+          `**Q1 — ${title}:** ${text}`,
+          "A) Accept — the item is recorded as accepted",
+          "B) Fix now — a fix task is added to the plan",
+          "C) Stop — the run ends here",
+          "Recommended: B) Fix now — step 1: fix required",
+          "Default if unanswered: the run waits for you; taken as B when nobody can be asked",
+          "",
+        ],
+      );
+      return { root, file };
+    };
+    const answer = async (
+      p: { root: string; file: string },
+      letter: string,
+      reason: string,
+      ...extra: string[]
+    ) => {
+      const others = ["A", "B", "C"].filter((l) => l !== letter);
+      const r = await manager(
+        p.root,
+        p.file,
+        `--answer=Q1=${letter}`,
+        "--step=2",
+        ...others.map((l) => `--ruled-out=${l}=2`),
+        `--reason=${reason}`,
+        ...extra,
+      );
+      expect(r.code, said(r)).toBe(0);
+      return answerRows(p.file);
+    };
+    const TITLE = `Task 4 in ${GUARD_FILE}`;
+    const TEXT = `Fix \`${LEXER}\`, which misses a case.`;
+
+    const fixed = asking(TITLE, TEXT);
+    const rows = await answer(fixed, "B", "the guard misses a case");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.guardFiles).toEqual([GUARD_FILE, LEXER]);
+
+    const lone = await run(
+      ["decisions", "apply", `--file=${fixed.file}`, "--fix-task=Q1=31"],
+      fixed.root,
+    );
+    expect(lone.code, said(lone)).toBe(0);
+    expect(answerRows(fixed.file)).toHaveLength(2);
+    expect(answerRows(fixed.file)[1]).toMatchObject({
+      fixTask: 31,
+      guardFiles: [GUARD_FILE, LEXER],
+    });
+
+    const withTask = await answer(
+      asking(TITLE, TEXT),
+      "B",
+      "the guard misses a case",
+      "--fix-task=Q1=31",
+    );
+    expect(withTask[0]).toMatchObject({ fixTask: 31, guardFiles: [GUARD_FILE, LEXER] });
+
+    const stopped = await answer(asking(TITLE, TEXT), "C", "the gap needs the owner");
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]).not.toHaveProperty("guardFiles");
+
+    const mentioned = await answer(
+      asking("Task 4", "The retry has no cap."),
+      "B",
+      `fixes the retry, leaves ${LEXER} alone`,
+    );
+    expect(mentioned).toHaveLength(1);
+    expect(mentioned[0]).not.toHaveProperty("guardFiles");
+  });
+
   it("apply --by=manager refuses a guard fix when a must-block case changed or went", async () => {
     const changes: Array<[string, Record<string, string>, string]> = [
       [
@@ -10789,6 +10871,42 @@ describe("bkit decisions record --workflow=debug --by=manager", () => {
     const help = await runAsGiven(["decisions", "record", "--help"], root);
     expect(help.code, help.err).toBe(0);
     expect.soft(help.json.exitCodes[String(EXIT_OWNER_ONLY)]).toContain(named);
+  });
+
+  it("record --by=manager tests the artifact as a path", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    bindManagedRun(root);
+    const approve = (question: string, artifact: string) =>
+      run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          `--question=Q1 — Sensitive file: ${question}`,
+          "--chose=A) Approve",
+          "--step=5",
+          "--reason=the edit is inside the approved issue",
+          `--artifact=${artifact}`,
+        ],
+        root,
+      );
+    const ordinary = "scripts/gate/bkit-text-ceiling.mjs";
+
+    for (const artifact of ["x.key", "options.env"]) {
+      const denied = await approve(ordinary, artifact);
+      expect.soft(denied.code, `${artifact}: ${denied.err}`).toBe(EXIT_OWNER_ONLY);
+    }
+    expect.soft(answerRows(status)).toEqual([]);
+
+    const before = answerRows(status).length;
+    const source = await approve(ordinary, "src/retry.ts");
+    expect(source.code, source.err).toBe(0);
+    const code = await approve(`${ordinary}, which reads \`ctx.env\``, "src/retry.ts");
+    expect(code.code, code.err).toBe(0);
+    expect(answerRows(status)).toHaveLength(before + 2);
   });
 
   it("decisions record and apply --by=manager bind managedRunFor and evidence lookup to the target file checkout and refuse cross-repo, outside-checkout, and worktree-superseded owner decisions", async () => {

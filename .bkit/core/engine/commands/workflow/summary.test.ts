@@ -3708,6 +3708,205 @@ describe("buildSummary", () => {
     }
   });
 
+  const LEXER_GUARD = ".bkit/core/hooks/shell-lex.js";
+  const RUN_STATUS = `${LOG}/status.jsonl`;
+  const statusLine = (r: object) => `${JSON.stringify(r)}\n`;
+
+  /** Runs `bkit` with `argv` in `root` and expects it to succeed. */
+  const bkitIn = async (root: string, argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand([...argv, "--json"], COMMANDS, {
+      cwd: root,
+      classicVerbs: new Set(),
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+    expect(code, `${argv.join(" ")}: ${out.join("")}${err.join("")}`).toBe(0);
+  };
+
+  /** Writes a verify pause at `rel` with one question, and the row that counts it. */
+  const countedPause = (
+    repo: ReturnType<typeof guardRepo>,
+    rel: string,
+    title: string,
+    text: string,
+    at: string,
+  ) => {
+    repo.write(
+      rel,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "Verify attempt: 1",
+        "",
+        `**Q1 — ${title}:** ${text}`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — step 1: fix required",
+        "Default if unanswered: the run waits for you; taken as B when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      path.join(repo.root, RUN_STATUS),
+      statusLine({ type: "decision-counts", workflow: "build", at, file: rel }),
+    );
+  };
+
+  /** What a summary says about the guard check. */
+  const guardOutcome = ({ verdict, markdown }: { verdict: string; markdown: string }) => ({
+    verdict,
+    guardLine: markdown.includes("Manager-approved guard fix"),
+    lostCase: markdown.includes("git stash clear"),
+  });
+
+  /**
+   * A managed build run in a new repo: the manager answers `Fix now` to the question `title` and
+   * `text` with `reason`, the fix drops a must-block case, and `workflows start` starts the build
+   * again. `roots` gets the repo, for the caller to remove.
+   */
+  const approveThenRestart = async (
+    roots: string[],
+    title: string,
+    text: string,
+    reason: string,
+  ) => {
+    const repo = guardRepo({
+      [LEXER_GUARD]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    roots.push(repo.root);
+    repo.commit({ [LEXER_GUARD]: "// guard, fixed\n" });
+    repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+    repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
+    repo.write(".git/bkit-outbox/manage/1/active", "412-export-csv\n");
+    repo.write(
+      RUN_STATUS,
+      statusLine({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-01-01T00:00:00Z",
+        decisionLayout: "rows",
+      }),
+    );
+    countedPause(repo, DEC, title, text, "2026-01-01T00:01:00Z");
+
+    await bkitIn(repo.root, [
+      "decisions",
+      "apply",
+      "--by=manager",
+      `--file=${path.join(repo.root, DEC)}`,
+      "--answer=Q1=B",
+      "--step=2",
+      "--ruled-out=A=2",
+      `--reason=${reason}`,
+      "--runner-up=Accept: the gap would ship",
+      "--overturns=none",
+    ]);
+    // A fixed time, so the answer is well over a second older than the restart.
+    const rows = fs
+      .readFileSync(path.join(repo.root, RUN_STATUS), "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const answers = rows.filter((r) => r.type === "decision-answer");
+    expect(answers).toHaveLength(1);
+    answers[0]!.at = "2026-01-01T00:02:00Z";
+    // The build-decision step that routes the answered pause.
+    const routed = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-decision",
+      status: "DONE",
+      attempt: 1,
+      at: "2026-01-01T00:03:00Z",
+      artifacts: [DEC],
+    };
+    repo.write(RUN_STATUS, [...rows, routed].map(statusLine).join(""));
+
+    repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+    const sameRun = guardOutcome(await summaryOf(repo, "build"));
+
+    fs.appendFileSync(
+      path.join(repo.root, RUN_STATUS),
+      statusLine({ type: "workflow-done", workflow: "build", at: "2026-01-01T01:00:00Z" }),
+    );
+    await bkitIn(repo.root, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      "--fid=412-export-csv",
+      `--file=${path.join(repo.root, RUN_STATUS)}`,
+    ]);
+    expect(fs.existsSync(path.join(repo.root, DEC))).toBe(false);
+    expect(fs.existsSync(path.join(repo.root, LOG, "build-run-1", path.basename(DEC)))).toBe(true);
+    return { repo, sameRun, restarted: guardOutcome(await summaryOf(repo, "build")) };
+  };
+
+  it("a guard fix approved before a restart is still checked when workflows start moved its question away", async () => {
+    const inText = `Fix \`${LEXER_GUARD}\`, which misses a case.`;
+    const plain = "The retry has no cap.";
+    const why = "the gate misses a case";
+    const roots: string[] = [];
+    try {
+      const both = await approveThenRestart(roots, "Task 4", inText, `fix ${LEXER_GUARD}`);
+      const textOnly = await approveThenRestart(roots, "Task 4", inText, why);
+      const titled = await approveThenRestart(roots, `Task 4 [${LEXER_GUARD}:3]`, plain, why);
+      const reasonOnly = await approveThenRestart(
+        roots,
+        "Task 4",
+        plain,
+        `fixes the retry, leaves ${LEXER_GUARD} alone`,
+      );
+      const answered = await approveThenRestart(roots, "Task 4", inText, why);
+
+      // The owner answers a question of the new run: same title, same guard file.
+      const next = `${LOG}/build-decision-2-1.md`;
+      const asks = `Keep the change to \`${LEXER_GUARD}\`?`;
+      countedPause(answered.repo, next, "Task 4", asks, "2026-01-02T00:00:00Z");
+      await bkitIn(answered.repo.root, [
+        "decisions",
+        "apply",
+        "--by=owner",
+        `--file=${path.join(answered.repo.root, next)}`,
+        "--answer=Q1=A",
+      ]);
+      const owned = guardOutcome(await summaryOf(answered.repo, "build"));
+
+      const fail = { verdict: "FAIL", guardLine: true, lostCase: true };
+      const clear = {
+        verdict: expect.not.stringMatching(/^FAIL$/),
+        guardLine: false,
+        lostCase: false,
+      };
+      expect({
+        both: both.sameRun,
+        textOnly: textOnly.sameRun,
+        titled: titled.sameRun,
+        reasonOnly: reasonOnly.sameRun,
+        answered: answered.sameRun,
+      }).toEqual({ both: fail, textOnly: fail, titled: fail, reasonOnly: clear, answered: fail });
+      expect({
+        both: both.restarted,
+        textOnly: textOnly.restarted,
+        titled: titled.restarted,
+        reasonOnly: reasonOnly.restarted,
+        answered: answered.restarted,
+        owned,
+      }).toEqual({
+        both: fail,
+        textOnly: fail,
+        titled: fail,
+        reasonOnly: clear,
+        answered: fail,
+        owned: clear,
+      });
+    } finally {
+      for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("a guard fix that names the shell lexer gives FAIL when a case went", () => {
     const lexer = ".bkit/core/hooks/shell-lex.js";
     const repo = guardRepo({
