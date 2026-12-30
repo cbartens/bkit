@@ -4,12 +4,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync as rawSpawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync as rawMkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -2318,6 +2320,187 @@ test(
     assert.equal(existsSync(fixture.file("finished")), true);
     assert.equal(existsSync(fixture.file("later")), false);
     assert.equal(isRunning(pid), false);
+  },
+);
+
+test(
+  "a PATH folder that may not be entered changes nothing about a --shell run",
+  { skip: process.platform === "win32", timeout: 12000 },
+  () => {
+    const base = resolve("tmp");
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, "awake-path-"));
+    // Looking into `locked` throws for any user but `root`; a link to itself throws for `root` too.
+    const locked = join(dir, "locked");
+    const loop = join(dir, "loop");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    symlinkSync(loop, loop);
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [script, "--shell", "echo start; sleep 1; echo end"],
+        {
+          encoding: "utf8",
+          timeout: FIXTURE_DEADLINE_MS,
+          env: { ...process.env, PATH: `${locked}:${loop}:${process.env.PATH}` },
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "start\nend\n");
+    } finally {
+      chmodSync(locked, 0o700);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal also stops a recorded process outside the terminal's group",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    // `python3` gives a real terminal on Linux and macOS alike; `script` differs between the two.
+    const probe = rawSpawnSync("python3", ["-c", "import os, pty; os.waitstatus_to_exitcode"]);
+    if (probe.status !== 0) {
+      t.skip(`no pseudo-terminal: python3 3.9 or later with pty is missing on ${process.platform}`);
+      return;
+    }
+    const base = resolve("tmp");
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, "awake-tty-"));
+    const file = (name) => join(dir, name);
+    // Starts the command as the foreground group of a new terminal, types Ctrl-C there once a
+    // byte arrives on stdin, and exits with the command's status.
+    writeFileSync(
+      file("terminal.py"),
+      [
+        "import os, pty, select, sys",
+        "pid, terminal = pty.fork()",
+        "if pid == 0:",
+        "    os.execv(sys.argv[1], sys.argv[1:])",
+        "with open(os.path.join(os.path.dirname(__file__), 'wrapper'), 'w') as receipt:",
+        "    receipt.write(str(pid))",
+        "watched = [0, terminal]",
+        "while True:",
+        "    ready = select.select(watched, [], [], 0.02)[0]",
+        "    if 0 in ready:",
+        "        if os.read(0, 1):",
+        "            os.write(terminal, bytes([3]))",
+        "        else:",
+        "            watched.remove(0)",
+        "    if terminal in ready:",
+        "        try:",
+        "            output = os.read(terminal, 4096)",
+        "        except OSError:",
+        "            output = b''",
+        "        if output:",
+        "            os.write(1, output)",
+        "        else:",
+        "            watched.remove(terminal)",
+        "    done, status = os.waitpid(pid, os.WNOHANG)",
+        "    if done:",
+        "        code = os.waitstatus_to_exitcode(status)",
+        "        sys.exit(code if code >= 0 else 128 - code)",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      file("helper.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      process.on("SIGINT", () => {
+        fs.writeFileSync(path.join(__dirname, "cancelled"), "SIGINT");
+        process.exit(0);
+      });
+      fs.writeFileSync(path.join(__dirname, "helper"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    // The starter stays long enough for the wrapper to record the helper, then leaves it behind.
+    writeFileSync(
+      file("starter.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const { spawn } = require("node:child_process");
+      spawn(process.execPath, [path.join(__dirname, "helper.cjs")], {
+        detached: true,
+        stdio: "ignore",
+      }).unref();
+      const wait = setInterval(() => {
+        if (!fs.existsSync(path.join(__dirname, "helper"))) return;
+        clearInterval(wait);
+        setTimeout(() => {}, 1500);
+      }, 20);
+    `,
+    );
+    // Stands for a long command in the wrapper's own group, and counts the INTs that reach it.
+    writeFileSync(
+      file("stayer.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      let interrupts = 0;
+      process.on("SIGINT", () => {
+        fs.writeFileSync(path.join(__dirname, "interrupts"), String(++interrupts));
+        setTimeout(() => process.exit(130), 300);
+      });
+      fs.writeFileSync(path.join(__dirname, "stayer"), String(process.pid));
+      setTimeout(() => process.exit(0), 60000);
+    `,
+    );
+    const run = (name) => `${quote(process.execPath)} ${quote(file(name))}`;
+    const terminal = spawn(
+      "python3",
+      [
+        file("terminal.py"),
+        process.execPath,
+        script,
+        "--shell",
+        `${run("starter.cjs")}; ${run("stayer.cjs")}; echo later > ${quote(file("later"))}`,
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let output = "";
+    for (const stream of [terminal.stdout, terminal.stderr])
+      stream.on("data", (chunk) => (output = (output + chunk).slice(-4096)));
+    const closed = once(terminal, "close");
+    const pidIn = (name) => (existsSync(file(name)) ? Number(readFileSync(file(name), "utf8")) : 0);
+    t.after(async () => {
+      const wrapperPid = pidIn("wrapper");
+      const targets = [wrapperPid && -wrapperPid, pidIn("helper"), pidIn("stayer")];
+      for (const target of targets) {
+        if (!target) continue;
+        try {
+          process.kill(target, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+      terminal.kill("SIGKILL");
+      await closed;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await until(() => pidIn("helper") > 0, "the detached helper");
+    await until(() => pidIn("stayer") > 0, "the command after the helper's starter");
+    const helperPid = pidIn("helper");
+    const stayerPid = pidIn("stayer");
+
+    const pressed = Date.now();
+    terminal.stdin.write("c");
+    await until(() => existsSync(file("cancelled")), "SIGINT at the detached helper");
+    const code = await Promise.race([
+      closed.then(([status]) => status),
+      delay(Math.max(0, pressed + 2000 - Date.now())).then(() => "still waiting after 2 s"),
+    ]);
+
+    assert.equal(code, 130, output);
+    assert.equal(readFileSync(file("cancelled"), "utf8"), "SIGINT");
+    assert.equal(readFileSync(file("interrupts"), "utf8"), "1", "INT reaches its own group once");
+    assert.equal(existsSync(file("later")), false);
+    await until(() => !isRunning(helperPid), "helper exit");
+    assert.equal(isRunning(stayerPid), false);
   },
 );
 

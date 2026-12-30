@@ -692,6 +692,11 @@ As `root` on Linux, bkit's own test commands start without the `dac_override` an
 
 The wrapper records a `--shell` chain's process tree from the start of the command, often in the first second and then about once a second, so a cancellation also stops and waits for a process whose parent has exited. That includes a process that the chain left in the background on purpose.
 
+A cancellation reaches the chain in one of two ways:
+
+- **A signal sent to the wrapper** (such as `kill -TERM`): the wrapper passes it to the shell, to the shell's children and to each recorded process whose parent has exited.
+- **A Ctrl-C at a terminal:** the terminal has already sent `SIGINT` to the wrapper's process group, so the wrapper sends it only to such processes outside that group. A background (`&`) job of the shell that outlives the shell also gets `SIGTERM`, because the shell starts such a job with `SIGINT` ignored. The wrapper does not recognise a background job that a nested script starts: if that job keeps `SIGINT` ignored, the wrapper waits for it to end.
+
 When a shell cancellation's initial process lookup is unavailable, the wrapper retries once after 50 ms if its own shell remains live. Persistent lookup failure retains the shell-only fallback and reports bounded lookup status, signal, error code and stderr details. The cancellation fixture keeps the last 4096 characters of wrapper stderr and reports the wrapper's exit state and worker markers in failed wait assertions and failed cleanup diagnostics, so JUnit failure records retain the evidence.
 
 Keep the existing test timeouts. Keep the Mac's lid open; the assertion does not guarantee protection against lid closure or an explicit sleep request. The display may sleep normally.

@@ -14,23 +14,34 @@ import { fileURLToPath } from "node:url";
 
 const DROPPED = "-dac_override,-dac_read_search";
 
-const onPath = (name) =>
-  (process.env.PATH ?? "").split(path.delimiter).some((dir) => {
-    const stat = fs.statSync(path.join(dir || ".", name), { throwIfNoEntry: false });
-    return Boolean(stat?.isFile() && stat.mode & 0o111);
-  });
+/** Whether `file` is an executable file. */
+function executable(file) {
+  // `existsSync` is false for a folder that refuses the lookup, where `statSync` throws.
+  if (!fs.existsSync(file)) return false;
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return Boolean(stat?.isFile() && stat.mode & 0o111);
+}
 
-const thisSystem = () => ({
-  platform: process.platform,
-  uid: process.getuid?.(),
-  hasSetpriv: onPath("setpriv"),
-});
+const onPath = (name) =>
+  (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .map((dir) => path.resolve(dir || ".", name))
+    .find(executable);
+
+/** This process's system; `setpriv` is the path of the one on PATH, looked up only where used. */
+function thisSystem() {
+  const { platform } = process;
+  const uid = process.getuid?.();
+  const setpriv = platform === "linux" && uid === 0 ? onPath("setpriv") : undefined;
+  return { platform, uid, hasSetpriv: Boolean(setpriv), setpriv };
+}
 
 /** The `{ cmd, args }` that starts `cmd` with `args` on `system`. */
 export function startCommand(cmd, args, system = thisSystem()) {
   if (system.platform !== "linux" || system.uid !== 0 || !system.hasSetpriv) return { cmd, args };
   return {
-    cmd: "setpriv",
+    // Spawning a bare name stops at a PATH folder that loops, so a found path is used as it is.
+    cmd: system.setpriv ?? "setpriv",
     args: [`--inh-caps=${DROPPED}`, `--bounding-set=${DROPPED}`, cmd, ...args],
   };
 }
