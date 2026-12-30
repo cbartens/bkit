@@ -74,7 +74,7 @@ tools:
    - Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, its `Out of Scope` aside.
    - A touched surface parked out of scope or missing → `CRITICAL`.
 8. Cross-reference knowledge:
-   - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine has done the fold and you have no shell, so read its query output in `related-knowledge.md`, never the ledger file.
+   - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine did the fold, so read its output in `related-knowledge.md`, never a whole ledger; search it for a key or word.
    - Search those rows and `related-failures.md` for past regressions and known failures in the touched surfaces.
    - A plan task that re-enters a known-broken pattern, or touches a surface with an unacknowledged known failure or without acknowledging its prior fixes → `CRITICAL`.
 9. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.

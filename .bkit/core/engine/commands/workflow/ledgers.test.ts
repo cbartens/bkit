@@ -3422,6 +3422,140 @@ describe("bkit ledgers query", () => {
   });
 });
 
+describe("bkit ledgers query --terms", () => {
+  const row = (kind: string, key: string, ts: number, summary: string) =>
+    JSON.stringify({
+      schema: 3,
+      ts,
+      kind,
+      key,
+      repo: "o/r",
+      bkit: { version: "6.0.0" },
+      by: { workflow: "build", step: "manual" },
+      summary,
+    });
+
+  /** 3 rows holding three words (oldest), 45 holding two, and 1 holding none. */
+  const decisions = () => {
+    const r = repo();
+    put(
+      r,
+      "docs/decisions.jsonl",
+      `${[
+        ...[1, 2, 3].map((n) => row("decision", `strong-${n}`, 1000 + n, "zebra walrus otter")),
+        ...Array.from({ length: 45 }, (_, i) =>
+          row("decision", `weak-${i + 1}`, 2001 + i, "zebra walrus"),
+        ),
+        row("decision", "unmatched", 3000, "unrelated"),
+      ].join("\n")}\n`,
+    );
+    return r;
+  };
+  const q = (r: string, ...flags: string[]) =>
+    run(r, ["query", `--root=${r}`, "--ledger=decisions", ...flags]);
+  const keys = (rows: Array<{ key: string }>) => rows.map((x) => x.key);
+
+  it("query --terms returns the strongest 40 rows with a notice naming the total", async () => {
+    const r = decisions();
+    const res = await q(r, "--terms=zebra walrus otter");
+    expect(res.code, res.err).toBe(0);
+    expect(res.json.rows).toHaveLength(40);
+    expect(keys(res.json.rows).slice(0, 4)).toEqual([
+      "strong-3",
+      "strong-2",
+      "strong-1",
+      "weak-45",
+    ]);
+    expect(res.json.total).toBe(48);
+    expect(res.json.notice).toContain("kept 40 of 48 matching lines");
+    expect(res.json.notice).toContain("Dropped content was NOT read.");
+
+    const one = await q(r, "--terms=zebra walrus", "--key=weak-1", "--status=ACTIVE", "--brief");
+    expect(one.code, one.err).toBe(0);
+    expect(one.json.rows).toEqual([{ key: "weak-1", summary: "zebra walrus" }]);
+    expect(one.json).not.toHaveProperty("notice");
+  });
+
+  it("query --terms searches the knowledge, decisions, deferrals and failures ledgers", async () => {
+    const r = repo();
+    const ledgers = [
+      ["knowledge", "knowledge"],
+      ["decisions", "decision"],
+      ["deferrals", "deferral"],
+      ["failures", "failure"],
+    ] as const;
+    for (const [ledger, kind] of ledgers) {
+      put(
+        r,
+        `docs/${ledger}.jsonl`,
+        `${[
+          row(kind, `${ledger}-hit`, 1001, "zebra walrus"),
+          row(kind, `${ledger}-miss`, 1002, "unrelated"),
+        ].join("\n")}\n`,
+      );
+    }
+    for (const [ledger] of ledgers) {
+      const res = await run(r, [
+        "query",
+        `--root=${r}`,
+        `--ledger=${ledger}`,
+        "--terms=zebra walrus",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      expect(keys(res.json.rows)).toEqual([`${ledger}-hit`]);
+    }
+  });
+
+  it("query --terms pages on and refuses a cursor cut with other words", async () => {
+    const r = decisions();
+    const first = await q(r, "--terms=zebra walrus");
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.rows).toHaveLength(40);
+    expect(first.json.nextCursor).not.toBeNull();
+
+    const next = await q(r, "--terms=zebra walrus", `--cursor=${first.json.nextCursor}`);
+    expect(next.code, next.err).toBe(0);
+    expect(next.json.rows).toHaveLength(8);
+    expect(next.json.nextCursor).toBeNull();
+    expect(next.json).not.toHaveProperty("notice");
+    expect(new Set([...keys(first.json.rows), ...keys(next.json.rows)]).size).toBe(48);
+
+    const other = await q(r, "--terms=zebra otter", `--cursor=${first.json.nextCursor}`);
+    expect(other.code).toBe(2);
+    expect(other.err).toMatch(/stale cursor/);
+    expect(other.json).toBeUndefined();
+  });
+
+  it("query --terms counts the rows of earlier pages in the notice of a later page", async () => {
+    const r = decisions();
+    const page = (...flags: string[]) => q(r, "--terms=zebra walrus", "--limit=20", ...flags);
+    const first = await page();
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.notice).toContain("kept 20 of 48 matching lines");
+
+    const second = await page(`--cursor=${first.json.nextCursor}`);
+    expect(second.code, second.err).toBe(0);
+    expect(second.json.rows).toHaveLength(20);
+    expect(second.json.notice).toContain("kept 40 of 48 matching lines");
+
+    const last = await page(`--cursor=${second.json.nextCursor}`);
+    expect(last.code, last.err).toBe(0);
+    expect(last.json.rows).toHaveLength(8);
+    expect(last.json.nextCursor).toBeNull();
+    expect(last.json).not.toHaveProperty("notice");
+  });
+
+  it("query --terms without a word says it needs one", async () => {
+    const r = decisions();
+    const res = await q(r, "--terms=   ");
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--terms");
+    expect(res.err).toMatch(/\bword\b/i);
+    expect(res.err).not.toContain("unknown flag");
+    expect(res.json).toBeUndefined();
+  });
+});
+
 describe("bkit ledgers append --operation", () => {
   const failure = (o: Record<string, unknown> = {}) => ({
     kind: "failure",

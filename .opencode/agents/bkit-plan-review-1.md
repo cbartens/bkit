@@ -72,7 +72,7 @@ tools:
    - Expansion: a plan task with no source justification → `CRITICAL`.
    - Drift: a plan task that contradicts its source design → `CRITICAL`.
 6. Cross-check the plan against the architecture docs, the knowledge rows and `docs/decisions.jsonl`:
-   - The engine has folded the ledgers and you have no shell: read `related-knowledge.md` and `related-decisions.md`, never the ledger files.
+   - Read `related-knowledge.md` and `related-decisions.md`, never a whole ledger; then search it for a key or word, highest `ts` wins.
    - A departure naming its `key` is not itself a finding; one naming none → `CRITICAL`.
    - An owner, architecture, technology or recorded-decision departure needs an open question unless approved.
 7. Generate alternatives, and identify risks, edge cases and missing considerations.
