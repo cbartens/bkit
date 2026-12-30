@@ -109,13 +109,13 @@ function onDisk(file) {
         throw err;
     }
 }
-/** True when the main checkout has a staged change to a file the move changes. */
+/** The files the move changes that have a staged change in the main checkout. */
 function stagedInTheWay(root, from, target) {
     const diff = (...args) => (git(root, ["diff", "--name-only", "--no-renames", "-z", ...args]) ?? "")
         .split("\0")
         .filter((p) => p !== "");
     const changed = new Set(diff(from, target));
-    return diff("--cached").some((p) => changed.has(p));
+    return diff("--cached").filter((p) => changed.has(p));
 }
 /**
  * True when the main checkout has an uncommitted edit to a file the move changes,
@@ -152,8 +152,9 @@ async function bringLevel(root, from, o, log) {
         return report(o, "equal", seen);
     const onDev = git(root, ["symbolic-ref", "-q", "--short", "HEAD"]) === DEV;
     // git fast-forwards over a staged change that equals the target, and so commits it away.
-    if (onDev && stagedInTheWay(root, from, target)) {
-        log(`warning: local ${DEV} sync: a staged change to a file the update changes is kept`);
+    const staged = onDev ? stagedInTheWay(root, from, target) : [];
+    if (staged.length > 0) {
+        log(`warning: local ${DEV} sync: a staged change to a file the update changes is kept: ${staged.join(", ")}`);
         return report(o, "blocked", { ...seen, reason: "edited-files" });
     }
     const moved = onDev

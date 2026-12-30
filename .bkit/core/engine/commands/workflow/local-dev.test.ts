@@ -378,6 +378,24 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     },
   );
 
+  it("a staged change to a file the update changes is kept and named in the log", async () => {
+    const { origin, clone } = withOrigin("local-staged-named");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    write(clone, "src.txt", "staged edit\n");
+    git(clone, "add", "src.txt");
+    write(clone, "docs/testing.md", "unrelated staged edit\n");
+    git(clone, "add", "docs/testing.md");
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(r.reason).toBe("edited-files");
+    expect(r.logs).toContain("a staged change to a file the update changes is kept: src.txt");
+    expect(r.logs).not.toContain("docs/testing.md");
+    expect(git(clone, "show", ":src.txt").out).toBe("staged edit");
+    expect(devTip(clone)).toBe(before);
+  });
+
   it("an edit to an unrelated file still fast-forwards and keeps the edit", async () => {
     const { origin, clone } = withOrigin("local-unrelated-edit");
     landOnDev(origin, { "src.txt": "landed\n" });
