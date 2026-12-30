@@ -1384,7 +1384,11 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
     const { origin, clone } = shipped("sync-ff");
     const r = await run(clone, ["sync-dev"]);
     expect(r.code).toBe(0);
-    expect(r.json).toEqual({ devLocal: "fast-forwarded", branch: "feat/1-x", installed: null });
+    expect(r.json).toEqual({
+      localDev: expect.objectContaining({ state: "fast-forwarded" }),
+      branch: "feat/1-x",
+      installed: null,
+    });
     expect(sha(clone, "dev")).toBe(git(origin, "rev-parse", "dev").out);
     expect(currentBranchOf(clone)).toBe("feat/1-x");
   });
@@ -1416,10 +1420,18 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
     const env = { PATH: withBin(stubBin({ [PACKAGE_RUNNER]: "exit 0" })) };
     const r = await run(clone, ["sync-dev"], env);
     expect(r.code).toBe(0);
-    expect(r.json).toEqual({ devLocal: "fast-forwarded", branch: "dev", installed: true });
+    expect(r.json).toEqual({
+      localDev: expect.objectContaining({ state: "fast-forwarded" }),
+      branch: "dev",
+      installed: true,
+    });
     expect(sha(clone)).toBe(git(origin, "rev-parse", "dev").out);
     const again = await run(clone, ["sync-dev"], env);
-    expect(again.json).toEqual({ devLocal: "current", branch: "dev", installed: null });
+    expect(again.json).toEqual({
+      localDev: expect.objectContaining({ state: "equal" }),
+      branch: "dev",
+      installed: null,
+    });
   });
 
   it("a failed install stops ship (16)", async () => {
@@ -1430,11 +1442,11 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
       PATH: withBin(stubBin({ [PACKAGE_RUNNER]: "exit 1" })),
     });
     expect(r.code).toBe(16);
-    expect(r.json).toMatchObject({ devLocal: "fast-forwarded", installed: false });
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded" }, installed: false });
     expect(r.err).toContain("dependency install failed");
   });
 
-  it("lists local-only dev commits with the command to publish them, and pushes nothing", async () => {
+  it("names the command that shows local-only dev commits, and pushes nothing", async () => {
     const { origin, clone } = shipped("sync-ahead");
     git(clone, "checkout", "-q", "dev");
     commit(clone, { "src.txt": "local code\n" }, "feat: local code");
@@ -1443,9 +1455,9 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
     const remoteBefore = git(origin, "rev-parse", "dev").out;
     const r = await run(clone, ["sync-dev"]);
     expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ devLocal: "skipped" });
-    expect(r.err).toContain("feat: local code");
-    expect(r.err).toContain("git pull --rebase origin dev && git push origin dev");
+    expect(r.json).toMatchObject({ localDev: { state: "divergent", ahead: 1, behind: 1 } });
+    expect(r.err).toContain("git log --oneline origin/dev..dev");
+    expect(r.err).not.toContain("git pull --rebase");
     expect(git(origin, "rev-parse", "dev").out).toBe(remoteBefore);
     expect(sha(clone, "dev")).toBe(local);
   });
@@ -1454,7 +1466,7 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
     const { origin, clone } = shipped("sync-narrow");
     git(clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
     const r = await run(clone, ["sync-dev"]);
-    expect(r.json).toMatchObject({ devLocal: "fast-forwarded" });
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded" } });
     expect(sha(clone, "dev")).toBe(git(origin, "rev-parse", "dev").out);
   });
 
@@ -1676,7 +1688,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
       canonicalRef: "origin/dev",
       scanResult: "clean",
       pushAttempts: 1,
-      localDev: "fast-forwarded",
+      localDev: { state: "fast-forwarded" },
     });
     expect(git(remote, "log", "-1", "--format=%s", "dev").out).toBe(DONE);
     expect(git(remote, "show", `dev:docs/plans/${M}/${FID}-design.md`).out).toBe("# design");
@@ -1802,7 +1814,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     const wip = sha(repo, "dev");
     const r = await land(repo, { BKIT_RUNTIME: "LOCAL" });
     expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ localDev: "skipped" });
+    expect(r.json).toMatchObject({ localDev: { state: "divergent", ahead: 1, behind: 1 } });
     expect(sha(repo, "dev")).toBe(wip);
     expect(git(remote, "log", "--format=%s", "dev").out).not.toContain("wip");
     expect(r.err).toContain("close-transport row not written");
@@ -1813,7 +1825,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     git(repo, "checkout", "-q", "-b", "other", "dev");
     const r = await land(repo, { BKIT_RUNTIME: "LOCAL" });
     expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ localDev: "fast-forwarded" });
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded" } });
     expect(git(repo, "branch", "--show-current").out).toBe("other");
     expect(sha(repo, "dev")).toBe(sha(remote, "dev"));
   });
@@ -1866,7 +1878,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(r.err).toContain("src/app.ts");
     expect(r.err).toContain("all of them are local dev's content");
     expect(r.err).toContain("1 commit(s) ahead of origin/dev");
-    expect(r.err).toContain("publish dev (git push origin dev)");
+    expect(r.err).toContain("inspect it with git log --oneline origin/dev..dev");
     expect(git(repo, "log", "--format=%s", "origin/dev")).not.toContain(DONE);
   });
 
@@ -2209,10 +2221,10 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(r.code).toBe(0);
     expect(git(remote, "log", "-1", "--format=%s", "dev").out).toBe(DONE);
     expect(sha(repo, "origin/dev")).toBe(sha(remote, "dev"));
-    expect(r.json).toMatchObject({ localDev: "fast-forwarded" });
+    expect(r.json).toMatchObject({ localDev: { state: "fast-forwarded" } });
   });
 
-  it("a concurrent landing already moved local dev past this close: localDev is current, no publish advice", async () => {
+  it("a concurrent landing already moved local dev past this close: localDev is equal, no publish advice", async () => {
     const { repo, remote } = fixture();
     git(repo, "checkout", "-q", "dev");
     // Right after this close's push lands, a second close lands on top of it and
@@ -2236,7 +2248,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     const r = await land(repo, { BKIT_RUNTIME: "LOCAL", PATH: withBin(bin) });
     expect(r.code).toBe(0);
     expect(git(remote, "log", "-2", "--format=%s", "dev").out).toBe(`second close\n${DONE}`);
-    expect(r.json).toMatchObject({ localDev: "current" });
+    expect(r.json).toMatchObject({ localDev: { state: "equal" } });
     expect(r.err).not.toContain("git pull --rebase origin dev && git push origin dev");
     expect(sha(repo, "dev")).toBe(sha(remote, "dev"));
   });

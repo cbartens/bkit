@@ -14,13 +14,15 @@ const UPSTREAM = `origin/${DEV}`;
 const LOCAL_REF = `refs/heads/${DEV}`;
 const UPSTREAM_REF = `refs/remotes/${UPSTREAM}`;
 /** Fetch `origin/dev`, retrying while another git process holds the ref. */
-async function fetched(root) {
+async function fetched(root, log) {
     for (let attempt = 1;; attempt++) {
         const res = fetchDev(root);
         if (res.ok)
             return true;
-        if (attempt >= TIMEOUTS.LOCAL_DEV_FETCH_ATTEMPTS || !devRefRace(res.stderr))
+        if (attempt >= TIMEOUTS.LOCAL_DEV_FETCH_ATTEMPTS || !devRefRace(res.stderr)) {
+            log(`git fetch origin ${DEV} failed: ${res.stderr}`);
             return false;
+        }
         await sleep(landBackoffMs(attempt));
     }
 }
@@ -108,7 +110,7 @@ function editsInTheWay(root, from, target) {
 /** Fetch, count and move local `dev` from `from`. */
 async function bringLevel(root, from, o, log) {
     const unfetched = () => report(o, "unavailable", { reason: "fetch-failed", from, to: from });
-    if (o.fetched !== true && !(await fetched(root)))
+    if (o.fetched !== true && !(await fetched(root, log)))
         return unfetched();
     const target = git(root, ["rev-parse", "-q", "--verify", UPSTREAM_REF]);
     if (target === null)

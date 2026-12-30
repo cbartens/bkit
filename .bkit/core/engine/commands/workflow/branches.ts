@@ -66,7 +66,7 @@ import {
   recordOnBranch,
   type SharedCheckoutRecord,
 } from "./ledgers.js";
-import { install } from "./local-dev.js";
+import { syncLocalDev } from "./local-dev.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import {
@@ -1395,7 +1395,7 @@ async function pushOwnCommits(
     case "landed":
       markRecordPushed(cwd, rec.fid, pending);
       log(
-        `pushed ${pending.length} commit(s) of the run to ${DEV} as copies on a fresh ${UPSTREAM} (${res.sha.slice(0, 12)}); local ${DEV} still holds the originals beside other commits — resync with: git pull --rebase ${REMOTE} ${DEV}`,
+        `pushed ${pending.length} commit(s) of the run to ${DEV} as copies on a fresh ${UPSTREAM} (${res.sha.slice(0, 12)}); local ${DEV} still holds the originals beside other commits — the localDev line reports what to do`,
       );
       return {
         code: EXIT.OK,
@@ -3029,22 +3029,17 @@ function maybePruneDisk(root: string, log: (m: string) => void): void {
 }
 
 /**
- * Ship Step 11: after the merge, bring local dev up to origin/dev by a pure
- * fast-forward without checking anything out, then a frozen install when the
- * main checkout is on dev and moved. Never pushes.
+ * Bring local dev level with origin/dev by hand (`syncLocalDev`) and report it.
+ * A failed fetch or a failed frozen install has its own exit code. Never pushes.
  */
-function syncDevVerb(ctx: RunContext): number {
+async function syncDevVerb(ctx: RunContext): Promise<number> {
   const root = repoRoot(ctx.cwd);
-  const fetch = fetchDev(root);
-  if (!fetch.ok) {
-    ctx.log(`git fetch ${REMOTE} ${DEV} failed: ${fetch.stderr}`);
-    return EXIT_FETCH_FAILED;
-  }
-  const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
-  const branch = currentBranch(root);
-  const installed = branch === DEV && devLocal === "fast-forwarded" ? install(root, ctx.log) : null;
+  const localDev = await syncLocalDev(root, { runtimeDevPushes: true }, ctx.log);
+  ctx.log(localDev.line);
+  if (localDev.reason === "fetch-failed") return EXIT_FETCH_FAILED;
+  const { installed } = localDev;
   maybePruneDisk(root, ctx.log);
-  ctx.emit({ devLocal, branch, installed });
+  ctx.emit({ localDev, branch: currentBranch(root), installed });
   return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
 }
 
@@ -3434,48 +3429,6 @@ async function landPr(
 }
 
 /**
- * Bring local dev up to `sha` when that is a pure fast-forward — `merge
- * --ff-only` when the main checkout is on dev, else move the branch pointer
- * alone; nothing is checked out or pushed. Local dev already past `sha` and on
- * origin/dev (a later landing fast-forwarded it) is current. Local commits
- * origin/dev lacks (listed with the command that publishes them), or git refusing
- * (an uncommitted edit the move would overwrite, dev checked out in another
- * worktree), skip it with a log line: what landed is on origin/dev either way.
- */
-function fastForwardDev(
-  root: string,
-  sha: string,
-  log: (m: string) => void,
-): "fast-forwarded" | "current" | "skipped" | "none" {
-  const local = git(root, ["rev-parse", "-q", "--verify", `refs/heads/${DEV}`]);
-  if (local === null) return "none";
-  if (local === sha) return "current";
-  const isAncestor = (a: string, b: string) =>
-    runGit(root, ["merge-base", "--is-ancestor", a, b]).ok;
-  if (!isAncestor(local, sha)) {
-    if (isAncestor(sha, local) && isAncestor(local, UPSTREAM)) return "current";
-    const ahead = (git(root, ["log", "--format=%h %s", `${UPSTREAM}..${local}`]) ?? "")
-      .split("\n")
-      .filter((l) => l !== "");
-    log(`local ${DEV} has ${ahead.length} commit(s) ${UPSTREAM} does not — not fast-forwarded:`);
-    for (const l of ahead) log(`  ${l}`);
-    log(
-      `to publish them, on ${DEV} in ${root}: git pull --rebase ${REMOTE} ${DEV} && git push ${REMOTE} ${DEV}`,
-    );
-    return "skipped";
-  }
-  const moved =
-    currentBranch(root) === DEV
-      ? runGit(root, ["merge", "--ff-only", "-q", sha])
-      : runGit(root, ["fetch", "-q", ".", `${sha}:refs/heads/${DEV}`]);
-  if (!moved.ok) {
-    log(`local ${DEV} not fast-forwarded — git refused: ${moved.stderr}`);
-    return "skipped";
-  }
-  return "fast-forwarded";
-}
-
-/**
  * Those of `paths` whose content at `spec(p)` is already local `dev`'s: work the
  * branch carries because `dev` is unpushed, not work a run in this branch made.
  * `spec` names the side to compare — the index (`:path`) or a commit (`ref:path`).
@@ -3490,15 +3443,15 @@ function localDevCopies(root: string, paths: string[], spec: (p: string) => stri
 
 /**
  * What a close refusal adds when some of the paths it names are unpushed `dev`'s
- * own content: the branch inherited them, and publishing `dev` is what unblocks
- * the close. Empty when none are, so the refusal reads as it did before.
+ * own content: the branch inherited them, and bringing local `dev` level with
+ * `origin/dev` is what unblocks the close. Empty when none are.
  */
 function unpushedDevCause(root: string, inherited: number, total: number, then: string): string {
   if (inherited === 0) return "";
   const ahead = git(root, ["rev-list", "--count", `${UPSTREAM}..${DEV}`]) ?? "?";
   const tip = git(root, ["rev-parse", "--short", DEV]) ?? DEV;
   const which = inherited === total ? "all of them" : `${inherited} of them`;
-  return `\n${which} are local ${DEV}'s content (tip ${tip}, ${ahead} commit(s) ahead of ${UPSTREAM}): this branch carries unpushed ${DEV} work — publish ${DEV} (git push ${REMOTE} ${DEV})${then}`;
+  return `\n${which} are local ${DEV}'s content (tip ${tip}, ${ahead} commit(s) ahead of ${UPSTREAM}): this branch carries unpushed ${DEV} work — inspect it with git log --oneline ${UPSTREAM}..${DEV} and bring local ${DEV} level with ${UPSTREAM} by hand (publish or drop the commits)${then}`;
 }
 
 /**
@@ -3534,6 +3487,14 @@ async function landVerb(ctx: RunContext): Promise<number> {
     fid,
     "status.jsonl",
   );
+  let close: {
+    devPushes: boolean;
+    landed: Landed;
+    fetched: boolean;
+    scanResult: string;
+    worktree: Record<string, unknown> | null;
+    lockLeft: boolean;
+  };
   try {
     const devPushes = devPushesOf(root, worktreeStatus, ctx.log);
     const branch = str(ctx.flags.branch) || (devPushes ? `feat/${fid}` : currentBranch(ctx.cwd));
@@ -3554,8 +3515,7 @@ async function landVerb(ctx: RunContext): Promise<number> {
       }));
     if (typeof landed === "number") return landed;
 
-    fetchDev(root);
-    const localDev = devPushes ? fastForwardDev(root, landed.sha, ctx.log) : null;
+    const fetched = fetchDev(root).ok;
 
     // The audit: canonical docs on origin/dev, the landed body clean, the transport recorded.
     const docs = canonicalDocs(root, landed.sha, workflow, month, fid);
@@ -3620,25 +3580,45 @@ async function landVerb(ctx: RunContext): Promise<number> {
       fid,
       token: str(ctx.flags.token),
     });
-    if (released.removeFailed) throw new Stop(EXIT_LOCK_LEFT, "Lock removal failed");
-    maybePruneDisk(root, ctx.log);
-    ctx.emit({
-      shape: landed.shape,
-      transport: landed.transport,
-      landedSha: landed.sha,
-      prNumber: landed.prNumber,
-      canonicalRef: UPSTREAM,
+    close = {
+      devPushes,
+      landed,
+      fetched,
       scanResult,
-      pushAttempts: landed.pushAttempts,
-      localDev,
       worktree,
-    });
-    return EXIT.OK;
+      lockLeft: released.removeFailed === true,
+    };
   } catch (err) {
     if (!(err instanceof Stop)) throw err;
     ctx.log(err.message);
     return err.code;
   }
+
+  // The landing is verified and the exit code is fixed: the sync only reports.
+  const { devPushes, landed, fetched, scanResult, worktree, lockLeft } = close;
+  const localDev = await syncLocalDev(
+    root,
+    { runtimeDevPushes: devPushes, landed: landed.sha, fetched },
+    ctx.log,
+  );
+  ctx.log(localDev.line);
+  if (lockLeft) {
+    ctx.log("Lock removal failed");
+    return EXIT_LOCK_LEFT;
+  }
+  maybePruneDisk(root, ctx.log);
+  ctx.emit({
+    shape: landed.shape,
+    transport: landed.transport,
+    landedSha: landed.sha,
+    prNumber: landed.prNumber,
+    canonicalRef: UPSTREAM,
+    scanResult,
+    pushAttempts: landed.pushAttempts,
+    localDev,
+    worktree,
+  });
+  return EXIT.OK;
 }
 
 function anchorStampVerb(ctx: RunContext): number {
@@ -4179,11 +4159,11 @@ export const branchesCommand: CommandSpec = {
     "sync-dev": {
       summary:
         "After a merge, fast-forward local dev to origin/dev without checking it out or pushing; frozen install when the main checkout is on dev and moved.",
-      use: "workflow",
+      use: "by-hand",
       flags: [],
       output: {
-        devLocal:
-          "fast-forwarded | current | skipped (local dev has commits origin/dev lacks, listed with the publish command, or git refused) | none (no local dev)",
+        localDev:
+          "what happened to local dev: {state: equal | fast-forwarded | ahead | divergent | blocked | unavailable | not-applicable, reason, ahead, behind, from, to, target, installed, line}; line is the one-sentence report",
         branch: "the branch the main checkout is on (unchanged)",
         installed:
           "dependency install result: true, false (failed, exit 16), null (not run: not on dev, dev did not move, or no package.json)",
@@ -4233,7 +4213,7 @@ export const branchesCommand: CommandSpec = {
         scanResult: "the landed commit body's scan: clean",
         pushAttempts: "dev pushes the direct close took (0 for a PR close)",
         localDev:
-          "fast-forwarded | current | skipped (local commits, or git refused) | none (no local dev) | null (runtime does not push dev)",
+          "what happened to local dev: {state: equal | fast-forwarded | ahead | divergent | blocked | unavailable | not-applicable, reason, ahead, behind, from, to, target, installed, line}; line is the one-sentence report",
         worktree: "the worktree removal result (runtime pushes dev), else null",
         stage:
           "exit 80 only: open (create the PR via MCP with title / body / base / head) | merge (merge via MCP with subject, empty body)",

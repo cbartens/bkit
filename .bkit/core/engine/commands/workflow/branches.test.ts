@@ -2012,7 +2012,8 @@ describe(
       expect(r.json?.sha).not.toBe(sha(clone));
       expect(remoteLog(origin)).toContain("fix: the run's commit");
       expect(remoteLog(origin)).not.toContain("foreign: made before the run");
-      expect(r.err).toContain("git pull --rebase origin dev");
+      expect(r.err).toContain("still holds the originals beside other commits");
+      expect(r.err).not.toContain("git pull --rebase");
     });
 
     it("replay build callback cherry-picks exactly the recorded SHAs", () => {

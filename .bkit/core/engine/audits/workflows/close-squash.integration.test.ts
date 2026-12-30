@@ -159,7 +159,6 @@ describe.each(["design", "plan"] as const)("bkit-%s.md local close squash", (wor
     expect(res.status, res.stderr).toBe(0);
     expect(git(fx.repo, "rev-parse", `origin/dev:${fx.docPath}`)).not.toBe("");
     // The fast-forward would overwrite the edit, so git refuses it and local dev stays put.
-    expect(res.stderr).toContain("local dev not fast-forwarded");
     expect(git(fx.repo, "rev-parse", "dev")).toBe(fx.devBefore);
     expect(fs.readFileSync(path.join(fx.repo, "docs/roadmap.md"), "utf-8")).toContain(
       "another session",

@@ -69,11 +69,14 @@ export interface LocalDevOptions {
 }
 
 /** Fetch `origin/dev`, retrying while another git process holds the ref. */
-async function fetched(root: string): Promise<boolean> {
+async function fetched(root: string, log: (message: string) => void): Promise<boolean> {
   for (let attempt = 1; ; attempt++) {
     const res = fetchDev(root);
     if (res.ok) return true;
-    if (attempt >= TIMEOUTS.LOCAL_DEV_FETCH_ATTEMPTS || !devRefRace(res.stderr)) return false;
+    if (attempt >= TIMEOUTS.LOCAL_DEV_FETCH_ATTEMPTS || !devRefRace(res.stderr)) {
+      log(`git fetch origin ${DEV} failed: ${res.stderr}`);
+      return false;
+    }
     await sleep(landBackoffMs(attempt));
   }
 }
@@ -178,7 +181,7 @@ async function bringLevel(
   log: (message: string) => void,
 ): Promise<LocalDevSync> {
   const unfetched = () => report(o, "unavailable", { reason: "fetch-failed", from, to: from });
-  if (o.fetched !== true && !(await fetched(root))) return unfetched();
+  if (o.fetched !== true && !(await fetched(root, log))) return unfetched();
   const target = git(root, ["rev-parse", "-q", "--verify", UPSTREAM_REF]);
   if (target === null) return unfetched();
   const counts = git(root, ["rev-list", "--left-right", "--count", `${from}...${target}`]);

@@ -120,6 +120,7 @@ The local `dev` sync (`commands/workflow/local-dev.ts`) logs under the calling c
 
 - `Local dev:` — the result sentence, in the output's `localDev.line` and wherever a command logs it.
 - `local dev sync` — `warning: local dev sync hit an internal error: {stack}`, or `warning: local dev sync could not count {from}...{target}`; the command's exit code is unchanged.
+- `git fetch origin dev failed` — `git fetch origin dev failed: {stderr}`, when the sync's own fetch fails.
 
 ### `[bkit-decisions]` prefix
 

@@ -930,7 +930,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     expect(r.err).toContain("1 commit(s) of unpushed dev");
     expect(r.err).toContain(`tip ${tip}`);
     expect(r.err).toContain("this branch cannot land");
-    expect(r.err).toContain("git push origin dev");
+    expect(r.err).toContain("git log --oneline origin/dev..dev");
 
     // The same worktree resumes for build, whose PR carries dev's work by design.
     const build = await setup(f.repo, "build", "--worktrees");
