@@ -631,7 +631,7 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** A plan that changes a file misses the open deferrals that name it only in `source`, the field where bkit stores each deferred challenge finding's file, so reviewers do not see most known open problems in that file
+- [x] **TASK 9:** A plan that changes a file misses the open deferrals that name it only in `source`, the field where bkit stores each deferred challenge finding's file, so reviewers do not see most known open problems in that file
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2983` · **Round:** 2
   - **DONE WHEN:** `rowsNamingPlan` also reads the path in a row's `source`, with its `:line` or `#…` suffix cut, so such a row is listed as naming the exact file; `bkit ledgers triage` and `featureDeferrals` behave as before; and `dist/` is rebuilt
   - **TEST FIRST:**
