@@ -37,3 +37,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:07:15Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-install-skills/-/1/comment","hash":"89999e27e175ec3408266f8fad1bd1c4051b3617ce7232240a2dfbd1648336a5","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8206934777","at":"2026-12-30T02:07:16Z"}
 {"type":"step-done","workflow":"build","step":"build-install-skills","status":"DONE","at":"2026-12-30T02:07:16Z","parentSha":"cf267b5cf88020a8c32535fb3ca4583c3f9dca4a","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-install-skills.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:07:19Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:07:19Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:07:22Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T02:07:22Z","parentSha":"338ac62318af3edcbd2307c5491129c9cf062a89","artifacts":[],"group":1,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:07:22Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:12:03Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/1/1/comment","hash":"9310cfa62083d556caa88849341d51b7dd83a489769ffbcb0c95a8b69b85e947","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8207039256","at":"2026-12-30T02:12:04Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T02:12:04Z","parentSha":"338ac62318af3edcbd2307c5491129c9cf062a89","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-plan-tests-1-log.md"],"verdict":"PASS","attempt":1,"group":1}

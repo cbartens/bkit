@@ -3446,6 +3446,99 @@ describe("bkit tests plan-check", () => {
     ).toEqual([]);
   });
 
+  /** A build input file: an older issue body, then the one whose conditions the owner accepted. */
+  const writeInput = (criteria: string[], decisions: string[]) =>
+    fs.writeFileSync(
+      path.join(cwd, "input.md"),
+      [
+        "## Session Prompt",
+        "",
+        "Build it.",
+        "",
+        "## Issue description",
+        "",
+        "### Success Criteria",
+        "",
+        "- A criterion an earlier version of the issue dropped.",
+        "",
+        "## Issue description",
+        "",
+        "### Success Criteria",
+        "",
+        ...criteria,
+        "",
+        "### Open Questions & Assumptions",
+        "",
+        ...decisions,
+        "- **Assumption:** A condition written only in a task line is not checked.",
+        "",
+      ].join("\n"),
+    );
+  /** A plan that passes the check, with `lines` outside its task blocks. */
+  const converted = (...lines: string[]) =>
+    write("plan.md", lines.join("\n"), groupBlock(1, okTask(1)));
+  const KEPT = "- A takeover group that a `Fix now` task adds is reported pending.";
+  const LOST = "- A converted plan that lost a line is refused.";
+  const DECIDED =
+    "- **Decided (owner, 2026-12-29):** An interrupted takeover keeps today's fallback.";
+
+  it("plan-check refuses a converted plan that lost a success criterion", async () => {
+    writeInput([KEPT, LOST], []);
+    converted("## Success Criteria", "", KEPT);
+    expect((await check()).code).toBe(0);
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(1);
+    expect(r.json.problems).toEqual([
+      expect.objectContaining({
+        kind: "accepted",
+        message: expect.stringContaining("A converted plan that lost a line is refused."),
+      }),
+    ]);
+    expect(report()).toContain("`accepted`");
+
+    const missing = await check("--input=nope.md");
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain("nope.md does not exist");
+  });
+
+  it("plan-check refuses a converted plan that lost an owner decision", async () => {
+    writeInput([KEPT], [DECIDED]);
+    converted("## Success Criteria", "", KEPT);
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(1);
+    expect(r.json.problems).toEqual([
+      expect.objectContaining({
+        kind: "accepted",
+        message: expect.stringContaining("An interrupted takeover keeps today's fallback."),
+      }),
+    ]);
+  });
+
+  it("plan-check accepts a condition with other markers or quoted under Dropped", async () => {
+    writeInput([KEPT, LOST], [DECIDED]);
+    converted(
+      "## Success Criteria",
+      "",
+      "1. A takeover group   that a `Fix now` task adds is reported pending.",
+      "",
+      "Decided (owner, 2026-12-29): An interrupted takeover keeps today's fallback.",
+      "",
+      "### Dropped",
+      "",
+      "* **A converted plan that lost a line is refused.**",
+      "  Replaced by https://github.com/o/r/issues/1#issuecomment-2",
+    );
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.problems).toEqual([]);
+
+    // An input holding no accepted condition changes nothing.
+    fs.writeFileSync(path.join(cwd, "input.md"), "## Session Prompt\n\nBuild it.\n");
+    const none = await check("--input=input.md");
+    expect(none.code, none.err).toBe(0);
+    expect(none.json.problems).toEqual([]);
+  });
+
   it("plan-check refuses a task without DONE WHEN", async () => {
     write("plan.md", groupBlock(1, okTask(1), taskBlock(2, testFirstField(1))));
     const r = await check();

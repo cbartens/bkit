@@ -19,10 +19,12 @@ import {
   loopAutoStopped,
   newPauseProblem,
   openDecision,
+  openTakeoverGroups,
   optionAnswer,
   parseDecisionItems,
   parseUnprovenTitle,
   pauseStatus,
+  pendingTakeoverGroups,
   planReviewSensitiveChanges,
   planUntickedSensitiveChanges,
   resolveGroupStartSha,
@@ -3666,5 +3668,75 @@ describe("the questionHash of a plan review answer", () => {
       expect.soft(problemOf(plan, advised), name).toBeNull();
     }
     expect(problemOf(oneLinePlan, [...oneLine, "Choosing Accept approves them."])).toBeNull();
+  });
+});
+
+describe("takeover groups that a Fix now task adds", () => {
+  /** One task in its own group, or several sharing one; each names one test per `[file, name]`. */
+  const takeoverPlan = (groups: Array<Array<[task: number, tests: Array<[string, string]>]>>) =>
+    groups
+      .map((tasks, g) =>
+        [
+          `<!-- bkit:group ${g + 1} start -->`,
+          `### TASK GROUP ${g + 1}: group`,
+          ...tasks.map(([n, tests]) =>
+            [
+              `<!-- bkit:task ${n} start -->`,
+              `- [ ] **TASK ${n}:** a task`,
+              "  - **DONE WHEN:** passes",
+              "  - **TEST FIRST:**",
+              ...tests.map(([file, name]) => `    - \`${file}\` \`${name}\` fails`),
+              `<!-- bkit:task ${n} end -->`,
+            ].join("\n"),
+          ),
+          `<!-- bkit:group ${g + 1} end -->`,
+        ].join("\n"),
+      )
+      .join("\n\n");
+  /** The row `decisions apply --fix-task` writes for a `Fix now` answer. */
+  const fixNow = (fixTask: number) => answerRow(1, "Fix now", { fixTask });
+  const redRow = (group: number, task: number, test: string, testName: string) =>
+    statusRow("step-done", {
+      step: "build-tests-red",
+      status: "DONE",
+      group,
+      tests: [{ task, test, testName }],
+    });
+  const statusOfRows = (rows: object[]) => path.join(rowDir("", rows).logDir, "status.jsonl");
+  const A: [string, string] = ["src/a.test.ts", "adds a row"];
+  const B: [string, string] = ["src/b.test.ts", "counts rows"];
+
+  it("a Fix now takeover group with no build-takeover row is pending until its red is recorded", () => {
+    const plan = takeoverPlan([[[1, [A]]], [[2, [A]]]]);
+    const pending = statusOfRows([fixNow(2)]);
+    expect(pendingTakeoverGroups(plan, pending)).toEqual([{ group: 2, tasks: [2] }]);
+    expect(openTakeoverGroups(plan, pending)).toEqual(new Set([2]));
+
+    const recorded = statusOfRows([fixNow(2), redRow(2, 2, ...A)]);
+    expect(pendingTakeoverGroups(plan, recorded)).toEqual([]);
+
+    // The answer names one task of the group; another task of that group takes the test over.
+    const sibling = takeoverPlan([
+      [[1, [A]]],
+      [
+        [2, [B]],
+        [3, [A]],
+      ],
+    ]);
+    expect(pendingTakeoverGroups(sibling, pending)).toEqual([{ group: 2, tasks: [3] }]);
+  });
+
+  it("only the Fix now takeover is pending when a later group plans its own takeover", () => {
+    const plan = takeoverPlan([
+      [
+        [1, [A]],
+        [4, [B]],
+      ],
+      [[2, [A]]],
+      [[3, [B]]],
+    ]);
+    const status = statusOfRows([fixNow(2)]);
+    expect(pendingTakeoverGroups(plan, status)).toEqual([{ group: 2, tasks: [2] }]);
+    expect(openTakeoverGroups(plan, status)).toEqual(new Set([2]));
   });
 });
