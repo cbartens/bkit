@@ -1083,7 +1083,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 19 start -->
 
-- [ ] **TASK 19:** A design or plan close is stopped while `branches land` runs the local `dev` install after the landing, a re-run says "nothing landed", and the Failure Path marks a landed plan as failed
+- [x] **TASK 19:** A design or plan close is stopped while `branches land` runs the local `dev` install after the landing, a re-run says "nothing landed", and the Failure Path marks a landed plan as failed
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3634` · **Round:** 2
   - **DONE WHEN:** A `branches land` whose landing is on `origin/dev` and whose command ended during the sync is still recognised as landed: a re-run for that feature exits 0 with `canonicalRef` and `landedSha`, pushes nothing, and never says "nothing landed". A feature with no branch and no landing on `origin/dev` still exits 17.
   - **TEST FIRST:**
