@@ -544,6 +544,45 @@ export function detectContextFetchProvisionMissing(cwd) {
         action: `For each flagged block, add a sibling \`<!-- context-fetch:provision <name> -->\` block below \`<!-- bkit:end -->\` — SAME name as the fetch block — whose bash body installs the CLI, self-guarded and install-only: \`command -v ${firstCli} >/dev/null 2>&1 || <install ${firstCli}>\` (e.g. \`pnpm add -g ${firstCli}\` for an npm-published CLI). If \`.bkit/templates/context/\` ships a ready-made \`context-fetch:provision ${firstName}\` recipe, copy that. Then re-run \`bkit install\` so the recipe bakes into \`.claude/bkit-cloud.md\`'s setup script; \`.claude/hooks/bkit-cloud-bootstrap.sh\` runs the same recipe on gh-runner / resumed sessions. A block that fetches via an MCP tool or only universal tools (curl/jq/date) needs no provision.`,
     };
 }
+/** A uv tool directory set to a system path, which only root can write. */
+const SYSTEM_UV_DIR_RE = /\bUV_TOOL_(?:BIN_)?DIR=["']?\/(?:opt|usr)\b/;
+/** The recipe looks at which user runs it. */
+const CHECKS_USER_RE = /\bid -u\b|\bEUID\b/;
+/**
+ * Advisory: a `context-fetch:provision` recipe below `<!-- bkit:end -->` points uv at system
+ * directories without checking the user. The Claude cloud setup script runs as root, but the
+ * Codex one runs as the session user, where the install stops with `Permission denied` and the
+ * tool is missing for the whole session. The consumer owns the recipe, so the check names it
+ * and nothing rewrites it. Dismissable via `<!-- context-fetch:none intentional -->`.
+ */
+export function detectContextFetchProvisionRootOnly(cwd) {
+    const filePath = path.join(cwd, ".agents", "context.md");
+    if (!fs.existsSync(filePath))
+        return null;
+    const content = fs.readFileSync(filePath, "utf-8");
+    const endIdx = content.search(/^<!-- bkit:end -->$/m);
+    if (endIdx === -1)
+        return null;
+    const consumer = content.slice(endIdx);
+    if (contextFetchDismissesAll(consumer))
+        return null;
+    const names = parseContextFetchBlocks(consumer)
+        .filter((b) => {
+        if (b.kind !== "provision")
+            return false;
+        const code = stripShellComments(b.body.join("\n"));
+        return SYSTEM_UV_DIR_RE.test(code) && !CHECKS_USER_RE.test(code);
+    })
+        .map((b) => b.name);
+    if (names.length === 0)
+        return null;
+    return {
+        id: "context-fetch-provision-root-only",
+        severity: "advisory",
+        detect: `\`.agents/context.md\` has \`context-fetch:provision\` recipes that install with uv into system directories for every user: ${names.join(", ")}. Only root can write there. Codex cloud runs the setup script as a non-root user, so the install fails with \`Permission denied\` and the tool is missing in the session.`,
+        action: `In each named recipe, keep the system directories for root only: \`if [ "$(id -u)" -eq 0 ]; then UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install <spec> && chmod -R a+rX /opt/uv-tools; else uv tool install <spec>; fi\`. Keep your own version pin and any other change you made; bkit does not rewrite these recipes. \`.bkit/templates/context/bkit-graphify.md\` and \`bkit-serena.md\` hold complete examples. Then run \`bkit install\` and paste the new setup script from \`bkit-cloud.md\` into each cloud environment.`,
+    };
+}
 /**
  * Advisory: the consumer section enables a `context-fetch` block whose bash body bounds no
  * output — no row / line cap, page cap or window filter. `/bkit-debug` runs every enabled

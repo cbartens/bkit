@@ -131,6 +131,7 @@ For selected CI, `context fetch --ci-selection-file` supplies the four `BKIT_CI_
 | `bkit-cloudrun.md` | Google Cloud Run | `runtime` | container errors + memory-limit kills; service account only when the gcloud login cannot mint a token | `GCP_CLIENT_EMAIL`, `GCP_PRIVATE_KEY` (headless) / `GCP_PROJECT_ID`, `GCP_SERVICE`, `GCP_FILTER` | `googleapis.com`, `google.com` | `gcloud` (yes) |
 | `bkit-expo.md` | Expo EAS Build + EAS Workflows (Maestro) | `runtime`, `e2e` | `runtime`: newest 50 builds' status + errored-build log lines (capped per build); `e2e`: recent and FAILURE run lists, failed jobs' per-flow exceptions, JUnit (capped), screenshots, Maestro commands, hierarchy dumps, XCUITest + JS console | `EXPO_TOKEN` / `EXPO_APP_DIR`, `EAS_PLATFORM`, `EAS_PROFILE`, `EAS_N`, `EAS_LOG_N` (`runtime`); `EAS_WF_FILE`, `EAS_WF_N`, `EAS_WF_FAIL_N`, `EAS_JUNIT_N` (`e2e`) | `expo.dev`, `googleapis.com` (`runtime`), `eascdn.net` (`e2e`) | `eas` (yes) |
 | `bkit-serena.md` | Serena MCP server | — | nothing: provision only, installs `serena` in cloud; requires Node and npm for TypeScript | — | — | `uv` (yes) |
+| `bkit-graphify.md` | graphify capability register | — | nothing: provision only, installs the pinned `graphify` in cloud | — | — | `uv` (yes) |
 
 The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, on Claude, Cursor CLI and OpenCode (pair each listed server with `default_tools_approval_mode = "approve"` in `.codex/config.toml` on Codex and UI Permission Grants on Antigravity), so list only servers you trust with that.
 
@@ -149,6 +150,7 @@ Placeholders: each one sits on a commented assignment line or an env default in 
 | `dev`, `bkit-ci.yml` | `bkit-github.md` `context=diff` (`BASELINE_BRANCH`, `BASELINE_WORKFLOW`) | trunk branch, CI workflow file |
 | `apps/mobile` | `bkit-expo.md`, both blocks (`EXPO_APP_DIR`) | the EAS-linked app folder |
 | `serena-agent==1.7.0` | `bkit-serena.md` | the Serena version you run locally |
+| `graphifyy[sql]==0.9.127` | `bkit-graphify.md` (`GRAPHIFY_SPEC`) | `GRAPHIFY_SPEC` from your `scripts/graphify/bkit-graphify.sh` |
 
 Adopt:
 
@@ -160,7 +162,7 @@ Adopt:
 - **If** credentials are missing, or the block hits an API / auth error → it self-skips with `exit 0` and `[context-fetch:<name>] skipped — …` on stderr. `/bkit-debug` narrates that as not checked, never as clean.
 - `TRUNCATED` on stdout means the page cap or a failed later page stopped the read. Raise the block's `*_MAX_PAGES` knob.
 - The `# Customise:` note in the runtime and EAS blocks suggests a positive control: run the block once over a window that holds a known event. Nothing back means the reader is broken, not that the source is clean.
-- `bkit check` advisories point at these files: `context-fetch-missing`, `context-fetch-context-missing`, `context-fetch-source-not-enabled`, `context-fetch-provision-missing`, `context-fetch-unbounded`.
+- `bkit check` advisories point at these files: `context-fetch-missing`, `context-fetch-context-missing`, `context-fetch-source-not-enabled`, `context-fetch-provision-missing`, `context-fetch-provision-root-only`, `context-fetch-unbounded`.
 - For another backend, author a block in the same shape. The rules are in the managed block of `.agents/context.md`.
 
 ## Gate tool scripts — `package.json`
@@ -819,6 +821,7 @@ export GRAPHIFY_OUT=docs/graphify-out
 graphify-out/
 ```
 
+- For cloud sessions, copy the provision block from `.bkit/templates/context/bkit-graphify.md` into `.agents/context.md` (§ Context-fetch blocks). It installs the same release for a root or a non-root setup user. When you bump `GRAPHIFY_SPEC` in the script, bump it in the block in the same change.
 - Copy `scripts/graphify/bkit-graph-pre-push.sh`. The `.husky/pre-push` template runs it above the gates, so a stale register blocks in ~30s, not after the full gate. It is skipped while the script is absent, and on a min push.
   - **If** your hook lacks the `Capability register` block → paste it from the template, above the gates.
   - It checks wherever CI's `Check Capability Register` would fail: a push to dev, and a push of a branch that has an open PR into dev (`gh pr list --head <branch> --base dev --state open`). It runs `check-at` on the pushed commit in a throwaway checkout, and blocks the push on a mismatch. Uncommitted edits, a concurrent session's included, cannot change the answer.

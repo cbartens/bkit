@@ -19,7 +19,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { detectBkitNotOnPath, detectMalformedPackageJson, detectNoPackageJson, detectNotGitRepo, detectInvalidAskSettings, detectInvalidAutoCompactWindow, detectInvalidEscalateSettings, detectBuildPublish, detectInvalidTaskCaps, detectTaskCapFormStale, detectUnmarkedPlans, } from "./repo.js";
 import { MARKERED_TEXT_DRIFT_PATHS, detectGitignoreBlockDuplicates, detectPlaywrightReporterHostile, detectOpencodeSubstringFetchGrants, detectCursorHooksUnknownEvent, detectTier2JsonDrift, detectTier2TextDrift, JSON_DRIFT_PATHS, } from "./files.js";
 import { detectBkitVersionMajorDowngrade, detectBkitVersionPinStale } from "./version.js";
-import { detectContextFetchContextMissing, detectContextFetchMissing, detectContextFetchProvisionMissing, detectContextFetchSourceNotEnabled, detectContextFetchUnbounded, } from "./context-fetch.js";
+import { detectContextFetchContextMissing, detectContextFetchMissing, detectContextFetchProvisionMissing, detectContextFetchProvisionRootOnly, detectContextFetchSourceNotEnabled, detectContextFetchUnbounded, } from "./context-fetch.js";
 import { detectExtraMcpServers, detectMissingMcpServers } from "./mcp.js";
 // ---------------------------------------------------------------------------
 // Internal helper
@@ -130,6 +130,9 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
     const contextFetchProvision = detectContextFetchProvisionMissing(cwd);
     if (contextFetchProvision)
         advisories.push(contextFetchProvision);
+    const contextFetchRootOnly = detectContextFetchProvisionRootOnly(cwd);
+    if (contextFetchRootOnly)
+        advisories.push(contextFetchRootOnly);
     const contextFetchUnbounded = detectContextFetchUnbounded(cwd);
     if (contextFetchUnbounded)
         advisories.push(contextFetchUnbounded);

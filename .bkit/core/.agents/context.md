@@ -108,6 +108,7 @@ Each recipe runs on its own. A failing recipe never fails setup: it is named wit
 Provision block rules:
 
 - Self-guard the install (`command -v <cli> >/dev/null 2>&1 || <install>`), so a re-run is a no-op.
+- Install into system paths (`/opt`, `/usr/local`) only when `id -u` prints `0`, and into the tool's default user paths otherwise. Claude cloud runs the setup script as root, and Codex cloud runs it as the session user.
 - Install only, with no fetching.
 - Give the provision block the same name as its fetch block.
 - An MCP / `curl`/API fetch needs no CLI, so leave out its provision block. Only stack-CLI blocks need one.

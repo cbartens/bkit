@@ -47,6 +47,7 @@ import {
   detectContextFetchContextMissing,
   detectContextFetchMissing,
   detectContextFetchProvisionMissing,
+  detectContextFetchProvisionRootOnly,
   detectContextFetchSourceNotEnabled,
   detectContextFetchUnbounded,
 } from "./context-fetch.js";
@@ -184,6 +185,9 @@ export function runPreflight(
 
   const contextFetchProvision = detectContextFetchProvisionMissing(cwd);
   if (contextFetchProvision) advisories.push(contextFetchProvision);
+
+  const contextFetchRootOnly = detectContextFetchProvisionRootOnly(cwd);
+  if (contextFetchRootOnly) advisories.push(contextFetchRootOnly);
 
   const contextFetchUnbounded = detectContextFetchUnbounded(cwd);
   if (contextFetchUnbounded) advisories.push(contextFetchUnbounded);

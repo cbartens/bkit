@@ -289,6 +289,75 @@ describe(".bkit/templates/context/", () => {
     expect(guarded.status, guarded.stderr).toBe(0);
   });
 
+  describe("bkit-graphify.md provision block", () => {
+    const block = files.includes("bkit-graphify.md")
+      ? findBlock(
+          fs.readFileSync(path.join(CONTEXT_DIR, "bkit-graphify.md"), "utf-8"),
+          "provision",
+          "graphify",
+        )
+      : undefined;
+    const spec = /^GRAPHIFY_SPEC="([^"]+)"$/m.exec(
+      fs.readFileSync(
+        path.join(getTemplatesRoot(), "scripts", "graphify", "bkit-graphify.sh"),
+        "utf-8",
+      ),
+    )![1]!;
+    const pinned = spec.split("==")[1]!;
+
+    /** Runs the recipe with stub commands: `uid` is the setup user, `installed` a release or "". */
+    function provision(uid: string, installed: string) {
+      const dir = fs.mkdtempSync(path.join(scratch, "graphify-"));
+      const stub = (name: string, body: string): void =>
+        fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      stub("id", `echo ${uid}`);
+      stub("uv", 'echo "uv dir=$UV_TOOL_DIR bin=$UV_TOOL_BIN_DIR $*"');
+      stub("chmod", 'echo "chmod $*"');
+      if (installed !== "") stub("graphify", `echo "graphify ${installed}"`);
+      const r = spawnSync("/bin/bash", ["-c", block!.body], {
+        cwd: dir,
+        encoding: "utf-8",
+        timeout: 10_000,
+        env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir },
+      });
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout.trim();
+    }
+
+    const ROOT_INSTALL =
+      `uv dir=/opt/uv-tools bin=/usr/local/bin tool install --force ${spec}\n` +
+      "chmod -R a+rX /opt/uv-tools";
+    const USER_INSTALL = `uv dir= bin= tool install --force ${spec}`;
+
+    it("pins the release GRAPHIFY_SPEC names, and no other", () => {
+      expect(spec).toMatch(/^graphifyy\[sql\]==\d+\.\d+\.\d+$/);
+      expect(block?.body).toContain(`'${spec}'`);
+      expect(new Set(block!.body.match(/\d+\.\d+\.\d+/g))).toEqual(new Set([pinned]));
+    });
+
+    it.each([
+      ["root, not installed", "0", "", ROOT_INSTALL],
+      ["root, another release installed", "0", "0.0.1", ROOT_INSTALL],
+      ["root, the pinned release installed", "0", pinned, ""],
+      ["non-root, not installed", "1000", "", USER_INSTALL],
+      ["non-root, another release installed", "1000", "0.0.1", USER_INSTALL],
+      ["non-root, the pinned release installed", "1000", pinned, ""],
+    ])("%s", (_case, uid, installed, expected) => {
+      expect(provision(uid, installed)).toBe(expected);
+    });
+
+    it("exits 1 with an unavailable message when uv is absent", () => {
+      const emptyBin = fs.mkdtempSync(path.join(scratch, "graphify-no-uv-"));
+      const r = spawnSync("/bin/bash", ["-c", block!.body], {
+        encoding: "utf-8",
+        timeout: 10_000,
+        env: { PATH: emptyBin, HOME: emptyBin },
+      });
+      expect(r.status).toBe(1);
+      expect(r.stderr.trim().split("\n").at(-1)).toBe("graphify unavailable: uv not installed");
+    });
+  });
+
   it("bkit-tavily.md fallback names every host family's web tools", () => {
     const tavilyDoc = fs.readFileSync(path.join(CONTEXT_DIR, "bkit-tavily.md"), "utf-8");
     const prose = tavilyDoc.slice(0, tavilyDoc.indexOf("<!-- context-fetch:start"));

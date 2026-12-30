@@ -15,9 +15,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   BKIT_SHIPPED_NETWORK_DOMAINS,
   renderCloudContextFetchProvision,
+  writeAntigravityCloudDoc,
+  writeClaudeCloudDoc,
   writeCodexCloudDoc,
 } from "./cloud-env";
 import { BKIT_EGRESS_SOURCES } from "../shared/egress";
+import { getTemplatesRoot } from "../shared/package-roots";
 import { requireTsx } from "../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../vitest.timeout-budget";
 
@@ -226,6 +229,40 @@ describe("cloud install script pieces, run by bash", () => {
     expect(res.stdout).toBe("done — UNAVAILABLE: fails-first, fails-last\n");
     expect(read(".bkit/.unavailable")).toBe("fails-first: exit 1\nfails-last: no docker CLI\n");
   });
+
+  it.each([
+    ["Claude", writeClaudeCloudDoc, ".claude/bkit-cloud.md"],
+    ["Codex", writeCodexCloudDoc, ".codex/bkit-cloud.md"],
+    ["Antigravity", writeAntigravityCloudDoc, ".agents/plugins/bkit/bkit-cloud.md"],
+  ])(
+    "%s: the graphify template's recipe installs for a root and a non-root user",
+    (_h, write, rel) => {
+      const template = path.join(getTemplatesRoot(), "context", "bkit-graphify.md");
+      writeFile(".agents/context.md", `<!-- bkit:end -->\n${fs.readFileSync(template, "utf-8")}`);
+      write(tmpDir, { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" });
+      const region = renderCloudContextFetchProvision(tmpDir);
+      expect(region).toContain("bkit_provision 'graphify' bkit_provision_1");
+      expect(read(rel)).toContain(region);
+
+      writeFile("bin/id", '#!/bin/sh\necho "$TEST_UID"\n', 0o755);
+      writeFile("bin/uv", '#!/bin/sh\necho "uv dir=$UV_TOOL_DIR $1 $2"\n', 0o755);
+      writeFile("bin/chmod", '#!/bin/sh\necho "chmod $*"\n', 0o755);
+      const run = (uid: string) =>
+        bash(`set -euo pipefail\n${region}`, {
+          PATH: `${path.join(tmpDir, "bin")}:/usr/bin:/bin`,
+          HOME: tmpDir,
+          REPO_ROOT: tmpDir,
+          TEST_UID: uid,
+        });
+      const user = run("1000");
+      expect(user.status, user.stderr).toBe(0);
+      expect(user.stderr).toBe("uv dir= tool install\n");
+      expect(run("0").stderr).toBe(
+        "uv dir=/opt/uv-tools tool install\nchmod -R a+rX /opt/uv-tools\n",
+      );
+      expect(fs.existsSync(path.join(tmpDir, ".bkit/.unavailable"))).toBe(false);
+    },
+  );
 
   it("writes no failure file without REPO_ROOT, and clears it when every block succeeds", () => {
     writeFile(".agents/context.md", "<!-- bkit:end -->\n" + block("bad", "exit 1"));
