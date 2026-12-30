@@ -638,3 +638,5 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T11:03:36Z","noun":"steps","verb":"finish","flags":["workflow","step","file","verdict","scope","attempt-of","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-holistic-gate/-/6/comment","hash":"c1e20dfbee0f2118db96323f57358fd6a627f7b740e29c517e2cc90504e8a5a5","ref":"https://github.com/cbartens/bkit/issues/1376#issuecomment-8218782294","at":"2026-12-30T11:03:37Z"}
 {"type":"step-done","workflow":"build","step":"build-holistic-gate","status":"DONE","at":"2026-12-30T11:03:37Z","parentSha":"988459a7a241536627170cd7e32feb8323be9409","artifacts":[],"verdict":"PASS","attempt":6,"scope":"pnpm bkit:gate:changed (0 changed files)"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T11:03:40Z","noun":"loops","verb":"next","flags":["file","workflow","loop","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T11:03:40Z","noun":"status","verb":"resume","flags":["workflow","file"]}
