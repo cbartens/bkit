@@ -1591,7 +1591,7 @@ Build Steps 7-14 post-code failures (code, test, gate, challenge, verify or CI) 
 | Label | Added by | When |
 | --- | --- | --- |
 | `bkit:auto` | Human (via tracker UI) at issue creation | Opt-in gate for `/bkit-auto` CI-mode (ship / debug) dispatch: the `bkit_gate` job in `bkit-cloud.yml` starts no agent when it is absent. No workflow removes it; build and debug re-read it after their push and stop nothing. |
-| `bkit:failed` | Failure Path of any workflow | Workflow hit its Failure Path; the phase persists and `bkit:question` is cleared. A debug next-step adds `next:debug`; other failures require human triage. Cleared by every phase start (`--phase=*` implies `--failed=off`), including `/bkit-debug` Step 1 and `/bkit-ship` Step 12 `bkit:merged`. |
+| `bkit:failed` | Failure Path of any workflow | Workflow hit its Failure Path; the phase persists and `bkit:question` is cleared. A debug next-step adds `next:debug`; other failures require human triage. Cleared by every phase start (`--phase=*` implies `--failed=off`), including `/bkit-debug` Step 1 and `/bkit-ship` Step 11 `bkit:merged`. |
 | `bkit:question` | Question handover of any workflow | Workflow stopped `IN_PROGRESS` waiting on an open question; the phase persists, `bkit:failed` and `next:*` are cleared, and Linear/Jira moves to `review`. Cleared by every phase start, failure or `--next` transition. |
 
 ### Tracker-specific state
