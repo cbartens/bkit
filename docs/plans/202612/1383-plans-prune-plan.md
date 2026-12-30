@@ -284,7 +284,7 @@ Owner-run, after the command has landed. Not part of this build.
 <!-- bkit:task 7 end -->
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** While another process holds Git's index lock, prune deletes the files and can neither commit nor restore them
+- [x] **TASK 8:** While another process holds Git's index lock, prune deletes the files and can neither commit nor restore them
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:800` · **Round:** 1
   - **DONE WHEN:** a held index lock deletes nothing or ends with every file back; the restore reads the commit the files were listed from, not the current `HEAD`, and one missing path does not stop the others; if a file still cannot be restored, the error prints the exact command that brings it back
   - **TEST FIRST:**
