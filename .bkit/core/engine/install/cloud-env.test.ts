@@ -1526,10 +1526,14 @@ describe("toolchain install folder", () => {
     const log = path.join(tmpDir, "tar.log");
     const home = path.join(tmpDir, "home");
     fs.mkdirSync(home, { recursive: true });
-    for (const tool of ["curl", "sha256sum", "chmod", "install", "rm", "tar"]) {
-      write(`stubs/${tool}`, `#!/bin/bash\n${tool === "tar" ? 'echo "$*" >> "$LOG"' : "exit 0"}\n`);
+    const stub = (tool: string, body: string): void => {
+      write(`stubs/${tool}`, `#!/bin/bash\n${body}\n`);
       fs.chmodSync(path.join(bin, tool), 0o755);
-    }
+    };
+    for (const tool of ["curl", "chmod", "install", "rm"]) stub(tool, "exit 0");
+    stub("tar", 'echo "$*" >> "$LOG"');
+    // The script pipes into sha256sum: a stub that exits unread can kill the writer with SIGPIPE.
+    stub("sha256sum", "cat > /dev/null");
     const script = extractCloudToolchainScript().replaceAll("/usr/local", system);
     const run = spawnSync("bash", ["-c", `set -euo pipefail\n${script}\necho "PATH=$PATH"`], {
       cwd: tmpDir,
