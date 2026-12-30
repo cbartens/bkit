@@ -517,4 +517,40 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     expect(devTip(clone)).toBe(second);
     expect(devTip(clone)).not.toBe(first);
   });
+
+  it("an index lock in the main checkout logs git's own error text and reports blocked: git-refused", async () => {
+    const { origin, clone } = withOrigin("local-index-lock");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    write(clone, ".git/index.lock", "");
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(r.state).toBe("blocked");
+    expect(r.reason).toBe("git-refused");
+    expect(r.line).toBe(
+      "Local dev: not moved — 1 behind; git refused the fast-forward. Run bkit branches sync-dev to see why.",
+    );
+    expect(devTip(clone)).toBe(before);
+    expect(r.logs).toMatch(/local dev sync: git refused the fast-forward: [\s\S]*index\.lock/);
+  });
+
+  it("an edit in the way logs git's error text with the file name and reports blocked: edited-files", async () => {
+    const { origin, clone } = withOrigin("local-edit-logged");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    write(clone, "src.txt", "my edit\n");
+    const before = devTip(clone);
+
+    const r = await sync(clone);
+
+    expect(r.state).toBe("blocked");
+    expect(r.reason).toBe("edited-files");
+    expect(r.line).toBe(
+      "Local dev: not moved — 1 behind; an uncommitted or ignored file is in the way of the update. " +
+        "Move it aside, then run bkit branches sync-dev.",
+    );
+    expect(devTip(clone)).toBe(before);
+    expect(read(clone, "src.txt")).toBe("my edit\n");
+    expect(r.logs).toMatch(/local dev sync: git refused the fast-forward: [\s\S]*src\.txt/);
+  });
 });
