@@ -2,7 +2,8 @@
 // fast-forward can do it safely, and say in one line what happened. It moves `dev`
 // forward only: local commits, the index, the working tree, the active branch and
 // other worktrees stay as they are.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { DEV, git, runGit } from "../lib.js";
@@ -27,31 +28,86 @@ async function fetched(root, log) {
     }
 }
 /**
+ * Kill the running child `pid` and every process below it. All are paused first: a
+ * paused process starts no child and stays the parent of those it has, so a list
+ * that names nobody new is complete. Without a process list only `pid` is killed.
+ */
+function killTree(pid, log) {
+    const tree = new Set();
+    const signal = (p, name) => {
+        try {
+            process.kill(p, name);
+        }
+        catch (err) {
+            if (err.code !== "ESRCH")
+                log(`warning: local ${DEV} sync could not end process ${p} of the install: ${String(err)}`);
+        }
+    };
+    const pause = (p) => {
+        tree.add(p);
+        signal(p, "SIGSTOP");
+    };
+    pause(pid);
+    let listed = 0;
+    // The bound covers processes that start others faster than `ps` lists them.
+    for (let round = 0; round < 50 && listed < tree.size; round++) {
+        const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {
+            encoding: "utf-8",
+            timeout: 5000,
+        });
+        if (ps.status !== 0)
+            break;
+        listed = tree.size;
+        for (const row of ps.stdout.split("\n")) {
+            const [child, parent] = row.trim().split(/\s+/).map(Number);
+            if (tree.has(parent) && !tree.has(child))
+                pause(child);
+        }
+    }
+    if (listed < tree.size)
+        log(`warning: local ${DEV} sync could not list every process of the install; some may still run`);
+    for (const p of tree)
+        signal(p, "SIGKILL");
+}
+/**
  * Frozen install in the main checkout: false (logged) when it failed, could not
  * run or outlived its time limit; null when there is nothing to install. It stays
  * in the caller's process group, so a stop signal to that group reaches it. The
- * time limit kills the package runner only, not the processes it started.
+ * time limit ends the package runner and every process below it.
  */
-export function install(root, log) {
+export async function install(root, log) {
     if (!fs.existsSync(path.join(root, "package.json")))
         return null;
     const argv = installCommand({ frozen: true });
     const limit = TIMEOUTS.LOCAL_DEV_INSTALL_TIMEOUT_S;
-    const res = spawnSync(argv[0], argv.slice(1), {
-        cwd: root,
-        stdio: "ignore",
-        timeout: limit * 1000,
-        killSignal: "SIGKILL",
-    });
-    if (res.status === 0)
+    let timer;
+    let timedOut = false;
+    let ended;
+    try {
+        const child = spawn(argv[0], argv.slice(1), { cwd: root, stdio: "ignore" });
+        timer = setTimeout(() => {
+            timedOut = true;
+            if (child.pid !== undefined)
+                killTree(child.pid, log);
+        }, limit * 1000);
+        const [code, signal] = (await once(child, "exit"));
+        ended = code ?? signal;
+    }
+    catch (err) {
+        log(`${argv.join(" ")} could not run (${String(err)}) — dependencies not installed`);
+        return false;
+    }
+    finally {
+        clearTimeout(timer);
+    }
+    if (ended === 0)
         return true;
-    const timedOut = res.error?.code === "ETIMEDOUT";
-    const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
+    const couldNotRun = typeof ended === "number" && COULD_NOT_RUN_EXIT_CODES.has(ended);
     log(timedOut
         ? `${argv.join(" ")} did not finish in ${limit} s and was stopped — dependency install failed`
         : couldNotRun
             ? `${argv.join(" ")} could not run — dependencies not installed`
-            : `${argv.join(" ")} exited ${res.status ?? res.signal} — dependency install failed`);
+            : `${argv.join(" ")} exited ${ended} — dependency install failed`);
     return false;
 }
 const short = (sha) => sha?.slice(0, 7) ?? "";
@@ -187,7 +243,7 @@ async function bringLevel(root, from, o, log) {
         : runGit(root, ["fetch", "-q", ".", `${target}:${LOCAL_REF}`]);
     const to = git(root, ["rev-parse", "-q", "--verify", LOCAL_REF]) ?? from;
     if (moved.ok) {
-        const installed = onDev ? install(root, log) : null;
+        const installed = onDev ? await install(root, log) : null;
         return report(o, "fast-forwarded", { ...seen, to, installed });
     }
     // A parallel sync may have moved `dev` to or past the target in the meantime.

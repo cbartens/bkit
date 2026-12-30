@@ -657,6 +657,43 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     expect(sha(clone)).toBe(devTip(origin));
   });
 
+  it("an install that outlives its time limit ends with every process it started", async () => {
+    const { origin, clone } = withOrigin("local-install-tree");
+    write(clone, "package.json", "{}\n");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    fault.installTimeoutS = 1;
+    const beats = path.join(tmp("install-tree-record"), "beats");
+    // The writer is two processes below the runner and ends by itself after 8 s.
+    const beat = `i=0; while [ $i -lt 40 ]; do echo . >> "${beats}"; sleep 0.2; i=$((i+1)); done`;
+    vi.stubEnv("PATH", withBin(stubBin({ [PACKAGE_RUNNER]: `( ( ${beat} ) & wait ) &\nwait` })));
+
+    const r = await sync(clone);
+    const atReturn = fs.statSync(beats).size;
+    await delay(1000);
+
+    expect(r.installed).toBe(false);
+    expect(r.logs).toContain("did not finish in 1 s and was stopped");
+    expect(fs.statSync(beats).size).toBe(atReturn);
+  });
+
+  it("the time limit still ends the install when the process list cannot be read", async () => {
+    const { origin, clone } = withOrigin("local-install-no-ps");
+    write(clone, "package.json", "{}\n");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    fault.installTimeoutS = 1;
+    const done = path.join(tmp("install-no-ps-record"), "done");
+    const bin = stubBin({ [PACKAGE_RUNNER]: `sleep 3\necho . > "${done}"`, ps: "exit 1" });
+    vi.stubEnv("PATH", withBin(bin));
+
+    const r = await sync(clone);
+    await delay(3000);
+
+    expect(r.state).toBe("fast-forwarded");
+    expect(r.installed).toBe(false);
+    expect(r.logs).toContain("could not list every process of the install");
+    expect(fs.existsSync(done)).toBe(false);
+  });
+
   it("a stop signal to the caller's process group ends the install", async () => {
     const root = tmp("local-install-stopped");
     write(root, "package.json", "{}\n");
