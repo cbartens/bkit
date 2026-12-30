@@ -562,7 +562,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 21 start -->
 
-- [ ] **TASK 21:** A manager answers an ordinary question, the reason mentions a guard file in passing, and the next run's summary reads `FAIL`
+- [x] **TASK 21:** A manager answers an ordinary question, the reason mentions a guard file in passing, and the next run's summary reads `FAIL`
   - **UPDATE:** `earlierGuardFix` in `.bkit/core/engine/commands/workflow/summary.ts`: leave the row's reason out when the row names a decision file and a question number, because `decisions apply` checks only the question there. Keep it for a row without them, where `decisions record` does check the reason
   - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.test.ts`: three more rows in `a newer owner answer to the same question ends the guard check of an earlier run`: a worker's answer, an owner's `rerun` row, and an owner answer older than the approval. Each keeps the `FAIL`. The code is already right, so these rows pass from the start
   - **UPDATE:** `dist/cli.js`: rebuild with the repo's own command
