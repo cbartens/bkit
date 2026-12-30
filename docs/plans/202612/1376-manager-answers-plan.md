@@ -419,7 +419,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 14 start -->
 
-- [ ] **TASK 14:** A manager approves a change to `config/prod.env`, `.aws/credentials` or `.travis.yml` by mistake, and the engine records it instead of sending it to the owner
+- [x] **TASK 14:** A manager approves a change to `config/prod.env`, `.aws/credentials` or `.travis.yml` by mistake, and the engine records it instead of sending it to the owner
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1423` · **Round:** 1
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `config/prod.env`, `.aws/credentials`, `.travis.yml`, `bitbucket-pipelines.yml`, `deploy.sh`, `.buildkite/pipeline.yml`, `cloudbuild.yaml`, `config/master.key`, `certs/server.pem`, `id_rsa`, `service-account.json`, `bin/deploy`, `Procfile`, `render.yaml` and `Pulumi.yaml`. Keep every path that the existing tests leave with the manager, `process.env`, `import.meta.env` and the plan's five excluded paths out of the pattern
   - **DONE WHEN:** `whoMayAnswer` gives the owner every path named in this task for a `Fix now` and for a plan-review `Accept`, while `process.env`, `import.meta.env` and `docs/deployments.md` still do not match
@@ -429,7 +429,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 14 end -->
 <!-- bkit:task 16 start -->
 
-- [ ] **TASK 16:** A manager approves a change to a host permission or hook-registration file that drops a deny rule or unhooks the guard, and no engine check sends it to the owner
+- [x] **TASK 16:** A manager approves a change to a host permission or hook-registration file that drops a deny rule or unhooks the guard, and no engine check sends it to the owner
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1423` · **Round:** 1
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match the files that hold a host's permissions or register its hooks: `settings.json` of `.claude/`, `hooks.json` and `cli.json` of `.cursor/`, `hooks.json` and `rules/bkit.rules` of `.codex/`, `opencode.json` of `.opencode/` and `hooks.json` of `.agents/plugins/bkit/`, each as the installed copy and as the source under `.bkit/shared/`. The hook scripts themselves are not in this task: the must-block comparison covers them
   - **READ:** `.bkit/core/hooks/guardrails-tiers.js`: its list of live hook and permission files. Do not change it
@@ -441,7 +441,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 16 end -->
 <!-- bkit:task 17 start -->
 
-- [ ] **TASK 17:** In a consumer repo a manager approves an edit to a CI, deployment or secret file with a common name that the owner-only pattern does not list
+- [x] **TASK 17:** In a consumer repo a manager approves an edit to a CI, deployment or secret file with a common name that the owner-only pattern does not list
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1423` · **Round:** 1
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `.drone.yml`, `buildspec.yml`, `railway.json`, `firebase.json`, `cdk.json`, `charts/app/values.yaml`, `config/deploy.yml`, `tools/deploy.sh`, `config/secret.json` and `.sops.yaml`, besides the names of Task 14. Keep every path that the existing tests leave with the manager, `process.env`, `import.meta.env` and the plan's five excluded paths out of the pattern
   - **DONE WHEN:** each file named in this task and in Task 14 goes to the owner for `Fix now`, a plan review `Accept` and a debug `Approve`, the paths the plan excludes still do not match, and no old match over `git ls-files` is lost
@@ -451,7 +451,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 17 end -->
 <!-- bkit:task 19 start -->
 
-- [ ] **TASK 19:** Close the three LOW points of the landing review of group 2
+- [x] **TASK 19:** Close the three LOW points of the landing review of group 2
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `.travis.yml`, `bitbucket-pipelines.yml`, `.buildkite/`, `.drone.yml`, `secret.json`, `config/secret.yml`, `.secrets`, `*.pem`, `*.key`, `id_rsa`, `id_ed25519`, `deploy.sh`, `bin/deploy.sh`, `release.sh` and `bin/release.sh`. The files that the tests keep with the manager today stay there: `src/publish.ts`, `docs/releases.md`, `docs/deployments.md`, `docs/security.md`, `release-workflow.test.ts` and the others. If an ordinary source, test or doc file of this repo matches, narrow the pattern
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: rows `workflow:build.sensitive-file` and `workflow:debug.sensitive-file` say that the engine refuses the files it recognises by name, and the manager asks the owner about any other file of these kinds
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: row `prompt:sensitive-file-fix-now` gets the group and the record of the row `prompt:sensitive-file-blocked` (Group 2, `decision-answer` with `by: manager`, `step`, and `goal`). Keep its last column
