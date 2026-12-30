@@ -950,6 +950,36 @@ describe("bkit plans prune that hits a second failure", () => {
     expect(uncommittedDeletions(c.root), result.text).toEqual([]);
   });
 
+  it("prune --all restores each feature from its own listing when HEAD moves between two", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    feature(c.root, "12-closed");
+    commitAll(c.root);
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    const newer = logRel("12-closed", "build-diff.patch");
+    const first = path.join(c.root, logRel("11-closed", "build-diff.patch"));
+    // Another run commits once the first feature is deleted, before the second is listed.
+    fakeGit(
+      c,
+      "status|commit",
+      [
+        'if [ "$sub" = commit ]; then exit 1; fi',
+        `case "$*" in *logs/12-closed) if [ ! -e '${first}' ]; then`,
+        `  echo newer > '${c.root}/${newer}'`,
+        `  '${real}' -C '${c.root}' commit -q -m other -- '${newer}'`,
+        "fi ;; esac",
+      ].join("\n"),
+    );
+
+    const result = cli(c, ["plans", "prune", "--all"], { FAKE_GH_CLOSED: "11,12" });
+
+    expect(result.code, result.text).not.toBe(0);
+    expect(git(c.root, "log", "-1", "--format=%s"), result.text).toBe("other");
+    expect(fs.readFileSync(path.join(c.root, newer), "utf8"), result.text).toBe("newer\n");
+    expectRunFiles(c.root, "11-closed");
+    expect(git(c.root, "status", "--porcelain"), result.text).toBe("");
+  });
+
   it("the printed command leaves the index alone when no deletion is staged", () => {
     const c = consumer();
     feature(c.root, "11-done");

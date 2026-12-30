@@ -699,6 +699,8 @@ function read(ctx: RunContext): { workstreams: Workstream[]; plans: Plan[] } {
 const KEPT_LOG_FILE = /^(?:status\.jsonl|build-install-skills\.md|[a-z]+-decision-\d+-\d+\.md)$/;
 
 export interface PrunedFiles {
+  /** The commit the files were listed from. */
+  base: string;
   /** Paths from the checkout root. */
   files: string[];
   bytes: number;
@@ -802,29 +804,38 @@ function notAsIn(checkout: string, base: string, files: string[]): string[] {
   return files.filter((f) => !same.has(f));
 }
 
+/** Deleted files, grouped by the commit they were listed from, earliest listing first. */
+type Listed = ReadonlyMap<string, string[]>;
+
 /**
- * Writes the deleted `files` back as commit `base` has them, through an index of its own in
- * `scratch`, so a held index lock does not stop it. It never writes over what now stands at a
- * path. Returns a sentence on what happened; throws with the recovery command when files stay
- * missing.
+ * Writes the `listed` files back, each as its own commit has it, through an index of its own
+ * in `scratch`, so a held index lock does not stop it. It never writes over what now stands
+ * at a path. Returns a sentence on what happened; throws with the recovery command when files
+ * stay missing.
  */
-function restore(scratch: string, checkout: string, base: string, files: string[]): string {
+function restore(scratch: string, checkout: string, listed: Listed): string {
+  const files = [...listed.values()].flat();
   if (files.length === 0) return "";
   let missing = files.filter((f) => isFree(checkout, f));
   for (let attempt = 0; attempt < RESTORE_ATTEMPTS && missing.length > 0; attempt++) {
     if (attempt > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RESTORE_WAIT_MS);
-    const env = { GIT_INDEX_FILE: path.join(scratch, `index-${attempt}`) };
-    if (gitRaw(checkout, ["read-tree", base], env).status === 0) {
-      const list = missing.map((f) => `${f}\0`).join("");
-      gitRaw(checkout, ["checkout-index", "-z", "--stdin"], env, list);
+    for (const [i, [base, from]] of [...listed].entries()) {
+      const wanted = from.filter((f) => isFree(checkout, f));
+      const env = { GIT_INDEX_FILE: path.join(scratch, `index-${attempt}-${i}`) };
+      if (wanted.length > 0 && gitRaw(checkout, ["read-tree", base], env).status === 0) {
+        const list = wanted.map((f) => `${f}\0`).join("");
+        gitRaw(checkout, ["checkout-index", "-z", "--stdin"], env, list);
+      }
     }
     missing = missing.filter((f) => isFree(checkout, f));
   }
   // Read after the last attempt, so a path that another run filled meanwhile is named too.
-  const taken = notAsIn(
-    checkout,
-    base,
-    files.filter((f) => !missing.includes(f)),
+  const taken = [...listed].flatMap(([base, from]) =>
+    notAsIn(
+      checkout,
+      base,
+      from.filter((f) => !missing.includes(f)),
+    ),
   );
   const left =
     taken.length === 0
@@ -900,7 +911,7 @@ export function pruneFeature(
   const root = fs.realpathSync(checkout);
   const base = git(checkout, ["rev-parse", "HEAD"]);
   if (base === null) throw new CommandError(EXIT.NO, "git rev-parse HEAD failed");
-  const found: PrunedFiles = { files: [], bytes: 0 };
+  const found: PrunedFiles = { base, files: [], bytes: 0 };
   for (const entry of list(["ls-tree", "-r", "-l", "-z", base])) {
     const tab = entry.indexOf("\t");
     const [mode, , , size] = entry.slice(0, tab).split(/ +/);
@@ -925,7 +936,7 @@ export function pruneFeature(
   } catch (err) {
     let outcome: unknown;
     try {
-      outcome = restore(scratch, checkout, base, removed);
+      outcome = restore(scratch, checkout, new Map([[base, removed]]));
     } catch (failed) {
       outcome = failed;
     }
@@ -938,17 +949,17 @@ export function pruneFeature(
 }
 
 /**
- * Commits the deletion of `files`, listed from commit `base`, and nothing else. A path where
- * a file stands again is left out. A commit that did not land puts the files back.
+ * Commits the deletion of the `listed` files and nothing else. A path where a file stands
+ * again is left out. A commit that did not land puts the files back.
  */
 function commitDeletions(
   scratch: string,
   checkout: string,
-  base: string,
-  files: string[],
+  listed: Listed,
   subject: string,
   log: (message: string) => void,
 ): string | null {
+  const files = [...listed.values()].flat();
   const gone = files.filter((f) => isFree(checkout, f));
   const taken = files.filter((f) => !gone.includes(f));
   if (taken.length > 0)
@@ -962,23 +973,25 @@ function commitDeletions(
     gone.map((p) => `${p}\0`).join(""),
   );
   if (res.status === 0) return git(checkout, ["rev-parse", "HEAD"]);
-  const landed = landedCommit(checkout, base, gone);
+  // The range from the earliest listing holds every commit since any of them.
+  const [since] = listed.keys();
+  const landed = landedCommit(checkout, since!, gone);
   if (landed !== null) return landed;
-  const outcome = restore(scratch, checkout, base, files);
+  const outcome = restore(scratch, checkout, listed);
   throw new CommandError(
     EXIT.NO,
     `git commit failed, nothing was pruned: ${res.stderr || "git ended without a message"}\n${outcome}`,
   );
 }
 
-/** The commit since `base` that deleted `files`, when `HEAD` holds none of them; else null. */
-function landedCommit(checkout: string, base: string, files: string[]): string | null {
+/** The commit since `since` that deleted `files`, when `HEAD` holds none of them; else null. */
+function landedCommit(checkout: string, since: string, files: string[]): string | null {
   const folders = logFoldersOf(files);
   const held = gitRaw(checkout, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...folders]);
   if (held.status !== 0) return null;
   const inHead = new Set(nulList(held.stdout));
   if (files.some((f) => inHead.has(f))) return null;
-  const log = ["log", "-1", "--format=%H", "--no-renames", "--diff-filter=D", `${base}..HEAD`];
+  const log = ["log", "-1", "--format=%H", "--no-renames", "--diff-filter=D", `${since}..HEAD`];
   return git(checkout, [...log, "--", ...folders]) || null;
 }
 
@@ -1278,7 +1291,7 @@ export const plansCommand: CommandSpec = {
         const dryRun = ctx.flags.dryRun === true;
         const features: { fid: string; month: string; files: number; bytes: number }[] = [];
         const skipped: { fid: string; month: string; reason: string }[] = [];
-        const deleted: string[] = [];
+        const deleted = new Map<string, string[]>();
         const ready: (LogFolder & { files: number })[] = [];
         let unread = false;
         let commit: string | null = null;
@@ -1309,7 +1322,6 @@ export const plansCommand: CommandSpec = {
             `deleted earlier and not committed:\n${names.join("\n")}\nBring them back with:\n${leftover.restore}`,
           );
         if (!dryRun && ready.some((f) => f.files > 0)) requireFreeIndex(checkout);
-        const base = git(checkout, ["rev-parse", "HEAD"])!;
         const remove = () => {
           for (const { fid: id, month } of ready) {
             const reason = inUse(root, id);
@@ -1317,9 +1329,10 @@ export const plansCommand: CommandSpec = {
               skipped.push({ fid: id, month, reason });
               continue;
             }
-            const { files, bytes } = pruneFeature(checkout, id, month, { dryRun, log: ctx.log });
+            const found = pruneFeature(checkout, id, month, { dryRun, log: ctx.log });
+            const { base, files, bytes } = found;
             if (all && files.length === 0) continue;
-            deleted.push(...files);
+            if (files.length > 0) deleted.set(base, [...(deleted.get(base) ?? []), ...files]);
             features.push({ fid: id, month, files: files.length, bytes });
           }
         };
@@ -1342,11 +1355,11 @@ export const plansCommand: CommandSpec = {
             },
             () => {
               try {
-                if (deleted.length > 0) {
+                if (deleted.size > 0) {
                   const pruned = features.filter((f) => f.files > 0);
                   const what = pruned.length === 1 ? pruned[0]!.fid : `${pruned.length} features`;
                   const subject = `docs(plans): prune run files of ${what}`;
-                  commit = commitDeletions(scratch, checkout, base, deleted, subject, ctx.log);
+                  commit = commitDeletions(scratch, checkout, deleted, subject, ctx.log);
                 }
               } catch (err) {
                 throw allOf(failure, err);
