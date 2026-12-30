@@ -168,3 +168,12 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T03:03:00Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"bab00dcba96985c2e1bd10e8e37e9abfa8a0ac8de9cba230a2a14f08e3e280de","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8208110033","at":"2026-12-30T03:03:01Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T03:03:01Z","parentSha":"d338e35d6306cfeeda07cb0ea11124d7c79b0bd8","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md"],"attempt":2,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:03:03Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:03:03Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:03:04Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:10:55Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:10:55Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:10:55Z","noun":"tests","verb":"red","flags":["file","workflow","group","plan","log","writer-log"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:13:00Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/2/4/comment","hash":"b3e8b25e0858a77b8d260d241e694e8e136a1df063d8ef897b06f12fc7f9a767","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8208322007","at":"2026-12-30T03:13:01Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T03:13:01Z","parentSha":"f1cada7554d1bb849bf781f313e3207aa4eeba81","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-plan-tests-2-log.md"],"verdict":"PASS","attempt":4,"group":2}
