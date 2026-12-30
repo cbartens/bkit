@@ -54,7 +54,7 @@ The winning settings per host and role, which this change ships, checks or docum
 | A root dotted key such as `permissions.bkit.extends` sits beside a `[permissions.bkit.filesystem]` or `[permissions.bkit]` table | The nearest table header wins over the dotted key, so no table is defined twice and the file stays valid TOML |
 | `.codex/config.toml` starts with a byte order mark (U+FEFF) | The mark stays at the very start through merge and strip; a merge that changes nothing returns the file byte for byte |
 | `default_permissions` or `[permissions.bkit] extends` names a profile the consumer chose (a string that does not start with `:`) | Merge and strip keep it, because bkit cannot rank it, and `bkit check` reports nothing for it. Built-in names are handled as before: `":read-only"` stays, any other is replaced |
-| `.codex/config.toml` or the `.codex` folder is a symbolic link | Install, upgrade and uninstall leave the file and the link's target unchanged; install and upgrade print one warning, and uninstall lists the file as `preserve` |
+| `.codex/config.toml` or the `.codex` folder is a symbolic link | Install, upgrade and uninstall leave `config.toml` unchanged, in the project and at the link's target; bkit's other `.codex` files still go through a linked folder; install and upgrade print one warning, and uninstall lists the file as `preserve` |
 | `XDG_CACHE_HOME` is set, so bkit's cache lives outside `~/.cache/bkit` | bkit writes only `~/.cache/bkit`; `providers.md` tells the consumer to add a key for their cache folder, which the merger then keeps |
 | `bkit uninstall --codex` on a file holding only bkit entries vs one with consumer entries | Deletes `.codex/config.toml` when nothing else remains; otherwise keeps the consumer entries intact |
 | Project config sets `approval_policy = "never"` | `bkit check` reports drift. Install and upgrade set `"on-request"` and keep the profile, consumer settings and MCP tables. A second run changes nothing |
@@ -352,7 +352,7 @@ Found while planning:
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Close the landing review's findings in the Codex config merge, strip and write
+- [x] **TASK 7:** Close the landing review's findings in the Codex config merge, strip and write
   - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: in the depth loop of `addEntry`, right after `const table = parent.slice(0, depth);`, add `if (hasHeader(table)) break;`, so that a header on the path beats a dotted key further up
   - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: take a leading U+FEFF off before the merge and before the strip, and put it back at the very start; a merge that changes nothing still returns the file byte for byte, and a strip that leaves nothing still returns `null`
   - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: for `default_permissions` and `[permissions.bkit] extends` only, keep every string value that does not start with `:`. Built-in names are handled as today. Add no `bkit check` finding for it
