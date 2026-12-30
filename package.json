@@ -296,6 +296,7 @@
     }
   },
   "dependencies": {
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "marked": "18.4.4"
   }
 }
