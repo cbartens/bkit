@@ -59,33 +59,30 @@ export function tomlPaths(toml) {
 }
 /** The folders filesystem keys name: `"."` adds none to its table's, `":root"` and `"/"` are the top. */
 const folders = (keys) => keys.flatMap((k) => k.split("/")).filter((s) => !["", ".", ":root"].includes(s));
-/**
- * Whether a stricter consumer setting covers the entry at `full`. The merge adds no covered
- * entry, and the strip removes none, because the merge could not have added it.
- */
+/** Whether a stricter consumer setting covers the absent entry at `full`, so the merge skips it. */
 function isCovered(doc, full) {
-    const others = doc.assignments.filter((a) => !samePath(a.path, full));
-    const valueAt = (key) => others.find((a) => samePath(a.path, key))?.value;
+    const valueAt = (key) => doc.assignments.find((a) => samePath(a.path, key))?.value;
     if (startsWith(full, CODEX_APP_TOOLS)) {
         const mode = valueAt([...CODEX_APP_SERVER, "default_tools_approval_mode"]);
         return mode !== undefined && plainValue(mode) !== "approve";
     }
-    if (!startsWith(full, PROFILE) || samePath(full, EXTENDS))
+    if (!startsWith(full, PROFILE))
         return false;
     const base = parseTomlStringLiteral(valueAt(EXTENDS) ?? "")?.value;
     if (base === ":read-only" || base?.startsWith(":") === false)
         return true;
     if (!startsWith(full, FILESYSTEM))
         return false;
-    // The nearest consumer key above the path decides; workspace paths have their own keys.
+    // The nearest consumer key above the path opens it only with "write"; workspace paths have
+    // their own keys.
     const target = folders(full.slice(FILESYSTEM.length));
-    const above = others
+    const above = doc.assignments
         .filter((a) => startsWith(a.path, FILESYSTEM))
         .map((a) => ({ folder: folders(a.path.slice(FILESYSTEM.length)), value: plainValue(a.value) }))
         .filter(({ folder }) => startsWith(target, folder) &&
         (target[0] !== ":workspace_roots" || folder[0] === ":workspace_roots"));
     const nearest = Math.max(...above.map((a) => a.folder.length));
-    return above.some((a) => a.folder.length === nearest && READ_ONLY.includes(a.value));
+    return above.some((a) => a.folder.length === nearest && a.value !== "write");
 }
 /** A value as compared with the managed ones: a string's content, else the text itself. */
 function plainValue(value) {
@@ -194,9 +191,9 @@ export function mergeCodexConfigToml(existing) {
     return `${lines.join(eol)}${eol}`;
 }
 /**
- * `existing` without the entries the merge can add that still hold bkit's value, and without the
- * table headers that leaves empty. The `bkit` profile stays while a remaining line names it.
- * Null when nothing else remains.
+ * `existing` without the managed entries that hold bkit's value, and without the table headers
+ * that leaves empty. The `bkit` profile stays while a remaining line names it. Null when nothing
+ * else remains.
  */
 export function stripCodexConfigToml(existing) {
     if (existing.startsWith(BOM)) {
@@ -207,7 +204,7 @@ export function stripCodexConfigToml(existing) {
     const doc = parseDocument(lines);
     if (doc.open)
         return existing;
-    let owned = doc.assignments.filter((a) => MANAGED.some((m) => samePath(a.path, [...m.table, ...m.key]) && isManagedValue(a.value, m.value)) && !isCovered(doc, a.path));
+    let owned = doc.assignments.filter((a) => MANAGED.some((m) => samePath(a.path, [...m.table, ...m.key]) && isManagedValue(a.value, m.value)));
     const ownedLines = new Set(owned.map((a) => a.start));
     const named = scanTomlStatements(lines).statements.some((s) => !ownedLines.has(s.start) && NAMES_PROFILE.test(s.text));
     if (named)
