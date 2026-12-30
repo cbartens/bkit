@@ -452,7 +452,7 @@ Found while planning:
 
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** Close the last two gaps in the Codex config merge and strip by taking special cases out
+- [x] **TASK 13:** Close the last two gaps in the Codex config merge and strip by taking special cases out
   - **Approval:** the owner chose this round on 2026-12-30 ("Q66 B", [Q66](https://github.com/cbartens/bkit/issues/1282#issuecomment-8214710872); recorded in `build-decision-1-4.md` Q1)
   - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: in `isCovered`, any value but `"write"` on the nearest folder key counts as closed, so an inline table counts too; drop the list of read-only values there when nothing else needs it
   - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: `stripCodexConfigToml` removes every entry that holds bkit's value, with no exception for covered entries; the `bkit` profile still stays while a remaining line names it
