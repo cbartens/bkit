@@ -804,7 +804,7 @@ function test(name, options, fn) {
         const usesLiveProcesses =
           !blocksEventLoop &&
           (usesInProcessAwake ||
-            /\b(?:cancellationFixture|failingLookupFixture|assertLookupRetry|spawn)\b/.test(
+            /\b(?:cancellationFixture|failingLookupFixture|assertLookupRetry|terminalFixture|spawn)\b/.test(
               source,
             ));
         if (blocksEventLoop) {
@@ -2355,86 +2355,180 @@ test(
   },
 );
 
+/**
+ * A folder for a run of the wrapper on a new terminal, or null after skipping `t` where none can
+ * be had. A process that writes its number to `pid-{name}` there is checked and cleaned up by name.
+ * The terminal's session leader ignores INT and outlives the wrapper, so the wrapper's exit does
+ * not hang up the terminal and hide a process that it left running.
+ */
+function terminalFixture(t) {
+  // `python3` gives a real terminal on Linux and macOS alike; `script` differs between the two.
+  const probe = rawSpawnSync("python3", ["-c", "import os, pty; os.waitstatus_to_exitcode"]);
+  if (probe.status !== 0) {
+    t.skip(`no pseudo-terminal: python3 3.9 or later with pty is missing on ${process.platform}`);
+    return null;
+  }
+  const base = resolve("tmp");
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, "awake-tty-"));
+  const file = (name) => join(dir, name);
+  // Types Ctrl-C at the terminal once a byte arrives on stdin.
+  writeFileSync(
+    file("terminal.py"),
+    [
+      "import os, pty, select, signal, subprocess, sys, time",
+      "def receipt(name, value):",
+      "    target = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)",
+      "    with open(target + '.tmp', 'w') as out:",
+      "        out.write(str(value))",
+      "    os.rename(target + '.tmp', target)",
+      "pid, terminal = pty.fork()",
+      "if pid == 0:",
+      "    signal.signal(signal.SIGINT, signal.SIG_IGN)",
+      "    default = lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)",
+      "    code = subprocess.Popen(sys.argv[1:], preexec_fn=default).wait()",
+      "    receipt('status', code if code >= 0 else 128 - code)",
+      "    time.sleep(30)",
+      "    os._exit(0)",
+      "receipt('leader', pid)",
+      "watched = [0, terminal]",
+      "while True:",
+      "    ready = select.select(watched, [], [], 0.02)[0]",
+      "    if 0 in ready:",
+      "        if os.read(0, 1):",
+      "            os.write(terminal, bytes([3]))",
+      "        else:",
+      "            watched.remove(0)",
+      "    if terminal in ready:",
+      "        try:",
+      "            output = os.read(terminal, 4096)",
+      "        except OSError:",
+      "            output = b''",
+      "        if output:",
+      "            os.write(1, output)",
+      "        else:",
+      "            watched.remove(terminal)",
+      "    if os.waitpid(pid, os.WNOHANG)[0]:",
+      "        sys.exit(0)",
+      "",
+    ].join("\n"),
+  );
+  const read = (name) => (existsSync(file(name)) ? readFileSync(file(name), "utf8") : null);
+  const pidOf = (name) => Number(read(`pid-${name}`) ?? 0);
+  let terminal;
+  let closed;
+  let output = "";
+  let pressed = 0;
+  t.after(async () => {
+    const targets = [-Number(read("leader") ?? 0)];
+    for (const entry of readdirSync(dir)) {
+      if (entry.startsWith("pid-")) targets.push(Number(read(entry)));
+    }
+    for (const target of targets) {
+      if (!target) continue;
+      try {
+        process.kill(target, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+    if (terminal) {
+      terminal.kill("SIGKILL");
+      await closed;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    dir,
+    file,
+    read,
+    pidOf,
+    node: (name) => `${quote(process.execPath)} ${quote(file(name))}`,
+    output: () => output,
+    /** Run the wrapper with `--shell chain` in the folder, as the terminal's foreground job. */
+    start(chain, env = process.env) {
+      terminal = spawn(
+        "python3",
+        [file("terminal.py"), process.execPath, script, "--shell", chain],
+        { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] },
+      );
+      for (const stream of [terminal.stdout, terminal.stderr])
+        stream.on("data", (chunk) => (output = (output + chunk).slice(-4096)));
+      closed = once(terminal, "close");
+    },
+    press() {
+      pressed = Date.now();
+      terminal.stdin.write("c");
+    },
+    /** The wrapper's exit status, or a note that it still waits `ms` after the Ctrl-C. */
+    async exit(ms) {
+      while (read("status") === null) {
+        if (Date.now() >= pressed + ms) return `still waiting after ${ms} ms`;
+        await delay(20);
+      }
+      return Number(read("status"));
+    },
+  };
+}
+
+// A command that records its number and then runs until a signal or its own end.
+const lingerScript = (name) => `
+  const fs = require("node:fs");
+  const path = require("node:path");
+  fs.writeFileSync(path.join(__dirname, "pid-${name}"), String(process.pid));
+  setTimeout(() => process.exit(0), 60000);
+`;
+
+// Detached helpers, each logging the signals it gets to `signals-{name}` and ending 300 ms after
+// the first, so a second signal would show. The starter stays long enough for the wrapper to
+// record them, then leaves them behind.
+function writeDetachedHelpers(fixture, names) {
+  writeFileSync(
+    fixture.file("helper.cjs"),
+    `
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const name = process.argv[2];
+    let ending = false;
+    for (const signal of ["SIGINT", "SIGTERM"])
+      process.on(signal, () => {
+        fs.appendFileSync(path.join(__dirname, "signals-" + name), signal + "\\n");
+        if (!ending) setTimeout(() => process.exit(0), 300);
+        ending = true;
+      });
+    fs.writeFileSync(path.join(__dirname, "pid-" + name), String(process.pid));
+    setTimeout(() => process.exit(0), 25000);
+  `,
+  );
+  writeFileSync(
+    fixture.file("starter.cjs"),
+    `
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const { spawn } = require("node:child_process");
+    const names = ${JSON.stringify(names)};
+    for (const name of names)
+      spawn(process.execPath, [path.join(__dirname, "helper.cjs"), name], {
+        detached: true,
+        stdio: "ignore",
+      }).unref();
+    const wait = setInterval(() => {
+      if (!names.every((name) => fs.existsSync(path.join(__dirname, "pid-" + name)))) return;
+      clearInterval(wait);
+      setTimeout(() => {}, 1500);
+    }, 20);
+  `,
+  );
+}
+
 test(
   "a Ctrl-C at a terminal also stops a recorded process outside the terminal's group",
   { skip: process.platform === "win32", timeout: 12000 },
   async (t) => {
-    // `python3` gives a real terminal on Linux and macOS alike; `script` differs between the two.
-    const probe = rawSpawnSync("python3", ["-c", "import os, pty; os.waitstatus_to_exitcode"]);
-    if (probe.status !== 0) {
-      t.skip(`no pseudo-terminal: python3 3.9 or later with pty is missing on ${process.platform}`);
-      return;
-    }
-    const base = resolve("tmp");
-    mkdirSync(base, { recursive: true });
-    const dir = mkdtempSync(join(base, "awake-tty-"));
-    const file = (name) => join(dir, name);
-    // Starts the command as the foreground group of a new terminal, types Ctrl-C there once a
-    // byte arrives on stdin, and exits with the command's status.
-    writeFileSync(
-      file("terminal.py"),
-      [
-        "import os, pty, select, sys",
-        "pid, terminal = pty.fork()",
-        "if pid == 0:",
-        "    os.execv(sys.argv[1], sys.argv[1:])",
-        "with open(os.path.join(os.path.dirname(__file__), 'wrapper'), 'w') as receipt:",
-        "    receipt.write(str(pid))",
-        "watched = [0, terminal]",
-        "while True:",
-        "    ready = select.select(watched, [], [], 0.02)[0]",
-        "    if 0 in ready:",
-        "        if os.read(0, 1):",
-        "            os.write(terminal, bytes([3]))",
-        "        else:",
-        "            watched.remove(0)",
-        "    if terminal in ready:",
-        "        try:",
-        "            output = os.read(terminal, 4096)",
-        "        except OSError:",
-        "            output = b''",
-        "        if output:",
-        "            os.write(1, output)",
-        "        else:",
-        "            watched.remove(terminal)",
-        "    done, status = os.waitpid(pid, os.WNOHANG)",
-        "    if done:",
-        "        code = os.waitstatus_to_exitcode(status)",
-        "        sys.exit(code if code >= 0 else 128 - code)",
-        "",
-      ].join("\n"),
-    );
-    writeFileSync(
-      file("helper.cjs"),
-      `
-      const fs = require("node:fs");
-      const path = require("node:path");
-      process.on("SIGINT", () => {
-        fs.writeFileSync(path.join(__dirname, "cancelled"), "SIGINT");
-        process.exit(0);
-      });
-      fs.writeFileSync(path.join(__dirname, "helper"), String(process.pid));
-      setTimeout(() => process.exit(0), 25000);
-    `,
-    );
-    // The starter stays long enough for the wrapper to record the helper, then leaves it behind.
-    writeFileSync(
-      file("starter.cjs"),
-      `
-      const fs = require("node:fs");
-      const path = require("node:path");
-      const { spawn } = require("node:child_process");
-      spawn(process.execPath, [path.join(__dirname, "helper.cjs")], {
-        detached: true,
-        stdio: "ignore",
-      }).unref();
-      const wait = setInterval(() => {
-        if (!fs.existsSync(path.join(__dirname, "helper"))) return;
-        clearInterval(wait);
-        setTimeout(() => {}, 1500);
-      }, 20);
-    `,
-    );
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { file, read, pidOf, node } = fixture;
+    writeDetachedHelpers(fixture, ["helper"]);
     // Stands for a long command in the wrapper's own group, and counts the INTs that reach it.
     writeFileSync(
       file("stayer.cjs"),
@@ -2446,61 +2540,213 @@ test(
         fs.writeFileSync(path.join(__dirname, "interrupts"), String(++interrupts));
         setTimeout(() => process.exit(130), 300);
       });
-      fs.writeFileSync(path.join(__dirname, "stayer"), String(process.pid));
+      fs.writeFileSync(path.join(__dirname, "pid-stayer"), String(process.pid));
       setTimeout(() => process.exit(0), 60000);
     `,
     );
-    const run = (name) => `${quote(process.execPath)} ${quote(file(name))}`;
-    const terminal = spawn(
-      "python3",
-      [
-        file("terminal.py"),
-        process.execPath,
-        script,
-        "--shell",
-        `${run("starter.cjs")}; ${run("stayer.cjs")}; echo later > ${quote(file("later"))}`,
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
+    fixture.start(
+      `${node("starter.cjs")}; ${node("stayer.cjs")}; echo later > ${quote(file("later"))}`,
     );
-    let output = "";
-    for (const stream of [terminal.stdout, terminal.stderr])
-      stream.on("data", (chunk) => (output = (output + chunk).slice(-4096)));
-    const closed = once(terminal, "close");
-    const pidIn = (name) => (existsSync(file(name)) ? Number(readFileSync(file(name), "utf8")) : 0);
-    t.after(async () => {
-      const wrapperPid = pidIn("wrapper");
-      const targets = [wrapperPid && -wrapperPid, pidIn("helper"), pidIn("stayer")];
-      for (const target of targets) {
-        if (!target) continue;
-        try {
-          process.kill(target, "SIGKILL");
-        } catch (error) {
-          if (error.code !== "ESRCH") throw error;
-        }
-      }
-      terminal.kill("SIGKILL");
-      await closed;
-      rmSync(dir, { recursive: true, force: true });
-    });
-    await until(() => pidIn("helper") > 0, "the detached helper");
-    await until(() => pidIn("stayer") > 0, "the command after the helper's starter");
-    const helperPid = pidIn("helper");
-    const stayerPid = pidIn("stayer");
+    await until(() => pidOf("helper") > 0, "the detached helper");
+    await until(() => pidOf("stayer") > 0, "the command after the helper's starter");
+    const helperPid = pidOf("helper");
+    const stayerPid = pidOf("stayer");
 
-    const pressed = Date.now();
-    terminal.stdin.write("c");
-    await until(() => existsSync(file("cancelled")), "SIGINT at the detached helper");
-    const code = await Promise.race([
-      closed.then(([status]) => status),
-      delay(Math.max(0, pressed + 2000 - Date.now())).then(() => "still waiting after 2 s"),
-    ]);
+    fixture.press();
+    await until(() => read("signals-helper") !== null, "a signal at the detached helper");
+    const code = await fixture.exit(2000);
 
-    assert.equal(code, 130, output);
-    assert.equal(readFileSync(file("cancelled"), "utf8"), "SIGINT");
-    assert.equal(readFileSync(file("interrupts"), "utf8"), "1", "INT reaches its own group once");
+    assert.equal(code, 130, fixture.output());
+    assert.equal(read("signals-helper"), "SIGTERM\n", "one TERM and no INT for the orphan");
+    assert.equal(read("interrupts"), "1", "INT reaches its own group once");
     assert.equal(existsSync(file("later")), false);
     await until(() => !isRunning(helperPid), "helper exit");
     assert.equal(isRunning(stayerPid), false);
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { file, read, pidOf, node } = fixture;
+    // Ignores INT, counts each TERM and lives on for 300 ms after the first.
+    writeFileSync(
+      file("job.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      let terms = 0;
+      process.on("SIGINT", () => {});
+      process.on("SIGTERM", () => {
+        fs.writeFileSync(path.join(__dirname, "terms"), String(++terms));
+        if (terms === 1) setTimeout(() => process.exit(0), 300);
+      });
+      fs.writeFileSync(path.join(__dirname, "pid-job"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    writeFileSync(file("fg.cjs"), lingerScript("fg"));
+    writeFileSync(file("nested.sh"), `${node("job.cjs")} &\n${node("fg.cjs")}\n`);
+    fixture.start("sh nested.sh");
+    await until(() => pidOf("job") > 0 && pidOf("fg") > 0, "the job and the command after it");
+    const jobPid = pidOf("job");
+    const fgPid = pidOf("fg");
+    // Time for the wrapper to record the job while its parent is still there.
+    await delay(1500);
+
+    fixture.press();
+    const code = await fixture.exit(2000);
+
+    assert.equal(code, 130, fixture.output());
+    assert.equal(read("terms"), "1", "the job gets one TERM");
+    await until(() => !isRunning(jobPid) && !isRunning(fgPid), "no process left running");
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal stops the chain's own background job and leaves nothing running",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { pidOf } = fixture;
+    fixture.start("sleep 25 & echo $! > pid-job; sh -c 'echo $$ > pid-fg; exec sleep 60'");
+    await until(() => pidOf("job") > 0 && pidOf("fg") > 0, "both sleeps");
+    const jobPid = pidOf("job");
+    const fgPid = pidOf("fg");
+    await delay(1500);
+
+    fixture.press();
+    const code = await fixture.exit(2000);
+
+    assert.equal(code, 130, fixture.output());
+    await until(() => !isRunning(jobPid) && !isRunning(fgPid), "no process left running");
+  },
+);
+
+// A command that needs 2 seconds of cleanup after INT, and records any TERM it gets meanwhile.
+const cleanupScript = `
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const file = (name) => path.join(__dirname, name);
+  let interrupted = false;
+  let terms = 0;
+  process.on("SIGTERM", () => fs.writeFileSync(file("terms"), String(++terms)));
+  process.on("SIGINT", () => {
+    if (interrupted) return;
+    interrupted = true;
+    setTimeout(() => {
+      fs.writeFileSync(file("finished"), "done");
+      process.exit(0);
+    }, 2000);
+  });
+  fs.writeFileSync(file("pid-clean"), String(process.pid));
+  setTimeout(() => process.exit(0), 25000);
+`;
+
+async function assertCleanupFinishes(fixture, chain, env) {
+  const { file, read, pidOf } = fixture;
+  writeFileSync(file("clean.cjs"), cleanupScript);
+  fixture.start(chain, env);
+  await until(() => pidOf("clean") > 0, `the command to clean up in ${chain}`);
+  const cleanPid = pidOf("clean");
+  await delay(1500);
+
+  fixture.press();
+  const code = await fixture.exit(6000);
+
+  assert.equal(code, 130, `${chain}\n${fixture.output()}`);
+  assert.equal(read("terms"), null, `no TERM during the cleanup in ${chain}`);
+  assert.equal(read("finished"), "done", `the cleanup finishes before the exit in ${chain}`);
+  assert.equal(existsSync(file("later")), false);
+  await until(() => !isRunning(cleanPid), "cleanup command exit");
+}
+
+test(
+  "a Ctrl-C at a terminal lets a foreground command finish its cleanup, with no TERM, in the chain and in a nested script",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const direct = terminalFixture(t);
+    if (!direct) return;
+    const nested = terminalFixture(t);
+    writeFileSync(nested.file("nested.sh"), `${nested.node("clean.cjs")}\necho after > after\n`);
+    const results = await Promise.allSettled([
+      assertCleanupFinishes(direct, `${direct.node("clean.cjs")}; echo later > later`),
+      assertCleanupFinishes(nested, "sh nested.sh; echo later > later"),
+    ]);
+    const failures = results.filter((result) => result.status === "rejected");
+    assert.equal(failures.length, 0, failures.map((result) => result.reason.message).join("\n"));
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal lets a command under pnpm run finish its cleanup, with no TERM",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    writeFileSync(
+      fixture.file("package.json"),
+      JSON.stringify({ private: true, scripts: { clean: "node clean.cjs" } }),
+    );
+    const env = { ...process.env, npm_config_verify_deps_before_run: "false" };
+    if (rawSpawnSync("pnpm", ["--version"], { cwd: fixture.dir, env }).status !== 0) {
+      t.skip("pnpm is missing, so the case through `pnpm run` cannot run");
+      return;
+    }
+    await assertCleanupFinishes(fixture, "pnpm run clean; echo later > later", env);
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal sends a reused process number no signal",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to stand behind");
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { file, read, pidOf, node } = fixture;
+    writeDetachedHelpers(fixture, ["kept", "reused"]);
+    writeFileSync(file("stayer.cjs"), lingerScript("stayer"));
+    // Only the wrapper gets this `ps`. Once `reused-pid` exists, it lists that number with another
+    // start time, as it would for a new process that was given the number of a recorded one.
+    const bin = file("bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "ps"),
+      [
+        "#!/bin/sh",
+        `flag=${quote(file("reused-pid"))}`,
+        `[ -e "$flag" ] || exec ${quote(realPs)} "$@"`,
+        `${quote(realPs)} "$@" | awk -v pid="$(cat "$flag")" '$1 == pid { $NF = "1999" } { print }'`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    fixture.start(`${node("starter.cjs")}; ${node("stayer.cjs")}`, {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    await until(() => pidOf("kept") > 0 && pidOf("reused") > 0, "both detached helpers");
+    await until(() => pidOf("stayer") > 0, "the command after the helpers' starter");
+    const reusedPid = pidOf("reused");
+    writeFileSync(file("reused-pid"), String(reusedPid));
+
+    fixture.press();
+    const code = await fixture.exit(2000);
+
+    assert.equal(code, 130, fixture.output());
+    // The unchanged helper got a signal, so both were in the wrapper's record.
+    assert.match(read("signals-kept") ?? "", /^SIG(INT|TERM)\n$/);
+    await delay(300);
+    assert.equal(read("signals-reused"), null);
+    assert.equal(isRunning(reusedPid), true, "the reused number's process is left alone");
   },
 );
 
