@@ -242,3 +242,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:02Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/5/comment","hash":"0cb137f20f0435c05c78154617196e3b97cceca520387edcd42feecfd7896949","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8214256544","at":"2026-12-30T07:57:03Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T07:57:03Z","parentSha":"e40ad03dbeaeced1353300b6fee4abf847bdee4f","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-5.md"],"attempt":5,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:05Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:06Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:10Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:22Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:22Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:22Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T07:57:54Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","title","message"]}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T07:57:54Z","parentSha":"ef60509f53226383050d7072269fb90c3de502d3","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-5.md"],"attempt":6,"route":"retry"}
