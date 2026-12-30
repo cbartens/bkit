@@ -2402,7 +2402,8 @@ export function featureDeferrals(rows, fid) {
 const OPEN_STATUSES = new Set(["OPEN", "TRIAGED", "ACTIVE"]);
 /**
  * The open rows that name the feature or its issue in `key` or `references`, or name in
- * `references` or `remediation` one of `files` or a folder above one. A reference also names
+ * `references`, `remediation` or `source` one of `files` or a folder above one. `source` is one
+ * path, read without its `:line` or `#…` suffix. A reference also names
  * the issue as `ISSUE-N` or by its URL in the tracker configured at `cwd`. Issue rows come
  * first, then exact files, then folders from nearest to farthest, newest first within each.
  */
@@ -2420,7 +2421,9 @@ export function rowsNamingPlan(rows, { fid, files, cwd }) {
             return 0;
         if (rowRefs(row).some(namesIssue))
             return 0;
-        const named = namedPaths(row, (t) => t.replace(/#.*$/, "")).map((p) => p.replace(/\/+$/, ""));
+        const cut = (t) => t.replace(/#.*$/, "");
+        const source = typeof row["source"] === "string" ? pathToken(cut(row["source"])) : null;
+        const named = [...namedPaths(row, cut), ...(source === null ? [] : [source])].map((p) => p.replace(/\/+$/, ""));
         return Math.min(...changed.flatMap((f) => named
             .filter((p) => within(f, p))
             .map((p) => 1 + Math.max(0, f.split("/").length - p.split("/").length))));
