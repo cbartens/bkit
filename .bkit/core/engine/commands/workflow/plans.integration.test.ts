@@ -1191,3 +1191,82 @@ describe("bkit plans prune that moves files aside", () => {
     expect(pruneFolders(c.root)).toEqual(["bkit-prune-killed"]);
   });
 });
+
+/**
+ * The commit of `11-done` landed with all its run files, and `target`, which got `added` during
+ * the run, stays with that text in the one prune folder; the output names the file and the folder.
+ */
+function expectChangedFileKept(
+  c: Consumer,
+  before: string,
+  result: ReturnType<typeof cli>,
+  target: string,
+  added: string,
+): void {
+  expect(git(c.root, "rev-list", "--count", `${before}..HEAD`), result.text).toBe("1");
+  expect(git(c.root, "show", "--name-status", "--format=", "HEAD").split("\n").sort()).toEqual(
+    RUN_FILES.map((file) => `D\t${logRel("11-done", file)}`).sort(),
+  );
+  const [folder, ...others] = pruneFolders(c.root);
+  expect(folder, result.text).toBeDefined();
+  expect(others).toEqual([]);
+  expect(fs.readFileSync(path.join(c.root, ".git", folder!, target), "utf8")).toBe(
+    `build-diff.patch\n${added}`,
+  );
+  const printed = printedLines(result).join("\n");
+  expect(printed).toContain(target);
+  expect(printed).toContain(folder);
+}
+
+describe("bkit plans prune of a file that changes during the run", () => {
+  it("prune keeps and names a file that gets new text between the listing and the move", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    const target = logRel("11-done", "build-diff.patch");
+    // The listing is over by the first move, and the file has not moved yet.
+    const env = onRename(
+      c,
+      [
+        `  if (held.test(String(to)) && String(from) === ${JSON.stringify(path.join(c.root, target))})`,
+        '    fs.appendFileSync(from, "added before the move\\n");',
+      ].join("\n"),
+    );
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"], env);
+
+    expect(result.code, result.text).toBe(0);
+    expectChangedFileKept(c, before, result, target, "added before the move\n");
+  });
+
+  it("prune keeps and names a file written through an open handle after the move", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    const target = logRel("11-done", "build-diff.patch");
+    // The handle is opened before the file moves, and written as the commit starts.
+    const env = onRename(
+      c,
+      [
+        `  if (held.test(String(to)) && String(from) === ${JSON.stringify(path.join(c.root, target))}) {`,
+        '    const handle = fs.openSync(from, "a");',
+        '    const children = process.getBuiltinModule("node:child_process");',
+        "    const spawnSync = children.spawnSync;",
+        "    children.spawnSync = (command, args, options) => {",
+        '      if (command === "git" && args.includes("commit"))',
+        '        fs.writeSync(handle, "added after the move\\n");',
+        "      return spawnSync(command, args, options);",
+        "    };",
+        "    syncBuiltinESMExports();",
+        "  }",
+      ].join("\n"),
+    );
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"], env);
+
+    expect(result.code, result.text).toBe(0);
+    expectChangedFileKept(c, before, result, target, "added after the move\n");
+  });
+});
