@@ -486,7 +486,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 11 end -->
 <!-- bkit:task 12 start -->
 
-- [ ] **TASK 12:** A manager approves a change to `shell-lex.js`, the part of the guard that splits shell commands, and the answer is recorded although a "must be blocked" case is already gone
+- [x] **TASK 12:** A manager approves a change to `shell-lex.js`, the part of the guard that splits shell commands, and the answer is recorded although a "must be blocked" case is already gone
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:453` · **Round:** 1
   - **UPDATE:** `GUARD_FILE` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match `shell-lex.js` and `antigravity-hook.js`. The files that hold a host's deny list go to the owner through Task 16, so they need no comparison
   - **DONE WHEN:** `namesGuardFile` is true for every source the guard is built from (`shell-lex.js` and `antigravity-hook.js` included) and stays false for `src/hooks/useThing.ts`
@@ -496,7 +496,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 12 end -->
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** In a consumer's repo a manager approves a change to the consumer's own hook, `.claude/hooks/block-prod.cjs`, and the engine records it although there are no cases to compare
+- [x] **TASK 13:** In a consumer's repo a manager approves a change to the consumer's own hook, `.claude/hooks/block-prod.cjs`, and the engine records it although there are no cases to compare
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:454` · **Round:** 1
   - **DONE WHEN:** a manager's `Fix now` on a named file in a host's hook or plugin folder is refused with exit 7 when the repo has no cases to compare, and nothing is written
   - **TEST FIRST:**
@@ -505,7 +505,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 13 end -->
 <!-- bkit:task 15 start -->
 
-- [ ] **TASK 15:** A manager approves a fix to the guard's shell lexer after a must-block case was removed, because the comparison does not know that file
+- [x] **TASK 15:** A manager approves a fix to the guard's shell lexer after a must-block case was removed, because the comparison does not know that file
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:453` · **Round:** 1
   - **DONE WHEN:** a manager answer whose question names `.bkit/core/hooks/shell-lex.js` starts the must-block comparison in `decisions apply`, `decisions record` and the summary, and the `namesGuardFile` cases that must stay false still return false
   - **TEST FIRST:**
@@ -515,7 +515,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 15 end -->
 <!-- bkit:task 18 start -->
 
-- [ ] **TASK 18:** A manager approves a fix to the edit guard whose own must-block test was weakened, because the comparison reads only the shell guard's tests
+- [x] **TASK 18:** A manager approves a fix to the edit guard whose own must-block test was weakened, because the comparison reads only the shell guard's tests
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:462` · **Round:** 1
   - **UPDATE:** `GUARD_FILE` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match the edit guard (`gateguard-engine.js` and its installed copies)
   - **UPDATE:** `CASE_TEST` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match the `gateguard-*` tests under `.bkit/core/engine/audits/hooks/`
