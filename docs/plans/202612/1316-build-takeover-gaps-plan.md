@@ -340,7 +340,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** One unclosed code fence in the session prompt or an older comment hides every later heading, so a plan that lost its success criteria passes
+- [x] **TASK 10:** One unclosed code fence in the session prompt or an older comment hides every later heading, so a plan that lost its success criteria passes
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1261` · **Round:** 1
   - **DONE WHEN:** when a fence left open in one part of the input hides the `Success Criteria` section of a later part, the check says that it could not read the input instead of passing. One rule, the safety rule of Task 8, serves this task and Tasks 12 and 14.
   - **TEST FIRST:**
@@ -349,7 +349,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 <!-- bkit:task 10 end -->
 <!-- bkit:task 12 start -->
 
-- [ ] **TASK 12:** A code fence left open in the session prompt or in a comment hides every later Success Criteria heading, and the plan check passes a plan that lost those criteria without saying that it compared none
+- [x] **TASK 12:** A code fence left open in the session prompt or in a comment hides every later Success Criteria heading, and the plan check passes a plan that lost those criteria without saying that it compared none
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1263` · **Round:** 1
   - **Decided by the owner on 2026-12-30 ("Q72 A", https://github.com/cbartens/bkit/issues/1316#issuecomment-8220285818):** the code that reads each part of the input on its own comes out, and the planned tests of this task and Task 10 keep their inputs and expect "could not read the input" instead.
   - **DONE WHEN:** when a code fence left open in one part of the build input hides a `Success Criteria` heading of a later part, `tests plan-check --input` exits 1 and says that it could not read the input, with the number of the first line that the reader missed, for a plan that lost a criterion and for a complete one. A `Success Criteria` heading inside a closed fence is still ignored. The reader holds no rule for the parts of the input
@@ -363,7 +363,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 <!-- bkit:task 12 end -->
 <!-- bkit:task 14 start -->
 
-- [ ] **TASK 14:** A code block in a list item, with one line or its closing marks not indented like its opening marks, hides every later heading of the same part, so a plan that lost a criterion passes
+- [x] **TASK 14:** A code block in a list item, with one line or its closing marks not indented like its opening marks, hides every later heading of the same part, so a plan that lost a criterion passes
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1392`
   - **DONE WHEN:** one rule, the safety rule of Task 8, serves this task and Tasks 10 and 12. A `Success Criteria` heading is ignored only in a closed code block, and only when no code block of the input is left open. When the reader misses such a heading, `tests plan-check` exits 1 and says that it could not read the input, with the number of the first line that the reader missed. A heading inside a properly closed block is still ignored, and every existing test keeps its name and assertions, except the three tests of Tasks 10 and 12 ("Q72 A").
   - **TEST FIRST:**
