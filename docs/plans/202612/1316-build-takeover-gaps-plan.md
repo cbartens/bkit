@@ -321,7 +321,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 <!-- bkit:task 9 end -->
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
+- [x] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
   - **UPDATE:** `EMPHASIS` in `.bkit/core/engine/commands/workflow/tests.ts`: `*` marks open and close next to a letter, as Markdown allows; `_` marks keep the limit, so names such as `snake_case` stay whole.
   - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused. The reader of Task 8 now does this (owner, 2026-12-30, "Q67 A"). The last two tests below prove the safety rule of Task 8; they stand here because a task names at most 10 tests
   - **TEST FIRST:**
