@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 import { getPkgRoot } from "../../shared/package-roots";
 
 const repo = path.resolve(getPkgRoot());
@@ -95,7 +96,7 @@ afterEach(() => {
 });
 
 describe("the commit checks of this repo's lint-staged config", () => {
-  it("refuses a staged engine file with a lint error", { timeout: 120_000 }, () => {
+  it("refuses a staged engine file with a lint error", { timeout: localLimit(120_000) }, () => {
     const rel = ".bkit/core/engine/lint-error.test.ts";
     write(rel, LINT_ERROR_TEST);
     git("add", rel);
@@ -108,21 +109,25 @@ describe("the commit checks of this repo's lint-staged config", () => {
     expect(fs.existsSync(path.join(scratch, "node_modules"))).toBe(false);
   });
 
-  it("refuses a badly formatted hook source and leaves it unchanged", { timeout: 120_000 }, () => {
-    const rel = ".bkit/core/hooks/badly-formatted.js";
-    const bytes = "const   a  =   { b:1,\n c:2 }\n";
-    write(rel, bytes);
-    git("add", rel);
+  it(
+    "refuses a badly formatted hook source and leaves it unchanged",
+    { timeout: localLimit(120_000) },
+    () => {
+      const rel = ".bkit/core/hooks/badly-formatted.js";
+      const bytes = "const   a  =   { b:1,\n c:2 }\n";
+      write(rel, bytes);
+      git("add", rel);
 
-    const run = lintStaged();
+      const run = lintStaged();
 
-    expect(read(rel), run.output).toBe(bytes);
-    expect(git("show", `:${rel}`)).toBe(bytes);
-    expect(run.status, run.output).not.toBe(0);
-    expect(run.output).toContain("badly-formatted.js");
-  });
+      expect(read(rel), run.output).toBe(bytes);
+      expect(git("show", `:${rel}`)).toBe(bytes);
+      expect(run.status, run.output).not.toBe(0);
+      expect(run.output).toContain("badly-formatted.js");
+    },
+  );
 
-  it("ignores a lint error in an unstaged file", { timeout: 120_000 }, () => {
+  it("ignores a lint error in an unstaged file", { timeout: localLimit(120_000) }, () => {
     const unstaged = ".bkit/core/engine/unstaged.test.ts";
     const staged = ".bkit/core/engine/staged.test.ts";
     write(unstaged, CLEAN_TEST);
