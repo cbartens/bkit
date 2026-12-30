@@ -464,6 +464,7 @@ The design follows every Settled grill answer (Q1 to Q10) and the owner's answer
 | D33. A cloud build starts and ends on local `dev`: the manager cuts `feat/{FID}` from local `dev`, pushes only that branch and lands the finished build on local `dev`. A start route that uploads anything else from this machine is refused. The first live run on each host starts from a local `dev` that is ahead of GitHub's. | Accept an upload of the local repository. Start cloud builds from GitHub's `dev`. | Step 2: owner answer to Q-D, "Q4 - we need to be able to start from local dev if we run in local mode all works starts and stops on local dev" (`1293-cloud-builds-start-and-end-on-local-dev`). Step 3, measured for the `RemoteTrigger` route: the session's `origin` was github.com, and `git cat-file -t` on local `dev` commit `411d2c1e4`, which is not on GitHub, failed with exit 128 (`design-retest-1.md`). The live tests so far used branches cut from GitHub's `dev`, so the first run from a local `dev` that is ahead checks the case this decision is about. |
 | D34. Every cloud worker runs in the host's prepared `bkit` environment from `bkit.cloud.environments`, never in the host's default one. On Claude and Codex the manager names it at each start. On Cursor the start cannot name it beside explicit `repos`, so the manager checks before each start that the recorded ID is listed for the repo, and Cursor selects the repo's saved environment by its own order (https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints, https://docs.grok.com/build/agents-window/cloud-agent/configuration-in-code). Codex is a supported host beside Claude and Cursor. #1365 creates and proves the environments, pins `write-good`, records the IDs and documents the setup per host, and blocks this feature. A host with no recorded environment is handled as unsupported (one warning, and local builds). A host whose prepared environment does not run bkit's hooks and push checks stays on local builds. The worker's first-step setup check stays. Antigravity and OpenCode stay unsupported. | Use each host's default environment. Keep Codex on local builds from the tests on an unprepared machine. | Step 2: owner answer to Q-G, "Q5 B", then "hold on I think for both claude and codex we need to setup special cloud environments first and then make sure we specify those are used for workers", then "update the design and assume limitations go away with proper environments but create separate issue to create proper cloud environments for all relevant hosts first which blocks 1293" (`1293-cloud-workers-run-in-a-prepared-bkit-environment`). Step 3: the live tests ran on unprepared machines, except the second Claude test, which used the `bkit` environment and still met the unpinned package (`design-retest-1.md`, `design-retest-2.md`). No route is known to message an Antigravity remote session from a script, and OpenCode has no cloud service of its own. |
 | D35. On a non-`LOCAL` runtime, `bkit ci wip-push` exits with the fenced code when the pushed head holds a `manage-handover` row, and `.husky/pre-push` and its template refuse the push with the fence reason. The exact hook and template change stays listed under the plan's `Sensitive-file changes` for the owner's approval in the plan. | Keep only Q3's gate swap in the hook and rely on the engine stops in F3 and F4, which a hand pull and push after the fence gets past. | Step 2: owner answer to Q-H, "Block it" (`1293-pre-push-hook-blocks-a-replaced-cloud-worker`). The answer approves the behaviour, not the exact edit to the sensitive file. Step 3, measured: a fenced session can still push after a hand `git pull`, and the host's stop hook asks a session to push unpushed commits (`design-spike.md` C2, C16), so without the block `826-single-active-publisher` is held by an instruction, not a check. |
+| D36. The hosts ship in the order Claude, Codex, Cursor. P-1 builds the shared route with Claude as its first host, and P-2 (Codex) and P-3 (Cursor) reuse it. | Cursor first, then Claude and Codex. | Step 2: owner answer on 2026-12-30, "order should be claude > codex > cursor, claude one builds most and others re-use". Claude's route rests on a research-preview tool, so WS-13 probes it before any code depends on it. |
 | D-AS1. Success criterion 2 reads "in a repo whose CI starts only on `push` and `pull_request` events". | The draft's unconditional "no Actions run". | Step 3: the GitHub skip-workflow-runs page. A `create` or `delete` workflow still runs, and D19 makes it visible. |
 | D-AS2. Success criterion 4 names the local ship's pre-land check: affected tests plus static checks on the changed files. | The draft's "only the affected-tests check". | Step 2: #924 answer 2 (2026-11-12) defines the local pre-land check as both, and this design reuses it unchanged. |
 | D-AS3. Success criterion 5, a new edge case and a new sketch line: a takeover fences the branch, and the old session stops at its next fetch or push without writing again. Silence, cloud gaps and hand-offs are folded into the same criterion. | The draft's "the issue goes to a local worker" only. "The old session can no longer push", enforced by git alone. | Step 2: `826-single-active-publisher`. Without the fence, a late or false "silent" verdict leaves two writers on one branch. Step 3: git alone let a fenced session push (`design-spike.md` C2), so the criterion names the engine stop (D13). |
@@ -578,8 +579,8 @@ The design follows every Settled grill answer (Q1 to Q10) and the owner's answer
 - **Command time limits:** the cloud's 10-minute cap on a foreground command bounds each push. The checks above the gate line plus `bkit:gate:min` took 100 s in the Claude cloud once the environment was set up (`design-spike.md` C16), but a consumer's may take longer. A push that times out between steps is carried by the next push, up to 3 in a row (D9). A pause or close push that times out fails the step, which the manager sees. The remedy for a slow consumer gate is `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` on the Claude environment (`cloud.md`). Long build gates must run as background commands, and the worker must not end a turn while one is still running.
 - **Host environment drift:** the push checks depend on tools the host environment installs. A tool that drifts to a new version (as the unpinned vale package did) turns every step push red. The first-step setup check catches a missing tool, not a changed one, so the pinned versions live in the environment's setup (#1365).
 - **Prepared environments are assumed:** this design assumes that a prepared environment removes the limits the live tests met: missing tools, no pre-push hook, the unpinned `write-good` package and Codex's agent hooks not running (D34). Codex's route to its agent hooks, a machine policy file that its docs do not say a cloud session reads, is the least certain (#1365). A host that #1365 fails stays on local builds.
-- **Research-preview start route:** `RemoteTrigger` and saved tasks are a research preview, so their behaviour, limits and API may change without notice. A break shows as a refused start (no cloud slot), and the next route in D32 applies.
-- **Cursor's environment at the start:** P-1 ships its first cloud host on Cursor. The start cannot name the environment beside explicit `repos`, so Cursor selects it by its own order: a personal saved environment, then a team saved environment, then `.cursor/environment.json`. A personal or team environment other than the recorded one could win. **If** WS-1 cannot show that the agent ran in the recorded environment → Cursor runs local builds only, P-1's deliverable has no supported host, and the plan goes back to the owner (`Scope discipline`).
+- **Research-preview start route:** `RemoteTrigger` and saved tasks are a research preview, so their behaviour, limits and API may change without notice. A break shows as a refused start (no cloud slot), and the next route in D32 applies. P-1 ships its first cloud host on Claude, so **if** WS-13 shows that no route in D32 starts a session → P-1's deliverable has no supported host, and the plan goes back to the owner (`Scope discipline`).
+- **Cursor's environment at the start:** The start cannot name the environment beside explicit `repos`, so Cursor selects it by its own order: a personal saved environment, then a team saved environment, then `.cursor/environment.json`. A personal or team environment other than the recorded one could win. **If** WS-1 cannot show that the agent ran in the recorded environment → Cursor runs local builds only, and P-3 goes back to the owner (`Scope discipline`).
 - **GraphQL refused in the Claude cloud:** `gh pr` and `gh issue` get a 403 there. Tracker writes fall back to the tracker MCP (`tracker.done: false`). Board writes stay best-effort, and the manager sets the board status at landing. `bkit ci wip-push` must use REST, or it reads every push as "PR unknown" and runs the full gate.
 - **Every reader of the `active` marker:** the plan must list each reader and decide which ones honour the branch binding (`Contract changes`). Known readers: `bkit decisions answers`, § Managed-run ask-point authority, `isManagedRun` (`.bkit/core/engine/commands/lib.ts:1225`, called by `bkit workflows fail` at `workflows.ts:792`, which honours the branch binding per D23), and the hooks' `guardManaged` (`.bkit/core/hooks/guardrails-context.js:42`) and `retryManagedDirs`. The hooks probably need no change, because a cloud build runs under a live workflow lock, so the guard already treats it as a workflow.
 - **The landing queue at scale:** each cloud landing takes this machine's `tests` lock for its pre-land check, and each takeover takes a local build slot. With many cloud builds, landing rather than quota becomes the limit. Builds started from an older local `dev` also conflict more often as `dev` moves.
@@ -594,7 +595,7 @@ The design follows every Settled grill answer (Q1 to Q10) and the owner's answer
 
 ## Suggested Workstreams
 
-### WS-1: Cursor and proxy probes
+### WS-1: Cursor probes
 
 #### Scope
 
@@ -607,7 +608,7 @@ The Cursor probes that are still unproven (§ Risks & Open Questions **Probes in
 - On Cursor: the REST pull lookup `gh api 'repos/{owner}/{repo}/pulls?head={owner}:{branch}&state=open'` through the host's network, and the time a `heartbeat` push takes.
 - Cursor run status through Cloud Agents API v1 as the second signal before a fence (F5 step 3).
 - On Cursor: the stop-check comment posted from the cloud machine while its push is refused, and the account it is posted as (§ Components / Flows **Stop-check comment**).
-- Record each result, and any change it forces to a later workstream, before WS-6 and WS-9 start.
+- Record each result, and any change it forces to WS-9 or to the shared route, before WS-9 starts.
 
 #### Requires
 
@@ -615,7 +616,7 @@ The Cursor probes that are still unproven (§ Risks & Open Questions **Probes in
 
 #### Rationale
 
-Chronological boundary: the host matrix marks these cells as facts the plan's first task checks live before any code depends on them. They touch no repo file and gate the hook and Cursor adapter work.
+Chronological boundary: the host matrix marks these cells as facts the plan's first task checks live before any code depends on them. They touch no repo file and gate the Cursor adapter work.
 
 ### WS-2: Binding contract, route resolver and exit codes
 
@@ -705,11 +706,11 @@ F7, D10, D12 and D35:
 - `bkit ci wip-push`: exit 0 only when every pushed ref is the checked-out `feat/*` branch, the last pushed commit carries a skip token, no open PR exists (REST `head={owner}:{branch}` lookup) and the branch holds an open binding. Fail closed to the full gate with one `[bkit-ci]` line naming why. On a non-`LOCAL` runtime, exit with the fenced code when the pushed head holds `manage-handover` (D35, listed under the plan's `Sensitive-file changes`).
 - `.husky/pre-push` and `.bkit/templates/.husky/pre-push`: swap only the final gate line to `bkit ci push-gate --gate=bkit:gate:min`, block a fenced push with the fence reason, keep `MIN_PUSH=0` and every check above the gate line. Refresh bkit's adopted root copy byte-identical to the template.
 - `docs/deployments.md` pre-push checklist line for `bkit ci wip-push`.
-- Live check of the whole pre-push hook with `bkit ci wip-push` on each supported host.
+- Live check of the whole pre-push hook with `bkit ci wip-push` on Claude. WS-16 and WS-9 repeat it on Codex and Cursor.
 
 #### Requires
 
-[WS-1, WS-2]
+[WS-2, WS-13]
 
 #### Rationale
 
@@ -763,16 +764,19 @@ Cursor Cloud Agents API v1 through the `api.cursor.com` egress owner (`.bkit/cor
 
 - Start: `POST /v1/agents` with `repos[0].startingRef=feat/{FID}`, `workOnCurrentBranch: true`, `autoCreatePR: false`, and no `env.name`, because the API does not allow it beside explicit `repos`. A refused start (plan concurrency cap) is reported as "no cloud slot".
 - Wake and nudge: `POST /v1/agents/{id}/runs`. Stop: `.../runs/{runId}/cancel`. Run status as the second signal of life, and for the ended-session rule in F5 step 3, which needs the `run.id` that each start and follow-up returns.
-- Setup check, at run start and before each start: the recorded `cursor` ID exists, `GET /v1/repositories` lists the repo, and `GET /v1/environments` with the `repo` filter lists the recorded environment for it, as WS-1 confirms the call.
+- Setup check, at run start and before each start: the recorded `cursor` ID exists, `GET /v1/repositories` lists the repo, and `GET /v1/environments` with the `repo` filter lists the recorded environment for it, as WS-1 confirms the call. A failure is handled as an unsupported host, and WS-11's run-start checks call it.
+- Manager F1 and F2 branches for Cursor in `.bkit/core/workflows/bkit-manage.md`, and the host matrix Cursor verdict.
+- `.bkit/core/.bkit/cloud.md` Cursor rows: the start, wake and stop. The Cursor environment setup is #1365's.
+- Live check of the whole pre-push hook with `bkit ci wip-push` on Cursor.
 - `docs/capabilities.md` row update for the Cursor egress owner.
 
 #### Requires
 
-[WS-1]
+[WS-1, WS-10, WS-12]
 
 #### Rationale
 
-Organisational boundary: one host's external API, owned by the egress module, with its own account prerequisites. The host matrix keeps each host's start, wake and stop separate.
+Organisational boundary: one host's external API, owned by the egress module, with its own account prerequisites. It plugs into the manager workflow and docs that WS-10 and WS-12 ship.
 
 ### WS-10: Manager workflow for cloud workers
 
@@ -781,6 +785,7 @@ Organisational boundary: one host's external API, owned by the egress module, wi
 `.bkit/core/workflows/bkit-manage.md` (with its index row in `.bkit/core/.bkit/workflows.md`) and the manager's run journal:
 
 - Run-setting header: `Parallel builds` renamed `Local builds` with the same meaning and default (D30), `Cloud builds: 0`, cloud-only runs, blocked cloud builds holding no slot.
+- F1 and F2 branches for Claude, the first host, and the host matrix Claude verdict. Each host's start, wake, state and stop sit behind the same steps, so that WS-16 and WS-9 add a host without changing them.
 - F1 run start: host verdict per the host matrix and the Q9 warn-once (cloud-only run stops), a host with no recorded environment handled the same way (D34), the PR-landing branch (Q7: cloud builds open their PR as today), invoking WS-11's checks and the orphan sweep.
 - F2 dispatch: cloud-fitness judgement from the plan (Q8, D8), `setup --cloud-for`, start through the host adapter in the recorded environment with the `/bkit-build #{N} landing=local` brief plus the #1073 worker lines, which name `feat/{FID}` as the branch to check out first, notes line per worker (FID, host, session id, URL), cloud slot accounting.
 - F4 answers: read the decision file in `.worktrees/{FID}`, record with `bkit decisions apply --by=manager` or `--by=owner` through the Allow prompt, commit with ` bkit [skip ci]`, push plain, wake, restart the silence clock; replacement session when a woken one cannot resume.
@@ -791,7 +796,7 @@ Organisational boundary: one host's external API, owned by the egress module, wi
 
 #### Requires
 
-[WS-3, WS-4, WS-5, WS-7, WS-8, WS-9, WS-11]
+[WS-3, WS-4, WS-5, WS-7, WS-8, WS-11, WS-14]
 
 #### Rationale
 
@@ -804,7 +809,6 @@ Organisational boundary: the manager's prose procedure, which sequences the engi
 F1 steps 4 to 8 as `.bkit/core/engine/checks/before/` advisories or manager run-start listing, each with its fix inline (`Advisories self-contained`):
 
 - The host's ID in `bkit.cloud.environments`: none recorded is handled as an unsupported host, with the fix inline (D34).
-- Cursor setup through WS-9's repository and environment calls; a failure is handled as an unsupported host.
 - Consumer CI check: list `.github/workflows/` files that start on `create` or `delete`, warn once naming each file and trigger (D19).
 - `.husky/pre-push` copy missing the `bkit ci wip-push` line: warn once with the template line block (#924's stale-copy advisory pattern).
 - Push protection read through `gh api repos/{owner}/{repo}` (`security_and_analysis.secret_scanning_push_protection.status`, and `visibility`), with the outcome D31 sets: no cloud builds in a public repo, or one whose visibility cannot be read, and one warning in a private repo.
@@ -812,11 +816,11 @@ F1 steps 4 to 8 as `.bkit/core/engine/checks/before/` advisories or manager run-
 
 #### Requires
 
-[WS-6, WS-7, WS-9]
+[WS-6, WS-7]
 
 #### Rationale
 
-Domain boundary: deterministic checks with one right answer (goal **Engine over agents**) that the manager calls once per run. They read the hook line, the Cursor adapter and the report file format but change none of them.
+Domain boundary: deterministic checks with one right answer (goal **Engine over agents**) that the manager calls once per run. They read the hook line and the report file format but change neither.
 
 ### WS-12: Docs, rules and decision rows
 
@@ -826,7 +830,7 @@ The doc and rule surfaces the build changes (§ Architecture **Doc and rule surf
 
 - `.agents/rules.md` § Git, CI & Merges **Code commits** exception for work-in-progress pushes of a bound branch (Q5, D12), through `pnpm instructions:show`, the dry-run report and `pnpm instructions:sync`.
 - `.bkit/core/.bkit/workflows.md`: § Publish resolution (as #936 rewrites it) with `landingPush`, § Managed-run ask-point authority's branch binding, new § Cloud workers.
-- `.bkit/core/.bkit/cloud.md`: host rows (Cursor supported in its recorded environment, Antigravity and OpenCode unsupported with their recorded reasons per D34 and § Out of Scope; the Claude and Codex rows are WS-14's and WS-16's), the Cursor start, wake and stop, and `claude --remote` to `claude --cloud` at line 296 (D18). The per-host environment setup is #1365's.
+- `.bkit/core/.bkit/cloud.md`: host rows (Claude supported in its recorded environment, Antigravity and OpenCode unsupported with their recorded reasons per D34 and § Out of Scope; the Codex and Cursor rows are WS-16's and WS-9's), and `claude --remote` to `claude --cloud` at line 296 (D18). The Claude rows cover the start and wake, the saved task and its token, the claude.ai account prerequisites, and the `BASH_DEFAULT_TIMEOUT_MS` / `BASH_MAX_TIMEOUT_MS` remedy. The per-host environment setup is #1365's.
 - `.bkit/core/.bkit/providers.md` § Runtime environment.
 - `docs/security.md` § Trust boundaries row for cloud workers and § Supply-Chain note on `[skip ci]` feature pushes, including the intermediate-commit exposure.
 - `docs/observability.md` § Signals and alerts rows (report file, fence, `wip-push`, run-start warnings) and § Log Format grep patterns for the new `[bkit-branches]`, `[bkit-ci]`, `[bkit-steps]`, `[bkit-workflows]` and `[bkit-worktrees]` lines.
@@ -854,6 +858,7 @@ The Claude probes that are still unproven (§ Risks & Open Questions **Probes in
 - How to stop a Claude cloud session, and several sessions at once.
 - On Claude: the REST pull lookup through the proxy and the `heartbeat` push time.
 - On Claude: the stop-check comment posted from the cloud machine through the proxy while its push is refused, and the account it is posted as (§ Components / Flows **Stop-check comment**).
+- Record each result, and any change it forces to a later workstream, before WS-6 and WS-14 start.
 
 #### Requires
 
@@ -861,7 +866,7 @@ The Claude probes that are still unproven (§ Risks & Open Questions **Probes in
 
 #### Rationale
 
-Chronological boundary: these cells are `Probe` in the host matrix, and their results decide which start route and which ended-session signal WS-14 builds.
+Chronological boundary: these cells are `Probe` in the host matrix, and their results decide which start route and which ended-session signal WS-14 builds. The pull lookup also gates the hook work in WS-6.
 
 ### WS-14: Claude host adapter
 
@@ -874,18 +879,16 @@ Built on the `RemoteTrigger` route (D32), as WS-13 confirms it (D17, D34, Q-F):
 - Wake and nudge through `claude -p "<message>" --cloud <session-id> --output-format json`.
 - State: `worker_status` from `list_runs` as the second signal, never `last_run.status`. The ended-session rule (F5 step 3) when WS-13 shows which run the newest wake began. Otherwise the Claude docs and manager branch state that a Claude worker which stops without a row on its branch and without a stop-check comment shows only as silence, and Claude workers push `heartbeat` rows.
 - Stop where WS-13 shows the host allows it.
-- Manager F1 and F2 branches for Claude in `.bkit/core/workflows/bkit-manage.md`, and the host matrix Claude verdict.
-- `.bkit/core/.bkit/cloud.md` Claude rows: the start and wake, the saved task and its token, the claude.ai account prerequisites, and the `BASH_DEFAULT_TIMEOUT_MS` / `BASH_MAX_TIMEOUT_MS` remedy. The Claude environment setup is #1365's.
 - Q-F: measure a reclaimed session's resume time during the first managed Claude cloud run.
-- **If** WS-13 shows that neither `RemoteTrigger` nor the web request starts a session from the manager's host and mode → record that Claude managers run local builds, with the sourced reason, and build nothing else.
+- **If** WS-13 shows that neither `RemoteTrigger` nor the web request starts a session from the manager's host and mode → record that Claude managers run local builds, with the sourced reason, and stop for the owner (§ Risks & Open Questions **Research-preview start route**).
 
 #### Requires
 
-[WS-10, WS-12, WS-13]
+[WS-13]
 
 #### Rationale
 
-Organisational boundary: one host's start, wake and stop, on a research-preview route with its own owner setup (a saved task and its token) and its own risk. It plugs into the manager workflow and docs that WS-10 and WS-12 ship.
+Organisational boundary: one host's start, wake and stop, on a research-preview route with its own owner setup (a saved task and its token) and its own risk. WS-10 calls it as the first host, and WS-12 documents it.
 
 ### WS-15: Codex probes
 
@@ -920,6 +923,7 @@ Built on the Codex CLI's cloud commands (D17, D34):
 - Fix text for a refused Codex push that names the GitHub app `ChatGPT Codex Connector` and its access to the repo, because the 403 names the owner's login, not the app (`design-retest-2.md`).
 - Manager F1 and F2 branches for Codex in `.bkit/core/workflows/bkit-manage.md`, and the host matrix Codex verdict.
 - `.bkit/core/.bkit/cloud.md` Codex rows: the start, the wake and the GitHub app access. The Codex environment setup is #1365's.
+- Live check of the whole pre-push hook with `bkit ci wip-push` on Codex.
 
 #### Requires
 
@@ -931,35 +935,21 @@ Organisational boundary: one host's start, wake and stop through its own CLI, wi
 
 ## Suggested Plans
 
-### P-1: Cloud build workers on Cursor that land on local dev
+### P-1: Cloud build workers on Claude that land on local dev
 
 #### Deliverable
 
-A managed run with `Cloud builds: N` starts cloud-ready builds on Cursor cloud agents, bound to `feat/{FID}`, after checking that the recorded Cursor `bkit` environment is listed for the repo, so Cursor selects it and no worker runs in the host's default environment, follows their branches into the run's report file, answers their pauses on the branch, fences and takes over silent, gapped or handed-off workers, and lands finished builds on local `dev` through the local ship, with no PR and no Actions run. Claude and Codex get the Q9 warning until P-2 and P-3 land, every host with no recorded environment gets it too, and `Cloud builds: 0` behaves as today. External blockers: #1365, #924 with #936, #937 and #938, #1073 and #1300.
+A managed run with `Cloud builds: N` starts cloud-ready builds on Claude cloud sessions, bound to `feat/{FID}`, through `RemoteTrigger` on the repo's one saved task in the recorded Claude `bkit` environment, with the web request to the same task as the fallback. The manager follows their branches into the run's report file, answers their pauses on the branch, fences and takes over silent, gapped or handed-off workers, and lands finished builds on local `dev` through the local ship, with no PR and no Actions run. Codex and Cursor get the Q9 warning until P-2 and P-3 land, every host with no recorded environment gets it too, and `Cloud builds: 0` behaves as today. **If** WS-13 shows that neither start route starts a session from the manager's host and mode → the plan goes back to the owner (§ Risks & Open Questions **Research-preview start route**). External blockers: #1365, #924 with #936, #937 and #938, #1073 and #1300.
 
 #### Covers
 
-[WS-1, WS-2, WS-3, WS-4, WS-5, WS-6, WS-7, WS-8, WS-9, WS-10, WS-11, WS-12]
+[WS-2, WS-3, WS-4, WS-5, WS-6, WS-7, WS-8, WS-10, WS-11, WS-12, WS-13, WS-14]
 
 #### Requires
 
 []
 
-### P-2: Claude cloud build workers
-
-#### Deliverable
-
-A Claude manager starts cloud build workers through `RemoteTrigger` on the repo's one saved task in the recorded Claude `bkit` environment, with the web request to the same task as the fallback, and wakes and fences them. **If** WS-13 shows that neither route starts a session from the manager's host and mode → the plan records that Claude managers run local builds, with the sourced reason (D32). External blockers: #1365.
-
-#### Covers
-
-[WS-13, WS-14]
-
-#### Requires
-
-[P-1]
-
-### P-3: Codex cloud build workers
+### P-2: Codex cloud build workers
 
 #### Deliverable
 
@@ -968,6 +958,20 @@ A Codex manager starts cloud build workers with `codex exec --cloud --env <id> -
 #### Covers
 
 [WS-15, WS-16]
+
+#### Requires
+
+[P-1]
+
+### P-3: Cursor cloud build workers
+
+#### Deliverable
+
+A Cursor manager starts cloud build workers through Cloud Agents API v1, after checking that the recorded Cursor `bkit` environment is listed for the repo, so Cursor selects it and no worker runs in the host's default environment, and wakes, stops and fences them. **If** WS-1 cannot show that an agent ran in the recorded environment → the plan goes back to the owner (§ Risks & Open Questions **Cursor's environment at the start**). External blockers: #1365.
+
+#### Covers
+
+[WS-1, WS-9]
 
 #### Requires
 
