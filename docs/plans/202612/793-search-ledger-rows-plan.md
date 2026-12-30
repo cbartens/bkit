@@ -198,23 +198,23 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
   - Both reviewer prompts therefore allow a text search of a ledger by key or word (`Workflows and Prompts`).
 - The one re-review after a `FAIL` reads the related files Step 4 matched against the first draft. Today Step 5 saves the knowledge and decisions files again in each round. Files and decisions that the first review adds to the plan are therefore not searched for. The overview on #1372 plans the same for the later design: "Later review rounds use the same summary."
 
+**Files checked:** I checked every other file of the plan. `telemetry.ts`, `ledgers.ts` and `context.ts` hold ledger reads and artifact writes; the edits touch no gate, guard or verdict in them. No CI workflow, hook, permission, secret, release or `package.json` file changes.
+
 **Sensitive-file changes:**
 
-- `scripts/gate/bkit-text-ceiling.json` (Task 4): `pnpm bkit:text:ceiling lower --worktree` reduces `workflows.ceiling` from the value on `dev` at build time to the new word count of the workflows. The check fails when the count is below the limit too, so a shorter `/bkit-plan` needs this. No limit is raised, and the `prompts` and `rules` limits stay. NOT YET APPROVED
-- `.bkit/core/engine/audits/workflows/question-option-format.test.ts` (Task 4): in the test `decision context reaches design and plan readers on every dispatch`, only the plan half changes. The design half and every other test stay. NOT YET APPROVED
+- `scripts/gate/bkit-text-ceiling.json` (Task 4): `pnpm bkit:text:ceiling lower --worktree` reduces `workflows.ceiling` from the value on `dev` at build time to the new word count of the workflows. The check fails when the count is below the limit too, so a shorter `/bkit-plan` needs this. No limit is raised, and the `prompts` and `rules` limits stay. Approved by the owner on 30 December 2026 ("Q39 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
+- `.bkit/core/engine/audits/workflows/question-option-format.test.ts` (Task 4): in the test `decision context reaches design and plan readers on every dispatch`, only the plan half changes. The design half and every other test stay. Approved by the owner on 30 December 2026 ("Q39 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
   - Replaced: the plan's decisions line is `context ledger-scan` with `--source=docs/decisions.jsonl` and `--status=ACTIVE`, and writes `related-decisions.md`.
   - Dropped: the plan's paging expectation. In its place, Step 5 holds no `ledgers query`, and the `steps finish` of Step 4 requires `related-decisions.md`.
   - Kept: `bkit-plan-review-1` reads `related-decisions.md`, and Step 5 names an unreadable one.
   - Added: Step 5 names an unreadable `related-knowledge.md`, and both reviewer prompts forbid a whole ledger but allow a text search by key or word.
-- `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` (Tasks 3 and 4): two tests are added, one for the shipped pending-items line and one for the plan's Step 4 searches. No existing test changes. NOT YET APPROVED
-- `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt` (Task 5): regenerated from the changed `/bkit-plan`, as the baseline its render check compares. NOT YET APPROVED
-- `.bkit/instructions.md` (Task 5): the store its check compares gets these edits, by hand where `pnpm instructions:sync` cannot make them. No clause text changes. NOT YET APPROVED
+- `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` (Tasks 3 and 4): two tests are added, one for the shipped pending-items line and one for the plan's Step 4 searches. No existing test changes. Approved by the owner on 30 December 2026 ("Q39 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
+- `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt` (Task 5): regenerated from the changed `/bkit-plan`, as the baseline its render check compares. Approved by the owner on 30 December 2026 ("Q39 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
+- `.bkit/instructions.md` (Task 5): the store its check compares gets these edits, by hand where `pnpm instructions:sync` cannot make them. No clause text changes. Approved by the owner on 30 December 2026 ("Q39 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
   - Under `#### bkit-plan`, delete the entry `Save the active knowledge rows and decisions for the reviewers, who have no shell:`.
   - Under `#### bkit-plan`, delete the entry that starts ``**If** a saved output's `nextCursor` is not null``.
   - Under `#### bkit-plan`, replace the entry that starts ``Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps`` with the new Step 4 line, and keep its tags.
   - Under `#### bkit-plan-review-1`, replace the entry that starts `The engine has folded the ledgers and you have no shell` with the new line: ``Read `related-knowledge.md` and `related-decisions.md`, never a whole ledger; then search it for a key or word, highest `ts` wins.``
-
-I checked every other file of the plan. `telemetry.ts`, `ledgers.ts` and `context.ts` hold ledger reads and artifact writes; the edits touch no gate, guard or verdict in them. No CI workflow, hook, permission, secret, release or `package.json` file changes.
 
 ### 👤 ✅ Human Confirmation
 
@@ -236,17 +236,20 @@ I checked every other file of the plan. `telemetry.ts`, `ledgers.ts` and `contex
   - B) Match current rows only — follows the recorded decision as written and saves a few lines of code; drops those matches, against criterion 3.
   - Recommended: A) Match every version, and return only the current row — `Decision order` step 6: more reliable, at the same speed. It refines `546-brain-design-15` and is recorded as `793-search-matches-every-version-writes-current-row`.
   - Default if unanswered: the plan assumes A
+  - **Answered: A**, by the owner on 30 December 2026 ("Q40 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
 - **Q2 — Knowledge rows that name the plan's files:** Should the reviewers' knowledge file also list lessons that name a file the plan changes, or a folder above it, when the search words miss them? With words alone, the file is empty for 22 of 43 recent plans, and today reviewers get every lesson. Criterion 2 says the file holds "only the rows that match the plan's query". → The owner confirms that "the plan's query" covers the plan's files, because this stretches a success criterion.
   - A) List them too, one line each — a median of 31 rows and 7 KB more, and past lessons still reach the reviewers; stretches criterion 2, because these rows match no search word.
   - B) Search words only — the smallest file, and criterion 2 as written; half of all plans are reviewed with no lessons at all.
   - Recommended: A) List them too, one line each — `Decision order` step 4, goal `Quality code out`: a reviewer who sees no lesson cannot flag a repeated mistake.
   - Default if unanswered: the plan assumes A
+  - **Answered: A**, by the owner on 30 December 2026 ("Q41 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
 - **Q3 — The ship sweep of unfinished work:** Before a merge, one ship agent checks for unfinished work and is told to read the whole deferrals ledger, 1.6 MB. Should this change give it only the rows of the run? The issue asks the question but has no criterion for it. → The owner decides, because it widens the scope.
   - A) Leave it, and file a follow-up — this change stays at the five files the issue names; each ship keeps the long read until then.
   - B) Change it here — saves the read now; adds a prompt and workflow change to the step that can block a merge.
   - C) Run the existing scan earlier — ship already writes the run's pending items to a file after this check; it would write that file before the check and hand it over. It reuses what is there, but still changes the step that can block a merge, and the file holds at most 40 rows.
   - Recommended: A) Leave it, and file a follow-up — `Decision order` step 9, `Scope discipline`: no success criterion covers it. The engine already picks the run's rows in `bkit ledgers triage`, so the follow-up is small. The deferral row `793-oos-ship-sweep-reads-whole-deferrals` holds the item until that issue is filed.
   - Default if unanswered: the plan assumes A
+  - **Answered: A**, by the owner on 30 December 2026 ("Q39 A", https://github.com/cbartens/bkit/issues/793#issuecomment-8208168636)
 
 ### 👤 ✅ Human Confirmation
 
