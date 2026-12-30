@@ -391,7 +391,7 @@ Found while planning:
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** A repo that never installed the Codex module runs a bare `bkit uninstall`, and bkit deletes or edits the consumer's own `.codex/config.toml`
+- [x] **TASK 8:** A repo that never installed the Codex module runs a bare `bkit uninstall`, and bkit deletes or edits the consumer's own `.codex/config.toml`
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/install/uninstall.ts:468` · **Round:** 1
   - **DONE WHEN:** when `detectInstalledHostModules(cwd)` has no `codex`, the decision for `.codex/config.toml` is `preserve` and its bytes stay the same, while an installed Codex module is still stripped as today and `--nuke` still deletes the file as today
   - **TEST FIRST:**
@@ -409,7 +409,7 @@ Found while planning:
 <!-- bkit:task 9 end -->
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** A consumer makes every `codex_app` tool prompt with a server-wide `default_tools_approval_mode = "prompt"`, and `bkit upgrade` approves four of those tools without a word
+- [x] **TASK 10:** A consumer makes every `codex_app` tool prompt with a server-wide `default_tools_approval_mode = "prompt"`, and `bkit upgrade` approves four of those tools without a word
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:55` · **Round:** 1
   - **DONE WHEN:** when the consumer's `codex_app` table sets `default_tools_approval_mode` to any value other than `"approve"`, the merge adds no per-tool approval, and `bkit check` reports no drift for it, because it finds drift with the merge itself
   - **TEST FIRST:**
@@ -418,7 +418,7 @@ Found while planning:
 <!-- bkit:task 10 end -->
 <!-- bkit:task 11 start -->
 
-- [ ] **TASK 11:** `bkit uninstall --codex` removes `[permissions.bkit]` but keeps a line that still selects it, so the project config names a profile that no longer exists
+- [x] **TASK 11:** `bkit uninstall --codex` removes `[permissions.bkit]` but keeps a line that still selects it, so the project config names a profile that no longer exists
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:131` · **Round:** 1
   - **DONE WHEN:** after a strip, no remaining `default_permissions` or `extends` value names `bkit` unless `[permissions.bkit]` is still defined: a single-quoted `'bkit'` selector is removed as bkit's own, because the quote style does not change the value, and the `bkit` profile tables stay while any remaining line names them. The strip removes only what the merge can add: an entry that a stricter consumer setting covers (TASK 12) stays, because bkit did not write it
   - **TEST FIRST:**
