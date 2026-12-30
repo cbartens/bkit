@@ -5434,6 +5434,26 @@ describe("bkit workflows close --final-return", () => {
     expect(pushed.json.localDev).toMatchObject({ state: "equal", to: tip });
   });
 
+  it.each(["build", "debug"] as const)(
+    "a %s close on a feature branch keeps its localDev line beside a left-over dev record",
+    async (workflow) => {
+      const { cwd, remote } = behindDev(workflow);
+      writeRecord(cwd, newRecord(cwd, FID, "dev"));
+      git(cwd, "switch", "-q", "-c", "feat/12-export-csv");
+
+      const r = await run(
+        cwd,
+        wf("close", workflow, "--final-return", "--summary-file=out/build-summary.md"),
+      );
+
+      expect(r.code, r.err).toBe(0);
+      const tip = git(remote, "rev-parse", "dev");
+      expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip });
+      expect(r.json.finalReturn).toContain(`Local dev: synced to origin/dev (${tip.slice(0, 7)})`);
+      expect(git(cwd, "rev-parse", "dev")).toBe(tip);
+    },
+  );
+
   it("a held local-only build close skips syncLocalDev and emits localDev null", async () => {
     for (const flag of ["--publish=false", "--ending=held"]) {
       const { cwd } = behindDev("build");

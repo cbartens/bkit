@@ -42,7 +42,7 @@ import { anchorBkitStatus, maybePruneDisk, pushBranch, readAnchor, restoreBranch
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, issueParts, parseComments, sortOldestFirst, trackerState, transitionLabels, } from "./issues.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 export { scrubSecrets };
-import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, readRecord, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
+import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
 import { fidProblem, issueIdOf, logged, namedFid, readIssueTracker } from "./fids.js";
 import { agentContextBlock, buildBlock, chatFingerprint, ciList, chatTimestamps, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, testsLockBlock, timeBlock, undeliveredCompactionAdvice, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
@@ -3047,7 +3047,7 @@ async function closeLocalDev(ctx, input) {
     if (input.publish === false || input.ending === "held")
         return null;
     const { root, tree, status } = whereInTree(ctx.cwd, input);
-    if (readRecord(tree, input.fid)?.branch === DEV)
+    if (activeRecord(tree, input.fid)?.branch === DEV)
         return null;
     const recorded = readStatusRows(status)
         .filter((r) => r.type === "runtime-resolved" && r.workflow === workflow)

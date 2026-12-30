@@ -887,6 +887,145 @@ describe("commitOwnSet", () => {
     expect(wrongWith(r, made, { landed, before, own: "" })).toEqual([]);
     expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
   });
+
+  /**
+   * Run `act` with a `git` first on PATH that runs the shell command `theirs`
+   * just before a `git commit` of the run: before the first one, or before every
+   * one. `theirs` stands for a commit that holds no `index.lock` at that moment,
+   * as a plain `git commit` does while its pre-commit hook runs. `$REAL` is git.
+   */
+  function headMovesBeforeCommit<T>(theirs: string, act: () => T, every = false) {
+    const bin = tmp();
+    const moved = path.join(bin, "moved");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        `REAL="${real}"`,
+        'if [ "$1" = commit ]; then',
+        `  if ${every ? "true" : `[ ! -e "${moved}" ]`}; then`,
+        `    ( unset GIT_INDEX_FILE; ${theirs} ) || exit 99`,
+        `    echo x >> "${moved}"`,
+        "  fi",
+        "fi",
+        'exec "$REAL" "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    try {
+      const made = act();
+      const moves = fs.readFileSync(moved, "utf-8").trim().split("\n").length;
+      return { made, moves };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /** Move dev to `incoming`, as the last step of somebody else's commit of z.txt does. */
+  const THEIR_COMMIT = '"$REAL" update-ref refs/heads/dev incoming HEAD';
+  /** An empty commit of somebody else's on top of HEAD. */
+  const COMMIT_ON_TOP =
+    '"$REAL" update-ref HEAD "$("$REAL" commit-tree "HEAD^{tree}" -p HEAD -m theirs)" HEAD';
+
+  /**
+   * devWithIncoming with a row dirty before the run and the run's row, so that
+   * the ledger commit goes through the temporary index, and the run's own set.
+   */
+  function runRowOnDev() {
+    const r = devWithIncoming();
+    add(r, ".bkit/issues.jsonl", row("foreign"));
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    add(r, ".bkit/issues.jsonl", row("run"));
+    const set = ownSet(r, readRecord(r, "849-own")!);
+    expect(set.ledgers.map((l) => l.path)).toEqual([".bkit/issues.jsonl"]);
+    return { r, set };
+  }
+
+  it("builds the rows commit again when somebody else's commit moves dev under the lock", () => {
+    const { r, set } = runRowOnDev();
+    put(r, "theirs-staged.txt", "s\n");
+    git(r, "add", "theirs-staged.txt");
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_COMMIT, () => commitOwnSet(r, set, "chore: rows"));
+
+    expect(made.ok).toBe(true);
+    expect(staged(r).split("\n")).toContain("theirs-staged.txt");
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+    expect(lostFiles(r, true)).toEqual([]);
+    expect(wrongWith(r, made, { landed: true, before, own: ".bkit/issues.jsonl" })).toEqual([]);
+    expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("builds the re-trigger commit again when somebody else's commit moves dev under the lock", () => {
+    const r = devWithIncoming();
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    const rec = readRecord(r, "849-own")!;
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_COMMIT, () =>
+      retriggerCommit(r, rec, "chore: retrigger"),
+    );
+
+    expect(made.ok).toBe(true);
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+    expect(lostFiles(r, true)).toEqual([]);
+    expect(wrongWith(r, made, { landed: true, before, own: "" })).toEqual([]);
+    expect(readRecord(r, "849-own")!.commits).toEqual([head(r)]);
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("refuses and takes its commit back when dev moves on every attempt", () => {
+    const r = devWithIncoming();
+    const before = head(r);
+
+    const { made, moves } = headMovesBeforeCommit(
+      COMMIT_ON_TOP,
+      () => commitOwnSet(r, { plain: [], ledgers: [] }, "chore: retrigger", { allowEmpty: true }),
+      true,
+    );
+
+    expect(made).toEqual({ ok: false, error: expect.stringContaining("nothing committed") });
+    expect(moves).toBe(3);
+    // Only their commits are on dev.
+    expect(git(r, "log", "--format=%s", `${before}..HEAD`)).toBe("theirs\ntheirs\ntheirs");
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("keeps a commit made on top of a wrong one and says how to restore", () => {
+    const { r, set } = runRowOnDev();
+    const hook = path.join(r, ".git/hooks/post-commit");
+    fs.writeFileSync(hook, `#!/bin/sh\nREAL=git\nunset GIT_INDEX_FILE\n${COMMIT_ON_TOP}\n`, {
+      mode: 0o755,
+    });
+
+    const { made } = headMovesBeforeCommit(THEIR_COMMIT, () => commitOwnSet(r, set, "chore: rows"));
+
+    const theirs = git(r, "rev-parse", "incoming");
+    const ours = git(r, "rev-parse", "HEAD~1");
+    expect(git(r, "log", "-1", "--format=%s")).toBe("theirs");
+    expect(git(r, "rev-parse", "HEAD~2")).toBe(theirs);
+    expect(made).toEqual({ ok: false, error: expect.stringContaining(ours) });
+    expect(made).toEqual({ ok: false, error: expect.stringContaining(theirs) });
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("refuses a rows commit while a merge is in progress", () => {
+    const { r, set } = runRowOnDev();
+    git(r, "merge", "-q", "--no-ff", "--no-commit", "incoming");
+    const before = head(r);
+
+    const made = commitOwnSet(r, set, "chore: rows");
+
+    expect(made).toEqual({ ok: false, error: expect.stringContaining("merge is in progress") });
+    expect(head(r)).toBe(before);
+    expect(git(r, "rev-parse", "MERGE_HEAD")).toBe(git(r, "rev-parse", "incoming"));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
 });
 
 describe("bkit ledgers commit — a run in place on dev that shares its checkout", () => {

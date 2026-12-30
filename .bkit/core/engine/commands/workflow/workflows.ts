@@ -127,7 +127,6 @@ import {
   nulList,
   ownPathCommit,
   ownSet,
-  readRecord,
   removeRecord,
   appendLedgerRows,
   runRows,
@@ -3722,7 +3721,7 @@ async function closeLocalDev(ctx: RunContext, input: CloseInput): Promise<LocalD
   if (workflow !== "build" && workflow !== "debug") return null;
   if (input.publish === false || input.ending === "held") return null;
   const { root, tree, status } = whereInTree(ctx.cwd, input);
-  if (readRecord(tree, input.fid)?.branch === DEV) return null;
+  if (activeRecord(tree, input.fid)?.branch === DEV) return null;
   const recorded = readStatusRows(status)
     .filter((r) => r.type === "runtime-resolved" && r.workflow === workflow)
     .at(-1)?.runtimeDevPushes;

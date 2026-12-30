@@ -624,50 +624,94 @@ function lockIndex(top) {
         }
     }
 }
+/** How many times a commit is built while other commits keep moving HEAD under it. */
+const OWN_COMMIT_ATTEMPTS = 3;
+/** The commit `rev` names, or null when there is none. */
+function commitAt(top, rev) {
+    const res = gitRaw(top, ["rev-parse", "-q", "--verify", `${rev}^{commit}`]);
+    return res.status === 0 ? res.stdout.trim() : null;
+}
 /**
  * Commit through the temporary index in `env`: HEAD, plus the plain files named in
  * `list` and the ledger texts of `set`. The caller holds the checkout's
- * `index.lock`, so HEAD stays the commit that was read until git has committed.
- * `sha` is the new HEAD when git committed.
+ * `index.lock`. A `git commit` that already wrote its index needs no lock to move
+ * HEAD, so the new commit's parent is compared with the commit that was read. On a
+ * difference the commit is taken back by compare-and-swap and built again.
+ * `sha` is the run's commit when git committed, else empty.
  */
 function commitFromHead(top, set, list, env, tail, o) {
-    if (gitRaw(top, ["rev-parse", "-q", "--verify", "HEAD"]).status === 0) {
-        const read = gitRaw(top, ["read-tree", "HEAD"], env);
-        if (read.status !== 0)
-            return { ok: false, error: `'git read-tree' failed: ${read.stderr}` };
-    }
-    if (set.plain.length > 0) {
-        const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], env);
-        if (add.status !== 0)
-            return { ok: false, error: `'git add' failed: ${add.stderr}` };
-    }
-    for (const l of set.ledgers) {
-        // `ownSet` built the text on the HEAD of its own time; HEAD may have moved since.
-        const onHead = gitRaw(top, ["show", `HEAD:${l.path}`]);
-        if (onHead.status === 0 && !l.text.startsWith(onHead.stdout)) {
+    for (let attempt = 1; attempt <= OWN_COMMIT_ATTEMPTS; attempt++) {
+        // A merge in progress would make this a merge commit without the merged files.
+        if (commitAt(top, "MERGE_HEAD") !== null) {
             return {
                 ok: false,
-                error: `${l.path} changed on HEAD after the run's rows were read — nothing committed; re-run`,
+                error: "a merge is in progress in this checkout — nothing committed; finish or abort it, then re-run",
             };
         }
-        const blob = gitRaw(top, ["hash-object", "-w", "--stdin"], env, l.text);
-        const upd = gitRaw(top, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${l.path}`], env);
-        if (blob.status !== 0 || upd.status !== 0) {
-            return { ok: false, error: `'git update-index' failed: ${upd.stderr || blob.stderr}` };
+        const base = commitAt(top, "HEAD");
+        const read = gitRaw(top, ["read-tree", base ?? "--empty"], env);
+        if (read.status !== 0)
+            return { ok: false, error: `'git read-tree' failed: ${read.stderr}` };
+        if (set.plain.length > 0) {
+            const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], env);
+            if (add.status !== 0)
+                return { ok: false, error: `'git add' failed: ${add.stderr}` };
+        }
+        for (const l of set.ledgers) {
+            // `ownSet` built the text on the HEAD of its own time; HEAD may have moved since.
+            const onBase = base === null ? null : gitRaw(top, ["show", `${base}:${l.path}`]);
+            if (onBase?.status === 0 && !l.text.startsWith(onBase.stdout)) {
+                return {
+                    ok: false,
+                    error: `${l.path} changed on HEAD after the run's rows were read — nothing committed; re-run`,
+                };
+            }
+            const blob = gitRaw(top, ["hash-object", "-w", "--stdin"], env, l.text);
+            const upd = gitRaw(top, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${l.path}`], env);
+            if (blob.status !== 0 || upd.status !== 0) {
+                return { ok: false, error: `'git update-index' failed: ${upd.stderr || blob.stderr}` };
+            }
+        }
+        if (o.skipIfEmpty === true && gitRaw(top, ["diff", "--cached", "--quiet"], env).status === 0)
+            return { ok: true, sha: null };
+        const made = gitRaw(top, ["commit", ...(o.allowEmpty === true ? ["--allow-empty"] : []), ...tail], env);
+        if (made.status !== 0)
+            return { made, sha: "" };
+        // HEAD may already hold a later commit, so take the run's own from git's summary line.
+        const summary = /^\[.*? ([0-9a-f]{4,64})\] /m.exec(made.stdout)?.[1];
+        const sha = summary === undefined ? null : commitAt(top, summary);
+        if (sha === null) {
+            return {
+                ok: false,
+                error: `git committed, but its output names no commit, so its parent is unchecked — see 'git log': ${made.stdout.trim()}`,
+            };
+        }
+        const parent = commitAt(top, `${sha}^1`);
+        if (parent === base)
+            return { made, sha };
+        const undo = gitRaw(top, parent === null
+            ? ["update-ref", "-d", "HEAD", sha]
+            : ["update-ref", "-m", "bkit: take back a commit on a moved HEAD", "HEAD", parent, sha]);
+        if (undo.status !== 0) {
+            return {
+                ok: false,
+                error: `commit ${sha} was built from ${base ?? "no commit"}, but git put it on ${parent ?? "no commit"}, so it may delete files that commit holds; it could not be taken back (${undo.stderr}) and nothing else was changed — list what it changed with 'git diff --stat ${parent ?? ""} ${sha}' and restore what it removed with 'git checkout ${parent ?? ""} -- <path>'`,
+            };
         }
     }
-    if (o.skipIfEmpty === true && gitRaw(top, ["diff", "--cached", "--quiet"], env).status === 0)
-        return { ok: true, sha: null };
-    const made = gitRaw(top, ["commit", ...(o.allowEmpty === true ? ["--allow-empty"] : []), ...tail], env);
-    return { made, sha: gitRaw(top, ["rev-parse", "HEAD"]).stdout.trim() };
+    return {
+        ok: false,
+        error: `HEAD moved ${OWN_COMMIT_ATTEMPTS} times while the commit was being made — nothing committed; let the other commits finish, then re-run`,
+    };
 }
 /**
  * Commit `set` and nothing else: foreign index entries stay staged and foreign
  * files stay out. Plain files go through a pathspec commit, for which git itself
  * holds this checkout's `index.lock`; ledger rows, or an empty set, go through a
- * temporary index read from HEAD while the lock is held here. No commit replaces
- * a HEAD its files were not read from. With `skipIfEmpty`, no change against
- * HEAD makes no commit (`sha` null). The caller records the SHA.
+ * temporary index read from HEAD while the lock is held here. A commit that does
+ * not follow the commit its files were read from is taken back, or reported when
+ * git refuses that. With `skipIfEmpty`, no change against HEAD makes no commit
+ * (`sha` null). The caller records the SHA.
  */
 export function commitOwnSet(cwd, set, message, o = {}) {
     const top = topOf(cwd);
