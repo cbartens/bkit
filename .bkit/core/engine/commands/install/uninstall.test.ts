@@ -153,6 +153,33 @@ describe("buildDecisionTable — codex config without the Codex module", () => {
     writeFile(config, 'approval_policy = "on-request"\n');
     expect(decisionFor()).toBe("delete");
   });
+
+  it("a bare uninstall preserves a Codex config beside the project's own Codex agents", async () => {
+    const config = ".codex/config.toml";
+    const body = 'approval_policy = "on-request"\n';
+    const bare: Parameters<typeof runUninstall>[0] = [
+      "core",
+      "claude",
+      "cursor",
+      "opencode",
+      "codex",
+      "antigravity",
+      "cloud",
+    ];
+    const decision = () =>
+      buildDecisionTable(bare, makeCtx()).find((r) => r.file === config)?.decision;
+    writeFile(config, body);
+    writeFile(".codex/agents/reviewer.toml", 'name = "reviewer"\n');
+
+    expect(decision()).toBe("preserve");
+    await runUninstall(bare, makeCtx());
+    expect(fileExists(config)).toBe(true);
+    expect(readFile(config)).toBe(body);
+
+    // One agent of bkit's own beside them marks the Codex module as installed.
+    writeFile(".codex/agents/bkit-reviewer.toml", 'name = "bkit-reviewer"\n');
+    expect(decision()).toBe("delete");
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -931,6 +931,33 @@ describe("generated cloud setup docs through install, upgrade, check and uninsta
     localLimit(180_000),
   );
 
+  it(
+    "upgrade leaves a Codex config alone when .codex/agents holds only the project's own agents",
+    () => {
+      expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--claude"]).status).toBe(0);
+      const agents = path.join(tmpDir, ".codex", "agents");
+      fs.mkdirSync(agents, { recursive: true });
+      fs.writeFileSync(path.join(agents, "reviewer.toml"), 'name = "reviewer"\n', "utf-8");
+      const config = path.join(tmpDir, ".codex", "config.toml");
+      const own = 'approval_policy = "on-request"\ndefault_permissions = ":workspace"\n';
+      fs.writeFileSync(config, own, "utf-8");
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      expect(fs.readFileSync(config, "utf-8")).toBe(own);
+      runCli(["check"]);
+      expect(fs.readFileSync(config, "utf-8")).toBe(own);
+    },
+    localLimit(180_000),
+  );
+
   it("a repo without the Antigravity host gets no Antigravity doc from install or upgrade", () => {
     expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
     const pkgPath = path.join(tmpDir, "package.json");

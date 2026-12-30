@@ -673,4 +673,61 @@ describe("codex config merge", () => {
       expect(entries(String(stripCodexConfigToml(merged))), consumer).toEqual(entries(consumer));
     }
   });
+
+  it("adds no bkit profile while a project uses Codex's older sandbox settings", () => {
+    const profile = [
+      at("default_permissions"),
+      at("permissions", "bkit", "extends"),
+      at("permissions", "bkit", "network", "enabled"),
+      at("permissions", "bkit", "filesystem", ":workspace_roots", ".git"),
+      at("permissions", "bkit", "filesystem", ":workspace_roots", ".git/hooks"),
+      CACHE_GRANT,
+      DIRENV_GRANT,
+    ];
+    const older = [
+      text('sandbox_mode = "read-only"'),
+      text('sandbox_mode = "danger-full-access"'),
+      text("sandbox_mode = 'workspace-write'"),
+      text("[sandbox_workspace_write]", "network_access = false"),
+      text("sandbox_workspace_write.network_access = false"),
+      text("sandbox_workspace_write = { network_access = false }"),
+      text('"sandbox_mode" = "read-only"'),
+      text("'sandbox_workspace_write'.network_access = false"),
+      text('["sandbox_workspace_write"]', "network_access = false"),
+      text('sandbox_mode = "read-only"', "", "[permissions.bkit.filesystem]", '"~/.npm" = "write"'),
+    ];
+
+    for (const consumer of older) {
+      const merged = mergeCodexConfigToml(consumer);
+
+      // approval_policy and the four codex_app approvals still arrive.
+      expect(entries(merged), consumer).toEqual({ ...without(...profile), ...entries(consumer) });
+      expect(mergeCodexConfigToml(merged), consumer).toBe(merged);
+      expect(drifts(merged), consumer).toBe(false);
+    }
+
+    // A file that selects a profile, or holds the names elsewhere, merges as before.
+    for (const consumer of [
+      text('sandbox_mode = "read-only"', 'default_permissions = "bkit"'),
+      text(
+        'default_permissions = "work"',
+        "",
+        "[sandbox_workspace_write]",
+        "network_access = true",
+      ),
+      text("[profiles.ci]", 'sandbox_mode = "read-only"'),
+      text("[profiles.ci.sandbox_workspace_write]", "network_access = false"),
+      text('# sandbox_mode = "read-only"', "# [sandbox_workspace_write]"),
+      text("instructions = 'set sandbox_mode = \"read-only\"'"),
+    ]) {
+      const merged = mergeCodexConfigToml(consumer);
+
+      expect(entries(merged), consumer).toEqual({ ...MANAGED, ...entries(consumer) });
+      expect(mergeCodexConfigToml(merged), consumer).toBe(merged);
+      expect(drifts(merged), consumer).toBe(false);
+    }
+
+    const multiline = text('instructions = """', 'sandbox_mode = "read-only"', '"""');
+    expect(mergeCodexConfigToml(multiline)).toContain('default_permissions = "bkit"');
+  });
 });

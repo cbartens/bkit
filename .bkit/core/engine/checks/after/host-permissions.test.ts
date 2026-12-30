@@ -688,18 +688,134 @@ describe("host-permissions", () => {
     }
 
     for (const body of [
-      'sandbox_mode = "workspace-write"\n',
       'default_permissions = "bkit"\n',
       'default_permissions = "bkit"\n\n[profiles.ci]\nsandbox_mode = "workspace-write"\n',
     ]) {
       expect(project(body), body).toEqual([]);
     }
 
+    // The older setting alone gets a note that bkit left it in force.
+    const older = project('sandbox_mode = "workspace-write"\n');
+    expect(older).toHaveLength(1);
+    expect(older[0]?.severity).toBe("advisory");
+    expect(older[0]?.detect).toContain(".codex/config.toml");
+    expect(text(older)).toContain("sandbox_mode");
+    expect(text(older)).toContain("bkit upgrade");
+
     // The merge leaves the consumer's key as written, on a second run too.
     const merged = mergeCodexConfigToml("sandbox_mode = 'workspace-write'\n");
     expect(merged).toContain("sandbox_mode = 'workspace-write'\n");
     expect(mergeCodexConfigToml(merged)).toBe(merged);
     expect(project(merged)).toHaveLength(1);
+  });
+
+  it("says that Codex ignores sandbox_mode beside default_permissions and how to keep either", () => {
+    const projectFile = path.join(tmpDir, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(projectFile), { recursive: true });
+    const read = () => [...detectHostPermissionAsks(tmpDir), ...detectUserHostSettings(tmpDir)];
+    const expectFacts = (file: string, shown: string, body: string): void => {
+      const findings = read();
+
+      expect(findings, body).toHaveLength(1);
+      expect(findings[0]?.severity).toBe("advisory");
+      expect(findings[0]?.detect).toContain(shown);
+      expect(findings[0]?.detect).toContain("sandbox_mode");
+      expect(findings[0]?.detect).toContain("default_permissions");
+      const said = text(findings).replaceAll("`", "");
+      // Which key Codex uses.
+      expect(said).toMatch(/\buses (the )?default_permissions/i);
+      expect(said).toMatch(/\bignores (the )?(legacy )?sandbox_mode/i);
+      expect(said).not.toMatch(/sandbox_mode[^\n]{0,60}overrides default_permissions/i);
+      // How to keep either one.
+      expect(findings[0]?.action).toMatch(/remove[^.\n]*default_permissions/i);
+      expect(findings[0]?.action).toContain("[permissions");
+      expect(findings[0]?.action).toMatch(/remove[^.\n]*sandbox_mode/i);
+      expect(findings[0]?.action).toContain("[sandbox_workspace_write]");
+      // What the bkit profile allows.
+      expect(said).toMatch(/network/i);
+      expect(said).toMatch(/\.git(?![a-z])/);
+      expect(said).toContain("~/.cache/bkit");
+      expect(said).toContain("~/.local/share/direnv/allow");
+      expect(fs.readFileSync(file, "utf-8"), "the advisory only reads").toBe(body);
+    };
+
+    for (const body of [
+      'sandbox_mode = "read-only"\ndefault_permissions = "bkit"\n',
+      'default_permissions = "bkit"\nsandbox_mode = "workspace-write"\n',
+    ]) {
+      fs.writeFileSync(projectFile, body);
+      expectFacts(projectFile, ".codex/config.toml", body);
+    }
+
+    fs.rmSync(projectFile);
+    for (const body of [
+      'sandbox_mode = "read-only"\ndefault_permissions = ":workspace"\n',
+      "sandbox_mode = 'workspace-write'\ndefault_permissions = ':workspace'\n",
+    ]) {
+      const home = writeUser("BKIT_CODEX_USER_CONFIG", body);
+      expectFacts(home, home, body);
+    }
+  });
+
+  it("says that bkit left a project's older Codex sandbox settings alone", () => {
+    const file = path.join(tmpDir, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const project = (body: string) => {
+      fs.writeFileSync(file, body);
+      return [...detectHostPermissionAsks(tmpDir), ...detectUserHostSettings(tmpDir)];
+    };
+    const tableOnly = "[sandbox_workspace_write]\nnetwork_access = false\n";
+
+    for (const [body, setting] of [
+      ['sandbox_mode = "read-only"\n', "sandbox_mode"],
+      ["sandbox_mode = 'danger-full-access'\n", "sandbox_mode"],
+      [tableOnly, "sandbox_workspace_write"],
+    ] as const) {
+      const findings = project(body);
+
+      expect(findings, body).toHaveLength(1);
+      expect(findings[0]?.severity).toBe("advisory");
+      expect(findings[0]?.detect).toContain(".codex/config.toml");
+      const said = text(findings).replaceAll("`", "").replaceAll("*", "");
+      expect(said).toContain(setting);
+      // bkit left the settings in force and selected nothing.
+      expect(said).toMatch(/\b(no|not add(ed)?( the| a)?) (bkit )?(permission )?profile/i);
+      expect(said).not.toMatch(/overrides default_permissions|ignores sandbox_mode/i);
+      // Why a consumer may want the profile, how to get it, and what it allows.
+      expect(said).toMatch(/worktree/i);
+      expect(said).toMatch(/remov/i);
+      expect(said).toContain("bkit upgrade");
+      expect(said).toMatch(/network/i);
+      expect(said).toMatch(/\.git(?![a-z])/);
+      expect(said).toContain("~/.cache/bkit");
+      expect(said).toContain("~/.local/share/direnv/allow");
+      expect(fs.readFileSync(file, "utf-8"), "the advisory only reads").toBe(body);
+    }
+
+    // A file with a selector and no sandbox_mode, or with the key elsewhere, gets no note.
+    for (const body of [
+      'model = "x"\n',
+      `default_permissions = ":workspace"\n\n${tableOnly}`,
+      '[profiles.ci]\nsandbox_mode = "read-only"\n',
+      '# sandbox_mode = "read-only"\n',
+    ]) {
+      expect(project(body), body).toEqual([]);
+    }
+
+    // The home file is the consumer's own: an older setting alone gets no new note there.
+    fs.rmSync(file);
+    for (const body of [
+      'sandbox_mode = "read-only"\n',
+      'sandbox_mode = "danger-full-access"\n',
+      tableOnly,
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", body);
+      expect(detectUserHostSettings(tmpDir), body).toEqual([]);
+    }
+    writeUser("BKIT_CODEX_USER_CONFIG", 'sandbox_mode = "workspace-write"\n');
+    const home = detectUserHostSettings(tmpDir);
+    expect(home).toHaveLength(1);
+    expect(home[0]?.id).toMatch(/^host-user-sandbox-mode-/);
   });
 });
 
