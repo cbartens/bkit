@@ -1,0 +1,22 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan Tests
+
+## Test Log
+
+SOURCE — TASK 6: stage names and commands (slop, prose, related, instructions, mirror, graph, lint, types, named, tables) from scripts/gate/bkit-gate-changed.mjs:705
+SOURCE — TASK 6: template stage helper, run, runStaticStage and junitArgs from .bkit/templates/scripts/ci/bkit-gate-changed.mjs:519
+SOURCE — TASK 6: sensitive-file approval, owner Fix now with fixTask 6, from docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-2.md (Q2, via bkit decisions answers)
+WROTE — TASK 6: `scripts/gate/bkit-gate-changed.test.mjs` `every failing stage writes a JUnit case`
+WROTE — TASK 6: `scripts/gate/bkit-gate-changed.test.mjs` `the template gate writes a JUnit case for a failing stage without a report`
+SOURCE — TASK 7: failedTests label {file} > {name} from .bkit/core/engine/commands/workflow/junit.ts:780
+WROTE — TASK 7: `.bkit/core/engine/commands/workflow/gate-rerun.integration.test.ts` `a bare planned name that fits two failing tests starts a fix round`
+SOURCE — TASK 8: accepted problem {kind, message} and condition reading from .bkit/core/engine/commands/workflow/tests.ts:1243
+SOURCE — TASK 8: formatter rewrite (`*x*` to `_x_`, `__x__` to `**x**`, table padding) from prettier run with .prettierrc.json; bare link form from the challenge evidence in build-challenge-1.md:36
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition wrapped over two plan lines`
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a criteria table with other separator padding`
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition the plan formatter rewrote`
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check ignores a multi-line HTML comment in the criteria`
+WROTE — TASK 9: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a condition with words added before or after it`

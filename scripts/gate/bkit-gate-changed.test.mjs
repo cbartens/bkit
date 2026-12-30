@@ -81,6 +81,16 @@ function mechanicalGateFixture(t, { graphify = true } = {}) {
     body,
     [
       'printf "%s | lock=%s\\n" "$*" "$LOCAL_STACK_LOCK_WAIT_S" >> "$MECHANICAL_CALLS"',
+      // A stage that fails and writes its own failing case, as a Vitest run does.
+      'if [ -n "$MECHANICAL_OWN_REPORT" ]; then',
+      '  case "$*" in "related --run"*)',
+      '    mkdir -p "$BKIT_TEST_REPORT_DIR"',
+      '    printf "%s" "$MECHANICAL_OWN_REPORT" > "$BKIT_TEST_REPORT_DIR/vitest-$$.xml"',
+      "    exit 1 ;;",
+      "  esac",
+      "fi",
+      // Fails the one command whose arguments match exactly (`check` is part of other commands).
+      'if [ "$*" = "$MECHANICAL_FAIL_ONLY" ]; then exit 3; fi',
       'if [ -n "$MECHANICAL_FAIL" ]; then',
       '  case "$*" in *"$MECHANICAL_FAIL"*) echo "mechanical fixture failure: $*" >&2; exit 3 ;; esac',
       "fi",
@@ -91,7 +101,7 @@ function mechanicalGateFixture(t, { graphify = true } = {}) {
   return {
     repo,
     calls: () => (existsSync(log) ? readFileSync(log, "utf-8") : ""),
-    run: (files, fail = "") => {
+    run: (files, fail = "", env = {}) => {
       rmSync(log, { force: true });
       return spawnSync(
         process.execPath,
@@ -106,6 +116,7 @@ function mechanicalGateFixture(t, { graphify = true } = {}) {
             MECHANICAL_CALLS: log,
             MECHANICAL_FAIL: fail,
             LOCAL_STACK_LOCK_WAIT_S: "23",
+            ...env,
           },
         },
       );
@@ -762,4 +773,172 @@ test("both gate and template emit parseable JUnit XML for warning-only lint, sco
     assert.equal(fallbackCases[0].state, "failure");
     assert.match(fallbackCases[0].detail, /fatal <config> error/);
   }
+});
+
+/** A new empty report folder, removed when the test ends. */
+function reportDirectory(t) {
+  const dir = mkdtempSync(join(tmpdir(), "bkit-gate-reports-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** The names of the failing cases in `dir`, sorted; none when no report holds a failure. */
+const failingNames = (dir) => (reportFailures(dir) ?? []).map((c) => c.name).sort();
+
+/** `names` is exactly one failing case, and it names `stage`. */
+function assertOnlyStage(names, stage, message) {
+  assert.equal(names.length, 1, `${message}: ${JSON.stringify(names)}`);
+  assert.match(names[0], new RegExp(`\\b${stage}\\b`), message);
+}
+
+/** `names` is the stage's own failing case and one more that names `stage`, in either order. */
+function assertOwnCaseAndStage(names, stage, message) {
+  assert.equal(names.length, 2, `${message}: ${JSON.stringify(names)}`);
+  assert.ok(names.includes("later group assertion"), `${message}: ${JSON.stringify(names)}`);
+  assert.ok(
+    names.some((name) => new RegExp(`\\b${stage}\\b`).test(name)),
+    `${message}: ${JSON.stringify(names)}`,
+  );
+}
+
+const ownFailingReport =
+  '<testsuite tests="1" failures="1"><testcase name="later group assertion">' +
+  '<failure message="red"/></testcase></testsuite>';
+
+test("every failing stage writes a JUnit case", (t) => {
+  const fx = mechanicalGateFixture(t);
+  const manifest = JSON.parse(readFileSync(join(fx.repo, "package.json"), "utf-8"));
+  manifest.scripts["bkit:lint:prose"] = "bkit ci prose --glob='docs/**/*.md'";
+  writeFileSync(join(fx.repo, "package.json"), JSON.stringify(manifest));
+  const inputs = [".bkit/core/.agents/docs.md", ".bkit/core/engine/example.ts", "docs/changed.md"];
+  const gateRun = (files, { exact = "", fail = "", own = "" } = {}) => {
+    const reports = reportDirectory(t);
+    const res = fx.run(files, fail, {
+      BKIT_TEST_REPORT_DIR: reports,
+      MECHANICAL_FAIL_ONLY: exact,
+      MECHANICAL_OWN_REPORT: own,
+    });
+    return { res, out: res.stdout + res.stderr, names: failingNames(reports) };
+  };
+
+  const clean = gateRun(inputs);
+  assert.equal(clean.res.status, 0, clean.out);
+  assert.deepEqual(clean.names, []);
+
+  for (const [stage, how] of [
+    ["slop", { exact: "bkit:slop:delta" }],
+    ["prose", { exact: "ci prose --glob=docs/changed.md" }],
+    // A Vitest run that fails before it writes its report.
+    ["related", { fail: "related --run" }],
+    ["instructions", { exact: ".bkit/core/engine/tools/instructions.ts" }],
+    ["mirror", { exact: "check" }],
+    ["graph", { exact: "bkit:graph:check" }],
+    // Stages that write their own report get no second case.
+    ["lint", { fail: "--type-aware" }],
+    ["types", { exact: "typecheck" }],
+  ]) {
+    const red = gateRun(inputs, how);
+    assert.equal(red.res.status, 1, `${stage}: ${red.out}`);
+    assertOnlyStage(red.names, stage, `${stage}: ${red.out}`);
+  }
+
+  // The ceiling test is missing, so the named stage fails without running anything.
+  mkdirSync(join(fx.repo, ".bkit/core/prompts"), { recursive: true });
+  writeFileSync(join(fx.repo, ".bkit/core/prompts/a.md"), "# Prompt\n");
+  const missing = gateRun([".bkit/core/prompts/a.md"]);
+  assert.equal(missing.res.status, 1, missing.out);
+  assert.ok(
+    missing.names.some((name) => /\bnamed\b/.test(name)),
+    `named: ${JSON.stringify(missing.names)} ${missing.out}`,
+  );
+
+  // A stage with its own failing case keeps that one only, and a second red stage still shows.
+  writeFileSync(join(fx.repo, "docs/changed.md"), "| A | B |\n| --- | --- |\n| a | b |\n");
+  const tables = gateRun(["docs/changed.md"], { own: ownFailingReport });
+  assert.equal(tables.res.status, 1, tables.out);
+  assertOwnCaseAndStage(tables.names, "tables", tables.out);
+});
+
+/**
+ * A scratch consumer holding the template gate with two stages of its own added: `licences`, and
+ * `audit`, which writes its own report. `LICENCES_EXIT` and `AUDIT_EXIT` set their exit codes.
+ */
+function templateGateFixture(t) {
+  const repo = gitRepo(t, { "src/a.ts": "export const a = 1;\n" });
+  const template = readFileSync(
+    join(root, ".bkit/templates/scripts/ci/bkit-gate-changed.mjs"),
+    "utf-8",
+  );
+  const exitWith = (name) => `["-e", "process.exit(Number(process.env.${name} || 0))"]`;
+  const added = [
+    `  stage("licences", run("licences", process.execPath, ${exitWith("LICENCES_EXIT")}));`,
+    `  stage("audit", runStaticStage("audit", process.execPath, ${exitWith("AUDIT_EXIT")}, { reportDir }));`,
+    "",
+    "  if (failed.length > 0) {",
+  ].join("\n");
+  const copy = template.replace("  if (failed.length > 0) {", () => added);
+  assert.notEqual(copy, template, "the template no longer holds the anchor for an added stage");
+  mkdirSync(join(repo, "scripts/ci"), { recursive: true });
+  writeFileSync(join(repo, "scripts/ci/bkit-gate-changed.mjs"), copy);
+  const bin = join(repo, "node_modules/.bin");
+  mkdirSync(bin, { recursive: true });
+  for (const name of ["vitest", "prettier"])
+    symlinkSync(join(root, "tests/fixtures/gh/bin/gh"), join(bin, name));
+  const body = join(repo, "tool.sh");
+  writeFileSync(
+    body,
+    [
+      'case "$*" in',
+      '  "related --run"*)',
+      '    for arg in "$@"; do',
+      '      case "$arg" in --outputFile.junit=*) out="${arg#*=}" ;; esac',
+      "    done",
+      '    if [ -n "$TEMPLATE_OWN_REPORT" ]; then',
+      '      mkdir -p "$BKIT_TEST_REPORT_DIR"',
+      '      printf "%s" "$TEMPLATE_OWN_REPORT" > "$out"',
+      "      exit 1",
+      "    fi",
+      '    exit "${RELATED_EXIT:-0}" ;;',
+      "esac",
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+  return (env = {}) => {
+    const reports = reportDirectory(t);
+    const res = spawnSync(process.execPath, ["scripts/ci/bkit-gate-changed.mjs", "src/a.ts"], {
+      cwd: repo,
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        BKIT_FAKE_TOOL_SCRIPT: body,
+        BKIT_TEST_REPORT_DIR: reports,
+        ...env,
+      },
+    });
+    return { res, out: res.stdout + res.stderr, names: failingNames(reports) };
+  };
+}
+
+test("the template gate writes a JUnit case for a failing stage without a report", (t) => {
+  const gateRun = templateGateFixture(t);
+
+  const clean = gateRun();
+  assert.equal(clean.res.status, 0, clean.out);
+  assert.deepEqual(clean.names, []);
+
+  for (const [stage, env] of [
+    ["licences", { LICENCES_EXIT: "3" }],
+    ["related", { RELATED_EXIT: "3" }],
+    // Its own report already holds the failure, so no second case.
+    ["audit", { AUDIT_EXIT: "3" }],
+  ]) {
+    const red = gateRun(env);
+    assert.equal(red.res.status, 1, `${stage}: ${red.out}`);
+    assertOnlyStage(red.names, stage, `${stage}: ${red.out}`);
+  }
+
+  const both = gateRun({ TEMPLATE_OWN_REPORT: ownFailingReport, LICENCES_EXIT: "3" });
+  assert.equal(both.res.status, 1, both.out);
+  assertOwnCaseAndStage(both.names, "licences", both.out);
 });

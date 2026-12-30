@@ -434,3 +434,12 @@ it("a gate also red on another test starts a fix round", () => {
   const gaps = redGroupGate([LATER], { verdict: "CONCERNS", failures: 1 });
   expect(gaps.next().next).toBe("fix");
 });
+
+it("a bare planned name that fits two failing tests starts a fix round", () => {
+  const other = { file: LATER.file, name: "other suite > gate assertion" };
+  const red = redGroupGate([LATER, other]);
+  expect(red.gateRow()).toMatchObject({
+    failedTests: [`${LATER.file} > ${LATER.name}`, `${LATER.file} > ${other.name}`],
+  });
+  expect(red.next()).toMatchObject({ next: "fix", gateVerdict: "FAIL" });
+});
