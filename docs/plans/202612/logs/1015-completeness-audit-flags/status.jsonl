@@ -124,3 +124,17 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:50:54Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/1/comment","hash":"668777b99c5068b6bbbbe1203fd95fe305035a27a989f7ebd3aabeb3d30f4d6f","ref":"https://github.com/cbartens/bkit/issues/1015#issuecomment-8203877533","at":"2026-12-29T23:50:55Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2026-12-29T23:50:55Z","parentSha":"547806a810fff25ac1c796a8bbbdc68ae7bf4e23","artifacts":["docs/plans/202612/logs/1015-completeness-audit-flags/build-plan-verify-1-1.md"],"verdict":"CONCERNS","attempt":1,"group":1,"failures":1,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:50:58Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:50:58Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:50:59Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:51:28Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:53:54Z","noun":"tests","verb":"changed","flags":["fallback"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:00:39Z","noun":"ci","verb":"slop","flags":[]}
+{"type":"test-span","workflow":"build","step":"tests-changed","at":"2026-12-30T00:01:10Z","startedAt":"2026-12-29T23:53:54.227Z","endedAt":"2026-12-30T00:01:10.499Z","testMs":435754,"lockWaitMs":55,"outcome":"acquired","slots":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:03:40Z","noun":"tests","verb":"changed","flags":["fallback"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:10:04Z","noun":"ci","verb":"slop","flags":[]}
+{"type":"test-span","workflow":"build","step":"tests-changed","at":"2026-12-30T00:10:37Z","startedAt":"2026-12-30T00:03:40.633Z","endedAt":"2026-12-30T00:10:37.488Z","testMs":416423,"lockWaitMs":59,"outcome":"acquired","slots":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:10:49Z","noun":"ledgers","verb":"query","flags":["ledger","key"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:11:04Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate/1/1/comment","hash":"318a3958ec49f1a0b90b4db2ca3a5e1f16dec559cca968b0807d9b429060474f","ref":"https://github.com/cbartens/bkit/issues/1015#issuecomment-8204387184","at":"2026-12-30T00:13:04Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2026-12-30T00:13:04Z","parentSha":"eaef785792509db1c2de4f5a182255a17d57633f","artifacts":["docs/plans/202612/logs/1015-completeness-audit-flags/build-plan-gaps-remediate-1-1-log.md"],"verdict":"PASS","attempt":1,"group":1,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

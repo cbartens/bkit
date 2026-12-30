@@ -746,7 +746,7 @@ export function check(rows, contract, options = {}) {
             gotBy.set(writer, (gotBy.get(writer) ?? new Set()).add(c.key));
         }
         const group = groupOf(primaryRow === undefined ? rowsOf : [rowsOf[v.rows.indexOf(primaryRow)]]);
-        const routed = group !== undefined && routedGroups.has(group);
+        const routed = primary !== undefined && group !== undefined && routedGroups.has(group);
         if (primary !== undefined && group !== undefined && gotBy.get(primary)?.has("status route")) {
             routedGroups.add(group);
         }
@@ -791,7 +791,9 @@ export function check(rows, contract, options = {}) {
                 continue;
             const key = callKey(c);
             const seen = c.writer === undefined ? got : (gotBy.get(c.writer) ?? new Set());
-            if (!required(c) || seen.has(key) || (routed && key === "status route"))
+            // The group-scoped waiver covers the verify writer's call only.
+            const waived = routed && c.writer === primary && key === "status route";
+            if (!required(c) || seen.has(key) || waived)
                 continue;
             const writer = c.writer ?? last;
             const found = missing.get(writer) ?? new Map();

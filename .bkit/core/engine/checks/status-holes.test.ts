@@ -2415,6 +2415,25 @@ describe("check — Step 8 and Step 10 attribution", () => {
     expect(holes([...step8(1), stepRow("build-group-start", 1), ...repeat(1)])).toEqual(owed);
   });
 
+  it("still reports a status route skipped by a repeat Step 7 visit of a group whose verify round ran it", () => {
+    /** Rows of one Step 7 visit after the verify round, `startRows` being its group's start row. */
+    const rows = (startRows: StatusRow[], skipped: string[] = []): StatusRow[] => [
+      ...step8(1),
+      ...calls(...without(["context brief", "status route", "steps done"], skipped)),
+      ...startRows,
+      ...calls("context brief", "steps finish"),
+      stepRow("build-plan-tests", 1),
+      ...calls("counters derive", "tests red", "steps finish"),
+      stepRow("build-plan-tasks", 1),
+      ...calls("tasks open"),
+    ];
+    const started = [stepRow("build-group-start", 1)];
+    expect(holes(rows(started))).toEqual([]);
+    expect(missing(rows(started, ["status route"]))).toEqual(["status route"]);
+    expect(holes(rows([]))).toEqual([]);
+    expect(missing(rows([], ["status route"]))).toEqual(["status route"]);
+  });
+
   it("reports no hole on a complete holistic visit and names only the skipped call when tests run or loops next is missing", () => {
     expect(holes(step10())).toEqual([]);
     expect(holes(step10(["tests run"]))).toEqual([
