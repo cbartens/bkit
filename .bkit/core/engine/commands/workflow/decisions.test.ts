@@ -10156,6 +10156,117 @@ describe("bkit decisions apply --by=manager", () => {
     expect(said(r)).toContain("git push --force");
     expect(answerRows(p.file)).toEqual([]);
   });
+
+  const LEXER = ".bkit/core/hooks/shell-lex.js";
+  const ANTIGRAVITY = ".bkit/core/hooks/antigravity-hook.js";
+  const FEWER_HARD = { [HARD_CASES]: hardCases([["sudo ls", "deny"]]) };
+
+  it("apply --by=manager compares the cases when the question names shell-lex.js or a host deny list", async () => {
+    for (const source of [
+      LEXER,
+      ANTIGRAVITY,
+      ".bkit/core/hooks/guardrails-shell.js",
+      ".bkit/core/engine/install/shell-permissions.ts",
+    ]) {
+      expect.soft(namesGuardFile(source), source).toBe(true);
+    }
+    for (const target of [LEXER, ANTIGRAVITY]) {
+      const p = guardPause(BASE_FILES, FEWER_HARD, target);
+      const r = await fixGuard(p);
+      expect.soft(r.code, `${target}: ${said(r)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(r), target).toContain("git stash clear");
+      expect.soft(answerRows(p.file), target).toEqual([]);
+    }
+    // A host's deny list stays with the owner, with or without a lost case.
+    const denyList = guardPause(BASE_FILES, FEWER_HARD, ".claude/settings.json");
+    const refused = await fixGuard(denyList);
+    expect.soft(refused.code, said(refused)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(answerRows(denyList.file)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses a consumer's own hook when there are no must-block cases", async () => {
+    for (const hook of [
+      ".claude/hooks/block-prod.cjs",
+      ".cursor/hooks/block-prod.cjs",
+      ".codex/hooks/block-prod.cjs",
+      ".opencode/plugin/block-prod.js",
+    ]) {
+      const p = guardPause({ [hook]: "// block\n" }, { [hook]: "// block, fixed\n" }, hook);
+      const r = await fixGuard(p);
+      expect.soft(r.code, `${hook}: ${said(r)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(r), hook).toMatch(/\bno\b[^"\n]*\bcases\b/i);
+      expect.soft(answerRows(p.file), hook).toEqual([]);
+    }
+    // An application's own `hooks` folder is no host's hook folder.
+    const app = guardPause({}, {}, "src/hooks/useThing.ts");
+    const accepted = await fixGuard(app);
+    expect.soft(accepted.code, said(accepted)).toBe(0);
+  });
+
+  it("apply --by=manager compares the cases when the question names the shell lexer", async () => {
+    const applied = guardPause(BASE_FILES, FEWER_HARD, LEXER);
+    const r = await fixGuard(applied);
+    expect.soft(r.code, said(r)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(r)).toContain("git stash clear");
+    expect.soft(answerRows(applied.file)).toEqual([]);
+
+    const debug = guardPause(BASE_FILES, FEWER_HARD, LEXER);
+    const status = seedStatus(path.dirname(debug.file));
+    const recorded = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=debug",
+        "--by=manager",
+        `--question=Q1 — Sensitive file: ${LEXER}`,
+        "--chose=A) Approve",
+        "--step=5",
+        "--reason=the lexer misses a case",
+      ],
+      debug.root,
+    );
+    expect.soft(recorded.code, said(recorded)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(recorded)).toContain("git stash clear");
+    expect.soft(answerRows(status)).toEqual([]);
+
+    const more = guardPause(
+      BASE_FILES,
+      { [HARD_CASES]: hardCases([...BASE_CASES, ["git stash drop", "deny"]]) },
+      LEXER,
+    );
+    const accepted = await fixGuard(more);
+    expect.soft(accepted.code, said(accepted)).toBe(0);
+  });
+
+  it("apply --by=manager refuses an edit guard fix when a line of its test went", async () => {
+    const GATE_TEST = ".bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts";
+    const gateLines = 'const BLOCKED = [\n  "edit .env",\n  "edit ci.yml",\n];\n';
+    const base = { ...BASE_FILES, [GATE_TEST]: gateLines };
+    const fewer = { [GATE_TEST]: 'const BLOCKED = [\n  "edit .env",\n];\n' };
+    for (const target of [
+      ".bkit/core/hooks/gateguard-engine.js",
+      ".claude/hooks/bkit-gateguard.cjs",
+      ".cursor/hooks/bkit-gateguard.cjs",
+      ".codex/hooks/bkit-gateguard.cjs",
+      ".opencode/plugin/bkit-gateguard.js",
+      ".agents/plugins/bkit/hooks/bkit-gateguard.cjs",
+    ]) {
+      const p = guardPause(base, fewer, target);
+      const r = await fixGuard(p);
+      expect.soft(r.code, `${target}: ${said(r)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(r), target).toContain("gateguard-parity.integration.test.ts");
+      expect.soft(said(r), target).toContain("edit ci.yml");
+      expect.soft(answerRows(p.file), target).toEqual([]);
+    }
+    const more = guardPause(
+      base,
+      { [GATE_TEST]: gateLines.replace("];\n", '  "edit .npmrc",\n];\n') },
+      ".bkit/core/hooks/gateguard-engine.js",
+    );
+    const accepted = await fixGuard(more);
+    expect.soft(accepted.code, said(accepted)).toBe(0);
+  });
 });
 
 /** A managed run's folder beside the checkout's git dir, its `active` marker listing `fid`. */

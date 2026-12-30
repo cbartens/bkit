@@ -6,6 +6,8 @@ import * as path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { runCommand } from "../lib";
+import { COMMANDS } from "../registry";
 import { decisionItems } from "./open-decision";
 import { buildSummary, NEXT_STEP, refOf, type SummaryInput } from "./summary";
 
@@ -3291,6 +3293,171 @@ describe("buildSummary", () => {
         expect.soft(after.markdown, target).toContain("git stash clear");
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  /**
+   * A repo on `feat/412-export-csv`, cut from `dev` (also `origin/dev`) holding `base`; `commit`
+   * commits more files on the branch and `write` leaves one uncommitted. `root` is the caller's to remove.
+   */
+  const guardRepo = (base: Record<string, string>) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-repo-")));
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: root,
+        encoding: "utf-8",
+      });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
+    const commit = (files: Record<string, string>) => {
+      for (const [rel, text] of Object.entries(files)) {
+        write(rel, text);
+        git("add", "--", rel);
+      }
+      git("commit", "-q", "-m", "c");
+    };
+    git("init", "-q", "-b", "dev");
+    commit(base);
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    git("switch", "-q", "-c", "feat/412-export-csv");
+    return { root, write, commit };
+  };
+
+  const HARD_CASES = "tests/fixtures/guard-tiers/hard.json";
+  const denied = (commands: string[]) =>
+    `${JSON.stringify(
+      {
+        matrix: commands.map((command) => ({
+          command,
+          expect: { "feature/clean/chat": "deny" },
+        })),
+      },
+      null,
+      2,
+    )}\n`;
+
+  /** The summary of the run holding the manager's approval to fix `target` in `repo`. */
+  const summariseFix = (repo: ReturnType<typeof guardRepo>, target: string) => {
+    const row = managerRow(target);
+    const { decText, statusText } = managerFix(target, row);
+    repo.write(DEC, decText);
+    repo.write(`${LOG}/status.jsonl`, statusText);
+    return () =>
+      buildSummary(
+        input({ root: repo.root, rows: [row], decisionFiles: [DEC], read: readUnder(repo.root) }),
+      );
+  };
+
+  it("workflows summary keeps the guard FAIL after the build is started again", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const plan = "docs/plans/202611/412-export-csv-plan.md";
+    const status = `${LOG}/status.jsonl`;
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    try {
+      repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write(plan, donePlan);
+      const row = managerRow(guard, { at: "2026-12-29T00:02:00Z" });
+      const { decText, statusText } = managerFix(guard, row);
+      repo.write(DEC, decText);
+      repo.write(status, `${statusText}\n`);
+
+      const summarise = async () => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runCommand(
+          [
+            "workflows",
+            "summary",
+            "--workflow=build",
+            `--file=${status}`,
+            `--plan=${plan}`,
+            "--json",
+          ],
+          COMMANDS,
+          {
+            cwd: repo.root,
+            classicVerbs: new Set(),
+            io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+          },
+        );
+        expect(code, err.join("")).toBe(0);
+        const { verdict } = JSON.parse(out.join("")) as { verdict: string };
+        const markdown = fs.readFileSync(path.join(repo.root, LOG, "build-summary.md"), "utf-8");
+        return { verdict, markdown };
+      };
+
+      const first = await summarise();
+      expect(first.verdict).toBe("FAIL");
+      expect(first.markdown).toContain("git stash clear");
+
+      fs.appendFileSync(
+        path.join(repo.root, status),
+        `${JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-30T00:00:00Z",
+          decisionLayout: "rows",
+        })}\n`,
+      );
+      const second = await summarise();
+      expect(second.markdown).toContain("git stash clear");
+      expect(second.verdict).toBe("FAIL");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("a guard fix that names the shell lexer gives FAIL when a case went", () => {
+    const lexer = ".bkit/core/hooks/shell-lex.js";
+    const repo = guardRepo({
+      [lexer]: "// lexer\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    try {
+      repo.commit({ [lexer]: "// lexer, fixed\n" });
+      const summarise = summariseFix(repo, lexer);
+      expect(summarise().verdict, "the cases are untouched").toBe("CONCERNS");
+
+      repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+      const after = summarise();
+      expect(after.verdict).toBe("FAIL");
+      expect(after.markdown).toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("an edit guard fix gives FAIL when a line of its test went", () => {
+    const gateTest = ".bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts";
+    for (const target of [
+      ".bkit/core/hooks/gateguard-engine.js",
+      ".claude/hooks/bkit-gateguard.cjs",
+    ]) {
+      const repo = guardRepo({
+        [target]: "// edit guard\n",
+        [HARD_CASES]: denied(["sudo ls"]),
+        [gateTest]: 'const BLOCKED = [\n  "edit .env",\n  "edit ci.yml",\n];\n',
+      });
+      try {
+        repo.commit({ [target]: "// edit guard, fixed\n" });
+        const summarise = summariseFix(repo, target);
+        expect.soft(summarise().verdict, `${target}: the test is untouched`).toBe("CONCERNS");
+
+        repo.commit({ [gateTest]: 'const BLOCKED = [\n  "edit .env",\n];\n' });
+        const after = summarise();
+        expect.soft(after.verdict, `${target}: a line went`).toBe("FAIL");
+        expect.soft(after.markdown, target).toContain("edit ci.yml");
+      } finally {
+        fs.rmSync(repo.root, { recursive: true, force: true });
       }
     }
   });
