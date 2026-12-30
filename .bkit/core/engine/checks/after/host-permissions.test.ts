@@ -8,6 +8,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions";
 import { renderAdvisoriesMarkdown } from "./index";
+import { mergeCodexConfigToml } from "../../install/codex-config";
 
 const USER_ENV = [
   "BKIT_CLAUDE_USER_CONFIG",
@@ -659,6 +660,46 @@ describe("host-permissions", () => {
 
     writeUser("BKIT_ANTIGRAVITY_USER_CONFIG", config(grants));
     expect(detectUserHostSettings(tmpDir)).toEqual([]);
+  });
+
+  it("flags a legacy sandbox_mode in the project Codex config", () => {
+    const file = path.join(tmpDir, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const project = (body: string) => {
+      fs.writeFileSync(file, body);
+      return [...detectHostPermissionAsks(tmpDir), ...detectUserHostSettings(tmpDir)];
+    };
+
+    for (const body of [
+      'sandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+      "sandbox_mode = 'workspace-write'\ndefault_permissions = 'bkit'\n",
+      'default_permissions = "bkit"\nsandbox_mode = "danger-full-access"\n\n[sandbox_workspace_write]\nnetwork_access = true\n',
+    ]) {
+      const findings = project(body);
+
+      expect(findings, body).toHaveLength(1);
+      expect(findings[0]?.severity).toBe("advisory");
+      expect(findings[0]?.detect).toContain(".codex/config.toml");
+      expect(findings[0]?.detect).toContain("sandbox_mode");
+      expect(findings[0]?.action).toMatch(/remove/i);
+      expect(findings[0]?.action).toContain("sandbox_mode");
+      expect(findings[0]?.action).toContain("[sandbox_workspace_write]");
+      expect(fs.readFileSync(file, "utf-8"), "the advisory only reads").toBe(body);
+    }
+
+    for (const body of [
+      'sandbox_mode = "workspace-write"\n',
+      'default_permissions = "bkit"\n',
+      'default_permissions = "bkit"\n\n[profiles.ci]\nsandbox_mode = "workspace-write"\n',
+    ]) {
+      expect(project(body), body).toEqual([]);
+    }
+
+    // The merge leaves the consumer's key as written, on a second run too.
+    const merged = mergeCodexConfigToml("sandbox_mode = 'workspace-write'\n");
+    expect(merged).toContain("sandbox_mode = 'workspace-write'\n");
+    expect(mergeCodexConfigToml(merged)).toBe(merged);
+    expect(project(merged)).toHaveLength(1);
   });
 });
 
