@@ -299,7 +299,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** An interrupted `prune --all` leaves uncommitted deletions that another agent's commit can take in
+- [x] **TASK 9:** An interrupted `prune --all` leaves uncommitted deletions that another agent's commit can take in
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1076` · **Round:** 1
   - **DONE WHEN:** `--all` reads every issue state before it deletes the first file, and the deletions and their commit follow in one stretch with no network call in between
   - **DEPENDS ON:** 5
@@ -308,7 +308,7 @@ Owner-run, after the command has landed. Not part of this build.
 <!-- bkit:task 9 end -->
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** A run after a broken prune reports success and never names the leftover uncommitted deletions
+- [x] **TASK 10:** A run after a broken prune reports success and never names the leftover uncommitted deletions
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:777` · **Round:** 1
   - **DONE WHEN:** `--fid`, `--all` and `--dry-run` name each run file in the feature's log folder that is deleted but not committed, and do not commit it, because it may be someone else's
   - **DEPENDS ON:** 6
