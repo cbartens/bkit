@@ -949,7 +949,9 @@ export function routeProblem(read: ReadText, rel: string): string | null {
     const needsOwner =
       planReviewSensitiveChanges(q1.text) !== null ||
       planUntickedSensitiveChanges(read, rel, header) !== null;
-    if (needsOwner && (q1.by !== "owner" || q1.assumed)) {
+    const managerApproved =
+      q1.by === "manager" && approvedPlanReviewSensitiveChanges(read, rel) !== null;
+    if (needsOwner && !managerApproved && (q1.by !== "owner" || q1.assumed)) {
       return "Q1 requires an unassumed owner Accept for unconfirmed Sensitive-file changes";
     }
   }
@@ -1914,15 +1916,15 @@ export function planUntickedSensitiveChanges(
 
 /**
  * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: a plan
- * review (without listed sensitive-file changes), the loop question and every fix, stop or retry
+ * review (with listed sensitive-file changes, only its `Accept`, and none that names a CI workflow,
+ * environment or secrets file), the loop question and every fix, stop or retry
  * on a verify, holistic, tests or challenge pause go to the manager; an `UNPROVEN` `Accept` backed
  * by a live hash-matched `history-equivalent` proof goes to the manager under
- * `workflow:build.test-proof-equivalent`; accepting a gap, a hard blocker, a `PLAN_REVIEW` carrying
- * listed sensitive-file changes, an owner-only pause question, an unknown question and a challenge
- * finding the manager may not accept go to the owner. A `Fix now` on a `Sensitive files` item or a
- * review finding held only by a protected file may be answered by the manager only when
- * `carriedOut` supplies the owner's words and decision link and the item does not name a CI
- * workflow or environment file.
+ * `workflow:build.test-proof-equivalent`; accepting a gap, a hard blocker, an owner-only pause
+ * question, an unknown question and a challenge finding the manager may not accept go to the owner.
+ * A `Fix now` on a `Sensitive files` item or a review finding held only by a protected file goes to
+ * the manager unless the item names a CI workflow, environment or secrets file; `carriedOut` (the
+ * owner's words and decision link) never moves such a file to the manager.
  */
 export function whoMayAnswer(
   read: ReadText,
@@ -1950,13 +1952,22 @@ export function whoMayAnswer(
   ];
   const managerPoint = typeof entry === "string" ? entry : entry?.[from];
   if (managerPoint === undefined) return { by: "owner", point: "unclassified" };
-  // Ahead of the carried-out route: no manager words approve a plan review's listed changes.
-  if (
-    (question === "PLAN_REVIEW" || from === "plan") &&
-    (planReviewSensitiveChanges(item.text) !== null ||
-      planUntickedSensitiveChanges(read, rel, folded.header) !== null)
-  ) {
-    return { by: "owner", point: "workflow:build.sensitive-file" };
+  // The option's name in an answer that may carry `(assumed)` and a reason.
+  const pick = bareName(option.trim().split(" — ")[0]!).replace(/ \(assumed\)$/, "");
+  if (question === "PLAN_REVIEW" || from === "plan") {
+    const listed = [
+      planReviewSensitiveChanges(item.text),
+      planUntickedSensitiveChanges(read, rel, folded.header),
+    ].filter((list) => list !== null);
+    if (listed.length > 0) {
+      const ownerPath = [item.title, item.text, ...listed].some((t) =>
+        OWNER_ONLY_PROTECTED_PATH.test(t),
+      );
+      return {
+        by: pick === "Accept" && !ownerPath ? "manager" : "owner",
+        point: "workflow:build.sensitive-file",
+      };
+    }
   }
   const task = /^task\s+(\d+)\b/i.exec(item.title.trim());
   const text = plan === "" ? null : read(plan);
@@ -1975,7 +1986,7 @@ export function whoMayAnswer(
     OTHER_HARD_BLOCKER.test(item.reason);
   const hasCarriedOut =
     carriedOut !== undefined && carriedOut.words.trim() !== "" && carriedOut.evidence.trim() !== "";
-  const isFixNow = bareName(option.trim()) === "Fix now";
+  const isFixNow = pick === "Fix now";
   const strictlyOwnerPath =
     OWNER_ONLY_PROTECTED_PATH.test(item.title) || OWNER_ONLY_PROTECTED_PATH.test(item.text);
   if (strictlyOwnerPath && (isFixNow || hasCarriedOut)) {
@@ -1992,7 +2003,7 @@ export function whoMayAnswer(
     if (hasOtherHardBlocker || isNonFixableChallenge || isUnresolvedChallenge) {
       return { by: "owner", point: HARD_BLOCKER_POINT };
     }
-    if (hasCarriedOut && isFixNow && !strictlyOwnerPath) {
+    if (isFixNow && !strictlyOwnerPath) {
       return { by: "manager", point: "workflow:build.sensitive-file" };
     }
     return { by: "owner", point: "workflow:build.sensitive-file" };
@@ -2068,11 +2079,12 @@ export function hasOwnerPlanReview(
 }
 
 /**
- * Returns the verified owner-approved `Sensitive-file changes` text from a `PLAN_REVIEW` decision
- * file when `Q1` has a folded `Accept` recorded by `owner` (`by === "owner"`, `!assumed`,
- * `!rejected`, `!deferred`) and its question text explicitly lists non-empty `Sensitive-file
- * changes` covering the whole plan list, which it returns. Returns `null` for non-`PLAN_REVIEW` files, `by: worker`, `by: manager`,
- * assumed/rejected/deferred/Stop answers, or generic reviews omitting the list.
+ * Returns the verified approved `Sensitive-file changes` text from a `PLAN_REVIEW` decision file
+ * when `Q1` has a folded `Accept` recorded by `owner` (`!assumed`) or `manager` (`Accept (assumed)`,
+ * and no listed path names a CI workflow, environment or secrets file), neither rejected nor
+ * deferred, and its question text explicitly lists non-empty `Sensitive-file changes` covering the
+ * whole plan list, which it returns. Returns `null` for non-`PLAN_REVIEW` files, `by: worker`,
+ * rejected/deferred/Stop answers, or generic reviews omitting the list.
  */
 export function approvedPlanReviewSensitiveChanges(
   read: ReadText,
@@ -2093,17 +2105,10 @@ export function approvedPlanReviewSensitiveChanges(
   if (pauseProblem(strictRead, rel) !== null) return null;
   const items = decisionItems(strictRead, rel);
   const q1 = items.find((i) => i.n === 1);
-  if (
-    q1 === undefined ||
-    q1.decision === null ||
-    !/^Accept(?:$|[ \t]+—)/.test(q1.decision) ||
-    q1.by !== "owner" ||
-    q1.assumed ||
-    q1.rejected ||
-    q1.deferred
-  ) {
-    return null;
-  }
+  if (q1 === undefined || q1.decision === null || q1.rejected || q1.deferred) return null;
+  const byManager = q1.by === "manager" && ACCEPTED.test(q1.decision);
+  const byOwner = q1.by === "owner" && !q1.assumed && /^Accept(?:$|[ \t]+—)/.test(q1.decision);
+  if (!byManager && !byOwner) return null;
   const referenced = readReferencedPlanText(read, rel, header, statusRel);
   if (referenced === null || referenced.text === null) return null;
   const runPlan = readRunPlanText(read, rel, statusRel);
@@ -2117,6 +2122,8 @@ export function approvedPlanReviewSensitiveChanges(
   }
   const planSensitive = extractSensitiveChanges(referenced.text);
   if (planSensitive === "") return null;
+  if (byManager && [q1.text, planSensitive].some((t) => OWNER_ONLY_PROTECTED_PATH.test(t)))
+    return null;
   return planReviewSensitiveChanges(q1.text, planSensitive) === planSensitive
     ? planSensitive
     : null;

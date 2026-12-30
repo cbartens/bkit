@@ -5598,6 +5598,7 @@ describe("bkit decisions route", () => {
         `--file=${f.file}`,
         "--answer=Q1=A",
         "--step=2",
+        "--ruled-out=B=2",
         "--reason=the gap needs one more round",
       ],
       f.root,
@@ -8410,6 +8411,7 @@ describe("bkit decisions apply --by=manager", () => {
       file,
       "--answer=Q1=A",
       "--step=2",
+      "--ruled-out=B=2",
       "--reason=another round is cheaper than a decision",
     );
     expect(r.code, r.err).toBe(0);

@@ -3,6 +3,7 @@
 // its log files, the plan and the ledger rows it added. Pure: the caller reads the
 // disk and passes `read` for the log files.
 
+import { mustBlockProblem, namesGuardFile } from "./decisions.js";
 import { coversList, type Plan, type Workstream } from "./plans.js";
 import { issueIdOf, type FidTracker } from "./fids.js";
 import {
@@ -400,6 +401,16 @@ function exceptionEntries(lines: string[], fieldLines: number[]): string[] {
     else out.push(text);
   }
   return out;
+}
+
+/** A manager row's pick, runner-up and deciding step, as a suffix of its summary line. */
+function shownWorkingOf(row: Row | undefined): string {
+  const parts = [
+    ["picked", str(row?.chose)],
+    ["runner-up", str(row?.runnerUp)],
+    ["decided at step", typeof row?.step === "number" ? String(row.step) : undefined],
+  ].flatMap(([label, value]) => (value === undefined ? [] : [`${label} ${value}`]));
+  return parts.length === 0 ? "" : ` — ${parts.join("; ")}`;
 }
 
 /** The choice rows a workflow wrote for a choice it took without the owner, keeping the latest row per file-backed `(workflow, file, q)` and `debug.sensitive-file` key and deduplicating others. */
@@ -835,20 +846,34 @@ export function buildSummary(input: SummaryInput): Summary {
     concerns.push(`${assumed.length} item(s) accepted without the owner (assumed)`);
   // A manager's answer is never the owner's: every verdict built on one reads CONCERNS.
   const managerConcerned = new Set<string>();
-  for (const rel of decided)
+  // Whether the manager approved a change to a guard file, so its must-block cases are compared again.
+  let guardFix = false;
+  for (const rel of decided) {
+    const answers = decisionRows(read, rel, "build").filter(
+      (r) => r.type === "decision-answer" && r.by === "manager",
+    );
     for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager")) {
       managerConcerned.add(`${rel}\0${i.n}`);
-      concerns.push(`Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}`);
+      const row = answers.filter((r) => Number((r as Row).q) === i.n).at(-1) as Row | undefined;
+      guardFix ||= !/^Stop\b/.test(i.decision ?? "") && namesGuardFile(i.title, i.text);
+      concerns.push(
+        `Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}${shownWorkingOf(row)}`,
+      );
     }
+  }
   for (const r of choiceRowsOf(ownChoices)) {
     if (r.by !== "manager") continue;
     const file = str(r.file) ?? str(r.artifact) ?? "";
     const key = `${file}\0${String(r.q ?? "")}`;
     if (file !== "" && managerConcerned.has(key)) continue;
+    let item: DecisionItem | undefined;
     if (file !== "" && typeof r.q === "number" && read(file) !== null) {
-      const foldedItem = decisionItems(read, file).find((d) => d.n === r.q);
-      if (foldedItem !== undefined && foldedItem.by !== "manager") continue;
+      item = decisionItems(read, file).find((d) => d.n === r.q);
+      if (item !== undefined && item.by !== "manager") continue;
     }
+    guardFix ||=
+      !/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? "") &&
+      namesGuardFile(r.question, r.chose, r.reason, r.artifact, item?.title, item?.text);
     if (
       r.point === "build.sensitive-file" ||
       r.point === "debug.sensitive-file" ||
@@ -857,9 +882,14 @@ export function buildSummary(input: SummaryInput): Summary {
     ) {
       const ev = str(r.evidence) === undefined ? "" : ` (${str(r.evidence)})`;
       concerns.push(
-        `Protected edit approved by the manager, not the owner: ${String(r.question ?? "")}${ev}`,
+        `Protected edit approved by the manager, not the owner: ${String(r.question ?? "")}${ev}${shownWorkingOf(r)}`,
       );
     }
+  }
+  // The fix is often written after the answer, so the cases are compared again here.
+  if (guardFix) {
+    const problem = mustBlockProblem(input.root ?? process.cwd());
+    if (problem !== null) fails.push(`Manager-approved guard fix: ${problem}`);
   }
   // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
   const suppressedPlan =
