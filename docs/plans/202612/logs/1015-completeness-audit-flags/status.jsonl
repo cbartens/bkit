@@ -417,3 +417,9 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:59:43Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:59:43Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:59:43Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:01:40Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:01:40Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:05:31Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:05:33Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/5/comment","hash":"4d1c8635981da45a3bdc89d774776bfc6dcfec018b883ee172dd741533070456","ref":"https://github.com/cbartens/bkit/issues/1015#issuecomment-8208164551","at":"2026-12-30T03:05:34Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2026-12-30T03:05:34Z","parentSha":"12b14a780427cd5047f7d3067f19547eae2f5cb2","artifacts":["docs/plans/202612/logs/1015-completeness-audit-flags/build-plan-verify-holistic-1-5.md"],"verdict":"PASS","attempt":5,"failures":0}
