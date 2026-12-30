@@ -32,4 +32,4 @@ None.
 
 ## Planned test names already in use (reported only)
 
-- `docs/plans/202612/1321-commit-lint-staged-plan.md:128` TASK 1: `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` already holds a test named "lintstagedrc.example.json" — name the update to it in TEST FIRST, or give the new test a new name
+- `docs/plans/202612/1321-commit-lint-staged-plan.md:131` TASK 1: `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` already holds a test named "lintstagedrc.example.json" — name the update to it in TEST FIRST, or give the new test a new name
