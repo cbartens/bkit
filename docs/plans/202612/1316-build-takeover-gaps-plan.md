@@ -66,6 +66,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | plan-check accepts a condition the plan formatter rewrote | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check ignores a multi-line HTML comment in the criteria | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check refuses a condition with words added before or after it | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 9 |
+| plan-check accepts a condition with emphasis marks on part of a word | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 13 |
 | plan-check still finds a lost criterion after an unclosed fence in an earlier part | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 10 |
 | whoMayAnswer keeps a test-wrong hard blocker owner-only when its text mentions a protected file | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 11 |
 | plan-check reads the criteria after a session prompt that leaves a code fence open | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 12 |
@@ -296,6 +297,15 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a condition with words added before or after it` fails on exit 0 for both plans
 
 <!-- bkit:task 9 end -->
+<!-- bkit:task 13 start -->
+
+- [ ] **TASK 13:** A condition that differs from the plan only in emphasis marks on part of a word is refused
+  - **UPDATE:** `EMPHASIS` in `.bkit/core/engine/commands/workflow/tests.ts`: `*` marks open and close next to a letter, as Markdown allows; `_` marks keep the limit, so names such as `snake_case` stay whole.
+  - **DONE WHEN:** `The gate **STOP**s on a red.` equals `The gate STOPs on a red.`, a plan that drops the underscores of `snake_case_name` is still refused, and a missing or changed condition is still refused.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition with emphasis marks on part of a word` fails on an `accepted` problem
+
+<!-- bkit:task 13 end -->
 <!-- bkit:group 2 end -->
 
 <!-- bkit:group 3 start -->
