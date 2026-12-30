@@ -420,7 +420,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Partition Step 8 call attribution between `build-plan-verify` and `build-group-gate`, reuse group-scoped `GROUP_BASE`, and end Step 10's false alarms, in `status-holes.ts`
+- [x] **TASK 3:** Partition Step 8 call attribution between `build-plan-verify` and `build-group-gate`, reuse group-scoped `GROUP_BASE`, and end Step 10's false alarms, in `status-holes.ts`
   - **UPDATE:** `requiredCalls` in `.bkit/core/engine/checks/status-holes.ts`: here and in `inlineArms`, skip a `"{BKIT}"` that is the value of a flag (`--bkit="{BKIT}"`), so `loops next` in Steps 8, 9 and 10 adds no call with an empty noun
   - **UPDATE:** `sectionCalls` in `.bkit/core/engine/checks/status-holes.ts`: in step sections with a single unconditional primary writer and a post-finish (`position: "post"`) secondary `steps finish` / `steps done` writer below `lastFinish` inside route-targeted numbered sub-steps (`build` Step 8 sub-steps 7-8 and Step 10 sub-steps 4-5), tag each call with its writer key (`build-plan-verify` vs `build-group-gate`, `build-plan-verify-holistic` vs `build-holistic-gate`), marking unconditional calls inside the secondary writer's sub-steps (`tests run`, `steps finish`) as required when that writer is present while keeping `**If** \`...\` is not held →` cache-miss guard fences (`status route`) optional and leaving the trailing `loops next` a call of the whole visit
   - **UPDATE:** `contractUnits` in `.bkit/core/engine/checks/status-holes.ts`: preserve optional per-writer call metadata on `Unit` only for single-primary-writer + post-finish secondary-writer sections, leaving Step 7/9 shared-row handling and `replay("build", false)` untouched
