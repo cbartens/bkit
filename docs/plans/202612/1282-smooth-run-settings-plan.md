@@ -54,8 +54,9 @@ The winning settings per host and role, which this change ships, checks or docum
 | A root dotted key such as `permissions.bkit.extends` sits beside a `[permissions.bkit.filesystem]` or `[permissions.bkit]` table | The nearest table header wins over the dotted key, so no table is defined twice and the file stays valid TOML |
 | `.codex/config.toml` starts with a byte order mark (U+FEFF) | The mark stays at the very start through merge and strip; a merge that changes nothing returns the file byte for byte |
 | `default_permissions` or `[permissions.bkit] extends` names a profile the consumer chose (a string that does not start with `:`) | Merge and strip keep it, because bkit cannot rank it, and `bkit check` reports nothing for it. Built-in names are handled as before: `":read-only"` stays, any other is replaced |
-| `[permissions.bkit]` extends `":read-only"` or a profile name of the consumer's own | Merger adds no other entry of that profile, `bkit check` reports nothing for it, and uninstall keeps the consumer's own entries there |
-| The nearest consumer filesystem key above a bkit path is `"read"`, `"deny"` or `"none"` (for example `"~/.cache" = "deny"`) | Merger adds no key below it |
+| `[permissions.bkit]` extends `":read-only"` or a profile name of the consumer's own | Merger adds no other entry of that profile, and `bkit check` reports nothing for it |
+| The nearest consumer filesystem key above a bkit path holds any value but `"write"`, in either TOML form (for example `"~/.cache" = "deny"` or `"~/.cache" = { "." = "deny" }`) | Merger adds no key below it |
+| A consumer tightens a setting after bkit's install, or wrote a line that equals bkit's | Uninstall removes every entry that holds bkit's value, the consumer's own identical line included, which only makes the config stricter |
 | The `codex_app` server sets `default_tools_approval_mode` to anything but `"approve"` | Merger adds no per-tool approval |
 | A remaining line still selects or extends `bkit` after the strip | The `[permissions.bkit]` tables stay whole |
 | Bare `bkit uninstall` in a repo without the Codex module | `.codex/config.toml` is `preserve` |
@@ -117,6 +118,11 @@ The winning settings per host and role, which this change ships, checks or docum
 | keeps the bkit profile while a consumer profile extends it | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 11 |
 | adds no network or write grant to a bkit profile that extends read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 12 |
 | adds no write grant below a folder the consumer denied or made read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 12 |
+| strips every entry that holds bkit's value after the consumer tightened a setting | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
+| adds no write grant below a folder closed in an inline table or by an unknown value | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
+| adds no codex_app tool approval under a stricter server-wide approval mode | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
+| adds no network or write grant to a bkit profile that extends read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
+| adds no write grant below a folder the consumer denied or made read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
 
 ## Out of Scope
 
@@ -400,7 +406,7 @@ Found while planning:
 <!-- bkit:task 8 end -->
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** A project `.codex/config.toml` that still sets `sandbox_mode` gets the `bkit` profile written beside it, Codex silently ignores the profile, and `bkit check` reports nothing
+- [x] **TASK 9:** A project `.codex/config.toml` that still sets `sandbox_mode` gets the `bkit` profile written beside it, Codex silently ignores the profile, and `bkit check` reports nothing
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/after/host-permissions.ts:301` · **Round:** 1
   - **Approval:** the owner approved this change to `.bkit/core/engine/checks/after/host-permissions.ts` as built in `30b516921`, on 2026-12-30 ("Q65 A", [Q65](https://github.com/cbartens/bkit/issues/1282#issuecomment-8214619905); recorded in `build-decision-1-4.md` Q2)
   - **DONE WHEN:** `bkit check` raises one read-only advisory that names the project `.codex/config.toml` when it sets both `sandbox_mode`, in either quote style, and `default_permissions`, and says to remove `sandbox_mode` with any `[sandbox_workspace_write]` table; the merge still leaves the consumer's key as written
@@ -421,7 +427,7 @@ Found while planning:
 
 - [x] **TASK 11:** `bkit uninstall --codex` removes `[permissions.bkit]` but keeps a line that still selects it, so the project config names a profile that no longer exists
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:131` · **Round:** 1
-  - **DONE WHEN:** after a strip, no remaining `default_permissions` or `extends` value names `bkit` unless `[permissions.bkit]` is still defined: a single-quoted `'bkit'` selector is removed as bkit's own, because the quote style does not change the value, and the `bkit` profile tables stay while any remaining line names them. The strip removes only what the merge can add: an entry that a stricter consumer setting covers (TASK 12) stays, because bkit did not write it
+  - **DONE WHEN:** after a strip, no remaining `default_permissions` or `extends` value names `bkit` unless `[permissions.bkit]` is still defined: a single-quoted `'bkit'` selector is removed as bkit's own, because the quote style does not change the value, and the `bkit` profile tables stay while any remaining line names them. Otherwise the strip removes every entry that holds bkit's value (TASK 13)
   - **TEST FIRST:**
     - `.bkit/core/engine/install/codex-config.test.ts` `strips a single-quoted bkit selector together with the profile it names` fails on the strip returning `default_permissions = 'bkit'` instead of `null`
     - `.bkit/core/engine/install/codex-config.test.ts` `keeps the bkit profile while a consumer profile extends it` fails on the stripped text holding `extends = "bkit"` and no `[permissions.bkit]` table
@@ -429,7 +435,7 @@ Found while planning:
 <!-- bkit:task 11 end -->
 <!-- bkit:task 12 start -->
 
-- [ ] **TASK 12:** `bkit upgrade` opens the network and writable `.git` and home folders in a profile the consumer had set to read-only, because the merge compares strictness only on the exact same key
+- [x] **TASK 12:** `bkit upgrade` opens the network and writable `.git` and home folders in a profile the consumer had set to read-only, because the merge compares strictness only on the exact same key — gaps carried by TASK 13
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:209` · **Round:** 1
   - **DONE WHEN:** one rule, skip and never weigh up, decides for every entry: the merge does not add an entry that a stricter consumer setting covers. A `[permissions.bkit]` that extends `":read-only"` or a profile name of the consumer's own covers every other entry of that profile; the nearest consumer filesystem key above a path covers it when that key, in either TOML form, holds any value but `"write"`. TASK 10's server-wide mode uses the same rule. A second merge changes nothing, `bkit check` reports no drift for these files, and `dist/` is rebuilt
   - **Changed by the owner on 2026-12-30 ("Q66 B", [Q66](https://github.com/cbartens/bkit/issues/1282#issuecomment-8214710872)):** uninstall removes every entry that holds bkit's value, with no exception for covered entries, a consumer's own identical line included. `codex-config.ts` ends with fewer than its 366 lines at `574cbeba8`. A further gap found in this file is reported, not fixed
@@ -439,3 +445,24 @@ Found while planning:
 
 <!-- bkit:task 12 end -->
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Make the Codex config merge and strip simpler
+
+<!-- bkit:task 13 start -->
+
+- [ ] **TASK 13:** Close the last two gaps in the Codex config merge and strip by taking special cases out
+  - **Approval:** the owner chose this round on 2026-12-30 ("Q66 B", [Q66](https://github.com/cbartens/bkit/issues/1282#issuecomment-8214710872); recorded in `build-decision-1-4.md` Q1)
+  - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: in `isCovered`, any value but `"write"` on the nearest folder key counts as closed, so an inline table counts too; drop the list of read-only values there when nothing else needs it
+  - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: `stripCodexConfigToml` removes every entry that holds bkit's value, with no exception for covered entries; the `bkit` profile still stays while a remaining line names it
+  - **DONE WHEN:** the merge adds no key below a folder whose nearest key holds anything but `"write"`, in either TOML form; the strip leaves no entry that holds bkit's value, unless a remaining line names the `bkit` profile; comments match the code; `codex-config.ts` has fewer than 366 lines; and `dist/` is rebuilt. A further gap in the merge or the strip is reported with a reproduction, not fixed
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/codex-config.test.ts` `strips every entry that holds bkit's value after the consumer tightened a setting` fails on the four tool approvals, the write grants and the network entry staying after a server-wide `"prompt"`, `"~/.cache" = "deny"` or `extends = ":read-only"` is added to a merged file
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no write grant below a folder closed in an inline table or by an unknown value` fails on `"~/.cache/bkit" = "write"` being added beside `"~/.cache" = { "." = "deny" }`
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no codex_app tool approval under a stricter server-wide approval mode` fails on the strip keeping the consumer's own `create_thread.approval_mode = "approve"`, which equals bkit's entry; every merge assertion stays
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no network or write grant to a bkit profile that extends read-only` fails on the strip keeping the consumer's own `network.enabled = true` and `"~/.cache/bkit" = "write"`, which equal bkit's entries; every merge assertion stays
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no write grant below a folder the consumer denied or made read-only` fails on the strip keeping the consumer's own `"~/.cache/bkit" = "write"` below `"~/.cache" = "deny"`; every merge assertion stays
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 5 end -->

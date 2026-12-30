@@ -15,7 +15,8 @@ Plan: `docs/plans/202612/1282-smooth-run-settings-plan.md`. Caps: 5 tasks and 25
 | 1 | Ship `.codex/config.toml` and align smooth-run settings and checks across all five hosts | 5 | 18 | 23.3 |
 | 2 | Make the Cursor tracker test pass the type check | 1 | 1 | 0.9 |
 | 3 | Keep a consumer's Codex config valid, stricter and unlinked | 1 | 5 | 4.4 |
-| 4 | Challenge round 1 findings | 5 | 7 | 5.5 |
+| 4 | Challenge round 1 findings | 5 | 7 | 6.1 |
+| 5 | Make the Codex config merge and strip simpler | 1 | 5 | 2.7 |
 
 ## Tasks
 
@@ -34,6 +35,7 @@ Plan: `docs/plans/202612/1282-smooth-run-settings-plan.md`. Caps: 5 tasks and 25
 | 10 | 4 | 1 | 1 |
 | 11 | 4 | 2 | 1 |
 | 12 | 4 | 2 | 1 |
+| 13 | 5 | 5 | 1 |
 
 ## Problems
 
@@ -43,6 +45,13 @@ None.
 
 None.
 
+## Planned test names already in use (reported only)
+
+- `docs/plans/202612/1282-smooth-run-settings-plan.md:413` TASK 9: `.bkit/core/engine/checks/after/host-permissions.test.ts` already holds a test named "flags a legacy sandbox_mode in the project Codex config" — name the update to it in TEST FIRST, or give the new test a new name
+
 ## Tests that change hands (reported only)
 
-- `docs/plans/202612/1282-smooth-run-settings-plan.md:357` TASK 6 takes over "cursor cli.json pre-approves the configured tracker once and skips tracker none" in `.bkit/core/engine/install/cloud-env.test.ts` from TASK 4 — the build records it failing again
+- `docs/plans/202612/1282-smooth-run-settings-plan.md:363` TASK 6 takes over "cursor cli.json pre-approves the configured tracker once and skips tracker none" in `.bkit/core/engine/install/cloud-env.test.ts` from TASK 4 — the build records it failing again
+- `docs/plans/202612/1282-smooth-run-settings-plan.md:463` TASK 13 takes over "adds no codex_app tool approval under a stricter server-wide approval mode" in `.bkit/core/engine/install/codex-config.test.ts` from TASK 10 — the build records it failing again
+- `docs/plans/202612/1282-smooth-run-settings-plan.md:464` TASK 13 takes over "adds no network or write grant to a bkit profile that extends read-only" in `.bkit/core/engine/install/codex-config.test.ts` from TASK 12 — the build records it failing again
+- `docs/plans/202612/1282-smooth-run-settings-plan.md:465` TASK 13 takes over "adds no write grant below a folder the consumer denied or made read-only" in `.bkit/core/engine/install/codex-config.test.ts` from TASK 12 — the build records it failing again

@@ -17,3 +17,8 @@ A) Accept — the item is recorded as accepted and the build moves on, with the 
 B) Fix now — the change to that file is approved as built, and the build moves on after a new check of the group
 Recommended: none — only you can approve a sensitive-file change
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2026-12-30):
+
+> Q65 A
+> Q66 B
