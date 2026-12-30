@@ -3709,6 +3709,58 @@ describe("bkit tests plan-check", () => {
     }
   });
 
+  it("plan-check ends a code fence with the quote or list item it opens in", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+    for (const lines of [
+      // Never closed: the fence ends with its container.
+      ["> ```", "> error text", "", "More text."],
+      ["> ~~~", "> error text", "More text."],
+      ["- ```", "  error text", "", "More text."],
+      ["- step", "", "  ```", "  error text", "- next"],
+      ["1. > ```", "   > error text", "   More text."],
+      ["> - ```", ">   error text", "> More text."],
+      ["- - ```", "    error text", "  - next"],
+      // Closed: the fence after a marker opens on that line.
+      ["- ```js", "  x", "  ```"],
+      ["10. ~~~", "    x", "", "    ~~~"],
+      ["> - ```", ">   x", ">   ```"],
+      // The closing marks of another container are text or a new fence.
+      ["```", "> ```", "- ```", "```"],
+      ["> ```", "```", "x", "```"],
+      ["- ```", "```", "x", "```"],
+      // Not a fence: indented code, or text of the open paragraph.
+      ["Text.", "", "    ```", "", "More text."],
+      ["The total is", "14. ```"],
+      ["-", "", "  ```", "x", "```"],
+      ["    code", "2. ```", "   x", "   ```"],
+      ["- z", "````", "x", "````"],
+      // A comment kept as text ends the fence that opens in it.
+      ["<!-- hint", "```", "<!-- note -->"],
+    ]) {
+      for (const heading of ["## Success Criteria", "### Success Criteria"]) {
+        fs.writeFileSync(
+          path.join(cwd, "input.md"),
+          [...lines, "", heading, "", "- A b c.", "- D e f.", ""].join("\n"),
+        );
+        expect(await compared(), JSON.stringify(lines)).toEqual(lostOnly(": D e f."));
+      }
+    }
+  });
+
+  it("plan-check reads on after a quoted heading in the criteria", async () => {
+    for (const title of ["Notes", "Success Criteria"]) {
+      const quote = ["- A b c.", "", `> ## ${title}`, ">", "> - x"];
+      converted("## Success Criteria", "", ...quote);
+      writeInput([...quote, "", "- D e f."], []);
+      expect(await compared(), title).toEqual(lostOnly(": D e f."));
+    }
+
+    // Neither does an indented heading end the section, and the plan formatter may move it.
+    converted("## Success Criteria", "", "- A b c.", "", "### Notes");
+    writeInput(["- A b c.", "", " ### Notes", "", "- D e f."], []);
+    expect(await compared()).toEqual(lostOnly(": D e f."));
+  });
+
   it("plan-check refuses a condition with words added before or after it", async () => {
     const condition = "The refusal lifts for every host";
     writeInput([`- ${condition}`], []);

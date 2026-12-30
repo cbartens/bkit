@@ -1251,8 +1251,11 @@ function expandTabs(line: string): string {
 /** The start of a quote or a list item, with the spaces before its content. */
 const CONTAINER_START = /^ {0,3}(?:(>) ?|(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=\S)| |$))/;
 
+/** The container starts that end an open paragraph: a quote, or an item with text, numbered 1 if at all. */
+const INTERRUPTS_PARAGRAPH = /^ *(?:>|(?:[-*+]|1[.)]) +\S)/;
+
 /** A blank line, heading, fence, thematic break or comment: none of them continues a paragraph. */
-const ENDS_PARAGRAPH = /^ {0,3}(?:#{1,6}(?: |$)|`{3}|~{3}|<!--|([-*_])(?: *\1){2,} *$)|^ *$/;
+const ENDS_PARAGRAPH = /^ {0,3}(?:#{1,6}(?: |$)|`{3,}[^`]*$|~{3}|<!--|([-*_])(?: *\1){2,} *$)|^ *$/;
 
 /** A line's text inside the open containers, and how many of them it continues. */
 function insideContainers(line: string, containers: RegExp[]): { rest: string; depth: number } {
@@ -1268,23 +1271,24 @@ function insideContainers(line: string, containers: RegExp[]): { rest: string; d
 }
 
 /**
- * The last line of a comment block opened at line `at`, and the text after its `-->`. Null when
- * its containers end, or another comment opens on a later line, before a `-->`.
+ * The last line of a comment block opened at line `at`, and the text after its `-->`: null when
+ * another comment opens on a later line first. Null when its containers end before a `-->`.
  */
 function commentEnd(
   lines: string[],
   at: number,
   containers: RegExp[],
-): { last: number; tail: string } | null {
+): { last: number; tail: string | null } | null {
   const opener = lines[at]!;
   const same = opener.indexOf("-->", opener.indexOf("<!--") + 2);
   if (same >= 0) return { last: at, tail: opener.slice(same + 3) };
+  let nested = false;
   for (let i = at + 1; i < lines.length; i++) {
     const line = lines[i]!;
     if (insideContainers(line, containers).depth < containers.length) return null;
-    const mark = /<!--|-->/.exec(line);
-    if (mark?.[0] === "<!--") return null;
-    if (mark !== null) return { last: i, tail: line.slice(mark.index + 3) };
+    const [before, ...after] = line.split("-->");
+    nested ||= before!.includes("<!--");
+    if (after.length > 0) return { last: i, tail: nested ? null : after.join("-->") };
   }
   return null;
 }
@@ -1326,7 +1330,9 @@ const tableRow = (line: string) =>
     .map((cell) => cell.trim().replace(/^(:?)-+(:?)$/, "$1-$2"))
     .join(" | ")} |`;
 
-const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]\])?(?:\s+|$)/;
+const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])(?:\s+|$)/;
+
+const TASK_BOX = /^\s*\[[ xX]\](?:\s+|$)/;
 
 const THEMATIC_BREAK = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 
@@ -1335,6 +1341,7 @@ type MarkdownBlock = { level: number; title: string } | { item: string };
 /**
  * The headings and items of a Markdown text in order. An item is a list item or a paragraph with
  * its wrapped lines, one table row or one fenced line; a `Decided (owner` line starts its own.
+ * A code fence ends with the quote or list item it opens in, and a heading inside one is an item.
  * Quote marks and HTML comments are left out. A comment that starts its line, list item or quote
  * may run over any lines inside it; one that opens after text ends with its paragraph. A comment
  * that is never closed stays as text.
@@ -1342,6 +1349,8 @@ type MarkdownBlock = { level: number; title: string } | { item: string };
 function markdownBlocks(text: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
   let item: string[] = [];
+  /** Whether `item` holds an open paragraph, which a plain line continues. */
+  let paragraph = false;
   const add = (value: string) => {
     if (value !== "") blocks.push({ item: value });
   };
@@ -1363,61 +1372,75 @@ function markdownBlocks(text: string): MarkdownBlock[] {
     }
     flush();
     item = [];
+    paragraph = false;
   };
   const lines = text.split(/\r?\n/).map(expandTabs);
   /** The prefix that continues each open quote and list item, outermost first. */
   let containers: RegExp[] = [];
   let fence: string | null = null;
+  /** Whether the line above opened a container and holds nothing else. */
+  let emptyStart = false;
+  /** The last line of a comment kept as text because another one opens inside it. */
+  let keptUntil = -1;
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]!;
+    let { rest, depth } = insideContainers(lines[i]!, containers);
+    // A fence ends with the quote or list item it opens in, and with a comment kept as text.
+    if (depth < containers.length || i === keptUntil + 1) fence = null;
     if (fence === null) {
-      let { rest, depth } = insideContainers(raw, containers);
+      // A blank line right after an empty list marker ends that item.
+      if (emptyStart && depth === containers.length && rest.trim() === "") depth--;
+      const inParagraph = paragraph && depth === containers.length;
       const inner = containers.slice(0, depth);
       while (!THEMATIC_BREAK.test(rest)) {
         const start = CONTAINER_START.exec(rest);
         if (start === null) break;
+        if (inParagraph && inner.length === depth && !INTERRUPTS_PARAGRAPH.test(rest)) break;
         const width = Math.max(start[0].length, start[0].trimEnd().length + 1);
         inner.push(start[1] === undefined ? new RegExp(`^(?: {${width}}| *$)`) : /^ {0,3}> ?/);
         rest = rest.slice(start[0].length);
       }
       if (inner.length > depth) close();
+      emptyStart = inner.length > depth && rest.trim() === "";
       // A plain line below an open paragraph continues it, whatever its indentation.
-      const lazy =
-        inner.length === depth && item.join("").trim() !== "" && !ENDS_PARAGRAPH.test(rest);
-      if (!lazy) containers = inner;
+      if (!paragraph || ENDS_PARAGRAPH.test(rest)) containers = inner;
       if (/^ {0,3}<!--/.test(rest)) {
         close();
         const end = commentEnd(lines, i, containers);
-        if (end === null) {
-          add(plainText(rest));
-        } else {
+        if (typeof end?.tail === "string") {
           if (end.tail.trim() !== "") item.push(end.tail);
           i = end.last;
+        } else {
+          add(plainText(rest));
+          keptUntil = Math.max(keptUntil, end?.last ?? -1);
         }
         continue;
       }
     }
-    const line = raw.replace(/^(?:\s*>)+ ?/, "");
-    const fenced = fence !== null;
-    const next = nextFence(line, fence);
-    const marker = next !== fence;
-    fence = next;
-    if (fenced || marker) {
+    // Four spaces make a line code or text, not a fence.
+    const next: string | null = rest.startsWith("    ") ? fence : nextFence(rest, fence);
+    if (next !== null || fence !== null) {
       close();
-      if (!marker) add(line.replace(/\s+/g, " ").trim());
+      if (next === fence) add(rest.replace(/\s+/g, " ").trim());
+      fence = next;
       continue;
     }
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const heading = /^ {0,3}(#{1,6})\s+(.*)$/.exec(rest);
     if (heading !== null) {
       close();
-      blocks.push({ level: heading[1]!.length, title: withoutComments(heading[2]!).trim() });
-    } else if (line.trim() === "" || THEMATIC_BREAK.test(line)) {
+      const title = withoutComments(heading[2]!).trim();
+      if (containers.length > 0) add(plainText(title));
+      // An indented heading neither opens nor ends a section.
+      else if (rest.startsWith("#")) blocks.push({ level: heading[1]!.length, title });
+    } else if (rest.trim() === "" || THEMATIC_BREAK.test(rest)) {
       close();
     } else {
-      const bare = line.replace(LIST_MARKER, "");
+      // Indented code is an item, but not a paragraph.
+      const continued: boolean = paragraph || !rest.startsWith("    ");
+      const bare = rest.replace(LIST_MARKER, "");
       // A comment never runs from one table row into the next.
-      if (bare !== line || isRow(item[0] ?? "")) close();
-      item.push(bare);
+      if (bare !== rest || isRow(item[0] ?? "")) close();
+      item.push(item.length === 0 ? bare.replace(TASK_BOX, "") : bare);
+      paragraph = continued;
     }
   }
   close();
