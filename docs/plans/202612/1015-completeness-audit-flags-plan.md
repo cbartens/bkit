@@ -477,7 +477,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Demand the verify step's calls on a gate-only visit when a code or fix step ran after the last pause or restart (manager's landing review of `1a437ce87..3450273f7`, answered `Fix now` by the manager of run #1147: https://github.com/cbartens/bkit/issues/1015#issuecomment-8204780347)
+- [x] **TASK 5:** Demand the verify step's calls on a gate-only visit when a code or fix step ran after the last pause or restart (manager's landing review of `1a437ce87..3450273f7`, answered `Fix now` by the manager of run #1147: https://github.com/cbartens/bkit/issues/1015#issuecomment-8204780347)
   - **UPDATE:** `check` in `.bkit/core/engine/checks/status-holes.ts`: a visit that wrote only the gate's row (`build-group-gate` or `build-holistic-gate`) after a pause or restart (`build-decision` or `build-start-workflow` row) owes no verify calls, unless a `build-plan-tasks`, `build-plan-gaps-remediate` or `build-plan-gaps-remediate-holistic` row follows the last pause or restart; then the verify calls are owed again
   - **UPDATE:** `.bkit/core/engine/checks/status-holes.test.ts`: add the four `TEST FIRST` tests, and two regression guards beside them that already pass before the code change and must keep passing: `reports no hole on a gate rerun when the fix step ran before the pause` (fix, pause, gate) and `reports no hole on a gate rerun when only a takeover test was recorded after the pause` (pause, `build-plan-tests` alone, gate). Derive every contract from the real `bkit-build.md`, as the neighbouring tests do
   - **UPDATE:** `docs/testing.md`: correct the sentence of § Tier-3 fail-open advisory channel that says when a visit with only the gate's row owes no verify-step calls
