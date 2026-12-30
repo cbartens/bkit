@@ -7,12 +7,14 @@
 // fast-forward, worktree removal) runs from the repo's built dist/, linked into
 // the fixture at the path Step 1 resolves.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 import { parseText } from "../../shared/text";
 
 useGateRunner();
@@ -727,4 +729,131 @@ describe("bkit-build.md held close", () => {
     expect(git(fx.repo, "show", "origin/dev:docs/roadmap.md")).not.toContain(BUILD_FID);
     expect(fs.existsSync(path.join(fx.repo, ".bkit/issues.jsonl"))).toBe(false);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Ship's close, run from dist/ as its own process and stopped while the local dev
+// install runs.
+// ---------------------------------------------------------------------------
+
+describe("ship close stopped during the local dev install", () => {
+  it(
+    "a ship close stopped during the local dev install is run again and finishes",
+    async () => {
+      const fx = initFixture("build");
+      const wt = path.join(fx.repo, ".worktrees", FID);
+      const logs = `docs/plans/${MONTH}/logs/${FID}`;
+      const status = path.join(wt, logs, "status.jsonl");
+      const lockFile = path.join(fx.repo, logs, ".lock");
+      // The feature PR is merged: dev holds the branch's work.
+      git(fx.repo, "merge", "-q", "--ff-only", `feat/${FID}`);
+      git(fx.repo, "push", "-q", "origin", "dev");
+      write(status, '{"type":"workflow-started","workflow":"ship","at":"2020-01-01T00:00:00Z"}\n');
+
+      const tmp = path.dirname(fx.repo);
+      const bin = path.join(tmp, "install-bin");
+      const started = path.join(tmp, "install-started");
+      const release = path.join(tmp, "install-release");
+      const ended = path.join(tmp, "install-ended");
+      const gateRunner = path.resolve("tests/fixtures/gates/pnpm.cjs");
+      const main = fs.realpathSync(fx.repo);
+      /** A `pnpm` whose install in the main checkout runs `body`; every other call runs as usual. */
+      const standIn = (body: string) => {
+        write(
+          path.join(bin, "pnpm"),
+          `#!/bin/sh\nif [ "$1" = install ] && [ "$(pwd -P)" = "${main}" ]; then\n${body}\nfi\nexec "${gateRunner}" "$@"\n`,
+        );
+        fs.chmodSync(path.join(bin, "pnpm"), 0o755);
+      };
+      // Waits until released, and at most 30 seconds.
+      standIn(
+        [
+          `: > "${started}"`,
+          "i=0",
+          `while [ ! -f "${release}" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done`,
+          `: > "${ended}"`,
+          "exit 1",
+        ].join("\n"),
+      );
+      const env = {
+        ...process.env,
+        BKIT_RUNTIME: "LOCAL",
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      };
+
+      const lock = spawnSync(
+        process.execPath,
+        [
+          BKIT_BIN,
+          "locks",
+          "acquire",
+          "--kind=workflow",
+          "--workflow=ship",
+          `--fid=${FID}`,
+          `--month=${MONTH}`,
+          "--json",
+        ],
+        { cwd: fx.repo, encoding: "utf-8", env },
+      );
+      expect(lock.status, lock.stderr).toBe(0);
+      const { token } = JSON.parse(lock.stdout) as { token: string };
+      const close = [
+        BKIT_BIN,
+        "workflows",
+        "close",
+        "--workflow=ship",
+        `--fid=${FID}`,
+        `--month=${MONTH}`,
+        `--file=${status}`,
+        "--pr-number=42",
+        `--squash-sha=${git(wt, "rev-parse", "HEAD")}`,
+        `--outbox=${path.join(fx.repo, ".git", "bkit-outbox", FID)}`,
+        "--flush",
+        `--branch=feat/${FID}`,
+        `--token=${token}`,
+        "--json",
+      ];
+
+      const first = spawn(process.execPath, close, { cwd: wt, env, stdio: "ignore" });
+      const firstExit = once(first, "exit");
+      try {
+        await vi.waitFor(
+          () => {
+            expect(first.exitCode, "the close ended before its install started").toBeNull();
+            expect(fs.existsSync(started)).toBe(true);
+          },
+          { timeout: localLimit(20_000), interval: 50 },
+        );
+      } finally {
+        first.kill("SIGKILL");
+        await firstExit;
+        fs.writeFileSync(release, "");
+      }
+      await vi.waitFor(() => expect(fs.existsSync(ended)).toBe(true), {
+        timeout: localLimit(10_000),
+        interval: 50,
+      });
+
+      const left = () => ({
+        worktree: fs.existsSync(wt),
+        branch: git(fx.repo, "branch", "--list", `feat/${FID}`) !== "",
+        status: fs.existsSync(status),
+        lock: fs.existsSync(lockFile),
+      });
+      expect.soft(left()).toEqual({ worktree: true, branch: true, status: true, lock: true });
+
+      standIn("exit 0");
+      const second = spawnSync(process.execPath, close, {
+        // A removed worktree leaves only the main checkout to run from.
+        cwd: [wt, fx.repo].find((dir) => fs.existsSync(dir)),
+        encoding: "utf-8",
+        env,
+      });
+
+      expect(second.status, `${second.stdout}\n${second.stderr}`).toBe(0);
+      expect(JSON.parse(second.stdout)).toMatchObject({ landed: { ref: "dev" } });
+      expect(left()).toEqual({ worktree: false, branch: false, status: false, lock: false });
+    },
+    localLimit(60_000),
+  );
 });

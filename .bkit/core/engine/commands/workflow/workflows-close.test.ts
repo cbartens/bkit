@@ -74,7 +74,20 @@ vi.mock("../../checks/status-holes", async (importOriginal) => {
     },
   };
 });
+/** Makes posting a verb's comment throw when a test sets the flag; otherwise the real one. */
+const commenting = vi.hoisted(() => ({ throwPost: false }));
+vi.mock("./tracker", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./tracker")>();
+  return {
+    ...actual,
+    postForVerb: (...args: Parameters<typeof actual.postForVerb>) => {
+      if (commenting.throwPost) return Promise.reject(new Error("forced comment failure"));
+      return actual.postForVerb(...args);
+    },
+  };
+});
 afterEach(() => {
+  commenting.throwPost = false;
   removing.onEnter = null;
   holes.throwCheck = false;
   holes.throwRead = false;
@@ -3599,6 +3612,82 @@ describe("bkit workflows close --flush (ship)", () => {
     expect(String(r.json.finalReturn)).toContain("Local dev: synced to origin/dev");
   });
 
+  /**
+   * A `pnpm` in `bin` that appends to `bin/order`, at the main checkout's install, whether the
+   * worktree and the lock exist then; every other call runs as usual.
+   */
+  function installProbe(cwd: string, wt: string, bin: string) {
+    const order = path.join(bin, "order");
+    const gateRunner = path.resolve(__dirname, "../../../../../tests/fixtures/gates/pnpm.cjs");
+    fs.writeFileSync(
+      path.join(bin, "pnpm"),
+      `#!/bin/sh\nif [ "$1" = install ] && [ "$(pwd -P)" = "${cwd}" ]; then ${presence("install", cwd, wt, order)}; exit 0; fi\nexec "${gateRunner}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    return () => fs.readFileSync(order, "utf-8").trim().split("\n");
+  }
+
+  /**
+   * Shell that appends `{label} worktree={yes|no} lock={yes|no}` to `file`. The worktree counts by
+   * its `.git` file: a file written below a removed worktree brings the folder back.
+   */
+  function presence(label: string, cwd: string, wt: string, file: string) {
+    const lockFile = path.join(cwd, REL, ".lock");
+    return `w=no; [ -f "${wt}/.git" ] && w=yes; l=no; [ -f "${lockFile}" ] && l=yes; echo "${label} worktree=$w lock=$l" >> "${file}"`;
+  }
+
+  async function shipLock(cwd: string): Promise<string> {
+    const lock = await run(cwd, [
+      "locks",
+      "acquire",
+      "--kind=workflow",
+      "--workflow=ship",
+      `--fid=${FID}`,
+    ]);
+    expect(lock.code, lock.err).toBe(0);
+    return String(lock.json.token);
+  }
+
+  it("the ship close removes the worktree and releases the lock after the local dev install", async () => {
+    const { cwd, wt, close } = shipping(true);
+    const token = await shipLock(cwd);
+    const { bin } = ghScript(() => []);
+    const order = installProbe(cwd, wt, bin);
+
+    const r = await withGhOnPath(bin, () => run(wt, [...close, `--token=${token}`]));
+
+    expect(r.code, r.err).toBe(0);
+    expect(order()).toEqual(["install worktree=yes lock=yes"]);
+    expect(r.json.worktree).toMatchObject({ removed: true, branchDeleted: true });
+    expect(fs.existsSync(wt)).toBe(false);
+    expect(git(cwd, "branch", "--list", `feat/${FID}`)).toBe("");
+    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
+  });
+
+  it("a ship close whose comment step fails still removes the worktree and the lock after the sync", async () => {
+    const { cwd, wt, close } = shipping(true);
+    const token = await shipLock(cwd);
+    const { bin } = ghScript(() => []);
+    const order = installProbe(cwd, wt, bin);
+    commenting.throwPost = true;
+    // As in an installed repo, the comment's body file under `tmp/` leaves the worktree clean.
+    fs.appendFileSync(path.join(cwd, ".git", "info", "exclude"), "tmp/\n");
+
+    // The comment step's own error may end the command or become its exit code.
+    const failure = await withGhOnPath(bin, () =>
+      run(wt, [...close, `--token=${token}`, "--number=11", "--title=Close Workflow", "--post"]),
+    ).then(
+      (r) => r.err,
+      (err: unknown) => String(err),
+    );
+
+    expect(failure).toContain("forced comment failure");
+    expect(order()).toEqual(["install worktree=yes lock=yes"]);
+    expect(fs.existsSync(wt)).toBe(false);
+    expect(git(cwd, "branch", "--list", `feat/${FID}`)).toBe("");
+    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
+  });
+
   it("starts the detached min disk clean-up after the close", async () => {
     const { cwd, wt, close } = shipping(true);
     write(cwd, "scripts/cleanup/bkit-disk-prune.mjs", "export default [];\n");
@@ -3905,6 +3994,34 @@ describe("bkit workflows close --flush (ship)", () => {
       expect(published).toBeGreaterThanOrEqual(0);
       expect(made.slice(published + 1).filter((c) => /\bfetch\b.*\bdev\b/.test(c))).toEqual([]);
       expect(git(cwd, "rev-parse", "dev")).toBe(before);
+    });
+
+    it("a ship close whose PR stays open holds the lock until its comment is posted and keeps the worktree and branch", async () => {
+      const { cwd, wt, close, bin } = refusedDev("none");
+      const token = await shipLock(cwd);
+      const tracked = { ...gatePackage, bkit: { tracker: { default: "github" } } };
+      write(cwd, "package.json", JSON.stringify(tracked));
+      // In front of the PR stub: the comment calls are answered here, all others by the stub.
+      const order = path.join(bin, "order");
+      fs.renameSync(path.join(bin, "gh"), path.join(bin, "gh-pr"));
+      fs.writeFileSync(
+        path.join(bin, "gh"),
+        `#!/bin/sh\nif [ "$1" = api ]; then case "$*" in *"/comments --method POST"*) cat >/dev/null; ${presence("comment", cwd, wt, order)}; echo '{"id":1,"html_url":"https://github.com/o/r/issues/12"}' ;; *) echo '[]' ;; esac; exit 0; fi\nexec "${bin}/gh-pr" "$@"\n`,
+        { mode: 0o755 },
+      );
+
+      const r = await withGh(bin, () =>
+        run(wt, [...close, `--token=${token}`, "--number=11", "--title=Close Workflow", "--post"]),
+      );
+
+      expect(r.code, r.err).toBe(0);
+      expect(r.json.landed).toEqual({ ref: `ship-close/${FID}`, via: "close-pr-open" });
+      expect(fs.readFileSync(order, "utf-8").trim().split("\n")).toEqual([
+        "comment worktree=yes lock=yes",
+      ]);
+      expect(fs.existsSync(wt)).toBe(true);
+      expect(git(cwd, "branch", "--list", `feat/${FID}`)).not.toBe("");
+      expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
     });
 
     it("closePr refuses when the PR base is unknown", async () => {
