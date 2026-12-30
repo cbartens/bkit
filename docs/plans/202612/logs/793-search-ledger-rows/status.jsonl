@@ -68,3 +68,6 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T03:19:09Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"9f4ca829f40a5b1c88aa777a29c42cafaee4e7dcc58c828bd0cfb38dc8cea981","ref":"https://github.com/cbartens/bkit/issues/793#issuecomment-8208451846","at":"2026-12-30T03:19:10Z"}
 {"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2026-12-30T03:19:10Z","parentSha":"7bdad1149365e37263a0a5cfb19d71429fe90992","artifacts":[]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T03:19:17Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","number","post","title","comment-field","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"3cfb345e449cbbab37f8a013a0ea246125d422c30a7e8e8f8cf8edddf2a676ff","ref":"https://github.com/cbartens/bkit/issues/793#issuecomment-8208454683","at":"2026-12-30T03:19:19Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2026-12-30T03:19:19Z","parentSha":"d652edd9fe549cc1bf41c7e5bd0ae40d46768d1c","artifacts":[],"attempt":1}
