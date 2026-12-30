@@ -5764,6 +5764,20 @@ it("manage prompts do not reference an undefined BKIT placeholder in Owner answe
   }
 });
 
+it("the Claude manage prompt starts CLI workers with a one-hour prompt cache", () => {
+  const rel = ".claude/commands/manage.md";
+  const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+  const start = text.split("\n").find((line) => line.startsWith("- **CLI:** `"));
+  expect(start, `${rel}: missing CLI start command`).toBeDefined();
+  const env = /^- \*\*CLI:\*\* `((?:[A-Z0-9_]+=\S+ )+)claude /.exec(start!)?.[1]?.split(" ");
+  expect(env, `${rel}: CLI start command lacks agent teams`).toContain(
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1",
+  );
+  expect(env, `${rel}: CLI start command lacks the one-hour helper cache`).toContain(
+    "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h",
+  );
+});
+
 describe("fix-loop tier raising and trend recording (#1192)", () => {
   it("shared Step 9 calls counters progress for verify and holistic, dispatches raised gaps-remediate on stuck, and records trend and tier", () => {
     const step9 = stepBody(workflow("build"), /Step 9 — Plan Gaps Remediate/);
