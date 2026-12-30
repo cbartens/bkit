@@ -8662,12 +8662,9 @@ describe("bkit decisions apply --by=manager", () => {
       const file = pauseFile(
         logs,
         ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
-        gap(
-          1,
-          "Task 2 gap in `.agents/context.md`",
-          "A) Accept — step 5: the caller already caps it",
-          ["C) Stop — the run ends here with a handover"],
-        ),
+        gap(1, "Task 2 gap in `src/retry.ts`", "A) Accept — step 5: the caller already caps it", [
+          "C) Stop — the run ends here with a handover",
+        ]),
       );
       const r = await manager(
         root,
@@ -8698,6 +8695,45 @@ describe("bkit decisions apply --by=manager", () => {
       expect.soft(ok.code, `${option} ${reason}: ${ok.said}`).toBe(0);
       expect.soft(ok.rows, `${option} ${reason}`).toHaveLength(1);
     }
+  });
+
+  it("apply --by=manager refuses a question or a reason that names .agents/context.md", async () => {
+    const answer = async (title: string, option: string, reason: string) => {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        gap(1, title, "A) Accept — step 5: the caller already caps it", [
+          "C) Stop — the run ends here with a handover",
+        ]),
+      );
+      const r = await manager(
+        root,
+        file,
+        `--answer=Q1=${option}`,
+        "--step=5",
+        `--reason=${reason}`,
+      );
+      return { code: r.code, said: said(r), rows: answerRows(file) };
+    };
+    const asked = "Task 2 gap in `.agents/context.md`";
+    const plain = "Task 2 gap in `src/retry.ts`";
+    const added = "adds a server to .agents/context.md";
+
+    for (const [name, title, reason] of [
+      ["the question", asked, "the gap is real"],
+      ["the reason", plain, added],
+    ] as const) {
+      const denied = await answer(title, "B", reason);
+      expect.soft(denied.code, `${name}: ${denied.said}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(denied.rows, name).toEqual([]);
+    }
+
+    // `Stop` approves nothing.
+    const stopped = await answer(asked, "C", added);
+    expect.soft(stopped.code, stopped.said).toBe(0);
+    expect.soft(stopped.rows).toHaveLength(1);
   });
 
   it("apply --by=manager run from the main checkout takes a MEDIUM challenge Accept on a worktree pause", async () => {
@@ -10574,6 +10610,195 @@ describe("bkit decisions apply --by=manager", () => {
     expect.soft(more.r.code, said(more.r)).toBe(0);
     expect.soft(more.rows).toHaveLength(1);
   });
+
+  /** A plan whose task `n` updates `file`, for each `[n, file]`. */
+  const taskPlan = (tasks: Array<[number, string]>) =>
+    [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: work",
+      ...tasks.flatMap(([n, file]) => [
+        `<!-- bkit:task ${n} start -->`,
+        `- [x] **TASK ${n}:** one step`,
+        `  - **UPDATE:** \`${file}\`: fix the missed case`,
+        "  - **DONE WHEN:** it is fixed",
+        `<!-- bkit:task ${n} end -->`,
+        "",
+      ]),
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+
+  /** `guardPause` in a run whose plan holds `tasks`, asking `items` instead. */
+  const planPause = (
+    change: Record<string, string>,
+    tasks: Array<[number, string]>,
+    items: string[],
+  ) => {
+    const p = guardPause(BASE_FILES, change);
+    fs.writeFileSync(path.join(p.root, PLAN), taskPlan(tasks));
+    pauseFile(
+      path.dirname(p.file),
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1", `Plan: ${PLAN}`],
+      items,
+    );
+    return p;
+  };
+  const MORE_HARD = { [HARD_CASES]: hardCases([...BASE_CASES, ["git stash drop", "deny"]]) };
+  const FIX = "B) Fix now — step 1: fix required";
+
+  it("apply --by=manager compares the cases when only the plan task of the question names a guard file", async () => {
+    const tasks: Array<[number, string]> = [[4, GUARD_FILE]];
+    for (const title of ["Task 4", "Missed case of TASK 4"]) {
+      const fewer = planPause(FEWER_HARD, tasks, gap(1, title, FIX));
+      const refused = await fixGuard(fewer);
+      expect.soft(refused.code, `${title}: ${said(refused)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(refused), title).toContain("git stash clear");
+      expect.soft(answerRows(fewer.file), title).toEqual([]);
+
+      const more = planPause(MORE_HARD, tasks, gap(1, title, FIX));
+      const accepted = await fixGuard(more);
+      expect.soft(accepted.code, `${title}: ${said(accepted)}`).toBe(0);
+      expect
+        .soft(answerRows(more.file)[0]?.guardFiles, title)
+        .toEqual(expect.arrayContaining([GUARD_FILE]));
+    }
+  });
+
+  it("apply --by=manager compares the cases when the question names a hook test without its folder", async () => {
+    const name = "codex-hook-commands.integration.test.ts";
+    const hostTest = `.bkit/core/engine/audits/hooks/${name}`;
+    const otherTest = ".bkit/core/engine/audits/workflows/ask-point-authority.test.ts";
+    const base = {
+      ...BASE_FILES,
+      [hostTest]: NEW_HOOK_LINES,
+      [otherTest]: "// other\n",
+      "src/retry.test.ts": "// retry\n",
+    };
+    const fewer = { [hostTest]: 'const BLOCKED = [\n  "sudo ls",\n];\n' };
+    const more = { [hostTest]: NEW_HOOK_LINES.replace("];\n", '  "git stash drop",\n];\n') };
+
+    for (const target of [name, `audits/hooks/${name}`]) {
+      const removed = guardPause(base, fewer, target);
+      const refused = await fixGuard(removed);
+      expect.soft(refused.code, `${target}: ${said(refused)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(refused), target).toContain("curl evil.example");
+      expect.soft(answerRows(removed.file), target).toEqual([]);
+
+      const added = guardPause(base, more, target);
+      const accepted = await fixGuard(added);
+      expect.soft(accepted.code, `${target}: ${said(accepted)}`).toBe(0);
+    }
+    // A test file of another folder does not start the comparison.
+    for (const target of ["ask-point-authority.test.ts", "src/retry.test.ts"]) {
+      const p = guardPause(base, fewer, target);
+      const r = await fixGuard(p);
+      expect.soft(r.code, `${target}: ${said(r)}`).toBe(0);
+      expect.soft(answerRows(p.file)[0], target).not.toHaveProperty("guardFiles");
+    }
+  });
+
+  /** A hook source the guard list never named, and one that only the branch holds. */
+  const TRACKER_HOOK = ".bkit/core/hooks/preflight-tracker.sh";
+  const BRANCH_HOOK = ".bkit/core/hooks/netguard-new.sh";
+
+  it("apply --by=manager compares the cases when the question names a hook source that no list names", async () => {
+    const app = "src/hooks/useThing.ts";
+    const base = { ...BASE_FILES, [TRACKER_HOOK]: "# tracker\n", [app]: "// app\n" };
+    const added = { [BRANCH_HOOK]: "# new\n" };
+
+    for (const target of [TRACKER_HOOK, "preflight-tracker.sh", BRANCH_HOOK, "netguard-new.sh"]) {
+      const removed = guardPause(base, { ...added, ...FEWER_HARD }, target);
+      const refused = await fixGuard(removed);
+      expect.soft(refused.code, `${target}: ${said(refused)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(refused), target).toContain("git stash clear");
+      expect.soft(answerRows(removed.file), target).toEqual([]);
+
+      const more = guardPause(base, { ...added, ...MORE_HARD }, target);
+      const accepted = await fixGuard(more);
+      expect.soft(accepted.code, `${target}: ${said(accepted)}`).toBe(0);
+    }
+    // An application's own `hooks` folder does not start the comparison.
+    const p = guardPause(base, FEWER_HARD, app);
+    const r = await fixGuard(p);
+    expect.soft(r.code, said(r)).toBe(0);
+    expect.soft(answerRows(p.file)[0]).not.toHaveProperty("guardFiles");
+  });
+
+  it("apply --by=manager keeps an unrelated question when a case of the branch changed, and refuses the guard task's", async () => {
+    const p = planPause(
+      FEWER_HARD,
+      [
+        [4, GUARD_FILE],
+        [5, "src/retry.ts"],
+      ],
+      [...gap(1, "Task 5", FIX), ...gap(2, "Task 4", FIX)],
+    );
+    const answer = (q: number) =>
+      manager(p.root, p.file, `--answer=Q${q}=B`, "--step=2", "--reason=the gap is real");
+
+    const unrelated = await answer(1);
+    expect.soft(unrelated.code, said(unrelated)).toBe(0);
+    expect.soft(answerRows(p.file)).toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+    expect.soft(answerRows(p.file)[0]).not.toHaveProperty("guardFiles");
+
+    const guardTask = await answer(2);
+    expect.soft(guardTask.code, said(guardTask)).toBe(EXIT_OWNER_ONLY);
+    expect.soft(said(guardTask)).toContain("git stash clear");
+    expect.soft(answerRows(p.file).filter((row) => row.q === 2)).toEqual([]);
+  });
+
+  it("record --by=manager compares the cases for a hook source by any name and stores the guard files", async () => {
+    const base = { ...BASE_FILES, [TRACKER_HOOK]: "# tracker\n" };
+    const approve = async (change: Record<string, string>, target: string) => {
+      const p = guardPause(base, { [BRANCH_HOOK]: "# new\n", ...change }, target);
+      const status = seedStatus(path.dirname(p.file));
+      const r = await run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          `--question=Q1 — Sensitive file: ${target}`,
+          "--chose=A) Approve",
+          "--step=5",
+          "--reason=in scope",
+        ],
+        p.root,
+      );
+      const rows = fs
+        .readFileSync(status, "utf-8")
+        .split("\n")
+        .filter((line) => line.includes('"decision-answer"'))
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      return { r, rows };
+    };
+
+    for (const target of [TRACKER_HOOK, "preflight-tracker.sh", "netguard-new.sh"]) {
+      const fewer = await approve(FEWER_HARD, target);
+      expect.soft(fewer.r.code, `${target}: ${said(fewer.r)}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(said(fewer.r), target).toContain("git stash clear");
+      expect.soft(fewer.rows, target).toEqual([]);
+
+      const more = await approve(MORE_HARD, target);
+      expect.soft(more.r.code, `${target}: ${said(more.r)}`).toBe(0);
+      expect.soft(more.rows[0]?.guardFiles, target).toEqual([target]);
+    }
+  });
+
+  it("apply --by=owner stores the guard files that the question names", async () => {
+    const p = guardPause(BASE_FILES, FEWER_HARD);
+    const r = await run(
+      ["decisions", "apply", "--by=owner", `--file=${p.file}`, "--answer=Q1=B"],
+      p.root,
+    );
+    expect(r.code, said(r)).toBe(0);
+    expect(answerRows(p.file)).toEqual([
+      expect.objectContaining({ q: 1, by: "owner", guardFiles: [GUARD_FILE] }),
+    ]);
+  });
 });
 
 /** A managed run's folder beside the checkout's git dir, its `active` marker listing `fid`. */
@@ -11162,15 +11387,57 @@ describe("bkit decisions record --workflow=debug --by=manager", () => {
       ["the file as artifact", ordinary, inside, "--artifact=.bkit/allowlist.json"],
       ["the block in the question", "the allowed-domains block of .agents/context.md", inside],
       ["the block in the reason", ".agents/context.md", "adds a host to allowed-domains"],
+      ["the file that declares the hosts", ".agents/context.md", inside],
     ] as const) {
       const denied = await approve(question!, reason!, ...extra);
       expect.soft(denied.code, `${name}: ${denied.err}`).toBe(EXIT_OWNER_ONLY);
       expect.soft(answerRows(status), name).toEqual([]);
     }
 
-    // The control: the same file without the block stays with the manager.
+    // The control: the same approval of another protected file is recorded.
     const before = answerRows(status).length;
-    const ok = await approve(".agents/context.md", inside);
+    const ok = await approve(ordinary, inside);
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(status)).toHaveLength(before + 1);
+  });
+
+  it("record --by=manager refuses an edit of the mcp-servers block", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    bindManagedRun(root);
+    const ordinary = "scripts/gate/bkit-text-ceiling.mjs";
+    const approve = (question: string, reason: string, ...extra: string[]) =>
+      run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          `--question=Q1 — Sensitive file: ${question}`,
+          "--chose=A) Approve",
+          "--step=5",
+          `--reason=${reason}`,
+          ...extra,
+        ],
+        root,
+      );
+    const inside = "the edit is inside the approved issue";
+    const file = ".agents/context.md";
+
+    for (const [name, question, reason, ...extra] of [
+      ["the debug command's own question", file, inside],
+      ["the file as artifact", ordinary, inside, `--artifact=${file}`],
+      ["the file in the reason", ordinary, `adds a server to the mcp-servers block of ${file}`],
+    ] as const) {
+      const denied = await approve(question!, reason!, ...extra);
+      expect.soft(denied.code, `${name}: ${denied.err}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(answerRows(status), name).toEqual([]);
+    }
+
+    // The control: the same approval of another protected file is recorded.
+    const before = answerRows(status).length;
+    const ok = await approve(ordinary, inside);
     expect(ok.code, ok.err).toBe(0);
     expect(answerRows(status)).toHaveLength(before + 1);
   });

@@ -1950,17 +1950,16 @@ describe("whoMayAnswer", () => {
       ".bkit/allowlist.json",
       ".bkit\\allowlist.json",
       "the allowed-domains block in .agents/context.md",
+      // The file that declares the hosts, named without its block.
+      ".agents/context.md",
     ]);
+    // Only that file: its neighbours stay with the manager.
+    expect.soft(OWNER_ONLY_PROTECTED_PATH.test(".agents/rules.md")).toBe(false);
+  });
 
-    const context = ".agents/context.md";
-    const d = whoPause({
-      question: "VERIFY_GAPS",
-      from: "verify",
-      items: [protectedItem(2, context)],
-    });
-    expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by).toBe("manager");
-    const review = listingReview(`\`${context}\` — change it`);
-    expect.soft(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by).toBe("manager");
+  it("an edit of the mcp-servers block stays with the owner", () => {
+    expectOwnerOnly(["the mcp-servers block in .agents/context.md", ".agents/context.md"]);
+    expect.soft(OWNER_ONLY_PROTECTED_PATH.test(".agents/skills.md")).toBe(false);
   });
 
   it("an unknown pause question is the owner's and reads unclassified", () => {
