@@ -1241,9 +1241,33 @@ function ledgerRowProblems(root: string, text: string): PlanProblem[] {
   ];
 }
 
+/** True when a line ends the paragraph or list item above it. */
+function endsParagraph(raw: string): boolean {
+  const line = raw.replace(/^(?:\s*>)+ ?/, "");
+  return (
+    line.trim() === "" ||
+    /^#{1,6}\s/.test(line) ||
+    THEMATIC_BREAK.test(line) ||
+    LIST_MARKER.test(line) ||
+    line.trimStart().startsWith("|") ||
+    nextFence(line, null) !== null ||
+    plainText(line).startsWith("Decided (owner")
+  );
+}
+
+/** True when a `-->` follows line `i` before its paragraph or list item ends. */
+function closesInParagraph(lines: string[], i: number): boolean {
+  for (let j = i + 1; j < lines.length && !endsParagraph(lines[j]!); j++) {
+    if (lines[j]!.includes("-->")) return true;
+  }
+  return false;
+}
+
 /**
- * The lines of a Markdown text without its HTML comments. A comment marker inside a fence or a
- * code span stays, and so does a comment that is never closed.
+ * The lines of a Markdown text without its HTML comments. A comment that starts its line may run
+ * over any later lines; one that opens after text or a list marker must close in the same
+ * paragraph. A comment marker inside a fence or a code span stays, and so does a comment that is
+ * never closed.
  */
 function withoutComments(text: string): string[] {
   const lines = text.split(/\r?\n/);
@@ -1252,15 +1276,18 @@ function withoutComments(text: string): string[] {
     if (line.includes("-->")) lastClose = i;
   });
   let fence: string | null = null;
-  let open = false;
-  return lines.map((line, i) => {
+  /** The open comment: `inline` leaves no blank line behind, so its paragraph stays whole. */
+  let open: "block" | "inline" | null = null;
+  return lines.flatMap((line, i) => {
     let rest = line;
     let kept = "";
-    if (open) {
+    if (open !== null) {
+      const inline = open === "inline";
       const end = rest.indexOf("-->");
-      if (end < 0) return "";
-      open = false;
+      if (end < 0) return inline ? [] : "";
+      open = null;
       rest = rest.slice(end + 3);
+      if (inline && rest.trim() === "") return [];
     } else {
       const fenced = fence !== null;
       fence = nextFence(line, fence);
@@ -1276,8 +1303,10 @@ function withoutComments(text: string): string[] {
         kept = before;
         rest = rest.slice(end + 3);
       } else if (mark[1] === undefined && before.trim() === "" && lastClose > i) {
-        // Only a comment that starts its line runs on over later lines.
-        open = true;
+        open = "block";
+        return before;
+      } else if (mark[1] === undefined && closesInParagraph(lines, i)) {
+        open = "inline";
         return before;
       } else {
         kept += rest.slice(0, after);
@@ -1317,6 +1346,8 @@ const tableRow = (line: string) =>
 
 const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]\])?(?:\s+|$)/;
 
+const THEMATIC_BREAK = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+
 type MarkdownBlock = { level: number; title: string } | { item: string };
 
 /**
@@ -1350,7 +1381,7 @@ function markdownBlocks(text: string): MarkdownBlock[] {
     if (heading !== null) {
       close();
       blocks.push({ level: heading[1]!.length, title: heading[2]!.trim() });
-    } else if (line.trim() === "" || /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+    } else if (line.trim() === "" || THEMATIC_BREAK.test(line)) {
       close();
     } else if (line.trimStart().startsWith("|")) {
       close();

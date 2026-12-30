@@ -3622,6 +3622,29 @@ describe("bkit tests plan-check", () => {
     expect(await compared()).toEqual(lostOnly("A converted plan that lost a line is refused."));
   });
 
+  it("plan-check ignores a comment that runs on after text or a list marker", async () => {
+    converted("## Success Criteria", "", "- A b c. Then d.", "- e");
+
+    for (const lines of [
+      ["- A b c. <!-- hint one", "  hint two --> Then d.", "- e"],
+      ["- A b c. <!-- hint one", "  hint two", "  hint three -->", "  Then d.", "- e"],
+      ["- A b c. Then d.", "- <!-- hint one", "  hint two -->", "- e"],
+    ]) {
+      writeInput(lines, []);
+      expect(await compared()).toEqual(HELD);
+    }
+
+    // A marker that no `-->` closes before the next item hides nothing.
+    writeInput(["- A b c. Then d. <!--", "- A converted plan --> is refused.", "- e"], []);
+    expect(await compared()).toEqual({
+      code: 1,
+      problems: [
+        expect.objectContaining({ message: expect.stringContaining("<!--") }),
+        expect.objectContaining({ message: expect.stringContaining("A converted plan") }),
+      ],
+    });
+  });
+
   it("plan-check refuses a condition with words added before or after it", async () => {
     const condition = "The refusal lifts for every host";
     writeInput([`- ${condition}`], []);
