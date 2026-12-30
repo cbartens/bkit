@@ -1,7 +1,7 @@
 // local-dev.test.ts — `syncLocalDev` against real temporary repos: a bare `origin`, a main
 // checkout, and a second clone that advances `origin/dev`.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
@@ -724,5 +724,86 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     await delay(1000);
 
     expect(fs.statSync(beats).size).toBe(stopped);
+  });
+
+  it.each(["SIGHUP", "SIGINT", "SIGTERM"] as const)(
+    "%s to the caller's process group while the time limit ends the install leaves no process behind",
+    async (stop) => {
+      const root = tmp("local-install-limit-stopped");
+      write(root, "package.json", "{}\n");
+      const beats = path.join(root, "beats");
+      const listing = path.join(root, "listing");
+      // The runner and its child ignore the signal and end by themselves after 8 s.
+      const beat = `i=0; while [ $i -lt 40 ]; do echo . >> "${beats}"; sleep 0.2; i=$((i+1)); done`;
+      const bin = stubBin({
+        [PACKAGE_RUNNER]: `trap '' HUP INT TERM\n( ${beat} ) &\n${beat}`,
+        // The first list waits for the signal, which ends it; the next ones are real. As
+        // the `ps` of Linux does, it exits 1 on SIGHUP.
+        ps: `trap 'exit 1' HUP\n[ -e "${listing}" ] || { echo . > "${listing}"; sleep 4; }\nPATH="${process.env.PATH}"\nexec ps "$@"`,
+      });
+      vi.stubEnv("PATH", withBin(bin));
+      const script = path.join(tmp("local-install-limit-caller"), "install.mjs");
+      const moduleUrl = (file: string) => pathToFileURL(path.join(__dirname, file)).href;
+      fs.writeFileSync(
+        script,
+        `import { TIMEOUTS } from ${JSON.stringify(moduleUrl("../../shared/timeouts.ts"))};\n` +
+          `import { install } from ${JSON.stringify(moduleUrl("local-dev.ts"))};\n` +
+          `TIMEOUTS.LOCAL_DEV_INSTALL_TIMEOUT_S = 1;\n` +
+          `await install(process.argv[2], () => {});\n` +
+          `setTimeout(() => {}, 5000);\n`,
+      );
+      const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+      const caller = spawn(process.execPath, ["--import", loader, script, root], {
+        detached: true,
+        stdio: "ignore",
+      });
+      const endedBy = new Promise((resolve) => caller.on("exit", (_code, sig) => resolve(sig)));
+      await vi.waitFor(() => expect(fs.existsSync(listing)).toBe(true), {
+        timeout: GIT_TIMEOUT / 2,
+      });
+
+      process.kill(-caller.pid!, stop);
+      expect(await endedBy).toBe(stop);
+      const atExit = fs.statSync(beats).size;
+      // Wakes a process that was left paused, so that it writes again; fails when none is left.
+      spawnSync("sh", ["-c", `kill -s CONT -- -${caller.pid}`]);
+      await delay(1000);
+
+      expect(fs.statSync(beats).size).toBe(atExit);
+    },
+  );
+
+  it("the time limit ends no process whose parent was not paused before the list was read", async () => {
+    const { origin, clone } = withOrigin("local-install-foreign");
+    write(clone, "package.json", "{}\n");
+    landOnDev(origin, { "src.txt": "landed\n" });
+    fault.installTimeoutS = 1;
+    const other = spawn("sleep", ["30"], { stdio: "ignore" });
+    const endedBy = new Promise((resolve) => other.on("exit", (_code, sig) => resolve(sig)));
+    const dir = tmp("install-foreign-record");
+    // Above every system's highest process number, so it answers as an ended process does.
+    const gone = 2 ** 30;
+    // The first list names `other` below a child that still runs, the later ones below a
+    // process that has ended.
+    const bin = stubBin({
+      [PACKAGE_RUNNER]: `sleep 5 &\necho "$! $$" > "${dir}/child"\nwait`,
+      ps:
+        `read child runner < "${dir}/child"\necho "$child $runner"\n` +
+        `if [ -e "${dir}/listed" ]; then echo "${gone} $runner"; echo "${other.pid} ${gone}"\n` +
+        `else echo . > "${dir}/listed"; echo "${other.pid} $child"; fi`,
+    });
+    vi.stubEnv("PATH", withBin(bin));
+
+    try {
+      const r = await sync(clone);
+
+      expect(r.installed).toBe(false);
+      expect(r.logs).not.toContain("could not list every process");
+      expect(fs.existsSync(path.join(dir, "listed"))).toBe(true);
+      other.kill("SIGTERM");
+      expect(await endedBy).toBe("SIGTERM");
+    } finally {
+      other.kill("SIGKILL");
+    }
   });
 });

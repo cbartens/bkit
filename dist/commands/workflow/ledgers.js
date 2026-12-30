@@ -567,7 +567,32 @@ function restageLedger(top, rel) {
 }
 /** How often a commit looks whether another git process dropped `index.lock`. */
 const INDEX_LOCK_RETRY_MS = 100;
-const INDEX_LOCK_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
+const STOP_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
+/**
+ * Hold back a hangup, interrupt or terminate signal while work blocks the event
+ * loop, until the returned function has been called after that work. A signal that
+ * arrived runs `cleanup` first and then ends the process as it would have.
+ */
+export function holdStopSignals(cleanup) {
+    const unlisten = () => {
+        for (const sig of STOP_SIGNALS)
+            process.removeListener(sig, onSignal);
+    };
+    const onSignal = (sig) => {
+        cleanup?.();
+        unlisten();
+        // With no other listener, the signal ends the process as it would have.
+        if (process.listenerCount(sig) === 0)
+            process.kill(process.pid, sig);
+    };
+    for (const sig of STOP_SIGNALS)
+        process.on(sig, onSignal);
+    // A signal that arrives while the work blocks is delivered on a later turn of the
+    // event loop, so the listeners stay until that turn has passed.
+    return () => {
+        setImmediate(() => setImmediate(unlisten));
+    };
+}
 /**
  * Create the checkout's own `index.lock`, so that no other git process (a merge,
  * a fast-forward, a commit) moves this checkout until `release`. A lock somebody
@@ -586,25 +611,11 @@ function lockIndex(top) {
             fs.rmSync(file, { force: true });
         held = false;
     };
-    const unlisten = () => {
-        for (const sig of INDEX_LOCK_SIGNALS)
-            process.removeListener(sig, onSignal);
-    };
-    const onSignal = (sig) => {
-        drop();
-        unlisten();
-        // With no other listener, the signal ends the process as it would have.
-        if (process.listenerCount(sig) === 0)
-            process.kill(process.pid, sig);
-    };
-    // A signal that arrives while git runs is delivered on a later turn of the
-    // event loop, so the listeners stay until that turn has passed.
+    const letSignalsPass = holdStopSignals(drop);
     const release = () => {
         drop();
-        setImmediate(() => setImmediate(unlisten));
+        letSignalsPass();
     };
-    for (const sig of INDEX_LOCK_SIGNALS)
-        process.on(sig, onSignal);
     const until = Date.now() + TIMEOUTS.OWN_COMMIT_INDEX_LOCK_WAIT_S * 1000;
     for (;;) {
         try {

@@ -12,6 +12,7 @@ import { DEV, git, runGit } from "../lib.js";
 import { devRefRace, fetchDev, landBackoffMs, sleep } from "../land.js";
 import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
+import { holdStopSignals } from "./ledgers.js";
 import { branchTree } from "./worktrees.js";
 
 const UPSTREAM = `origin/${DEV}`;
@@ -86,41 +87,50 @@ async function fetched(root: string, log: (message: string) => void): Promise<bo
  * Kill the running child `pid` and every process below it. All are paused first: a
  * paused process starts no child and stays the parent of those it has, so a list
  * that names nobody new is complete. Without a process list only `pid` is killed.
+ * A stop signal takes effect after the kill, so that nothing stays paused.
  */
 function killTree(pid: number, log: (message: string) => void): void {
-  const tree = new Set<number>();
-  const signal = (p: number, name: "SIGSTOP" | "SIGKILL") => {
+  const letSignalsPass = holdStopSignals();
+  const paused = new Set<number>();
+  const signal = (p: number, name: "SIGSTOP" | "SIGKILL"): boolean => {
     try {
-      process.kill(p, name);
+      return process.kill(p, name);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ESRCH")
         log(`warning: local ${DEV} sync could not end process ${p} of the install: ${String(err)}`);
+      return false;
     }
   };
   const pause = (p: number) => {
-    tree.add(p);
-    signal(p, "SIGSTOP");
+    if (signal(p, "SIGSTOP")) paused.add(p);
   };
   pause(pid);
-  let listed = 0;
+  let complete = false;
   // The bound covers processes that start others faster than `ps` lists them.
-  for (let round = 0; round < 50 && listed < tree.size; round++) {
+  for (let round = 0; round < 50 && !complete; round++) {
     const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {
       encoding: "utf-8",
       timeout: 5000,
     });
-    if (ps.status !== 0) break;
-    listed = tree.size;
+    if (ps.error !== undefined) break;
+    // A stop signal to the caller's process group makes `ps` fail too; list again.
+    if (ps.status !== 0) continue;
+    // Only a parent paused before `ps` started cannot have reaped its child since,
+    // which would free the child's number for another process.
+    const parents = new Set(paused);
     for (const row of ps.stdout.split("\n")) {
       const [child, parent] = row.trim().split(/\s+/).map(Number) as [number, number];
-      if (tree.has(parent) && !tree.has(child)) pause(child);
+      if (parents.has(parent) && !paused.has(child)) pause(child);
     }
+    complete = paused.size === parents.size;
   }
-  if (listed < tree.size)
+  // Children first: a paused parent keeps the number of an ended child reserved.
+  for (const p of [...paused].reverse()) signal(p, "SIGKILL");
+  if (!complete)
     log(
       `warning: local ${DEV} sync could not list every process of the install; some may still run`,
     );
-  for (const p of tree) signal(p, "SIGKILL");
+  letSignalsPass();
 }
 
 /**
