@@ -20,7 +20,8 @@ Plan: `docs/plans/202611/849-keep-local-dev-plan.md`. Caps: 5 tasks and 25 TEST 
 | 6 | Workflow display, ship Step 11 retirement and generated files | 3 | 7 | 12.3 |
 | 7 | Review fixes to the own commit and the debug run in place | 2 | 3 | 3.8 |
 | 8 | Challenge round 1 findings | 3 | 6 | 4.4 |
-| 9 | Challenge round 2 findings | 1 | 1 | 1.0 |
+| 9 | Challenge round 2 findings | 1 | 1 | 1.1 |
+| 10 | Challenge round 3 findings | 1 | 1 | 1.2 |
 
 ## Tasks
 
@@ -46,6 +47,7 @@ Plan: `docs/plans/202611/849-keep-local-dev-plan.md`. Caps: 5 tasks and 25 TEST 
 | 17 | 8 | 2 | 2 |
 | 18 | 8 | 2 | 1 |
 | 19 | 9 | 1 | 1 |
+| 20 | 10 | 1 | 1 |
 
 ## Problems
 
@@ -57,4 +59,4 @@ None.
 
 ## Tests that change hands (reported only)
 
-- `docs/plans/202611/849-keep-local-dev-plan.md:805` TASK 12 takes over "syncLocalDev > an edit to a file the update changes reports blocked: edited-files and keeps the edit and index" in `.bkit/core/engine/commands/workflow/local-dev.test.ts` from TASK 2 — the build records it failing again
+- `docs/plans/202611/849-keep-local-dev-plan.md:807` TASK 12 takes over "syncLocalDev > an edit to a file the update changes reports blocked: edited-files and keeps the edit and index" in `.bkit/core/engine/commands/workflow/local-dev.test.ts` from TASK 2 — the build records it failing again

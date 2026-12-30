@@ -237,6 +237,7 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | commitOwnSet > a wrong commit is taken back to its own parent when dev moved without a reflog entry | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 18 |
 | a second run of the land line after its landing reports the landing and exits 0 | Integration | `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` | 19 |
 | lands a kept branch with nothing new again, and keeps it and its uncommitted file | Integration | `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` | 19 |
+| a second run of the ship close after its landing reports the landing and exits 0 | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 20 |
 
 Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing tests of the same surface (`close-squash.integration.test.ts` `lands past another session's uncommitted edit …`, `branches.test.ts:2065` and `:4280`, `worktrees.integration.test.ts:796`, `workflows.test.ts` `--push on dev hands the landed record back …`). The new assertions get new test names; the existing tests are `UPDATE` lines, not `TEST FIRST` tests, because they pass on today's code.
 
@@ -1092,6 +1093,21 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 19 end -->
 <!-- bkit:group 9 end -->
+
+<!-- bkit:group 10 start -->
+
+### TASK GROUP 10: Challenge round 3 findings
+
+<!-- bkit:task 20 start -->
+
+- [ ] **TASK 20:** Ship's close is stopped while it runs the local `dev` install after `ship DONE` landed, a re-run exits 3 because the status file went with the worktree, and the Failure Path marks a shipped feature as failed
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:4488` · **Round:** 3
+  - **DONE WHEN:** A `workflows close --workflow=ship --flush` whose `ship DONE` is on `origin/dev`, whose worktree is gone and whose command ended during the sync is recognised as landed: a re-run from the main checkout exits 0 with `landed`, `localDev` and `finalReturn` and pushes nothing. The ship block reaches the command again although its worktree folder is gone. A ship close with no status file and no `ship DONE` on `origin/dev` still exits 3.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows-close.test.ts` `a second run of the ship close after its landing reports the landing and exits 0` fails on exit 3 and "status.jsonl does not exist"
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 10 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
