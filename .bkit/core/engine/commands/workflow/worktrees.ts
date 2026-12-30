@@ -1742,55 +1742,82 @@ function allowDirenv(root: string, wt: string, log: (m: string) => void): boolea
   return true;
 }
 
-/** Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run" and timeout as 124. */
+/** pnpm's error when it must remove `node_modules` and has no terminal to ask in. */
+const PNPM_NO_TTY_PURGE = "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY";
+
+/**
+ * Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run" and timeout as 124.
+ * When pnpm stops for lack of a terminal, `wt`'s own `node_modules` is removed and the same command runs
+ * once more with the same environment, within what is left of `timeoutMs`. Nothing but that folder is
+ * removed, and only when it is a real folder; a link or a missing folder ends with the first status.
+ */
 export function install(
   wt: string,
   log: (m: string) => void,
   opts: { preferOffline?: boolean; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): number {
   const [cmd, ...args] = installCommand({ frozen: true, preferOffline: opts.preferOffline });
-  if (opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0) {
-    const watchdog = [
-      'const { spawn } = require("node:child_process");',
-      "const ms = Number(process.argv[1]);",
-      "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
-      'const detached = process.platform !== "win32";',
-      'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
-      "let timedOut = false;",
-      "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
-      'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
-      'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
-      'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
-    ].join("\n");
-    const res = spawnSync(
-      process.execPath,
-      ["-e", watchdog, String(opts.timeoutMs), JSON.stringify([cmd!, ...args])],
-      {
-        cwd: wt,
-        encoding: "utf-8",
-        maxBuffer: 1 << 26,
-        env: opts.env ?? process.env,
-      },
-    );
+  const limit =
+    opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : null;
+  const deadline = limit === null ? null : Date.now() + limit;
+  const run = (env: NodeJS.ProcessEnv, ms: number | null) => {
+    const spawnOpts = { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 26, env } as const;
+    let res;
+    if (ms === null) {
+      res = spawnSync(cmd!, args, spawnOpts);
+    } else {
+      const watchdog = [
+        'const { spawn } = require("node:child_process");',
+        "const ms = Number(process.argv[1]);",
+        "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
+        'const detached = process.platform !== "win32";',
+        'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
+        "let timedOut = false;",
+        "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
+        'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
+        'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
+        'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
+      ].join("\n");
+      res = spawnSync(
+        process.execPath,
+        ["-e", watchdog, String(ms), JSON.stringify([cmd!, ...args])],
+        spawnOpts,
+      );
+    }
     const status = res.error ? 127 : (res.status ?? 1);
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
     if (status !== 0) {
-      const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);
+      const tail = output.trim().split("\n").slice(-20);
       for (const line of tail) if (line) log(line);
     }
-    return status;
+    return { status, output };
+  };
+
+  const env = opts.env ?? process.env;
+  const first = run(env, limit);
+  if (first.status === 0 || !first.output.includes(PNPM_NO_TTY_PURGE)) return first.status;
+  const modules = path.join(wt, "node_modules");
+  try {
+    const stat = fs.lstatSync(modules, { throwIfNoEntry: false });
+    if (!stat?.isDirectory()) {
+      let why = "does not exist";
+      if (stat) why = stat.isSymbolicLink() ? "is a link" : "is not a folder";
+      log(`install not repeated: ${modules} ${why}`);
+      return first.status;
+    }
+    log(
+      "rebuilding node_modules: pnpm has to remove and reinstall it and had no terminal to confirm that in, so bkit removes it and runs the install once more",
+    );
+    fs.rmSync(modules, { recursive: true, force: true });
+  } catch (err) {
+    log(`install not repeated: could not remove ${modules} (${(err as Error).message})`);
+    return first.status;
   }
-  const res = spawnSync(cmd!, args, {
-    cwd: wt,
-    encoding: "utf-8",
-    maxBuffer: 1 << 26,
-    env: opts.env ?? process.env,
-  });
-  const status = res.error ? 127 : (res.status ?? 1);
-  if (status !== 0) {
-    const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);
-    for (const line of tail) log(line);
-  }
-  return status;
+  const left = deadline === null ? null : deadline - Date.now();
+  if (left !== null && left <= 0) return 124;
+  return run(env, left).status;
 }
 
 // ---------------------------------------------------------------------------
