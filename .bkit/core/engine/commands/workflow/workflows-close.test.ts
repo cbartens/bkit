@@ -3688,6 +3688,14 @@ describe("bkit workflows close --flush (ship)", () => {
     expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
   });
 
+  it("the ship close's comment file outlives the worktree", async () => {
+    const { wt, close } = shipping(true);
+    const r = await run(wt, [...close, "--number=11", "--title=Close Workflow"]);
+    expect(r.code, r.err).toBe(0);
+    expect(fs.existsSync(wt)).toBe(false);
+    expect(fs.readFileSync(String(r.json.commentFile), "utf-8")).toBe(r.json.comment);
+  });
+
   it("starts the detached min disk clean-up after the close", async () => {
     const { cwd, wt, close } = shipping(true);
     write(cwd, "scripts/cleanup/bkit-disk-prune.mjs", "export default [];\n");
