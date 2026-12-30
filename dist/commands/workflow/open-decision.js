@@ -1223,8 +1223,33 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
     String.raw `\.github[/\\]+(?:\.[/\\]+)*(?![A-Za-z0-9_./\\-])`,
     // CI files outside `.github`.
     String.raw `(?:^|[^A-Za-z0-9_-])(?:\.gitlab-ci[\w.-]*\.ya?ml|\.circleci(?![A-Za-z0-9_-])|Jenkinsfile(?![A-Za-z0-9_-])|azure-pipelines[\w.-]*\.ya?ml)`,
-    // Secrets.
-    String.raw `(?:^|[^A-Za-z0-9_-])(?:(?:secrets|credentials)(?:\.[\w-]+)?\.(?:json|ya?ml|toml|enc)\b|secrets[/\\]+[\w.*{-]|\.dev\.vars(?![A-Za-z0-9_]))`,
+    // Secrets. `guard-tiers/secret.json` is a file of guard test cases.
+    String.raw `(?:^|[^A-Za-z0-9_-])(?:(?:secrets|(?<!guard-tiers[/\\])secret|credentials)(?:\.[\w-]+)?\.(?:json|ya?ml|toml|enc)\b|secrets[/\\]+[\w.*{-]|\.dev\.vars(?![A-Za-z0-9_]))`,
+    // Named environment files, such as `prod.env`, apart from the `process.env` and `import.meta.env` expressions.
+    String.raw `[\w*-](?<!\bprocess)(?<!\bimport\.meta)\.env(?![A-Za-z0-9_-])`,
+    String.raw `(?<![A-Za-z0-9_$])\.secrets(?![A-Za-z0-9_-])`,
+    String.raw `\.aws[/\\]+(?:\.[/\\]+)*credentials(?![A-Za-z0-9_-])`,
+    String.raw `(?<![A-Za-z0-9_-])service-account[\w.-]*\.json\b`,
+    String.raw `\.sops\.ya?ml\b`,
+    // Key files.
+    String.raw `[\w*-]\.(?:pem|key)(?![A-Za-z0-9_(\[])`,
+    String.raw `(?<![A-Za-z0-9])id_(?:rsa|ed25519)(?![A-Za-z0-9])`,
+    // Host permission and hook registration files.
+    String.raw `(?<![A-Za-z0-9$])\.claude[/\\]+(?:\.[/\\]+)*settings(?:\.local)?\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.cursor[/\\]+(?:\.[/\\]+)*(?:hooks|cli)\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.codex[/\\]+(?:\.[/\\]+)*(?:hooks\.json\b|config\.toml\b|rules[/\\]+(?:\.[/\\]+)*[\w*-]+\.rules\b)`,
+    String.raw `(?<![A-Za-z0-9$])\.opencode[/\\]+(?:\.[/\\]+)*opencode\.jsonc?\b`,
+    String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*[\w*-]+[/\\]+(?:\.[/\\]+)*hooks\.json\b`,
+    // CI files of other providers.
+    String.raw `(?:\.travis|\.drone)\.ya?ml\b`,
+    String.raw `\.buildkite(?![A-Za-z0-9_-])`,
+    String.raw `(?<![A-Za-z0-9_-])(?:bitbucket-pipelines\.ya?ml|buildspec[\w.-]*\.ya?ml|cloudbuild[\w.-]*\.(?:ya?ml|json))\b`,
+    // Release, deployment and hosting files and scripts.
+    String.raw `(?<![A-Za-z0-9])(?:deploy|release)\.sh\b`,
+    String.raw `(?<![A-Za-z0-9_-])bin[/\\]+(?:\.[/\\]+)*(?:deploy|release)(?![A-Za-z0-9_])`,
+    String.raw `(?<![A-Za-z0-9_.-])(?:Procfile(?![A-Za-z0-9_-])|(?:render\.ya?ml|Pulumi(?:\.[\w-]+)?\.ya?ml|railway\.(?:json|toml)|firebase\.json|cdk\.json)\b)`,
+    String.raw `(?<![A-Za-z0-9_-])charts[/\\]+(?:[\w.*-]+[/\\]+)*values[\w.-]*\.ya?ml\b`,
+    String.raw `(?<![A-Za-z0-9_-])config[/\\]+(?:\.[/\\]+)*deploy(?:\.[\w-]+)?\.ya?ml\b`,
     // Releases.
     String.raw `(?:^|[^A-Za-z0-9])release-please[\w.-]*\.(?:json|ya?ml)\b`,
     String.raw `\.github[/\\]+release(?:-drafter)?\.ya?ml\b`,

@@ -66,11 +66,10 @@ const counted = (rel) =>
     s.folder ? path.posix.dirname(rel) === s.folder && rel.endsWith(".md") : rel === s.file,
   );
 const UPDATE = 'pnpm bkit:text:ceiling update --reason "<why>"';
-const RAISE =
-  "Only the owner approves a raise. For the counts to show the owner, and the command to run after the owner's yes in chat, run: pnpm bkit:text:ceiling update --reason";
-const RECORD_REL = "scripts/gate/bkit-text-ceiling.json";
 /** The most words the manager may add to the ceilings for one issue. */
 const MANAGER_CAP = 250;
+const RAISE = `Only the owner approves a raise, except that in an active managed run the manager may approve one for in-scope wording, up to ${MANAGER_CAP} words per issue. For the counts to show the owner, and the command to run after the owner's yes in chat, run: pnpm bkit:text:ceiling update --reason`;
+const RECORD_REL = "scripts/gate/bkit-text-ceiling.json";
 
 class CeilingError extends Error {}
 

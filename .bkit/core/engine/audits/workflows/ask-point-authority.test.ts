@@ -46,7 +46,7 @@ const EXPECTED_HEADERS = [
 const VALID_GROUPS = new Set(["1", "2", "3", "4"]);
 
 /** Canonical Group 4 completeness invariants enforced on shipped authority tables. */
-const EXPECTED_GROUP4_COUNT = 24;
+const EXPECTED_GROUP4_COUNT = 23;
 const ASK_POINT_EXPECTED_GROUP: Readonly<Record<string, string>> = Object.fromEntries(
   ASK_POINTS.map((point) => [point, "2"]),
 );
@@ -74,7 +74,6 @@ const REQUIRED_GROUP4_POINTS = [
   "workflow:post-summary.open-questions",
   "prompt:plan-confirmation-boxes",
   "prompt:owner-decision-immutability",
-  "prompt:sensitive-file-fix-now",
 ] as const;
 
 /** Consumer-clean prose guards for the shipped canonical table. */
@@ -730,7 +729,7 @@ function hasSensitiveFilePromptRow(rows: readonly AuthorityRow[]): boolean {
   const byPoint = new Map(rows.map((r) => [r.point, r]));
   return (
     byPoint.get("prompt:sensitive-file-blocked")?.group === "2" &&
-    byPoint.get("prompt:sensitive-file-fix-now")?.group === "4"
+    byPoint.get("prompt:sensitive-file-fix-now")?.group === "2"
   );
 }
 
@@ -1223,7 +1222,7 @@ describe("managed-run ask-point authority", () => {
     };
 
     expect(byGroup["1"]).toHaveLength(8);
-    expect(byGroup["2"]).toHaveLength(24);
+    expect(byGroup["2"]).toHaveLength(25);
     expect(byGroup["3"]).toHaveLength(1);
     expect(byGroup["4"]).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -1824,9 +1823,9 @@ describe("managed-run ask-point authority", () => {
     expect(byPoint.get("prompt:plan-confirmation-boxes")?.group).toBe("4");
     expect(byPoint.get("prompt:owner-decision-immutability")?.group).toBe("4");
     expect(byPoint.get("prompt:sensitive-file-blocked")?.group).toBe("2");
-    expect(byPoint.get("prompt:sensitive-file-fix-now")?.group).toBe("4");
+    expect(byPoint.get("prompt:sensitive-file-fix-now")?.group).toBe("2");
 
-    const swappedRows = withRowGroup(rows, "prompt:sensitive-file-fix-now", "2");
+    const swappedRows = withRowGroup(rows, "prompt:sensitive-file-fix-now", "4");
     expect(hasSensitiveFilePromptRow(swappedRows)).toBe(false);
   });
 
@@ -2018,7 +2017,7 @@ describe("managed-run ask-point authority", () => {
     expect(JSON.stringify(reorderedShipDecisionDiags)).toContain("decision");
   });
 
-  it("authority table completeness check rejects deletion of Group 4 prompt rows including prompt:sensitive-file-fix-now", () => {
+  it("authority table completeness check rejects deletion of Group 4 prompt rows and of prompt:sensitive-file-fix-now", () => {
     const coreMd = readRepo(CORE_WORKFLOWS_DOC);
     const { rows } = parseAuthorityTable(coreMd, CORE_WORKFLOWS_DOC);
     expect(rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
@@ -2029,15 +2028,22 @@ describe("managed-run ask-point authority", () => {
       "workflow:build.unsettled",
       "prompt:plan-confirmation-boxes",
       "prompt:owner-decision-immutability",
-      "prompt:sensitive-file-fix-now",
     ] as const;
 
     for (const point of requiredGroup4Points) {
       expect(byPoint.get(point)?.group, `expected ${point} in Group 4`).toBe("4");
     }
 
+    const withoutFixNow = coreMd
+      .split("\n")
+      .filter((line) => !line.startsWith("| `prompt:sensitive-file-fix-now` |"))
+      .join("\n");
+    expect(
+      hasSensitiveFilePromptRow(parseAuthorityTable(withoutFixNow, CORE_WORKFLOWS_DOC).rows),
+      "deleting prompt:sensitive-file-fix-now must fail the sensitive-file row check",
+    ).toBe(false);
+
     const removedPromptPoints = [
-      "prompt:sensitive-file-fix-now",
       "prompt:plan-confirmation-boxes",
       "prompt:owner-decision-immutability",
     ] as const;
@@ -2382,7 +2388,7 @@ describe("managed-run ask-point authority", () => {
 
       const parsed = parseAuthorityTable(swappedMd, CORE_WORKFLOWS_DOC);
       expect(parsed.rows.filter((r) => r.group === "1")).toHaveLength(8);
-      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(24);
+      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(25);
       expect(parsed.rows.filter((r) => r.group === "3")).toHaveLength(1);
       expect(parsed.rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -2765,7 +2771,7 @@ describe("who-may-answer points", () => {
       ["rule:sensitive-files", "2"],
       ["workflow:build.sensitive-file", "2"],
       ["workflow:debug.sensitive-file", "2"],
-      ["prompt:sensitive-file-fix-now", "4"],
+      ["prompt:sensitive-file-fix-now", "2"],
     ] as const;
 
     for (const [point, group] of protectedPoints) {
@@ -2814,7 +2820,7 @@ describe("who-may-answer points", () => {
       expect(
         rows.filter((r) => r.group === "2"),
         `${docPath} Group 2 count`,
-      ).toHaveLength(24);
+      ).toHaveLength(25);
       expect(
         rows.filter((r) => r.group === "4"),
         `${docPath} Group 4 count`,
