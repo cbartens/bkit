@@ -258,7 +258,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 6:** A group gate that is red on a later group's test and also on a stage that writes no report (`prose`, `slop`, `instructions`, `mirror`, `graph`, `tables`) prints `continue`, so the build leaves the group with its own red unfixed
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/loops.ts:40` · **Round:** 1
-  - **DONE WHEN:** a group gate that failed for any reason besides a later group's planned test starts a fix round. No agent can settle how: the row cannot tell the two cases apart, and the gate scripts are outside this plan's files. The owner decides whether every gate stage writes a report, the `test-run` row records each failed stage, or the build accepts the delay.
+  - **DONE WHEN:** a group gate that failed for any reason besides a later group's planned test starts a fix round. The owner decided how ("Q50 A", `docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-2.md` Q1 and Q2): in both gate scripts, every failed stage that has no report of its own writes a JUnit case that names the stage. What passes and what fails does not change. One sentence in `.bkit/core/.bkit/workflows.md` § Group gate says that a project's own check must report every failed stage
   - **TEST FIRST:**
     - `scripts/gate/bkit-gate-changed.test.mjs` `every failing stage writes a JUnit case` fails on a red `slop` or `tables` stage leaving no case in `BKIT_TEST_REPORT_DIR`
 
