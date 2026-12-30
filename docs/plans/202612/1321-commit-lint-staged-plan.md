@@ -49,6 +49,7 @@ The fix is in `.lintstagedrc.json`, the file that says what `bkit:gate:format` d
 | passes a clean staged test while an unstaged engine file makes its import async | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 6 |
 | checks only the content of a commit that names its files | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 4 |
 | Take over lintstagedrc.example.json from TASK 1 | Unit | `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` | 8 |
+| refuses a bad engine file and a bad hook source in a commit made with literal pathspecs | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 9 |
 
 ## Breaking Changes & Naming Review
 
@@ -250,3 +251,29 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 8 end -->
 
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** A commit made with `git --literal-pathspecs`, as `bkit ledgers commit --path` makes it, skips the whole staged check without a message, so a lint error or a badly formatted hook source is committed
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/gate/bkit-check-staged.mjs:22` · **Round:** 2
+  - **DONE WHEN:** the script checks the same staged files whether or not `GIT_LITERAL_PATHSPECS` is set, for example by leaving that variable out of the environment of its `git` calls, and it still inherits `GIT_INDEX_FILE`, so `git commit -- {path}` keeps checking that commit's content
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `refuses a bad engine file and a bad hook source in a commit made with literal pathspecs` fails on the commit exiting 0: with the gate as the scratch repo's `pre-commit` hook, run `git --literal-pathspecs commit` once with a staged lint error and once with a staged badly formatted hook source
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [ ] **TASK 10:** Drop the needless `--no-ignore` flag of the staged check, and test that a check which cannot run refuses the commit (landing review of `bb5cc1c1d..28376f1d0`, two LOW points)
+  - **UPDATE:** `scripts/gate/bkit-check-staged.mjs`: remove `--no-ignore` and its comment; `oxlint` skips git-ignored files only when it walks a folder, and the script passes file names
+  - **UPDATE:** `docs/knowledge.jsonl`: remove the row `oxlint-on-a-private-copy-under-a-gitignored-folder-lints-nothing`, which exists only on this branch and is wrong
+  - **UPDATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: add one test, `refuses the commit when the staged files cannot be exported`, and change no other test
+  - **DEPENDS ON:** 9
+  - **DONE WHEN:** the script passes no `--no-ignore`, and the tests that refuse a bad engine file still pass; the row is gone, and no other text of this branch outside `docs/plans/` repeats it; the new test passes, and fails when the `catch` of the script no longer sets exit code 1
+  - **TEST FIRST:** n/a — the script already refuses in this case, so the new test cannot fail first; the code step shows that it fails without the `catch`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 5 end -->

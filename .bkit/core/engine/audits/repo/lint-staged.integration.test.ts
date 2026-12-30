@@ -294,6 +294,46 @@ describe("the commit checks of this repo's lint-staged config", () => {
   );
 
   it(
+    "refuses a bad engine file and a bad hook source in a commit made with literal pathspecs",
+    { timeout: localLimit(120_000) },
+    () => {
+      const engine = ".bkit/core/engine/lint-error.test.ts";
+      const hook = ".bkit/core/hooks/badly-formatted.js";
+      fs.writeFileSync(
+        path.join(scratch, ".git", "hooks", "pre-commit"),
+        "#!/bin/sh\nexec pnpm bkit:gate:format\n",
+        { mode: 0o755 },
+      );
+      write(engine, LINT_ERROR_TEST);
+      git("add", engine);
+      const head = git("rev-parse", "HEAD");
+
+      const lintRefused = runGit("--literal-pathspecs", "commit", "-m", "lint");
+
+      expect(lintRefused.status, lintRefused.output).not.toBe(0);
+      expect(lintRefused.output).toContain("expect-expect");
+      expect(lintRefused.output).toContain("lint-error.test.ts");
+      expect(git("rev-parse", "HEAD")).toBe(head);
+      expect(git("show", `:${engine}`)).toBe(LINT_ERROR_TEST);
+      expect(leftovers()).toEqual([]);
+
+      // Only the hook source stays staged, so it alone can refuse the next commit.
+      git("rm", "-q", "--cached", engine);
+      write(hook, BADLY_FORMATTED_JS);
+      git("add", hook);
+
+      const formatRefused = runGit("--literal-pathspecs", "commit", "-m", "format");
+
+      expect(formatRefused.status, formatRefused.output).not.toBe(0);
+      expect(formatRefused.output).toContain("badly-formatted.js");
+      expect(git("rev-parse", "HEAD")).toBe(head);
+      expect(git("show", `:${hook}`)).toBe(BADLY_FORMATTED_JS);
+      expect(read(hook)).toBe(BADLY_FORMATTED_JS);
+      expect(leftovers()).toEqual([]);
+    },
+  );
+
+  it(
     "refuses a badly formatted host hook driver and leaves it unchanged",
     { timeout: localLimit(120_000) },
     () => {
