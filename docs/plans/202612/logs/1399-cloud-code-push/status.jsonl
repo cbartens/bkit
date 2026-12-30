@@ -160,3 +160,4 @@
 {"workflow":"build","at":"2026-12-30T02:09:41Z","file":"docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md","type":"decision-counts","sourceChanged":false,"provenance":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:09:42Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T02:09:42Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-30T02:45:32Z","file":"docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner"}
