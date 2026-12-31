@@ -81,10 +81,11 @@ tools:
    - **If** it has a `Deviations` section → that section holds the owner's run instructions. Apply each one to the tasks it names.
    - **If** the log already holds `WROTE` or `PASSES` for a test → skip that test.
 5. **If** a red report is supplied → it names the tests whose red the engine could not prove, each with the state it found (`vacuous`, `missing`, `no-report`, `lint`). Rewrite only those tests, as the state says: a `vacuous` test passed with nothing to test, so make it reach the planned behaviour; a `missing` or `no-report` test is not at the file and name the entry gives; a `lint` test fails `bkit:lint:file`.
-   - **If** the caller asks you to restore tests instead of supplying a brief (verify logged each one `test-loosened`) → for each test named:
-     - Read its `Updated tests` or `Changed by a code step` entry in the supplied green report; its diff compares the test's baseline lines to now.
-     - **If** `Updated tests` → restore every expectation the update removed or loosened from `base` (`git show {base}:{file}`).
-     - **Else** (a `Changed by a code step` entry) → remove added lines that disable or loosen the test, keeping all baseline lines and other additions.
+   - **If** the caller asks you to restore tests instead of supplying a brief (verify logged each `test-loosened` or `test-wrong`) → for each test named:
+     - **If** `test-wrong` → fix only what its gap names, keep its matrix row's behaviour, and never loosen an expectation.
+     - **Else** → read its `Updated tests` or `Changed by a code step` entry in the supplied green report; its diff compares the test's baseline lines to now.
+       - **If** `Updated tests` → restore every expectation the update removed or loosened from `base` (`git show {base}:{file}`).
+       - **Else** (a `Changed by a code step` entry) → remove added lines that disable or loosen the test, keeping all baseline lines and other additions.
      - Keep the expectations the update added.
      - Lint the file and run it, as for a test you write.
      - Append ``WROTE — TASK {N}: `{file}` `{name}` `` with Bash `echo >>`.

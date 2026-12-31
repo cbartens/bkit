@@ -13,6 +13,8 @@ import { tipsText } from "../tips";
 import { appendRecordCommit, newRecord, writeRecord } from "./ledgers";
 import { EXIT_LOCK_BUSY } from "./locks";
 import { chatFingerprint } from "./run-facts";
+import { stepsCommand } from "./steps";
+import { testsCommand } from "./tests";
 import { sessionPublication } from "./tracker";
 import { artifactLinks } from "./workflows";
 import {
@@ -5232,6 +5234,292 @@ describe("bkit workflows input", () => {
     write(cwd, plan, "# Plan, edited\n");
     expect((await run(cwd, input("build", ...ISSUE, `--plan=${plan}`))).json).toMatchObject({
       newerThanPlan: 0,
+    });
+  });
+
+  it("workflows input keeps the text a conversion read", async () => {
+    const plan = `docs/plans/${M}/${FID}-plan.md`;
+    const ORIGINAL =
+      "# Plan\n\n## Success Criteria\n\n- Exports keep their header row.\n- Empty exports say so.\n";
+    const CONVERTED =
+      "# Plan\n\n## Success Criteria\n\n- Exports keep their header row.\n\n### TASK GROUP 1: export\n";
+    const at = "2026-10-01T06:00:00Z";
+    const rel = (n: number) => `${REL}/build-input-${n}.md`;
+    const read = (cwd: string, file: string) => fs.readFileSync(path.join(cwd, file), "utf-8");
+    /** The input with the plan's own date cut from its heading. */
+    const undated = (text: string) => text.replace(/^(## Plan — \S+) — .*$/m, "$1");
+
+    /** A build run whose plan was converted, with the rows its Steps 1 to 4 leave. */
+    async function converted() {
+      const cwd = withIssue();
+      git(cwd, "checkout", "-qb", `feat/${FID}`);
+      write(cwd, plan, ORIGINAL);
+      commitAt(cwd, plan, at);
+      const started = await run(cwd, wf("start", "build"));
+      expect(started.code, started.err).toBe(0);
+      const step = async (verb: "done" | "finish", name: string, ...extra: string[]) => {
+        const err: string[] = [];
+        const code = await runCommand(
+          [
+            "steps",
+            verb,
+            "--workflow=build",
+            `--step=${name}`,
+            `--file=${statusOf(cwd)}`,
+            ...extra,
+          ],
+          [stepsCommand],
+          { classicVerbs: new Set(), cwd, io: { stdout: () => {}, stderr: (t) => err.push(t) } },
+        );
+        expect(code, err.join("")).toBe(0);
+      };
+      const build = async (n: number) => {
+        const r = await run(cwd, [
+          "workflows",
+          "input",
+          "--workflow=build",
+          `--fid=${FID}`,
+          `--month=${M}`,
+          `--run=${n}`,
+          `--file=${statusOf(cwd)}`,
+          "--prompt-file=s/prompt.md",
+          ...ISSUE,
+          `--plan=${plan}`,
+        ]);
+        expect(r.code, r.err).toBe(0);
+        return { json: r.json as { converted?: boolean }, text: read(cwd, rel(n)) };
+      };
+      const setup = async (n: number) => {
+        await step("done", "build-start-workflow", "--commit=none");
+        await step(
+          "finish",
+          "build-worktree-setup",
+          `--required-derived-artifact=${rel(n)}`,
+          "--message=chore: worktree-setup",
+        );
+      };
+      const first = await build(1);
+      await setup(1);
+      await step("finish", "build-branch-sync", "--message=chore: branch-sync");
+      write(cwd, plan, CONVERTED);
+      await step(
+        "finish",
+        "build-plan-convert",
+        "--attempt-of=build-plan-convert:next",
+        `--artifact=${plan}`,
+        "--message=chore: plan-convert attempt 1",
+      );
+      expect(git(cwd, "status", "--porcelain", "--", plan)).toBe("");
+      return { cwd, step, build, setup, first, token: started.json.lock.token as string };
+    }
+
+    // A resume of the same run reads what the conversion read; the rest is today's.
+    const { cwd, step, build, setup, first, token } = await converted();
+    write(cwd, "s/prompt.md", "/bkit-build #12\n\nagain\n");
+    const prompt = (text: string) =>
+      text.replace("/bkit-design #12\n\nplease", "/bkit-build #12\n\nagain");
+    const resumed = await build(1);
+    expect(undated(resumed.text)).toBe(undated(prompt(first.text)));
+    expect(resumed.json).toMatchObject({ converted: true });
+    expect(first.json).not.toHaveProperty("converted");
+
+    // The rows a resume's own Step 2 leaves do not end that.
+    await setup(1);
+    const twice = await build(1);
+    expect(undated(twice.text)).toBe(undated(prompt(first.text)));
+    expect(twice.json).toMatchObject({ converted: true });
+
+    // A new run reads it from the folder the last run's files moved into.
+    // Rows sort by the text of `at`, which the engine writes to the second.
+    const ended = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    fs.appendFileSync(
+      statusOf(cwd),
+      jsonl([{ type: "workflow-failed", workflow: "build", at: ended }]),
+    );
+    const next = await run(cwd, wf("start", "build", "--lock-held", `--token=${token}`));
+    expect(next.json, next.err).toMatchObject({ resumed: false, run: 2 });
+    expect(fs.existsSync(path.join(cwd, REL, "build-run-1", "build-input-1.md"))).toBe(true);
+    const newRun = await build(2);
+    expect(undated(newRun.text)).toBe(undated(prompt(first.text)));
+    expect(newRun.json).toMatchObject({ converted: true });
+
+    // Once a step after Step 4 has run, the input is today's again.
+    await step("done", "build-plan-current", "--commit=none");
+    const later = await build(2);
+    expect(later.text).toContain(CONVERTED.trimEnd());
+    expect(later.text).not.toContain("Empty exports say so.");
+    expect(later.json).not.toHaveProperty("converted");
+
+    // A plan that a person changed after the conversion is their plan, committed or not.
+    const theirs = `${CONVERTED}\n- Exports name their columns.\n`;
+    for (const keep of [() => {}, (cwd: string) => commitAt(cwd, plan, "2026-10-03T00:00:00Z")]) {
+      const changed = await converted();
+      write(changed.cwd, plan, theirs);
+      keep(changed.cwd);
+      const after = await changed.build(1);
+      expect(after.text).toContain(theirs.trimEnd());
+      expect(after.text).not.toContain("Empty exports say so.");
+      expect(after.json).not.toHaveProperty("converted");
+    }
+  });
+
+  /**
+   * A build whose input was written from `original` (no plan file when null), then
+   * whose converted plan and `build-plan-convert` row were committed at `convertedAt`.
+   */
+  async function rebuiltAfterConvert(
+    original: string | null,
+    convertedAt: string,
+    /** Edits the issue files: before the first build, and again before the second. */
+    comments: { first?: string; second?: string } = {},
+  ) {
+    const cwd = withIssue();
+    const comment = (body: string) =>
+      write(
+        cwd,
+        "s/issue-comments.json",
+        JSON.stringify([{ body, createdAt: "2026-10-01T00:00:00Z" }]),
+      );
+    if (comments.first !== undefined) comment(comments.first);
+    const plan = `docs/plans/${M}/${FID}-plan.md`;
+    if (original !== null) {
+      write(cwd, plan, original);
+      commitAt(cwd, plan, "2026-09-30T00:00:00Z");
+    }
+    const build = input("build", ...ISSUE, `--plan=${plan}`);
+    await run(cwd, build);
+    const row = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-convert",
+      status: "DONE",
+      at: convertedAt,
+      parentSha: git(cwd, "rev-parse", "HEAD").trim(),
+      artifacts: [plan],
+    };
+    write(cwd, plan, "# Plan\n\n### TASK GROUP 1: converted\n");
+    write(cwd, `${REL}/status.jsonl`, jsonl([row]));
+    git(cwd, "add", "--", `${REL}/status.jsonl`, plan);
+    spawnSync("git", ["commit", "-qm", "chore: plan-convert"], {
+      cwd,
+      env: { ...process.env, GIT_AUTHOR_DATE: convertedAt, GIT_COMMITTER_DATE: convertedAt },
+    });
+    if (comments.second !== undefined) comment(comments.second);
+    const r = await run(cwd, build);
+    return {
+      json: r.json,
+      text: fs.readFileSync(path.join(cwd, REL, "build-input-2.md"), "utf-8"),
+    };
+  }
+
+  it("a comment newer than the converted plan keeps the earlier plan text and prints no converted key", async () => {
+    // The "later" comment is posted after this conversion.
+    const r = await rebuiltAfterConvert("# Plan\n\n- Kept line.\n", "2026-10-01T06:00:00Z");
+    expect(r.json).toMatchObject({ newerThanPlan: 1 });
+    expect(r.json).not.toHaveProperty("converted");
+    expect(r.text).toContain("- Kept line.");
+    expect(r.text).not.toContain("TASK GROUP 1");
+  });
+
+  it("the kept plan section holds the plan's own Design and Audit Report headings", async () => {
+    const original =
+      "# Plan\n\n## Design — exports\n\n- Below design.\n\n## Audit Report — exports\n\n- Below audit.";
+    const r = await rebuiltAfterConvert(`${original}\n`, "2026-10-03T00:00:00Z");
+    expect(r.json).toMatchObject({ converted: true });
+    expect(r.text).toContain(original);
+  });
+
+  it("a plan converted from the issue alone leaves the input without a plan section", async () => {
+    const r = await rebuiltAfterConvert(null, "2026-10-03T00:00:00Z");
+    expect(r.json).toMatchObject({ converted: true });
+    expect(r.text).not.toContain("## Plan — ");
+    expect(r.text).not.toContain("TASK GROUP 1");
+  });
+
+  it("a deleted comment that quotes the plan heading does not come back as the plan section", async () => {
+    const heading = `## Plan — docs/plans/${M}/${FID}-plan.md — last committed`;
+    const r = await rebuiltAfterConvert(null, "2026-10-03T00:00:00Z", {
+      first: `Note.\n\n${heading} 2026-09-30T00:00:00.000Z\n\n## Success Criteria\n\n- Comment criterion.`,
+      second: "Another note.",
+    });
+    expect(r.json).toMatchObject({ converted: true });
+    expect(r.text).toContain("Another note.");
+    expect(r.text).not.toContain("Comment criterion.");
+    expect(r.text).not.toContain("## Plan — ");
+  });
+
+  it("a plan that quotes its own input heading keeps its whole section", async () => {
+    const quoted = `## Plan — docs/plans/${M}/${FID}-plan.md — last committed 2026-09-30T00:00:00.000Z`;
+    const above = "# Plan\n\n## Success Criteria\n\n- Exports keep their header row.";
+    const r = await rebuiltAfterConvert(
+      `${above}\n\n${quoted}\n\n- Below the quote.\n`,
+      "2026-10-03T00:00:00Z",
+    );
+    expect(r.json).toMatchObject({ converted: true });
+    // The quoted line is marked once, however often the input is rebuilt.
+    const marked = quoted.replace(" ", "  ");
+    expect(r.text).toContain(`${above}\n\n${marked}\n\n- Below the quote.`);
+    expect(occurrences(r.text, marked)).toBe(1);
+  });
+
+  it("a plan that quotes the plan heading below its criteria loses none of them in the plan check", async () => {
+    const lost = "- Exports stay sorted.";
+    const original = [
+      "# Plan",
+      "",
+      "## Success Criteria",
+      "",
+      "- Exports keep their header row.",
+      lost,
+      "",
+      "## Plan — two steps",
+      "",
+      "- Below the quote.",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: group",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** a task",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:** n/a — docs only.",
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+    const cwd = withIssue();
+    const plan = `docs/plans/${M}/${FID}-plan.md`;
+    write(cwd, plan, original);
+    expect((await run(cwd, input("build", ...ISSUE, `--plan=${plan}`))).code).toBe(0);
+    /** The plan check's exit code and what it reports. */
+    const reported = async () => {
+      const out: string[] = [];
+      const code = await runCommand(
+        [
+          "tests",
+          "plan-check",
+          `--plan=${plan}`,
+          `--input=${REL}/build-input-2.md`,
+          "--log=s/plan-check.md",
+          "--json",
+        ],
+        [testsCommand],
+        {
+          classicVerbs: new Set(),
+          cwd,
+          io: { stdout: (t) => out.push(t), stderr: () => {} },
+        },
+      );
+      const { problems } = JSON.parse(out.join("")) as {
+        problems: { kind: string; message: string }[];
+      };
+      return { code, problems: problems.map((p) => `${p.kind}: ${p.message}`) };
+    };
+    expect(await reported()).toEqual({ code: 0, problems: [] });
+
+    write(cwd, plan, original.replace(`${lost}\n`, ""));
+    expect(await reported()).toEqual({
+      code: 1,
+      problems: [expect.stringMatching(/^accepted: [\s\S]*Exports stay sorted\./)],
     });
   });
 

@@ -588,7 +588,14 @@ export function readFailureReports(dir) {
 /** The case identity stored in the formal failedTests list. */
 export const caseLabel = (c) => {
     const where = c.file ?? c.classname;
-    return where === null || where === "" ? c.name : `${where} > ${c.name}`;
+    if (where === null || where === "")
+        return c.name;
+    // `node --test` writes an absolute path and keeps the suite only in the class name,
+    // which is `test` for a test outside any suite.
+    const suite = c.file && path.isAbsolute(c.file) && c.classname !== c.file && c.classname !== "test"
+        ? c.classname
+        : null;
+    return suite ? `${where} > ${suite} > ${c.name}` : `${where} > ${c.name}`;
 };
 const XML_ENTITIES = {
     amp: "&",

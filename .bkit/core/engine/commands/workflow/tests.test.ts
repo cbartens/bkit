@@ -3446,6 +3446,664 @@ describe("bkit tests plan-check", () => {
     ).toEqual([]);
   });
 
+  /** A build input file: an older issue body, then the one whose conditions the owner accepted. */
+  const writeInput = (criteria: string[], decisions: string[]) =>
+    fs.writeFileSync(
+      path.join(cwd, "input.md"),
+      [
+        "## Session Prompt",
+        "",
+        "Build it.",
+        "",
+        "## Issue description",
+        "",
+        "### Success Criteria",
+        "",
+        "- A criterion an earlier version of the issue dropped.",
+        "",
+        "## Issue description",
+        "",
+        "### Success Criteria",
+        "",
+        ...criteria,
+        "",
+        "### Open Questions & Assumptions",
+        "",
+        ...decisions,
+        "- **Assumption:** A condition written only in a task line is not checked.",
+        "",
+      ].join("\n"),
+    );
+  /** A plan that passes the check, with `lines` outside its task blocks. */
+  const converted = (...lines: string[]) =>
+    write("plan.md", lines.join("\n"), groupBlock(1, okTask(1)));
+  const KEPT = "- A takeover group that a `Fix now` task adds is reported pending.";
+  const LOST = "- A converted plan that lost a line is refused.";
+  const DECIDED =
+    "- **Decided (owner, 2026-12-29):** An interrupted takeover keeps today's fallback.";
+
+  it("plan-check refuses a converted plan that lost a success criterion", async () => {
+    writeInput([KEPT, LOST], []);
+    converted("## Success Criteria", "", KEPT);
+    expect((await check()).code).toBe(0);
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(1);
+    expect(r.json.problems).toEqual([
+      expect.objectContaining({
+        kind: "accepted",
+        message: expect.stringContaining("A converted plan that lost a line is refused."),
+      }),
+    ]);
+    expect(report()).toContain("`accepted`");
+
+    const missing = await check("--input=nope.md");
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain("nope.md does not exist");
+  });
+
+  it("plan-check refuses a converted plan that lost an owner decision", async () => {
+    writeInput([KEPT], [DECIDED]);
+    converted("## Success Criteria", "", KEPT);
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(1);
+    expect(r.json.problems).toEqual([
+      expect.objectContaining({
+        kind: "accepted",
+        message: expect.stringContaining("An interrupted takeover keeps today's fallback."),
+      }),
+    ]);
+  });
+
+  it("plan-check accepts a condition with other markers or quoted under Dropped", async () => {
+    writeInput([KEPT, LOST], [DECIDED]);
+    converted(
+      "## Success Criteria",
+      "",
+      "1. A takeover group   that a `Fix now` task adds is reported pending.",
+      "",
+      "Decided (owner, 2026-12-29): An interrupted takeover keeps today's fallback.",
+      "",
+      "### Dropped",
+      "",
+      "* **A converted plan that lost a line is refused.**",
+      "  Replaced by https://github.com/o/r/issues/1#issuecomment-2",
+    );
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.problems).toEqual([]);
+
+    // An input holding no accepted condition changes nothing.
+    fs.writeFileSync(path.join(cwd, "input.md"), "## Session Prompt\n\nBuild it.\n");
+    const none = await check("--input=input.md");
+    expect(none.code, none.err).toBe(0);
+    expect(none.json.problems).toEqual([]);
+  });
+
+  /** The exit code and problems of the plan check against `input.md`. */
+  const compared = async () => {
+    const r = await check("--input=input.md");
+    return { code: r.code, problems: r.json.problems };
+  };
+  const HELD = { code: 0, problems: [] };
+  /** The plan is refused for exactly the condition holding `text`. */
+  const lostOnly = (text: string) => ({
+    code: 1,
+    problems: [
+      expect.objectContaining({ kind: "accepted", message: expect.stringContaining(text) }),
+    ],
+  });
+
+  /** An input of a session prompt heading and then `lines`. */
+  const writeLines = (...lines: string[]) =>
+    fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+  /** The plan check could not read the input and names its line `line`. */
+  const unreadAt = (line: number) => ({
+    code: 1,
+    problems: [
+      expect.objectContaining({
+        message: expect.stringMatching(new RegExp(`could not read the input.*\\b${line}\\b`)),
+      }),
+    ],
+  });
+
+  it("plan-check accepts a condition wrapped over two plan lines", async () => {
+    writeInput([KEPT], [DECIDED]);
+    converted(
+      "## Success Criteria",
+      "",
+      "- A takeover group that a `Fix now` task adds",
+      "  is reported pending.",
+      "- **Decided (owner, 2026-12-29):** An interrupted takeover",
+      "  keeps today's fallback.",
+    );
+    expect(await compared()).toEqual(HELD);
+
+    // The issue body wraps the criterion, the plan does not.
+    writeInput(["- A takeover group that a `Fix now` task adds", "  is reported pending."], []);
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check accepts a criteria table with other separator padding", async () => {
+    writeInput(["| Case | Result |", "|---|---|", "|red gate|fix round|"], []);
+    const table = (result: string) =>
+      converted(
+        "## Success Criteria",
+        "",
+        "| Case     | Result    |",
+        "| -------- | --------- |",
+        `| red gate | ${result} |`,
+      );
+    table("fix round");
+    expect(await compared()).toEqual(HELD);
+
+    table("no round ");
+    expect(await compared()).toEqual(lostOnly("fix round"));
+  });
+
+  it("plan-check accepts a condition the plan formatter rewrote", async () => {
+    writeInput(
+      ["* The check *must* stay green for __every__ host, see <https://example.com/a>."],
+      [],
+    );
+    const rewritten = (verb: string) =>
+      converted(
+        "## Success Criteria",
+        "",
+        `- The check _${verb}_ stay green for **every** host, see https://example.com/a.`,
+      );
+    rewritten("must");
+    expect(await compared()).toEqual(HELD);
+
+    rewritten("may");
+    expect(await compared()).toEqual(lostOnly("stay green"));
+  });
+
+  it("plan-check accepts a condition with emphasis marks on part of a word", async () => {
+    const PLAIN = "- The gate STOPs on a red and cannot be restarted.";
+    const MARKED = "- The gate **STOP**s on a red and can*not* be re***start***ed.";
+
+    writeInput([MARKED], []);
+    converted("## Success Criteria", "", PLAIN);
+    expect(await compared()).toEqual(HELD);
+
+    // The plan adds the marks, the issue body has none.
+    writeInput([PLAIN], []);
+    converted("## Success Criteria", "", MARKED);
+    expect(await compared()).toEqual(HELD);
+
+    // A changed or missing condition is still refused.
+    writeInput([MARKED], []);
+    converted("## Success Criteria", "", "- The gate STOPs on a green and cannot be restarted.");
+    expect(await compared()).toEqual(lostOnly("on a red"));
+    converted("## Success Criteria", "", "- Another condition.");
+    expect(await compared()).toEqual(lostOnly("on a red"));
+
+    // Underscores inside a name are part of it, not emphasis marks.
+    writeInput(["- The field snake_case_name is kept."], []);
+    converted("## Success Criteria", "", "- The field snake_case_name is kept.");
+    expect(await compared()).toEqual(HELD);
+    converted("## Success Criteria", "", "- The field snakecasename is kept.");
+    expect(await compared()).toEqual(lostOnly("snake_case_name"));
+  });
+
+  it("plan-check ignores a multi-line HTML comment in the criteria", async () => {
+    const hint = [
+      "<!-- How will we know it works?",
+      "Delete this hint before filing.",
+      "- **Decided (owner, date):** an example only.",
+      "-->",
+    ];
+    writeInput([...hint, KEPT], []);
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(HELD);
+
+    // A criterion after the comment closes still counts.
+    writeInput([...hint, KEPT, LOST], []);
+    expect(await compared()).toEqual(lostOnly("A converted plan that lost a line is refused."));
+  });
+
+  it("plan-check accepts rare Markdown forms that change nothing", async () => {
+    /** The criteria lines of the input, then the plan's. */
+    const forms: Array<[string[], string[]]> = [
+      // A bold mark beside an underscore of a name.
+      [["- The **snake**_case_name field is kept."], ["- The snake_case_name field is kept."]],
+      // A wrap before a number, in the plan and in the input.
+      [
+        ["- The gate stops after 30. Then it ends."],
+        ["- The gate stops after", "  30. Then it ends."],
+      ],
+      [
+        ["- The gate stops after", "  30. Then it ends."],
+        ["- The gate stops after 30. Then it ends."],
+      ],
+      // A wrap before a table bar.
+      [["- Run `a | b` to test."], ["- Run `a", "  | b` to test."]],
+      [["- Choose a | b here."], ["- Choose a", "  | b here."]],
+    ];
+    for (const [input, plan] of forms) {
+      writeInput(input, []);
+      converted("## Success Criteria", "", ...plan);
+      expect(await compared(), JSON.stringify([input, plan])).toEqual(HELD);
+    }
+  });
+
+  it("plan-check refuses a change inside rare Markdown forms", async () => {
+    const table = (row: string) => ["| Case | Result |", "|---|---|", row];
+    /** The criteria lines of the input, the changed plan's, and text of the lost condition. */
+    const forms: Array<[string[], string[], string]> = [
+      // A changed number at the start of a wrapped line.
+      [
+        ["- The gate stops after", "  30. Then it ends."],
+        ["- The gate stops after", "  60. Then it ends."],
+        "The gate stops after",
+      ],
+      // Text after an escaped comment marker is visible.
+      [["- Keep \\<!-- a --> here."], ["- Keep \\<!-- b --> here."], "Keep"],
+      // Underscores in two table cells are not one pair of marks.
+      [table("| _a | b_ |"), table("| a | b |"), "_a"],
+      // Marks inside a double-backtick code span are code.
+      [["- Keep ``_a_ ` b`` here."], ["- Keep ``a ` b`` here."], "_a_"],
+      // These asterisks pair with nothing, so Markdown shows them.
+      [["- Pass **kwargs and a*b on."], ["- Pass *kwargs and ab on."], "kwargs"],
+    ];
+    for (const [input, plan, lost] of forms) {
+      writeInput(input, []);
+      converted("## Success Criteria", "", ...plan);
+      expect(await compared(), JSON.stringify([input, plan])).toEqual(lostOnly(lost));
+    }
+  });
+
+  it("plan-check says it could not read an input whose criteria heading the parser misses", async () => {
+    const criteria = ["", "- A b c.", "- D e f.", ""];
+    converted("## Success Criteria", ...criteria);
+    const writeRaw = (...lines: string[]) =>
+      fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+
+    for (const [before, heading] of [
+      // The heading is part of the HTML block that `</details>` starts.
+      [["Build it.", "", "</details>"], "## Success Criteria"],
+      // Markdown accepts no non-breaking space after the `##`.
+      [["Build it.", ""], "##\u00a0Success Criteria"],
+    ] as Array<[string[], string]>) {
+      writeRaw(...before, heading, ...criteria);
+      // The missed heading is the only such line of the input.
+      const at = lineOf("input.md", heading);
+      const r = await compared();
+      expect(r.code, JSON.stringify([before, heading])).toBe(1);
+      expect(r.problems).toEqual([
+        expect.objectContaining({ message: expect.stringContaining("could not read the input") }),
+      ]);
+      expect(r.problems[0].message).toMatch(new RegExp(`\\b${at}\\b`));
+    }
+
+    // Control: a heading inside a closed code block or a comment is no heading.
+    writeRaw(
+      ...["```md", "## Success Criteria", "- X y z.", "```", ""],
+      ...["<!--", "## Success Criteria", "- Q r s.", "-->", ""],
+      "## Success Criteria",
+      ...criteria,
+    );
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check refuses a change in a wide table row, a link title or a decision below a table", async () => {
+    const table = (row: string) => ["| Case | Result |", "|---|---|", row];
+    const link = (title: string) => [`- See [https://a.b/c](https://a.b/c "${title}").`];
+    const decided = "**Decided (owner, x):** Keep it.";
+    /**
+     * The input's criteria and the lines below its open questions, the plan's unchanged and changed
+     * lines, and text of the lost condition.
+     */
+    const forms: Array<[string[], string[], string[], string[], string]> = [
+      // A `|` in a code span without a backslash makes a cell beyond the header.
+      [
+        table("| x | Run `a | b` then stop |"),
+        [],
+        table("| x | Run `a | b` then stop |"),
+        table("| x | Run `a | b` then go on |"),
+        "then stop",
+      ],
+      // The title of a link whose text equals its address.
+      [link("one"), [], link("one"), link("two"), "https://a.b/c"],
+      // Markdown reads a line directly below a table as one more row. This table is no criterion,
+      // so only the decision counts.
+      [[KEPT], [...table("| c | d |"), decided], [KEPT, "", decided], [KEPT], "Keep it."],
+    ];
+    for (const [criteria, below, same, changed, lost] of forms) {
+      writeInput(criteria, below);
+      converted("## Success Criteria", "", ...same);
+      expect(await compared(), JSON.stringify([criteria, same])).toEqual(HELD);
+      converted("## Success Criteria", "", ...changed);
+      expect(await compared(), JSON.stringify([criteria, changed])).toEqual(lostOnly(lost));
+    }
+  });
+
+  it("plan-check accepts a link text with emphasis and an escaped bracket", async () => {
+    const see = (text: string) => `- See [${text} page](https://a.b/c).`;
+    writeInput([see("the **a** \\[b\\]")], []);
+    converted("## Success Criteria", "", see("the a \\[b\\]"));
+    expect(await compared()).toEqual(HELD);
+
+    // A changed link text is still refused.
+    converted("## Success Criteria", "", see("the a \\[c\\]"));
+    expect(await compared()).toEqual(lostOnly("See"));
+  });
+
+  it("plan-check says it could not read an input whose open code block is closed by a later one", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+    // The indented closing marks leave the list item, so they open a block that hides the criteria.
+    const open = ["1. Run the command:", "   ```bash", "npm test", "   ```", ""];
+    const criteria = ["## Success Criteria", "", "- A b c.", "- D e f.", ""];
+
+    for (const marks of ["```js", "```"]) {
+      writeLines(...open, ...criteria, marks, "x();", "```");
+      // The first missed line of the input is the hidden heading.
+      const at = lineOf("input.md", "## Success Criteria");
+      expect(await compared(), marks).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check reports a missed heading between comment marks that are no comment", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+
+    // Marks in a code span, or behind a backslash, open no comment.
+    for (const opening of ["Write `<!--` here.", "Write \\<!-- here."]) {
+      // The heading is part of the HTML block that `</details>` starts.
+      writeLines(
+        ...[opening, "", "</details>"],
+        ...["## Success Criteria", "", "- A b c.", "- D e f.", ""],
+        "End it with `-->`.",
+      );
+      const at = lineOf("input.md", "## Success Criteria");
+      expect(await compared(), opening).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check accepts a criteria heading quoted in an indented or a four-mark code block", async () => {
+    converted("## Success Criteria", "", "- A b c.", "- D e f.");
+    const criteria = ["", "## Success Criteria", "", "- A b c.", "- D e f.", ""];
+
+    for (const quoted of [
+      // The four marks close only at four marks, so the three-mark block inside is text.
+      ["````md", "```md", "## Success Criteria", "- X y z.", "```", "````"],
+      // An indented block has no closing marks to miss.
+      ["    ## Success Criteria", "    - X y z."],
+    ]) {
+      writeLines("Build it.", "", ...quoted, ...criteria);
+      expect(await compared(), JSON.stringify(quoted)).toEqual(HELD);
+    }
+  });
+
+  it("plan-check accepts a bold Success criteria line that is no heading", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+
+    // A line without a `#` is no missed heading.
+    for (const line of ["- **Success criteria:**", "**Success Criteria**"]) {
+      writeLines("Build it.", "", line);
+      expect(await compared(), line).toEqual(HELD);
+    }
+
+    // Control: the heading that `</details>` hides holds a `#`, so it is still reported.
+    writeLines("Build it.", "", "</details>", "## Success Criteria", "", "- A b c.");
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  /** An input as `bkit workflow input` writes it: each part under its own heading. */
+  const writeParts = (...parts: Array<[heading: string, ...lines: string[]]>) =>
+    fs.writeFileSync(
+      path.join(cwd, "input.md"),
+      parts.map(([heading, ...lines]) => `## ${heading}\n\n${lines.join("\n")}\n`).join("\n"),
+    );
+  const PROMPT = "Session Prompt — this run's, newer than everything below";
+  const DESCRIPTION = "Issue description — oldest";
+  const FIRST_COMMENT = "Issue comment — posted 2026-12-28T09:00:00Z";
+  const LAST_COMMENT = "Issue comment — posted 2026-12-29T09:00:00Z";
+  const PLAN_PART = "Plan — docs/plans/202612/1316-x-plan.md — last committed 2026-12-29T10:00:00Z";
+  /** A code block that no line of its part closes. */
+  const LEFT_OPEN = ["The log ends here:", "", "```text", "npm test"];
+
+  it("plan-check still finds a lost criterion after an unclosed fence in an earlier part", async () => {
+    // The open block hides the later criteria, so the check stops at their heading.
+    for (const earlier of [DESCRIPTION, FIRST_COMMENT]) {
+      writeParts(
+        [PROMPT, "Build it."],
+        [earlier, ...LEFT_OPEN],
+        [LAST_COMMENT, "## Success Criteria", "", KEPT, LOST],
+      );
+      const at = lineOf("input.md", "## Success Criteria");
+      converted("## Success Criteria", "", KEPT);
+      expect(await compared(), earlier).toEqual(unreadAt(at));
+      converted("## Success Criteria", "", KEPT, LOST);
+      expect(await compared(), earlier).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check reads the criteria after a session prompt that leaves a code fence open", async () => {
+    writeParts(
+      [PROMPT, ...LEFT_OPEN],
+      [DESCRIPTION, "### Success Criteria", "", KEPT, LOST],
+      [LAST_COMMENT, "```md", "## Success Criteria", "- X y z.", "```"],
+    );
+    // A later block's closing marks end the open one, so the check stops at the hidden heading.
+    const at = lineOf("input.md", "### Success Criteria");
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(unreadAt(at));
+    converted("## Success Criteria", "", KEPT, LOST);
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check reads the existing plan's criteria after a comment that leaves a code fence open", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [DESCRIPTION, "### Success Criteria", "", "- A criterion the plan replaced."],
+      [FIRST_COMMENT, ...LEFT_OPEN],
+      [PLAN_PART, "# X Implementation Plan", "", "## Success Criteria", "", KEPT, LOST],
+    );
+    // The open block hides the plan's heading, two lines below its title, so the check stops there.
+    const at = lineOf("input.md", "# X Implementation Plan") + 2;
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(unreadAt(at));
+    converted("## Success Criteria", "", KEPT, LOST);
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check says it could not read an input whose code block holds a line that leaves its list item", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [
+        DESCRIPTION,
+        ...["1. Run the command:", "   ```bash", "npm test", "   ```", ""],
+        ...["## Success Criteria", "", KEPT, LOST],
+      ],
+    );
+    converted("## Success Criteria", "", KEPT);
+    // The hidden heading is the first missed line, counted from the start of the file.
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check says it could not read an input whose code block closes outside its list item", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [
+        DESCRIPTION,
+        ...["- Run the command:", "  ```", "  npm test", "```", ""],
+        ...["## Success Criteria", "", KEPT, LOST],
+      ],
+    );
+    converted("## Success Criteria", "", KEPT);
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check ignores a comment that runs on after text or a list marker", async () => {
+    converted("## Success Criteria", "", "- A b c. Then d.", "- e");
+
+    for (const lines of [
+      ["- A b c. <!-- hint one", "  hint two --> Then d.", "- e"],
+      ["- A b c. <!-- hint one", "  hint two", "  hint three -->", "  Then d.", "- e"],
+      ["- A b c. Then d.", "- <!-- hint one", "  hint two -->", "- e"],
+    ]) {
+      writeInput(lines, []);
+      expect(await compared()).toEqual(HELD);
+    }
+
+    // A marker that no `-->` closes before the next item hides nothing.
+    writeInput(["- A b c. Then d. <!--", "- A converted plan --> is refused.", "- e"], []);
+    expect(await compared()).toEqual({
+      code: 1,
+      problems: [
+        expect.objectContaining({ message: expect.stringContaining("<!--") }),
+        expect.objectContaining({ message: expect.stringContaining("A converted plan") }),
+      ],
+    });
+  });
+
+  it("plan-check ignores a comment block in every container and hides no condition after it", async () => {
+    /** The lines before a comment block, its opening prefix and the prefix of its later lines. */
+    const forms: Array<[string[], string, string]> = [
+      [["- A b c.", ""], "", ""],
+      [["- A b c.", ""], " ", ""],
+      [["- A b c."], "- ", "  "],
+      [["- A b c."], "-\t", "\t"],
+      [["- A b c."], "10. ", "    "],
+      [["- A b c."], "  ", "  "],
+      [["- A b c."], "  - ", "    "],
+      [["- A b c.", ""], "> ", "> "],
+      [["- A b c.", ""], "> - ", ">   "],
+      [["- A b c."], "- > ", "  > "],
+    ];
+    for (const [before, open, next] of forms) {
+      for (const inner of ["", "- x y", "```", "## Notes", "| x |", DECIDED]) {
+        converted("## Success Criteria", "", "- A b c.", "- D e f.");
+        const comment = [`${open}<!-- hint`, next + inner, `${next}hint -->`];
+        writeInput([...before, ...comment, "- D e f."], []);
+        expect(await compared(), JSON.stringify(comment)).toEqual(HELD);
+
+        // The text after the closing marker still counts.
+        const tail = [...comment.slice(0, 2), `${next}hint --> G h i.`];
+        writeInput([...before, ...tail, "- D e f."], []);
+        expect(await compared(), JSON.stringify(tail)).toEqual(lostOnly(": G h i."));
+      }
+
+      // A marker with no `-->` of its own hides neither the next item nor a later comment's text.
+      converted("## Success Criteria", "", "- A b c.", `${open}<!-- hint`, "");
+      writeInput([...before, `${open}<!-- hint`, "", "- D e f.", "", "<!-- note -->"], []);
+      expect(await compared(), JSON.stringify(open)).toEqual(lostOnly(": D e f."));
+    }
+
+    // A list item ends its comment, whatever follows further down.
+    converted("## Success Criteria", "", "- A b c.", "- <!-- hint");
+    writeInput(["- A b c.", "- <!-- hint", "- D e f. --> G"], []);
+    expect(await compared()).toEqual(lostOnly("D e f."));
+  });
+
+  it("plan-check ends a comment inside a paragraph with that paragraph", async () => {
+    converted("## Success Criteria", "", "- A b c. Then d.");
+    for (const lines of [
+      ["- A b c. <!-- hint", "| x |", "  hint --> Then d."],
+      ["- A b c. <!-- hint", `  ${DECIDED.slice(2)}`, "  --> Then d."],
+      ["- [ ] A b c. <!-- hint", "hint --> Then <!-- x --> d."],
+      ["> A b c. <!-- hint", "> hint --> Then d."],
+    ]) {
+      writeInput(lines, []);
+      expect(await compared(), JSON.stringify(lines)).toEqual(HELD);
+    }
+
+    for (const rest of [
+      ["", "  hint -->"],
+      ["  - x y", "  hint -->"],
+      ["  ```", "  hint -->", "  ```"],
+      ["> hint -->"],
+      ["  x y <!-- z -->"],
+    ]) {
+      converted("## Success Criteria", "", "- A b c. <!-- hint", ...rest);
+      writeInput(["- A b c. <!-- hint", ...rest, "- D e f."], []);
+      expect(await compared(), JSON.stringify(rest)).toEqual(lostOnly(": D e f."));
+    }
+  });
+
+  it("plan-check ends a code fence with the quote or list item it opens in", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+    for (const lines of [
+      // Never closed: the fence ends with its container.
+      ["> ```", "> error text", "", "More text."],
+      ["> ~~~", "> error text", "More text."],
+      ["- ```", "  error text", "", "More text."],
+      ["- step", "", "  ```", "  error text", "- next"],
+      ["1. > ```", "   > error text", "   More text."],
+      ["> - ```", ">   error text", "> More text."],
+      ["- - ```", "    error text", "  - next"],
+      // Closed: the fence after a marker opens on that line.
+      ["- ```js", "  x", "  ```"],
+      ["10. ~~~", "    x", "", "    ~~~"],
+      ["> - ```", ">   x", ">   ```"],
+      // The closing marks of another container are text or a new fence.
+      ["```", "> ```", "- ```", "```"],
+      ["> ```", "```", "x", "```"],
+      ["- ```", "```", "x", "```"],
+      // Not a fence: indented code, or text of the open paragraph.
+      ["Text.", "", "    ```", "", "More text."],
+      ["The total is", "14. ```"],
+      ["-", "", "  ```", "x", "```"],
+      ["    code", "2. ```", "   x", "   ```"],
+      ["- z", "````", "x", "````"],
+      // A comment kept as text ends the fence that opens in it.
+      ["<!-- hint", "```", "<!-- note -->"],
+    ]) {
+      for (const heading of ["## Success Criteria", "### Success Criteria"]) {
+        fs.writeFileSync(
+          path.join(cwd, "input.md"),
+          [...lines, "", heading, "", "- A b c.", "- D e f.", ""].join("\n"),
+        );
+        expect(await compared(), JSON.stringify(lines)).toEqual(lostOnly(": D e f."));
+      }
+    }
+  });
+
+  it("plan-check reads on after a quoted heading in the criteria", async () => {
+    for (const title of ["Notes", "Success Criteria"]) {
+      const quote = ["- A b c.", "", `> ## ${title}`, ">", "> - x"];
+      converted("## Success Criteria", "", ...quote);
+      writeInput([...quote, "", "- D e f."], []);
+      expect(await compared(), title).toEqual(lostOnly(": D e f."));
+    }
+
+    // Neither does an indented heading end the section, and the plan formatter may move it.
+    converted("## Success Criteria", "", "- A b c.", "", "### Notes");
+    writeInput(["- A b c.", "", " ### Notes", "", "- D e f."], []);
+    expect(await compared()).toEqual(lostOnly(": D e f."));
+  });
+
+  it("plan-check refuses a condition with words added before or after it", async () => {
+    const condition = "The refusal lifts for every host";
+    writeInput([`- ${condition}`], []);
+    const plan = (...lines: string[]) => converted("## Success Criteria", "", ...lines);
+
+    plan(`- ${condition}`);
+    expect(await compared()).toEqual(HELD);
+
+    for (const changed of [
+      [`- ${condition} except Codex and OpenCode, which stay refused`],
+      [`- Not needed: ${condition}`],
+      // The exception sits on the item's wrapped line.
+      [`- ${condition}`, "  except Codex and OpenCode, which stay refused"],
+    ]) {
+      plan(...changed);
+      expect(await compared()).toEqual(lostOnly(condition));
+    }
+
+    // Under `### Dropped`, the link to the replacing comment may follow it.
+    plan("### Dropped", "", `- ${condition} https://github.com/o/r/issues/1#issuecomment-2`);
+    expect(await compared()).toEqual(HELD);
+
+    writeInput([], [DECIDED]);
+    plan(`${DECIDED} Except on Codex.`);
+    expect(await compared()).toEqual(lostOnly("An interrupted takeover keeps today's fallback."));
+  });
+
   it("plan-check refuses a task without DONE WHEN", async () => {
     write("plan.md", groupBlock(1, okTask(1), taskBlock(2, testFirstField(1))));
     const r = await check();

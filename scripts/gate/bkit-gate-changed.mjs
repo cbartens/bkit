@@ -616,6 +616,43 @@ export function writeStaticJunit(reportDir, stage, xml) {
   return target;
 }
 
+/** The modification time of each JUnit report under `reportDir` that holds a failing case. */
+function failingReports(reportDir) {
+  const found = new Map();
+  if (!reportDir || !fs.existsSync(reportDir)) return found;
+  for (const name of fs.readdirSync(reportDir, { recursive: true })) {
+    if (!name.endsWith(".xml")) continue;
+    const file = path.join(reportDir, name);
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    if (stat?.isFile() && /<(?:failure|error)\b/.test(fs.readFileSync(file, "utf-8")))
+      found.set(file, stat.mtimeNs);
+  }
+  return found;
+}
+
+/**
+ * Returns `stage(name, code)`, called right after each stage runs: a non-zero code adds `name` to
+ * `failed` and, when the stage wrote no failing case into `reportDir`, writes one that names it.
+ */
+function stageRecorder(reportDir, failed) {
+  let seen = failingReports(reportDir);
+  return (name, code) => {
+    if (code !== 0) {
+      failed.push(name);
+      const reported = [...failingReports(reportDir)].some(
+        ([file, time]) => seen.get(file) !== time,
+      );
+      if (!reported)
+        writeStaticJunit(
+          reportDir,
+          `stage-${name.replace(/[^\w.-]/g, "-")}`,
+          buildStaticJunitXml(name, [], { exitCode: code }),
+        );
+    }
+    seen = failingReports(reportDir);
+  };
+}
+
 function runStaticStage(
   stage,
   cmd,
@@ -714,9 +751,7 @@ function runCli() {
     reportDir && kind !== "vitest" ? path.join(reportDir, `${kind}-${process.pid}.xml`) : "";
 
   const failed = [];
-  const stage = (name, code) => {
-    if (code !== 0) failed.push(name);
-  };
+  const stage = stageRecorder(reportDir, failed);
 
   if (plan.fullVitestUnit) {
     stage(

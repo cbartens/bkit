@@ -20,6 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Lexer, lexer, walkTokens } from "marked";
 import { BKIT_GATE_CHANGED_SCRIPT, BKIT_LINT_FILE_SCRIPT, BKIT_TEST_FILE_SCRIPT, } from "../../install/manifest.js";
 import { clampLogPath } from "../../ledgers/clamp-log.js";
 import { COMPACT_LEDGERS } from "../../ledgers/compact.js";
@@ -37,7 +38,7 @@ import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 import { RED_PROVEN, RED_STEP, baselineDiff, blobText, blockHash, isGitObjectSha, isNamedCase, judgeGreen, judgeRed, lineDiff, redKey, resolveContainedPath, sameTestName, testBlock, testSpan, } from "./test-identity.js";
 import { activeRunStart } from "./counters.js";
-import { resolveGroupStartSha } from "./open-decision.js";
+import { planTakeovers, resolveGroupStartSha } from "./open-decision.js";
 import { BKIT_LOAD_CHECKED, FAILED_TESTS_CAP, REPORT_ENV, caseLabel, checkoutRelPath, failedTestsField, fileHash, inventoryJunitReports, reportFailures, publishTargetProblem, resolveLoadBudgetS, resolvePreservingLeaf, resolveSpanTestMs, appendTestSpan, runGateUnderLock, runTestFile, runToLog, testsLockStatus, waitForRoom, } from "./junit.js";
 import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
@@ -540,7 +541,7 @@ export function redEntries(file, workflow, group, isLiveProof) {
     }
     return out;
 }
-export { runPlanPath } from "./open-decision.js";
+export { planTakeovers, runPlanPath } from "./open-decision.js";
 /**
  * The lock's baseline per planned test, from the status rows in order: every `build-tests-red`
  * entry (a proven red is never replaced by an unproven result for the same lines); the latest
@@ -910,39 +911,203 @@ function ledgerRowProblems(root, text) {
         },
     ];
 }
+/** An HTML comment, up to the first `-->` that no other `<!--` precedes. */
+const COMMENT = /<!--(?:-?>|(?:(?!<!--)[\s\S])*?-->)/g;
+/** A line with only the words `Success Criteria` and marks, and one that starts an owner decision. */
+const CRITERIA_LINE = /^[^\p{L}\p{N}]*Success\s+Criteria[^\p{L}\p{N}]*$/iu;
+const DECIDED_LINE = /^(?:[^\p{L}\p{N}]|\d+[.)]|\[[xX]\])*Decided\s+\(owner/u;
+/**
+ * A fenced code block with closing marks and no line that opens another block, also behind list or
+ * quote marks: closing marks below such a line belong to that other block.
+ */
+const CLOSED_CODE = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(?:(?!\n(?:[ \t>*+-]|\d+[.)])*\1[`~]*\s*[^\s`~])[\s\S])*\n {0,3}\1[`~]*\s*$/;
+/**
+ * Inline Markdown as its visible text: no comments, emphasis marks or escapes. Code spans and
+ * other marks stay as written. A link keeps its address and title, unless its text is the address
+ * and it has no title.
+ */
+function inlineText(tokens) {
+    const parts = tokens.map((token) => {
+        if (token.type === "br")
+            return "\n";
+        if (token.type === "checkbox")
+            return "";
+        if (token.type === "html")
+            return token.raw.replace(COMMENT, "");
+        if (token.type === "escape")
+            return token.text;
+        const inner = "tokens" in token ? inlineText(token.tokens ?? []) : "";
+        if (token.type === "strong" || token.type === "em")
+            return inner;
+        if (token.type === "link") {
+            if (!token.raw.startsWith("[") || (inner === token.href && !token.title))
+                return inner;
+            return `[${inner}](${token.href}${token.title ? ` "${token.title}"` : ""})`;
+        }
+        if (inner === "" || !("text" in token))
+            return token.raw;
+        return token.raw.replace(token.text, () => inner);
+    });
+    return parts.join("");
+}
+/**
+ * The headings and items of a Markdown text in order. An item is a paragraph, table row or code
+ * line; a line that starts with `Decided (owner` starts its own. A heading that is underlined or
+ * inside a quote or list is an item, and an indented one is left out. A comment that is never
+ * closed stays as text. An indented code block is always closed, and one left open keeps its empty
+ * lines, so that it always has an item.
+ */
+function markdownBlocks(tokens, nested = false) {
+    const items = (lines, closed) => lines.flatMap((line) => line.trim() || closed === false ? [{ item: line.trim().replace(/\s+/g, " "), closed }] : []);
+    return tokens.flatMap((token) => {
+        if (["space", "hr", "checkbox"].includes(token.type))
+            return [];
+        if (token.type === "heading" && !nested && /^ *#/.test(token.raw))
+            return token.raw.startsWith("#")
+                ? [{ level: token.depth, title: inlineText(token.tokens ?? []).trim() }]
+                : [];
+        if (token.type === "list")
+            return markdownBlocks(token.items, true);
+        if (token.type === "blockquote" || token.type === "list_item")
+            return markdownBlocks(token.tokens ?? [], true);
+        if (token.type === "table") {
+            // Read from the raw lines, because the token drops the cells beyond the header.
+            const cell = (raw) => inlineText(Lexer.lexInline(raw.replaceAll("\\|", "|").trim())).replaceAll("|", "\\|");
+            const row = (line) => {
+                const cells = line.split(/(?<!\\)\|/).map(cell);
+                return cells.join(" | ").replace(/^ \| |[ |]+$/g, "");
+            };
+            const lines = token.raw.trim().split("\n");
+            return items([lines[0], ...lines.slice(2)].map(row));
+        }
+        if (token.type === "code") {
+            const closed = token.codeBlockStyle === "indented" || CLOSED_CODE.test(token.raw);
+            return items(token.text.split("\n"), closed);
+        }
+        if (token.type === "html" && /^ *<!--/.test(token.raw)) {
+            // At most one leading space, so that the text after an indented comment is no code block.
+            const rest = token.raw.replace(COMMENT, "").replace(/^ +/, " ");
+            return markdownBlocks(lexer(rest.replaceAll("<!--", "\\<!--")), nested);
+        }
+        const text = inlineText("tokens" in token ? (token.tokens ?? []) : [token]);
+        return items(text.split(/\n(?=\s*Decided \(owner)/));
+    });
+}
+/**
+ * The accepted conditions of a build input file: each item of its last `Success Criteria`
+ * section, and each item anywhere in it that starts with `Decided (owner`. `read` counts those
+ * items and the `Success Criteria` lines read as a heading or a criterion. It also counts those
+ * lines in closed code, but only when the input leaves no code block open.
+ */
+function acceptedConditions(input) {
+    let criteria = [];
+    const decided = [];
+    let read = 0;
+    /** The heading level of the open `Success Criteria` section; 0 outside one. */
+    let level = 0;
+    const blocks = markdownBlocks(lexer(input));
+    const open = blocks.some((block) => "item" in block && block.closed === false);
+    for (const block of blocks) {
+        if ("title" in block) {
+            if (CRITERIA_LINE.test(block.title)) {
+                read++;
+                level = block.level;
+                criteria = [];
+            }
+            else if (block.level <= level)
+                level = 0;
+        }
+        else if (block.item.startsWith("Decided (owner")) {
+            read++;
+            decided.push(block.item);
+        }
+        else {
+            if (level > 0 && block.item)
+                criteria.push(block.item);
+            if (CRITERIA_LINE.test(block.item) && (level > 0 || (block.closed && !open)))
+                read++;
+        }
+    }
+    return { conditions: [...new Set([...criteria, ...decided])], read };
+}
+/**
+ * A Markdown text without the comments that the parser reads as such, each line in its place. For
+ * the parser, each comment starts with its own position, which shows the ones that it returns.
+ */
+function withoutComments(text) {
+    const placed = text.replace(COMMENT, (c, at) => c.replace(/^<!--(?!-?>)/, `$&${at}:`));
+    let read = "";
+    walkTokens(lexer(placed), (token) => {
+        if (token.type === "html")
+            read += token.raw.match(COMMENT)?.join("") ?? "";
+    });
+    return text.replace(COMMENT, (c, at) => (read.includes(`<!--${at}:`) ? c.replace(/./g, "") : c));
+}
+/**
+ * The number of the first input line outside the parser's comments that looks like a
+ * `Success Criteria` heading or an owner decision but that the reader misses: the reader's count
+ * stays the same when the line's words are changed. Only a line with a `#` looks like a heading. A
+ * line also counts when it looks like one without the comment marks that the parser reads as text,
+ * such as those in a code block.
+ */
+function unreadLine(input, read) {
+    const lines = input.split(/\r\n|\r|\n/);
+    const text = lines.join("\n");
+    const bare = text.replace(COMMENT, (c) => c.replace(/./g, ""));
+    const shown = [withoutComments(text), bare].map((t) => t.split("\n"));
+    const looks = (l) => (l.includes("#") && CRITERIA_LINE.test(l)) || DECIDED_LINE.test(l);
+    const at = lines.findIndex((_, i) => {
+        if (!shown.some((s) => looks(s[i])))
+            return false;
+        const changed = lines.map((l, j) => (j === i ? l.replace(/Success|Decided/gi, "x") : l));
+        return acceptedConditions(changed.join("\n")).read === read;
+    });
+    return at < 0 ? undefined : at + 1;
+}
+/** The text a `### Dropped` item may add after its condition: a link to the replacing comment. */
+const REPLACEMENT_LINK = /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?:by|in)\s*:?\s*)?(?:\[[^\]]*\]\()?https?:\/\/[^\s)]+[).]*$/i;
+/**
+ * One plan-check problem for each accepted condition of the input that no whole plan item holds,
+ * or only one for an input the reader misses a line of. An item under `Dropped` may add a link to
+ * the replacing comment.
+ */
+function acceptedProblems(input, plan) {
+    const { conditions, read } = acceptedConditions(input);
+    const unread = unreadLine(input, read);
+    if (unread !== undefined)
+        return [
+            {
+                line: 1,
+                kind: "accepted",
+                message: `could not read the input: its line ${unread} looks like a Success Criteria heading or an owner decision, but Markdown does not read it as one — correct that line or the lines above it in the input`,
+            },
+        ];
+    const held = new Set();
+    const dropped = [];
+    let level = 0;
+    for (const block of markdownBlocks(lexer(plan))) {
+        if ("title" in block) {
+            if (/^\**Dropped\**:?$/i.test(block.title))
+                level = block.level;
+            else if (block.level <= level)
+                level = 0;
+            continue;
+        }
+        held.add(block.item);
+        if (level > 0)
+            dropped.push(block.item);
+    }
+    return conditions
+        .filter((condition) => !held.has(condition) &&
+        !dropped.some((item) => item.startsWith(condition) && REPLACEMENT_LINK.test(item.slice(condition.length))))
+        .map((condition) => ({
+        line: 1,
+        kind: "accepted",
+        message: `the plan lost an accepted condition of the input — copy it word for word: ${condition}`,
+    }));
+}
 /** The caps as the plan-check report and help state them. */
 export const capsText = (c) => `${c.maxPerGroup} tasks and ${c.maxTestsPerGroup} TEST FIRST tests per group; ${c.maxTestsPerTask} tests across ${c.maxTestFilesPerTask} test files per task`;
-/**
- * Every planned test a later task names that an earlier task (plan order, done tasks
- * included) also names in the same file: the later task takes the test over. `from` is
- * the nearest earlier task naming it. Paths compare posix-normalized; names compare per
- * `sameTestName`.
- */
-export function planTakeovers(text) {
-    const seen = [];
-    const out = [];
-    for (const t of parsePlanBlocks(text).tasks) {
-        const mine = t.testFirst?.tests ?? [];
-        for (const x of mine) {
-            const test = path.posix.normalize(x.test);
-            const owner = [...seen]
-                .reverse()
-                .find((s) => s.test === test && sameTestName(s.name, x.name));
-            if (owner !== undefined)
-                out.push({
-                    task: t.task,
-                    from: owner.task,
-                    test,
-                    name: x.name,
-                    line: x.line,
-                    sameGroup: owner.group === t.group,
-                });
-        }
-        for (const x of mine)
-            seen.push({ task: t.task, group: t.group, test: path.posix.normalize(x.test), name: x.name });
-    }
-    return out;
-}
 /**
  * Planned tests of open tasks whose name a test in their file already carries: the tests
  * step cannot write a new test under that name, so it either updates the existing one or
@@ -3412,6 +3577,11 @@ export const testsCommand = {
                     help: "also refuse a plan whose `**Ledger rows:**` line is absent, unfilled or names a key with no docs/decisions.jsonl or docs/deferrals.jsonl row (the `ledgers check` test)",
                 },
                 {
+                    name: "input",
+                    type: "string",
+                    help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. An input is refused as unreadable, with the line number, when a `Success Criteria` line with a `#` or a `Decided (owner` line is not read as such",
+                },
+                {
                     name: "no-packing",
                     type: "boolean",
                     help: "skip the adjacent-group packing check (mid-build checks)",
@@ -3421,7 +3591,7 @@ export const testsCommand = {
                 plan: "the plan file checked (as given)",
                 groups: "[{group, title, tasks, tests, kb}]: each group's tasks, planned TEST FIRST tests and size",
                 tasks: "[{task, group, tests, files}]: each task's planned tests and distinct test files",
-                problems: "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
+                problems: "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) | accepted (--input only: a lost condition, or an input line the check could not read) — each refuses the plan",
                 existence: "[{line, task, message}]: READ / UPDATE / DELETE files or symbols not found; refuses only with --existence=refuse",
                 existing: "[{line, task, test, name}]: planned tests of open tasks whose name a test in their file already carries, takeovers left out; reported only, never refuses",
                 takeovers: "[{task, from, test, name, line, sameGroup}]: planned tests a later task names that an earlier task (`from`, the nearest) also names; reported only, never refuses",
@@ -3445,6 +3615,13 @@ export const testsCommand = {
                 });
                 if (ctx.flags.ledgerRows === true)
                     problems.push(...ledgerRowProblems(toplevel(ctx.cwd), text));
+                const input = str(ctx.flags.input);
+                if (input !== undefined) {
+                    const inputAbs = path.resolve(ctx.cwd, input);
+                    if (!fs.statSync(inputAbs, { throwIfNoEntry: false })?.isFile())
+                        throw new CommandError(EXIT.USAGE, `--input ${input} does not exist`);
+                    problems.push(...acceptedProblems(fs.readFileSync(inputAbs, "utf-8"), text));
+                }
                 const existence = planExistence(text, toplevel(ctx.cwd));
                 const existing = existingTestNames(text, toplevel(ctx.cwd));
                 const takeovers = planTakeovers(text);

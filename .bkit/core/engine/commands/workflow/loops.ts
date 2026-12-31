@@ -1,13 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CommandError, EXIT, runGit, type CommandSpec } from "../lib.js";
-import { repeatTests } from "../../ledgers/status.js";
+import { repeatTests, type StatusRow } from "../../ledgers/status.js";
 import { limitOf, loopProgress, usedFixRounds } from "./counters.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import {
   checkoutOf,
   decisionHeader,
   gateRerunAtCounts,
+  readRunPlan,
   resolveGroupStartSha,
   runPlanPath,
   SOURCE_PATHS,
@@ -16,6 +17,8 @@ import { resolveBkitBinary } from "./repo.js";
 import { stepBase } from "./step-base.js";
 import { WORKFLOW_STEPS } from "./step-table.js";
 import { FILE_FLAG, GROUP_FLAG, readStatusRows, positiveInt } from "./status.js";
+import { parsePlanBlocks } from "./plan-blocks.js";
+import { safeRelative, sameTestName } from "./test-identity.js";
 
 export {
   LOOPS,
@@ -29,6 +32,60 @@ export {
 } from "./loop-defs.js";
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+/**
+ * Whether a red gate's `test-run` row names failing tests (`{file} > {name}`), the list is whole,
+ * and an unticked task of a group after `group` names each one in TEST FIRST. One planned test
+ * covers at most one failing test: a name that fits several covers none.
+ */
+function redOnLaterTestsOnly(
+  gate: StatusRow,
+  statusPath: string,
+  group: number,
+  root: string,
+): boolean {
+  const { failedTests } = gate;
+  if (!Array.isArray(failedTests) || failedTests.length === 0) return false;
+  if (gate.failedTestsTruncated === true) return false;
+  const plan = readRunPlan(statusPath);
+  if (plan === null) return false;
+  const later = parsePlanBlocks(plan.text)
+    .tasks.filter((t) => !t.done && t.group > group)
+    .flatMap((t) => t.testFirst?.tests ?? []);
+  const listed = runGit(root, ["ls-files", "-z"]);
+  const tracked = listed.ok ? listed.stdout.split("\0").filter(Boolean) : [];
+  const real = (file: string) => (fs.existsSync(file) ? fs.realpathSync(file) : file);
+  // The tracked file a reported path names: itself, else the only one ending in it.
+  const trackedAs = (file: string) => {
+    const absolute = path.isAbsolute(file);
+    const rel = safeRelative(absolute ? path.relative(real(root), real(file)) : file);
+    if (rel === null) return null;
+    if (tracked.includes(rel)) return rel;
+    if (absolute) return null;
+    const hits = tracked.filter((t) => t.endsWith(`/${rel}`));
+    return hits.length === 1 ? hits[0]! : null;
+  };
+  // `node --test` joins nested suites with a dot, so suite parts compare with ` > ` read as `.`.
+  const dotted = (name: string) => {
+    const parts = name.split(" > ");
+    const own = parts.pop()!;
+    return parts.length > 0 ? `${parts.join(".")} > ${own}` : own;
+  };
+  const fits = (planned: (typeof later)[number], label: unknown) => {
+    const [file, ...name] = String(label).split(" > ");
+    const test = path.posix.normalize(planned.test);
+    return (
+      (test === path.posix.normalize(file!) || test === trackedAs(file!)) &&
+      // Only a `node --test` label names an absolute path and holds a dot-joined suite.
+      (path.isAbsolute(file!)
+        ? sameTestName(dotted(planned.name), dotted(name.join(" > ")))
+        : sameTestName(planned.name, name.join(" > ")))
+    );
+  };
+  return failedTests.every((label) =>
+    later.some((t) => fits(t, label) && failedTests.filter((other) => fits(t, other)).length === 1),
+  );
+}
 
 export const loopsCommand: CommandSpec = {
   noun: "loops",
@@ -198,9 +255,9 @@ export const loopsCommand: CommandSpec = {
               }),
           );
         const known = ["PASS", "CONCERNS", "FAIL"].includes(String(check.verdict));
-        const clean =
-          (check.verdict === "PASS" || (check.verdict === "CONCERNS" && check.failures === 0)) &&
-          gateVerdict !== "FAIL";
+        const checkClean =
+          check.verdict === "PASS" || (check.verdict === "CONCERNS" && check.failures === 0);
+        const clean = checkClean && gateVerdict !== "FAIL";
         const progress = loopProgress(
           file,
           root,
@@ -244,7 +301,14 @@ export const loopsCommand: CommandSpec = {
               fixed = decisionHeader(fs.readFileSync(target, "utf8")).Fixed;
           }
           next = fixed !== "0" && changed ? "continue" : "pause";
-        } else if (gateRerun && gateVerdict === "PASS") next = "continue";
+        } else if (
+          name === "verify" &&
+          gate?.verdict === "FAIL" &&
+          checkClean &&
+          redOnLaterTestsOnly(gate, file, group!, root)
+        )
+          next = "continue";
+        else if (gateRerun && gateVerdict === "PASS") next = "continue";
         else if (gateRerun) next = exhausted ? "pause" : "fix";
         else if (clean) next = "continue";
         else if (

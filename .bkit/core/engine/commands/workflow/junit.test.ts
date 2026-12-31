@@ -63,6 +63,28 @@ describe("parseJunit", () => {
   });
 });
 
+describe("caseLabel", () => {
+  it("caseLabel names the suite of a node test and leaves a test outside a suite alone", () => {
+    const label = (attributes: string) =>
+      caseLabel(parseJunit(report(`<testcase name="deep" ${attributes}/>`))[0]!);
+    const file = "/repo/a.test.mjs";
+
+    expect(label(`classname="other suite" file="${file}"`)).toBe(`${file} > other suite > deep`);
+    // `node --test` joins nested suites with a dot.
+    expect(label(`classname="outer.inner" file="${file}"`)).toBe(`${file} > outer.inner > deep`);
+
+    // `node --test` writes `test` for a test outside a suite.
+    expect(label(`classname="test" file="${file}"`)).toBe(`${file} > deep`);
+    expect(label(`classname="${file}" file="${file}"`)).toBe(`${file} > deep`);
+    expect(label(`classname="" file="${file}"`)).toBe(`${file} > deep`);
+    expect(label(`file="${file}"`)).toBe(`${file} > deep`);
+    expect(label('classname="a.bats"')).toBe("a.bats > deep");
+    expect(label("")).toBe("deep");
+    // A relative path with a class name, as the lint report writes it.
+    expect(label('classname="lint" file="src/edited.ts"')).toBe("src/edited.ts > deep");
+  });
+});
+
 describe("reportFailures", () => {
   it("lists failures and errors, [] for a clean report and null with no report", () => {
     const dir = tmp();

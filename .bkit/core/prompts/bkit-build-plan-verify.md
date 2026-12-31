@@ -94,6 +94,8 @@ maxTurns: 100
    - `delete-still-referenced` → read each hit:
      - **If** the hit is a different thing with the same name → no gap.
      - **Else** → `Fixable: true`.
+   - `not-green` gap, even non-`null`, whose code meets `DONE WHEN` and the matrix row, but whose test looks in the wrong place → append ``TASK {N}: `{file}` `{name}` — test-wrong: {what it reads, what it should} — Fixable: true`` and name it on `Loosened`.
+     - **If** an earlier group verify report logged `test-wrong` for it → log `Fixable: false` instead, so the owner decides.
    - `Taken over` section → an earlier planned test a later task rewrote. No gap by itself: judge its line diff against that task's `DONE WHEN` and `Derived Test Matrix` row, and list it in `Notes`.
    - `Unproven` section → list each test in `Notes`. No gap: the owner answers it once, at the end of the build.
    - `Updated tests` section → an existing test the tests step changed. Read its line diff since `base`, or the supplied group diff when its lines could not be read:
@@ -121,7 +123,7 @@ maxTurns: 100
     - Set `Fixable`:
       - **If** any of those gaps is `Fixable: true` → `true`.
       - **Else** → `false`.
-    - Set `Loosened` = the tests logged `test-loosened` at `Fixable: true`, formatted as the header line shows.
+    - Set `Loosened` = tests logged `test-loosened` or `test-wrong` at `Fixable: true`, as the header line shows.
     - Set `Verdict` from the `Fixable` values you decided, never from the report's `null`. First match wins:
       - **If** any unresolved gap is `Fixable: false` → `FAIL`.
       - **If** any unresolved gap is `Fixable: true` → `CONCERNS`.
@@ -135,7 +137,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 Failures: <count of Fixable lines under ## Identified Gaps Log>
 Fixable: true | false
 Tasks: <the task numbers you judged satisfied, comma-separated; none when there are none>
-Loosened: <the tests logged test-loosened at Fixable: true, each as `{file}` `{name}`, comma-separated; none when there are none>
+Loosened: <tests logged test-loosened or test-wrong at Fixable: true, each as `{file}` `{name}`, comma-separated; none if none>
 
 <!-- verdict:end -->
 

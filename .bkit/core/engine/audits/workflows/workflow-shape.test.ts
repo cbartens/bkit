@@ -6009,3 +6009,88 @@ describe("fix-loop tier raising and trend recording (#1192)", () => {
     expect(step2).toContain("`LOOP_CHOSE` = `A) Stop`");
   });
 });
+
+describe("a planned test that is itself wrong", () => {
+  const prompt = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/prompts", `${name}.md`), "utf-8");
+
+  it("verify sends a wrong planned test back to the tests step", () => {
+    const verify = prompt("bkit-build-plan-verify").split("\n");
+    const wrong = verify.filter((line) => line.includes("test-wrong"));
+    const first = wrong.find((line) => /test-wrong:[^\n]*Fixable: true/.test(line));
+    expect(String(first), "no first-time test-wrong log line").toContain("`Loosened`");
+    expect(
+      wrong.some((line) => /earlier[^\n]*`test-wrong`[^\n]*Fixable: false/.test(line)),
+      "a repeated test-wrong does not go to the owner",
+    ).toBe(true);
+    // The header line holds both labels.
+    expect(verify.find((line) => line.includes("Set `Loosened` ="))).toContain("test-wrong");
+    expect(verify.find((line) => line.startsWith("Loosened: "))).toContain("test-wrong");
+
+    const build = workflow("build");
+    const route = stepBody(build, /Step 9 —/).split("\n");
+    const restore = route.find((line) => line.includes("`VERIFY_LOOSENED` != `none`"));
+    expect(restore).toContain("test-wrong");
+    expect(restore).toContain("test-loosened");
+    const context = route.find((line) => line.includes("`{VERIFY_LOOSENED}`"));
+    expect(context).toContain("`test-wrong`");
+    expect(context).toContain("`test-loosened`");
+    const unfixable = section(build, /Decision Pause/)
+      .split("\n")
+      .find((line) => line.includes("Any unfixable gap"));
+    expect(unfixable).toContain("`test-wrong`");
+
+    const writer = prompt("bkit-build-plan-tests")
+      .split("\n")
+      .find((line) => line.includes("asks you to restore tests"));
+    expect(writer).toContain("`test-wrong`");
+  });
+
+  it("the fixer skips a wrong planned test", () => {
+    const skip = prompt("bkit-build-plan-gaps-remediate")
+      .split("\n")
+      .find((line) => line.includes("Skip each gap logged `test-loosened`"));
+    expect(skip).toContain("`test-wrong`");
+  });
+});
+
+describe("accepted conditions at Plan Convert", () => {
+  it("Step 4 compares a converted plan with its input", () => {
+    const build = workflow("build");
+    const step4 = section(build, /Step 4 — Plan Convert/);
+    const flag = '--input="docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md"';
+    const convert = step4.indexOf("Invoke `@bkit-build-plan-convert`");
+    // The engine's own check takes it only for a converted plan.
+    const own = step4
+      .slice(0, convert)
+      .split("\n")
+      .filter((line) => line.includes(flag));
+    expect(own.length, "Step 4 passes no --input").toBeGreaterThan(0);
+    for (const line of own) expect(line).toContain("`CONVERTED`");
+    expect(commandLines(step4, "tests plan-check")[0]).not.toContain("--input=");
+    // The converter's check command takes it too.
+    expect(
+      step4
+        .slice(convert)
+        .split("\n")
+        .find((line) => line.includes("Check command:")),
+    ).toContain(flag);
+    for (const line of commandLines(section(build, /Decision Pause/), "tests plan-check"))
+      expect(line).not.toContain("--input=");
+  });
+
+  it("Step 4 compares an earlier conversion with its input on a resume", () => {
+    const build = workflow("build");
+    const step2 = section(build, /Step 2 — Worktree Setup/);
+    const input = step2.indexOf("workflows input");
+    expect(input, "Step 2 builds no input").toBeGreaterThan(-1);
+    // A later session holds `CONVERTED` only from what `workflows input` prints.
+    expect(
+      step2
+        .slice(input)
+        .split("\n")
+        .filter((line) => line.includes("`converted`"))
+        .filter((line) => line.includes("`CONVERTED`")),
+    ).toHaveLength(1);
+  });
+});

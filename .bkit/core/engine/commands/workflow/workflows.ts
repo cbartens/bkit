@@ -175,6 +175,7 @@ import {
   hasOwnerPlanReview,
   openDecision,
   optionAnswer,
+  rowCommit,
   whoMayAnswer,
 } from "./open-decision.js";
 import { highestVersion } from "./plan-versions.js";
@@ -190,6 +191,7 @@ import {
   readStatusRowsAt,
   str,
 } from "./status.js";
+import { WORKFLOW_STEPS } from "./step-table.js";
 import {
   COMMENT_FILE_OUTPUT,
   POST_FLAG,
@@ -3814,6 +3816,53 @@ function newerThanPlan(cwd: string, plan: string | undefined, parts: IssuePart[]
   }).length;
 }
 
+/** Build steps that run once the plan is converted and checked (Step 5 on). */
+const AFTER_PLAN_CONVERT = new Set(
+  WORKFLOW_STEPS.build.filter((s) => s.number > 4).map((s) => s.step),
+);
+
+/**
+ * The plan section of the earlier build input (empty when it holds none), while the plan on
+ * disk is byte for byte what the last conversion committed and no step after Step 4 has run
+ * since; else null.
+ */
+function inputBeforeConvert(
+  cwd: string,
+  status: string,
+  plan: string,
+  run: number,
+): [string, string][] | null {
+  if (!fs.existsSync(status)) return null;
+  const rows = readStatusRows(status).filter(
+    (r) => r.type === "step-done" && r.workflow === "build",
+  );
+  const converts = (r: StatusRow) =>
+    r.step === "build-plan-convert" &&
+    r.status === "DONE" &&
+    Array.isArray(r.artifacts) &&
+    r.artifacts.includes(plan);
+  const at = rows.map(converts).lastIndexOf(true);
+  const row = rows[at];
+  if (typeof row?.parentSha !== "string") return null;
+  if (rows.slice(at + 1).some((r) => AFTER_PLAN_CONVERT.has(String(r.step)))) return null;
+  const top = repoRoot(cwd);
+  const statusRel = path.relative(fs.realpathSync(top), fs.realpathSync(status));
+  const commit = rowCommit(top, row.parentSha, statusRel, JSON.stringify(row));
+  const wrote = commit === null ? null : git(cwd, ["rev-parse", `${commit}:./${plan}`]);
+  if (wrote === null || wrote !== git(cwd, ["hash-object", "--", plan])) return null;
+  // This run's input, else the newest one an earlier run's files were moved with.
+  const dir = path.dirname(status);
+  const earlier = Array.from({ length: run }, (_, i) => run - i)
+    .map((n) => path.join(dir, n === run ? "" : `build-run-${n}`, `build-input-${n}.md`))
+    .find((file) => fs.existsSync(file));
+  if (earlier === undefined) return null;
+  const text = fs.readFileSync(earlier, "utf-8");
+  const start = text.lastIndexOf(`\n## Plan — ${plan} — `);
+  if (start < 0) return [];
+  const [heading, ...body] = text.slice(start + 1).split("\n\n");
+  return [[heading!.slice("## ".length), body.join("\n\n").replace(/\s+$/, "")]];
+}
+
 function inputVerb(ctx: RunContext): number {
   const workflow = workflowName(String(ctx.flags.workflow));
   const fid = String(ctx.flags.fid);
@@ -3836,11 +3885,15 @@ function inputVerb(ctx: RunContext): number {
   const issue = inputIssueParts(ctx);
   for (const part of issue) sections.push([issueHeading(part), part.text]);
   const plan = str(ctx.flags.plan);
-  if (plan && fs.existsSync(path.resolve(ctx.cwd, plan)))
-    sections.push([
-      `Plan — ${plan} — ${fileDate(ctx.cwd, plan)}`,
-      inputText(ctx.cwd, plan, "plan"),
-    ]);
+  let unconverted: [string, string][] | null = null;
+  if (plan && fs.existsSync(path.resolve(ctx.cwd, plan))) {
+    if (workflow === "build") unconverted = inputBeforeConvert(ctx.cwd, status, plan, run);
+    sections.push(
+      ...(unconverted ?? [
+        [`Plan — ${plan} — ${fileDate(ctx.cwd, plan)}`, inputText(ctx.cwd, plan, "plan")],
+      ]),
+    );
+  }
   const design = str(ctx.flags.design);
   if (design) {
     const text = inputText(ctx.cwd, design, "design");
@@ -3852,7 +3905,10 @@ function inputVerb(ctx: RunContext): number {
   }
   const abs = path.join(path.dirname(status), `${workflow}-input-${run}.md`);
   const grill = path.join(path.dirname(status), `${workflow}-grill-${run}.md`);
-  const sectionText = sections.map(([h, text]) => `## ${h}\n\n${text}\n`).join("\n");
+  // A quoted plan heading gets a second space: it stays a heading, and only bkit's own has one.
+  const sectionText = sections
+    .map(([h, text]) => `## ${h}\n\n${text.replace(/^## (?=Plan — )/gm, "##  ")}\n`)
+    .join("\n");
   const body = fs.existsSync(grill)
     ? `${sectionText}\n${fs.readFileSync(grill, "utf-8")}`
     : sectionText;
@@ -3862,6 +3918,7 @@ function inputVerb(ctx: RunContext): number {
     path: path.relative(ctx.cwd, abs),
     bytes: Buffer.byteLength(body),
     newerThanPlan: newerThanPlan(ctx.cwd, plan, issue),
+    ...(unconverted && !newerThanPlan(ctx.cwd, plan, issue) && { converted: true }),
   });
   return EXIT.OK;
 }
@@ -4564,6 +4621,8 @@ export const workflowsCommand: CommandSpec = {
         bytes: "its size in bytes",
         newerThanPlan:
           "issue comments posted after the plan's last commit (0 with no plan, or one with uncommitted changes)",
+        converted:
+          "true when the build input keeps the plan a conversion read and no issue comment is newer than the plan, else absent: check the plan against this input",
       },
       exitCodes: {
         [EXIT_SPLIT_BUCKET]: "no --month and the feature has logs in more than one month bucket",

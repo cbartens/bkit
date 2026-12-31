@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-31T15:40:53Z)_
 _(refreshed 2026-12-31T19:15:33Z)_
 
 ### Design
@@ -139,6 +140,7 @@ _(refreshed 2026-12-31T19:15:33Z)_
 | 1300-manager-s-answer | Feature 1300-manager-s-answer reached BUILT after build close. | 1798296249490 |
 | 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
 | 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
+| 1316-build-takeover-gaps | Feature 1316-build-takeover-gaps reached BUILT after build close. | 1798731653191 |
 | 1318-protect-github-token | Feature 1318-protect-github-token reached BUILT after build close. | 1798584081652 |
 | 1320-set-node-floor | Feature 1320-set-node-floor reached BUILT after build close. | 1798587406293 |
 | 1321-commit-lint-staged | Feature 1321-commit-lint-staged reached BUILT after build close. | 1798644614032 |

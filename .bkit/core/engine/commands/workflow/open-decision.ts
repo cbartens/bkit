@@ -32,6 +32,7 @@ import {
   normalizeSensitiveLines,
   parsePlanBlocks,
   SEVERITY,
+  type PlanTaskBlock,
 } from "./plan-blocks.js";
 import {
   activeRunRows,
@@ -46,7 +47,7 @@ import {
   OWNER_ONLY_QUESTIONS,
 } from "../../shared/settings.js";
 import { headlessRun } from "./runtime.js";
-import { blockHash, redKey, safeRelative } from "./test-identity.js";
+import { blockHash, redKey, safeRelative, sameTestName } from "./test-identity.js";
 
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
@@ -1128,33 +1129,96 @@ export function openChallengeTasks(text: string, round: number): number[] {
 
 const TASK_BOX = /^(\s*)- \[([ xX])\] \*\*TASK (\d+):\*\*/;
 
-/** The `build-takeover` rows' task numbers and the `build-tests-red` entry keys of a status file. */
-function takeoverState(statusPath: string): { named: Set<number>; reds: Set<string> } {
+/** A later task's planned test that an earlier task of the plan also names. */
+export interface Takeover {
+  /** The later task, whose TEST FIRST names the test. */
+  task: number;
+  /** The nearest earlier task (plan order) naming the same test. */
+  from: number;
+  test: string;
+  /** The name as the later task writes it. */
+  name: string;
+  /** 1-based plan line of the later task's TEST FIRST entry. */
+  line: number;
+  /** True when both tasks sit in one group. */
+  sameGroup: boolean;
+}
+
+/**
+ * Every planned test a later task names that an earlier task (plan order, done tasks
+ * included) also names in the same file: the later task takes the test over. `from` is
+ * the nearest earlier task naming it. Paths compare posix-normalized; names compare per
+ * `sameTestName`.
+ */
+export function planTakeovers(text: string): Takeover[] {
+  const seen: Array<{ task: number; group: number; test: string; name: string }> = [];
+  const out: Takeover[] = [];
+  for (const t of parsePlanBlocks(text).tasks) {
+    const mine = t.testFirst?.tests ?? [];
+    for (const x of mine) {
+      const test = path.posix.normalize(x.test);
+      const owner = [...seen]
+        .reverse()
+        .find((s) => s.test === test && sameTestName(s.name, x.name));
+      if (owner !== undefined)
+        out.push({
+          task: t.task,
+          from: owner.task,
+          test,
+          name: x.name,
+          line: x.line,
+          sameGroup: owner.group === t.group,
+        });
+    }
+    for (const x of mine)
+      seen.push({ task: t.task, group: t.group, test: path.posix.normalize(x.test), name: x.name });
+  }
+  return out;
+}
+
+/**
+ * The open takeover tasks of a status file and its `build-tests-red` entry keys. A takeover task is
+ * an unticked task that a `build-takeover` row names, or one that `planTakeovers` lists whose group
+ * holds a task a build `decision-answer` row names as `fixTask`.
+ */
+function takeoverState(
+  text: string,
+  statusPath: string,
+): { open: PlanTaskBlock[]; reds: Set<string> } {
   const named = new Set<number>();
+  const fixes = new Set<number>();
   const reds = new Set<string>();
-  if (!fs.existsSync(statusPath)) return { named, reds };
-  const parsed = parseStatusLines(fs.readFileSync(statusPath, "utf-8"), statusPath);
-  if ("line" in parsed) return { named, reds };
+  const parsed = fs.existsSync(statusPath)
+    ? parseStatusLines(fs.readFileSync(statusPath, "utf-8"), statusPath)
+    : { rows: [] };
+  if ("line" in parsed) return { open: [], reds };
   for (const r of parsed.rows) {
+    if (r.type === "decision-answer" && r.workflow === "build" && typeof r.fixTask === "number")
+      fixes.add(r.fixTask);
     if (r.type !== "step-done" || r.workflow !== "build") continue;
     if (r.step === "build-takeover" && typeof r.task === "number") named.add(r.task);
     if (r.step === "build-tests-red" && typeof r.group === "number" && Array.isArray(r.tests))
       for (const t of r.tests as Array<{ task: number; test: string; testName: string }>)
         reds.add(JSON.stringify([t.task, t.test, t.testName]));
   }
-  return { named, reds };
+  const { tasks } = parsePlanBlocks(text);
+  const fixGroups = new Set(tasks.filter((t) => fixes.has(t.task)).map((t) => t.group));
+  const takesOver = new Set(planTakeovers(text).map((k) => k.task));
+  const open = tasks.filter(
+    (t) => !t.done && (named.has(t.task) || (fixGroups.has(t.group) && takesOver.has(t.task))),
+  );
+  return { open, reds };
 }
 
 /**
- * All takeover groups whose tests half has not run: the plan's unticked tasks a `build-takeover`
- * row names, in ascending group order, holding a planned test with no `build-tests-red` entry.
+ * All takeover groups whose tests half has not run: the groups of the open takeover tasks
+ * (`takeoverState`), in ascending order, holding a planned test with no `build-tests-red` entry.
  */
 export function pendingTakeoverGroups(
   text: string,
   statusPath: string,
 ): Array<{ group: number; tasks: number[] }> {
-  const { named, reds } = takeoverState(statusPath);
-  const open = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
+  const { open, reds } = takeoverState(text, statusPath);
   const out: Array<{ group: number; tasks: number[] }> = [];
   for (const group of [...new Set(open.map((t) => t.group))].sort((a, b) => a - b)) {
     const mine = open.filter((t) => t.group === group);
@@ -1201,17 +1265,12 @@ export function readRunPlan(statusFile: string): { file: string; text: string } 
   return file === null ? null : { file, text: fs.readFileSync(file, "utf-8") };
 }
 
-/** Groups holding an unticked takeover task named by a `build-takeover` row. */
+/** Groups holding an open takeover task (`takeoverState`). */
 export function openTakeoverGroups(text: string, statusPath: string): Set<number> {
-  const { named } = takeoverState(statusPath);
-  return new Set(
-    parsePlanBlocks(text)
-      .tasks.filter((t) => !t.done && named.has(t.task))
-      .map((t) => t.group),
-  );
+  return new Set(takeoverState(text, statusPath).open.map((t) => t.group));
 }
 
-/** Whether any takeover task a `build-takeover` row names is still unticked. */
+/** Whether any takeover task (`takeoverState`) is still unticked. */
 export function hasOpenTakeover(text: string, statusPath: string): boolean {
   return openTakeoverGroups(text, statusPath).size > 0;
 }
@@ -1491,7 +1550,7 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp(
 );
 const SENSITIVE_FILE_REF = /\bSensitive files?\b|\bsensitive-file\b|\bprotected files?\b/i;
 const OTHER_HARD_BLOCKER =
-  /\b(?:forbids it|No downgrades|Fix code not gates|test exception|no-test-first|test-first-malformed|test-first-unread|exception-refused|test-loosened|architectural\s+(?:decision|finding|redesign|blocker|hard blocker))\b|\bFixable(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?false\b|\bClass(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?architectural\b/i;
+  /\b(?:forbids it|No downgrades|Fix code not gates|test exception|no-test-first|test-first-malformed|test-first-unread|exception-refused|test-loosened|test-wrong|architectural\s+(?:decision|finding|redesign|blocker|hard blocker))\b|\bFixable(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?false\b|\bClass(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?architectural\b/i;
 
 /** Closed cause enum for why an `UNPROVEN` item cannot be closed under `workflow:build.test-proof-equivalent`. */
 export type TestProofRefusalCause =
