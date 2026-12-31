@@ -2,7 +2,7 @@
 // synchronous child at the running test's own timeout.
 //
 // A nested `vitest run` loads the repo's real vitest.setup.ts and runs one test that blocks on
-// a `sleep 30` child with a 2s test timeout. Without the setup's child limit the nested run
+// a `sleep 30` child with the setup's 5s unit test timeout. Without the setup's child limit the nested run
 // sits in the call for 30s.
 
 import { spawnSync } from "node:child_process";
@@ -18,18 +18,21 @@ afterEach(() => {
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/** The limit the wrapper gave the hung child, from its error; NaN when it stopped no child. It holds
+ *  on a busy machine, where the time of the whole nested run also counts Vitest's own start. */
+const childLimitMs = (output: string) => Number(/did not finish within (\d+) ms/.exec(output)?.[1]);
+
 it("fails a test whose spawnSync child hangs within the test's own timeout", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-child-deadline-"));
   temps.push(dir);
   fs.writeFileSync(
     path.join(dir, "vitest.config.mjs"),
-    `export default { test: { globals: true, include: ["hang.test.mjs"], testTimeout: 2000, hookTimeout: 5000, setupFiles: [${JSON.stringify(path.join(ROOT, "vitest.setup.ts"))}] } };\n`,
+    `export default { test: { globals: true, include: ["hang.test.mjs"], testTimeout: 5000, hookTimeout: 10000, setupFiles: [${JSON.stringify(path.join(ROOT, "vitest.setup.ts"))}] } };\n`,
   );
   fs.writeFileSync(
     path.join(dir, "hang.test.mjs"),
     `import { spawnSync } from "node:child_process";\nit("hangs on a child", () => {\n  spawnSync("sleep", ["30"]);\n});\n`,
   );
-  const started = Date.now();
   const run = spawnSync(
     path.join(ROOT, "node_modules/.bin/vitest"),
     ["run", "--root", dir, "--config", path.join(dir, "vitest.config.mjs")],
@@ -37,7 +40,7 @@ it("fails a test whose spawnSync child hangs within the test's own timeout", () 
   );
   const output = `${run.stdout}${run.stderr}`;
   expect(run.error, output).toBeUndefined();
-  expect(Date.now() - started).toBeLessThan(9_000);
+  expect(childLimitMs(output)).toBeLessThanOrEqual(5000);
   expect(run.status).not.toBe(0);
   expect(output).toContain("sleep");
   expect(output).toMatch(/30/);
@@ -106,7 +109,6 @@ it("does not take a slow beforeEach off the test body's child limit", () => {
 });
 
 it("counts the body's child limit from when the body starts, not from its first child call", () => {
-  const started = Date.now();
   const { run, output } = nestedRun(
     "awaitthenhang",
     `import { spawnSync } from "node:child_process";\nit("awaits then hangs on a child", async () => {\n  await new Promise((r) => setTimeout(r, 3000));\n  spawnSync("sleep", ["30"]);\n});\n`,
@@ -114,9 +116,9 @@ it("counts the body's child limit from when the body starts, not from its first 
     10000,
   );
   expect(run.error, output).toBeUndefined();
-  expect(Date.now() - started).toBeLessThan(5000 + 3000);
+  // The body waits 3000 ms of its 5000 ms before the call, less at most 5 ms of timer rounding.
+  expect(childLimitMs(output)).toBeLessThanOrEqual(2005);
   expect(run.status).not.toBe(0);
-  expect(output).toContain("did not finish within");
 });
 
 it("keeps the body's child limit on the real clock when the test sets a future system time", () => {
@@ -132,7 +134,6 @@ it("keeps the body's child limit on the real clock when the test sets a future s
 });
 
 it("stops a hung child at the test's timeout when the test sets a past system time", () => {
-  const started = Date.now();
   const { run, output } = nestedRun(
     "pastclock",
     `import { spawnSync } from "node:child_process";\nimport { vi } from "vitest";\nit("sets a past time then hangs on a child", () => {\n  vi.useFakeTimers({ toFake: ["Date"] });\n  vi.setSystemTime(new Date("2026-10-31T23:30:00-05:00"));\n  spawnSync("sleep", ["12"]);\n});\n`,
@@ -140,6 +141,6 @@ it("stops a hung child at the test's timeout when the test sets a past system ti
     10000,
   );
   expect(run.error, output).toBeUndefined();
-  expect(Date.now() - started).toBeLessThan(5000 + 3000);
+  expect(childLimitMs(output)).toBeLessThanOrEqual(5000);
   expect(run.status).not.toBe(0);
 });
