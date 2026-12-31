@@ -750,7 +750,7 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
           `import { install } from ${JSON.stringify(moduleUrl("local-dev.ts"))};\n` +
           `TIMEOUTS.LOCAL_DEV_INSTALL_TIMEOUT_S = 1;\n` +
           `await install(process.argv[2], () => {});\n` +
-          `setTimeout(() => {}, 5000);\n`,
+          `setTimeout(() => undefined, 5000);\n`,
       );
       const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
       const caller = spawn(process.execPath, ["--import", loader, script, root], {

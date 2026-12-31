@@ -29,6 +29,7 @@ import {
 } from "./ledgers";
 import { COMMANDS } from "../registry";
 import { NO_MARKERS_REASON } from "./plan-blocks";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 // Set by one test: a commit then waits this many seconds for a foreign `index.lock`.
 const fault = vi.hoisted(() => ({ indexLockWaitS: undefined as number | undefined }));
@@ -1157,40 +1158,46 @@ describe("commitOwnSet", () => {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
 
-  it("a slow fast-forward beside a rows commit lets both end well with a clean tree", async () => {
-    const r = devWithIncoming();
-    git(r, "switch", "-q", "incoming");
-    put(r, ".gitattributes", "z.txt filter=slow\n");
-    commitAll(r, "chore: slow checkout of z.txt");
-    git(r, "switch", "-q", "dev");
-    // No row is dirty before the run, so the tree can end clean; the set names the ledger
-    // as rows, which commits it through the temporary index.
-    add(r, ".bkit/issues.jsonl", row("run"));
-    const set = {
-      plain: [],
-      ledgers: [{ path: ".bkit/issues.jsonl", text: `${row("base")}${row("run")}` }],
-    };
-    // The filter says when it runs, inside the merge's lock, and outlasts a 5 s wait.
-    const running = path.join(tmp(), "smudge-running");
-    git(r, "config", "filter.slow.smudge", `: > "${running}"; sleep 6; cat`);
+  it(
+    "a slow fast-forward beside a rows commit lets both end well with a clean tree",
+    async () => {
+      const r = devWithIncoming();
+      git(r, "switch", "-q", "incoming");
+      put(r, ".gitattributes", "z.txt filter=slow\n");
+      commitAll(r, "chore: slow checkout of z.txt");
+      git(r, "switch", "-q", "dev");
+      // No row is dirty before the run, so the tree can end clean; the set names the ledger
+      // as rows, which commits it through the temporary index.
+      add(r, ".bkit/issues.jsonl", row("run"));
+      const set = {
+        plain: [],
+        ledgers: [{ path: ".bkit/issues.jsonl", text: `${row("base")}${row("run")}` }],
+      };
+      // The filter says when it runs, inside the merge's lock, and outlasts a 5 s wait.
+      const running = path.join(tmp(), "smudge-running");
+      git(r, "config", "filter.slow.smudge", `: > "${running}"; sleep 6; cat`);
 
-    const merge = spawn("git", ["merge", "--ff-only", "-q", "incoming"], {
-      cwd: r,
-      stdio: "ignore",
-    });
-    const merged = new Promise<number | null>((resolve) => merge.on("close", resolve));
-    blockUntil(running);
-    expect(fs.existsSync(running), "the merge runs its filter").toBe(true);
-    expect(fs.existsSync(path.join(r, ".git/index.lock")), "the merge holds index.lock").toBe(true);
+      const merge = spawn("git", ["merge", "--ff-only", "-q", "incoming"], {
+        cwd: r,
+        stdio: "ignore",
+      });
+      const merged = new Promise<number | null>((resolve) => merge.on("close", resolve));
+      blockUntil(running);
+      expect(fs.existsSync(running), "the merge runs its filter").toBe(true);
+      expect(fs.existsSync(path.join(r, ".git/index.lock")), "the merge holds index.lock").toBe(
+        true,
+      );
 
-    const made = commitOwnSet(r, set, "chore: rows");
+      const made = commitOwnSet(r, set, "chore: rows");
 
-    expect(await merged).toBe(0);
-    expect(made).toEqual({ ok: true, sha: head(r) });
-    expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
-    expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
-    expect(git(r, "status", "--porcelain")).toBe("");
-  }, 40_000);
+      expect(await merged).toBe(0);
+      expect(made).toEqual({ ok: true, sha: head(r) });
+      expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+      expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+      expect(git(r, "status", "--porcelain")).toBe("");
+    },
+    localLimit(40_000),
+  );
 
   it("a wrong commit is taken back to its own parent when dev moved without a reflog entry", () => {
     const { r, set } = runRowOnDev();
