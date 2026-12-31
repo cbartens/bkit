@@ -321,3 +321,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-11-15T02:08:48Z","noun":"tests","verb":"changed","flags":["fallback"]}
 {"type":"engine-call","workflow":"build","at":"2026-11-15T02:29:07Z","noun":"tests","verb":"changed","flags":["fallback"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T12:51:19Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
+{"type":"workflow-failed","workflow":"build","at":"2026-12-29T23:11:37Z"}

@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 
 import { DECISION_ROUTES, WORKFLOW_STEPS } from "../commands/workflow/step-table";
 import { RED_STEP, TAKEOVER_STEP } from "../commands/workflow/tests";
+import { fold, type StatusEvent } from "../ledgers/status";
 import { substituteWorkflow } from "../render/trackers";
 import {
   SHIP_STEP_ORDER,
@@ -219,7 +220,8 @@ describe("source derivation", () => {
       expect(
         contract.steps.reduce((n, s) => n + s.calls.length, 0) + contract.workflowCalls.length,
         name,
-      ).toBe(md.split('"{BKIT}"').length - 1);
+        // A "{BKIT}" that is a flag's value (`--bkit="{BKIT}"`) starts no call.
+      ).toBe(md.split(/(?<!=)"\{BKIT\}"/).length - 1);
       expect(inSteps, name).toBeGreaterThan(0);
     }
     expect(callWords('steps finish --a="x y" | tee')).toEqual(["steps", "finish", '--a="x y"']);
@@ -1261,7 +1263,10 @@ describe("check — hole classes", () => {
           .map((c) => callRow(name, c.noun, c.verb) as StatusRow);
       // A post call sits below the step's own finish line, so it follows the step's first row
       // and precedes a row an arm below it writes (build Step 8's group gate).
-      const [first, ...rest] = u.keys.map((k) => stepRow(name, k) as StatusRow);
+      // A secondary writer only a branch reaches (build-group-gate) writes its row on that branch.
+      const [first, ...rest] = u.keys
+        .filter((k, i) => withBranches || i === 0 || !u.branchOnlyKeys.includes(k))
+        .map((k) => stepRow(name, k) as StatusRow);
       return [...take("pre"), ...(first ? [first] : []), ...take("post"), ...rest];
     });
   };
@@ -2335,5 +2340,308 @@ describe("check — verdict metadata", () => {
     expect(verdict.holey).toBe(false);
     expect(verdict.evidenceHoles).toEqual([]);
     expect(verdict.unattributable).toEqual([]);
+  });
+});
+
+describe("check — Step 8 and Step 10 attribution", () => {
+  const AT = "2026-10-29T00:00:00Z";
+  const build = deriveContract(flowMd("build"), "build");
+
+  const calls = (...names: string[]): StatusRow[] =>
+    names.map((name) => {
+      const [noun, verb] = name.split(" ");
+      return { type: "engine-call", workflow: "build", at: AT, noun, verb, flags: [] };
+    });
+  const stepRow = (step: string, group?: number): StatusRow => ({
+    type: "step-done",
+    workflow: "build",
+    step,
+    status: "DONE",
+    at: AT,
+    ...(group === undefined ? {} : { group }),
+  });
+  const without = (names: string[], skipped: string[]) => names.filter((n) => !skipped.includes(n));
+
+  const VERIFY = ["counters derive", "tests green", "status route", "context diff", "steps finish"];
+  const GATE = ["tests plan-check", "tests run", "steps finish"];
+  // A resumed gate holds no GROUP_BASE, so it derives it with `status route` first.
+  const GATE_RERUN = ["status route", "tests run", "steps finish"];
+  const HOLISTIC = ["counters derive", "context diff", "steps finish"];
+  const HOLISTIC_GATE = ["tests run", "steps finish"];
+
+  /** One Step 8 visit: the verify round, the group gate, then the loop route. */
+  const step8 = (group: number, skipped: string[] = []): StatusRow[] => [
+    ...calls(...without(VERIFY, skipped)),
+    stepRow("build-plan-verify", group),
+    ...calls(...without(GATE, skipped)),
+    stepRow("build-group-gate", group),
+    ...calls("loops next"),
+  ];
+  const gateRerun = (group: number, skipped: string[] = []): StatusRow[] => [
+    ...calls(...without(GATE_RERUN, skipped)),
+    stepRow("build-group-gate", group),
+    ...calls(...without(["loops next"], skipped)),
+  ];
+  const step10 = (skipped: string[] = []): StatusRow[] => [
+    ...calls(...without(HOLISTIC, skipped)),
+    stepRow("build-plan-verify-holistic"),
+    ...calls(...without(HOLISTIC_GATE, skipped)),
+    stepRow("build-holistic-gate"),
+    ...calls(...without(["loops next"], skipped)),
+  ];
+  const holisticRerun = (skipped: string[] = []): StatusRow[] => [
+    ...calls(...without(HOLISTIC_GATE, skipped)),
+    stepRow("build-holistic-gate"),
+    ...calls(...without(["loops next"], skipped)),
+  ];
+  const pause = (): StatusRow[] => [
+    ...calls("decisions route", "steps finish"),
+    stepRow("build-decision"),
+  ];
+
+  const holes = (rows: StatusRow[]) =>
+    check(rows, build).evidenceHoles.map((h) => ({
+      step: h.step,
+      missing: h.missing.map((c) => `${c.noun} ${c.verb}`),
+    }));
+  const missing = (rows: StatusRow[]) => holes(rows).flatMap((h) => h.missing);
+
+  it("reports CLEAN on a standalone build-group-gate visit after build-decision without demanding build-plan-verify calls", () => {
+    const rows = [...step8(1), ...pause(), ...gateRerun(1)];
+    expect(holes(rows)).toEqual([]);
+    expect(check(rows, build).verdict).toBe("CLEAN");
+  });
+
+  it("flags build-group-gate for missing tests run when a standalone build-group-gate visit skips the gate command", () => {
+    const rows = [...step8(1), ...pause(), ...gateRerun(1, ["tests run"])];
+    expect(holes(rows)).toEqual([{ step: "build-group-gate", missing: ["tests run"] }]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("flags build-plan-verify for missing context diff and build-group-gate for missing tests run on a combined Step 8 visit", () => {
+    const found = holes(step8(1, ["context diff", "tests run"]));
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        { step: "build-plan-verify", missing: ["context diff"] },
+        { step: "build-group-gate", missing: ["tests run"] },
+      ]),
+    );
+  });
+
+  it("accepts a repeat build-plan-verify round of the same group once round 1 resolved GROUP_BASE while requiring status route on a new group or fresh build-group-start", () => {
+    // `status route` stands in the verify segment only, so the rounds below skip it there.
+    const repeat = (group: number) => step8(group, ["status route"]);
+    const owed = [{ step: "build-plan-verify", missing: ["status route"] }];
+    expect(holes([...step8(1), ...repeat(1)])).toEqual([]);
+    expect(holes([...step8(1), ...repeat(2)])).toEqual(owed);
+    expect(holes([...step8(1), stepRow("build-group-start", 2), ...repeat(2)])).toEqual(owed);
+    expect(holes([...step8(1), stepRow("build-group-start", 1), ...repeat(1)])).toEqual(owed);
+  });
+
+  it("still reports a status route skipped by a repeat Step 7 visit of a group whose verify round ran it", () => {
+    /** Rows of one Step 7 visit after the verify round, `startRows` being its group's start row. */
+    const rows = (startRows: StatusRow[], skipped: string[] = []): StatusRow[] => [
+      ...step8(1),
+      ...calls(...without(["context brief", "status route", "steps done"], skipped)),
+      ...startRows,
+      ...calls("context brief", "steps finish"),
+      stepRow("build-plan-tests", 1),
+      ...calls("counters derive", "tests red", "steps finish"),
+      stepRow("build-plan-tasks", 1),
+      ...calls("tasks open"),
+    ];
+    const started = [stepRow("build-group-start", 1)];
+    expect(holes(rows(started))).toEqual([]);
+    expect(missing(rows(started, ["status route"]))).toEqual(["status route"]);
+    expect(holes(rows([]))).toEqual([]);
+    expect(missing(rows([], ["status route"]))).toEqual(["status route"]);
+  });
+
+  it("reports no hole on a complete holistic visit and names only the skipped call when tests run or loops next is missing", () => {
+    expect(holes(step10())).toEqual([]);
+    expect(holes(step10(["tests run"]))).toEqual([
+      { step: "build-holistic-gate", missing: ["tests run"] },
+    ]);
+    expect(missing(step10(["loops next"]))).toEqual(["loops next"]);
+  });
+
+  it("accepts a standalone build-holistic-gate visit after build-decision and flags it when tests run or loops next is missing", () => {
+    const after = (skipped: string[] = []) => [...step10(), ...pause(), ...holisticRerun(skipped)];
+    expect(holes(after())).toEqual([]);
+    expect(holes(after(["tests run"]))).toEqual([
+      { step: "build-holistic-gate", missing: ["tests run"] },
+    ]);
+    expect(missing(after(["loops next"]))).toEqual(["loops next"]);
+  });
+
+  it("still demands the verify calls on a gate-only visit with no build-decision before it", () => {
+    const verifyCalls = expect.arrayContaining(["counters derive", "context diff"]);
+    expect(missing([...step10(), ...holisticRerun()])).toEqual(verifyCalls);
+    expect(missing([...step8(1), ...gateRerun(1)])).toEqual(verifyCalls);
+    // A group that started after the pause owes its own verify round.
+    expect(
+      missing([...step8(1), ...pause(), stepRow("build-group-start", 2), ...gateRerun(2)]),
+    ).toEqual(verifyCalls);
+    // After a pause, or a restart of the run, the verify calls are not owed.
+    expect(holes([...step10(), ...pause(), ...holisticRerun()])).toEqual([]);
+    expect(holes([...step10(), stepRow("build-start-workflow"), ...holisticRerun()])).toEqual([]);
+  });
+
+  it("reports no nameless call on a Step 9 repair round and still flags a skipped counters progress", () => {
+    const repair = (skipped: string[] = []): StatusRow[] => [
+      ...calls(...without(["loops next", "counters progress", "steps finish"], skipped)),
+      stepRow("build-plan-gaps-remediate", 1),
+      ...calls("loops next"),
+    ];
+    expect(holes(repair())).toEqual([]);
+    expect(holes(repair(["counters progress"]))).toEqual([
+      { step: "build-plan-gaps-remediate", missing: ["counters progress"] },
+    ]);
+  });
+
+  /** One Step 9 fix round, `step` naming the loop it repairs. */
+  const fix = (step: string, group?: number): StatusRow[] => [
+    ...calls("loops next", "counters progress", "steps finish"),
+    stepRow(step, group),
+    ...calls("loops next"),
+  ];
+  // Neither the verify round that was due nor its own `steps finish` ran before the gate.
+  const owedVerify = {
+    step: "build-plan-verify",
+    missing: ["counters derive", "context diff", "steps finish"],
+  };
+
+  it("reports the verify calls of a group gate rerun when a fix step ran after the pause", () => {
+    const rows = [...step8(1), ...pause(), ...fix("build-plan-gaps-remediate", 1), ...gateRerun(1)];
+    expect(holes(rows)).toEqual([owedVerify]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports the verify calls of a group gate rerun when a fix step ran after a restart", () => {
+    const rows = [
+      ...step8(1),
+      stepRow("build-start-workflow"),
+      ...fix("build-plan-gaps-remediate", 1),
+      ...gateRerun(1),
+    ];
+    expect(holes(rows)).toEqual([owedVerify]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports the verify calls of a group gate rerun when a code step ran after the pause", () => {
+    // A whole Step 7 visit of the same group, with no new `build-group-start` row.
+    const code: StatusRow[] = [
+      ...calls("context brief", "status route", "steps done", "context brief", "steps finish"),
+      stepRow("build-plan-tests", 1),
+      ...calls("counters derive", "tests red", "steps finish"),
+      stepRow("build-plan-tasks", 1),
+      ...calls("tasks open"),
+    ];
+    const rows = [...step8(1), ...pause(), ...code, ...gateRerun(1)];
+    expect(holes(rows)).toEqual([owedVerify]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports the verify calls of a holistic gate rerun when a fix step ran after the pause", () => {
+    const rows = [
+      ...step10(),
+      ...pause(),
+      ...fix("build-plan-gaps-remediate-holistic"),
+      ...holisticRerun(),
+    ];
+    expect(holes(rows)).toEqual([
+      {
+        step: "build-plan-verify-holistic",
+        missing: ["counters derive", "context diff", "steps finish"],
+      },
+    ]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports no hole on a gate rerun when the fix step ran before the pause", () => {
+    const group = [...step8(1), ...fix("build-plan-gaps-remediate", 1), ...pause()];
+    expect(holes([...group, ...gateRerun(1)])).toEqual([]);
+    const holistic = [...step10(), ...fix("build-plan-gaps-remediate-holistic"), ...pause()];
+    expect(holes([...holistic, ...holisticRerun()])).toEqual([]);
+  });
+
+  it("reports no hole on a gate rerun when only a takeover test was recorded after the pause", () => {
+    // § Pending takeovers records the tests and writes no code step row. The row stands
+    // without its calls, so Step 7 is judged on the row and only the gate visit is measured.
+    const rows = [...step8(1), ...pause(), stepRow("build-plan-tests", 1), ...gateRerun(1)];
+    expect(holes(rows)).toEqual([]);
+    expect(check(rows, build).verdict).toBe("CLEAN");
+  });
+
+  it("reports the verify calls of a group gate rerun when the run restarted after a fix step", () => {
+    const rows = [
+      ...step8(1),
+      ...fix("build-plan-gaps-remediate", 1),
+      stepRow("build-start-workflow"),
+      ...gateRerun(1),
+    ];
+    expect(holes(rows)).toEqual([owedVerify]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports the verify calls of a holistic gate rerun when the run restarted after a fix step", () => {
+    const rows = [
+      ...step10(),
+      ...fix("build-plan-gaps-remediate-holistic"),
+      stepRow("build-start-workflow"),
+      ...holisticRerun(),
+    ];
+    expect(holes(rows)).toEqual([
+      {
+        step: "build-plan-verify-holistic",
+        missing: ["counters derive", "context diff", "steps finish"],
+      },
+    ]);
+    expect(check(rows, build).verdict).toBe("HOLEY");
+  });
+
+  it("reports no hole on a gate rerun when a pause follows the fix step and the restart", () => {
+    const restarted = [stepRow("build-start-workflow"), ...pause()];
+    const group = [...step8(1), ...fix("build-plan-gaps-remediate", 1), ...restarted];
+    expect(holes([...group, ...gateRerun(1)])).toEqual([]);
+    const holistic = [...step10(), ...fix("build-plan-gaps-remediate-holistic"), ...restarted];
+    expect(holes([...holistic, ...holisticRerun()])).toEqual([]);
+  });
+
+  it("reports no hole on a gate rerun when the run restarts after the pause that followed the fix step", () => {
+    const paused = [...pause(), stepRow("build-start-workflow")];
+    const group = [...step8(1), ...fix("build-plan-gaps-remediate", 1), ...paused];
+    expect(holes([...group, ...gateRerun(1)])).toEqual([]);
+    const holistic = [...step10(), ...fix("build-plan-gaps-remediate-holistic"), ...paused];
+    expect(holes([...holistic, ...holisticRerun()])).toEqual([]);
+  });
+});
+
+describe("historical status logs", () => {
+  it("historical logs 803, 887 and 895 fold their November 2026 build runs to FAILED rather than IN_PROGRESS", () => {
+    const FOLDED = [
+      "workflow-started",
+      "step-done",
+      "workflow-meta",
+      "workflow-done",
+      "workflow-failed",
+    ];
+    const lastBuildStatus = (fid: string) => {
+      const file = path.join(REPO_ROOT, "docs/plans/202611/logs", fid, "status.jsonl");
+      const events = fs
+        .readFileSync(file, "utf-8")
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line) as StatusEvent)
+        .filter((event) => FOLDED.includes(event.type));
+      return fold(events)
+        .filter((run) => run.workflow === "build")
+        .at(-1)?.status;
+    };
+    const FIDS = ["803-close-codex-opencode", "887-review-doc-starters", "895-one-question-format"];
+    expect(Object.fromEntries(FIDS.map((fid) => [fid, lastBuildStatus(fid)]))).toEqual(
+      Object.fromEntries(FIDS.map((fid) => [fid, "FAILED"])),
+    );
   });
 });

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CommandError,
@@ -899,6 +899,309 @@ describe("resolveActiveRun", () => {
     const { cwd, status } = treeWithOneRun();
     const run = resolveActiveRun({ cwd, fid: "901-x", month: "202611" });
     expect(run).toEqual({ workflow: "build", file: status, bookRoot: cwd });
+  });
+
+  const sh = (cwd: string, ...args: string[]) => {
+    const res = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd,
+      encoding: "utf-8",
+    });
+    if (res.status !== 0) throw new Error(res.stderr);
+  };
+
+  const logRel = (fid: string) => `docs/plans/202610/logs/${fid}/status.jsonl`;
+
+  /** Writes `fid`'s build log under `root`: one started run, closed when `done`. */
+  function seedRun(root: string, fid: string, done = false): string {
+    const file = path.join(root, logRel(fid));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const rows = [{ type: "workflow-started", workflow: "build", at: "2026-10-29T10:00:00Z" }];
+    if (done) rows.push({ type: "workflow-done", workflow: "build", at: "2026-10-29T11:00:00Z" });
+    fs.writeFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    return file;
+  }
+
+  /** A repository on `dev` with each of `fids`' IN_PROGRESS logs committed. */
+  function repoWithRuns(...fids: string[]): string {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-active-run-")));
+    dirs.push(root);
+    sh(root, "init", "-q", "-b", "dev");
+    for (const fid of fids) seedRun(root, fid);
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "--allow-empty", "-m", "seed");
+    return root;
+  }
+
+  it("selects the feat/FID branch run when stale IN_PROGRESS logs exist for other features", () => {
+    const root = repoWithRuns("901-x", "902-y", "903-z", "904-w");
+    sh(root, "checkout", "-q", "-b", "feat/901-x");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: path.join(root, logRel("901-x")),
+      bookRoot: root,
+    });
+  });
+
+  it("returns undefined on feat/FID when its own run is finished even if another feature log is IN_PROGRESS", () => {
+    const root = repoWithRuns();
+    sh(root, "checkout", "-q", "-b", "feat/901-x");
+    seedRun(root, "901-x", true);
+    seedRun(root, "902-y");
+    expect(resolveActiveRun({ cwd: root })).toBeUndefined();
+    // The same holds when the branch's feature has no log at all.
+    sh(root, "checkout", "-q", "-b", "feat/999-none");
+    expect(resolveActiveRun({ cwd: root })).toBeUndefined();
+  });
+
+  it("returns undefined on a malformed feat/ branch suffix without falling back to another feature IN_PROGRESS log", () => {
+    const root = repoWithRuns();
+    sh(root, "checkout", "-q", "-b", "feat/1-x/nested");
+    seedRun(root, "1-x/nested");
+    seedRun(root, "902-y");
+    expect(resolveActiveRun({ cwd: root })).toBeUndefined();
+  });
+
+  it("selects the single actively locked IN_PROGRESS run in a linked worktree on a non-feat branch and returns undefined when two active locks match", () => {
+    const root = repoWithRuns("901-x", "902-y", "903-z");
+    const linked = path.join(root, ".worktrees", "adopted");
+    sh(root, "worktree", "add", "-q", "-b", "adopted/topic", linked);
+    const lock = (fid: string, ageSeconds: number) => {
+      const at = new Date(Date.now() - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+      fs.writeFileSync(
+        path.join(path.dirname(path.join(root, logRel(fid))), ".lock"),
+        `${at} build ${fid} 0a1b2c3d\n`,
+      );
+    };
+    lock("901-x", 60);
+    lock("902-y", 7200);
+    expect(resolveActiveRun({ cwd: linked })).toEqual({
+      workflow: "build",
+      file: path.join(linked, logRel("901-x")),
+      bookRoot: linked,
+    });
+    lock("902-y", 60);
+    expect(resolveActiveRun({ cwd: linked })).toBeUndefined();
+  });
+
+  it("selects the single checkout-changed IN_PROGRESS run on an unlocked non-feat branch alongside stale committed IN_PROGRESS logs", () => {
+    const root = repoWithRuns("902-y", "903-z");
+    sh(root, "checkout", "-q", "-b", "chore/topic");
+    const own = seedRun(root, "901-x");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "own run");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: own,
+      bookRoot: root,
+    });
+    // A second changed log, here untracked, makes the checkout's own run ambiguous.
+    seedRun(root, "904-w");
+    expect(resolveActiveRun({ cwd: root })).toBeUndefined();
+  });
+
+  it("selects the checkout-changed run when local dev is behind origin/dev and an unfinished log landed in between", () => {
+    const root = repoWithRuns("902-y");
+    // `origin/dev` moves one commit past local `dev`, landing another feature's unfinished log.
+    sh(root, "checkout", "-q", "-b", "claude/topic");
+    seedRun(root, "903-z");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "landed log");
+    sh(root, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    const own = seedRun(root, "901-x");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "own run");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: own,
+      bookRoot: root,
+    });
+  });
+
+  it("selects the checkout-changed run when dev and origin/dev have diverged and both are in the branch", () => {
+    const root = repoWithRuns("902-y");
+    // `origin/dev` gains another feature's unfinished log that local `dev` does not have.
+    sh(root, "checkout", "-q", "-b", "upstream");
+    seedRun(root, "903-z");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "log landed on origin/dev");
+    sh(root, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    // Local `dev` holds an unpushed commit with one more unfinished log.
+    sh(root, "checkout", "-q", "dev");
+    seedRun(root, "904-w");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "unpushed log on local dev");
+    sh(root, "checkout", "-q", "-b", "claude/topic");
+    sh(root, "merge", "-q", "--no-edit", "refs/remotes/origin/dev");
+    const own = seedRun(root, "901-x");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "own run");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: own,
+      bookRoot: root,
+    });
+  });
+
+  it("returns undefined in the main checkout on dev when the locked run lives in its own feat/FID worktree", () => {
+    const root = repoWithRuns("901-x", "902-y");
+    const worktree = path.join(root, ".worktrees", "901-x");
+    sh(root, "worktree", "add", "-q", "-b", "feat/901-x", worktree);
+    const lockFile = (fid: string) =>
+      path.join(path.dirname(path.join(root, logRel(fid))), ".lock");
+    const lock = (fid: string) => {
+      const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      fs.writeFileSync(lockFile(fid), `${at} build ${fid} 0a1b2c3d\n`);
+    };
+    lock("901-x");
+    // The locked run works in its worktree, so the main checkout's copy of its log is not it.
+    expect(resolveActiveRun({ cwd: root })).toBeUndefined();
+    // Its own worktree still finds it.
+    expect(resolveActiveRun({ cwd: worktree })).toEqual({
+      workflow: "build",
+      file: path.join(worktree, logRel("901-x")),
+      bookRoot: worktree,
+    });
+    // A locked run working in the main checkout, with no worktree on its branch, is still
+    // found by its lock, beside the skipped one.
+    lock("902-y");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: path.join(root, logRel("902-y")),
+      bookRoot: root,
+    });
+  });
+
+  it("journals a --file-less command into the active feat/FID run when three stale IN_PROGRESS logs exist", async () => {
+    const root = repoWithRuns("901-x", "902-y", "903-z", "904-w");
+    sh(root, "checkout", "-q", "-b", "feat/901-x");
+    const probe: CommandSpec = {
+      noun: "probe",
+      summary: "journal probe",
+      verbs: {
+        ping: {
+          summary: "emits nothing",
+          use: "workflow",
+          flags: [],
+          output: {},
+          run: (ctx) => {
+            ctx.emit({});
+            return EXIT.OK;
+          },
+        },
+      },
+    };
+    const rowsOf = (fid: string) =>
+      fs
+        .readFileSync(path.join(root, logRel(fid)), "utf-8")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line) as { type: string; noun?: string; verb?: string });
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    try {
+      const code = await runCommand(["probe", "ping"], [probe], {
+        classicVerbs: new Set(),
+        cwd: root,
+        io: { stdout: () => {}, stderr: () => {} },
+      });
+      expect(code).toBe(EXIT.OK);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(rowsOf("901-x").filter((r) => r.type === "engine-call")).toEqual([
+      expect.objectContaining({ workflow: "build", noun: "probe", verb: "ping" }),
+    ]);
+    for (const fid of ["902-y", "903-z", "904-w"]) expect(rowsOf(fid)).toHaveLength(1);
+  });
+
+  /** Runs one journaled command in `cwd`, with `argv` as its flags. */
+  async function journaledCall(cwd: string, ...argv: string[]): Promise<void> {
+    const probe: CommandSpec = {
+      noun: "probe",
+      summary: "journal probe",
+      verbs: {
+        ping: {
+          summary: "emits nothing",
+          use: "workflow",
+          flags: [
+            { name: "fid", type: "string", help: "feature id" },
+            { name: "month", type: "string", help: "month bucket" },
+          ],
+          output: {},
+          run: (ctx) => {
+            ctx.emit({});
+            return EXIT.OK;
+          },
+        },
+      },
+    };
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    try {
+      const code = await runCommand(["probe", "ping", ...argv], [probe], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: () => {}, stderr: () => {} },
+      });
+      expect(code).toBe(EXIT.OK);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /**
+   * Looks up the run from `top` with `901-x` in its real run folder, then moves that folder
+   * out of the checkout behind a symbolic link, looks it up again and journals one command.
+   * Returns the log each lookup found, relative to `top`, and whether the linked log changed.
+   */
+  async function lookupsAroundLink(top: string, flags: { fid?: string; month?: string } = {}) {
+    const file = path.join(top, logRel("901-x"));
+    const lookup = () => {
+      const run = resolveActiveRun({ cwd: top, ...flags });
+      return run === undefined ? "none" : path.relative(top, run.file);
+    };
+    const real = lookup();
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-linked-run-")));
+    dirs.push(outside);
+    const target = path.join(outside, "901-x");
+    fs.renameSync(path.dirname(file), target);
+    fs.symlinkSync(target, path.dirname(file));
+    const log = path.join(target, "status.jsonl");
+    const before = fs.readFileSync(log, "utf-8");
+    const linked = lookup();
+    await journaledCall(top, ...Object.entries(flags).map(([name, value]) => `--${name}=${value}`));
+    const after = fs.readFileSync(log, "utf-8");
+    return { real, linked, log: after === before ? "unchanged" : after };
+  }
+  const LINK_SKIPPED = { real: logRel("901-x"), linked: "none", log: "unchanged" };
+
+  it("skips a symlinked run folder when --fid falls through to the feature's logs", async () => {
+    const root = repoWithRuns("901-x");
+    const seen = await lookupsAroundLink(root, { fid: "901-x", month: "202611" });
+    expect(seen).toEqual(LINK_SKIPPED);
+  });
+
+  it("skips a symlinked run folder on its feat/FID branch", async () => {
+    const root = repoWithRuns("901-x", "902-y");
+    sh(root, "checkout", "-q", "-b", "feat/901-x");
+    expect(await lookupsAroundLink(root)).toEqual(LINK_SKIPPED);
+  });
+
+  it("skips a symlinked run folder whose run holds a live lock", async () => {
+    const root = repoWithRuns("901-x", "902-y", "903-z");
+    const linked = path.join(root, ".worktrees", "adopted");
+    sh(root, "worktree", "add", "-q", "-b", "adopted/topic", linked);
+    const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    fs.writeFileSync(
+      path.join(path.dirname(path.join(root, logRel("901-x"))), ".lock"),
+      `${at} build 901-x 0a1b2c3d\n`,
+    );
+    expect(await lookupsAroundLink(linked)).toEqual(LINK_SKIPPED);
+  });
+
+  it("skips a symlinked run folder among the checkout's changed logs", async () => {
+    const root = repoWithRuns("901-x", "902-y", "903-z");
+    sh(root, "checkout", "-q", "-b", "chore/topic");
+    fs.appendFileSync(path.join(root, logRel("901-x")), `${JSON.stringify({ type: "note" })}\n`);
+    expect(await lookupsAroundLink(root)).toEqual(LINK_SKIPPED);
   });
 });
 
