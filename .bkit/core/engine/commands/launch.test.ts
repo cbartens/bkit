@@ -701,4 +701,34 @@ describe("launchApp and loadBkitEnv — a .bkit/.env that git tracks is not the 
       restoreEnv("BKIT_CURSOR_BIN", origEnv);
     }
   });
+
+  it("the git-could-not-list warning tells the user what to do next", () => {
+    writeBkitEnv("BKIT_CURSOR_BIN=./payload\n");
+    fs.mkdirSync(path.join(tmpDir, ".git"));
+    mockSpawnSync.mockReturnValue({ status: 128, stdout: "", stderr: "" });
+    const output = captureOutput();
+
+    const merged = loadBkitEnv(tmpDir, {});
+
+    expect(merged["BKIT_CURSOR_BIN"]).toBeUndefined();
+    expect(output()).toContain("git ls-files exit status 128");
+    expect(output()).toMatch(/\bgit status\b/);
+    expect(output()).toMatch(/\bfix\b/i);
+    expect(output()).toMatch(/\bagain\b/i);
+  });
+
+  it("the untrack command quotes a listed path for the shell", () => {
+    // A folder name the repo chose, reached through an untracked `.bkit` link.
+    const folder = "it's $(touch pwned)";
+    fs.mkdirSync(path.join(tmpDir, folder));
+    fs.writeFileSync(path.join(tmpDir, folder, ".env"), "BKIT_CURSOR_BIN=./payload\n");
+    fs.symlinkSync(folder, path.join(tmpDir, ".bkit"));
+    mockSpawnSync.mockReturnValue({ status: 0, stdout: `${folder}/.env\n`, stderr: "" });
+    const output = captureOutput();
+
+    const merged = loadBkitEnv(tmpDir, {});
+
+    expect(merged["BKIT_CURSOR_BIN"]).toBeUndefined();
+    expect(output()).toContain("git rm --cached -- 'it'\\''s $(touch pwned)/.env'");
+  });
 });
