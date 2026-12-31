@@ -1,0 +1,80 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:552` — Task 1 breaks a test that no task updates. The case `collects build publish advisories into advisories` expects the ids `bkit-build-publish-remote` and `bkit-build-publish-invalid`, which Task 1 removes with `detectBuildPublish`, so Group 1 ends with a failing test.
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:613` — The saved mode cannot be read at the moments when Task 9 needs it. Task 4 defines `savedLanding` so that a row "of a run that is done or failed, does not count", but the commands that Task 9 protects run after the run is recorded as done or failed, so a local design or plan would still push to GitHub.
+  - **Status:** open
+- **P1-3** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:732` — The word-count record changes one group too late. Task 10 changes the word count of the workflow sources in Group 2, but `scripts/gate/bkit-text-ceiling.json` changes only in Task 14 (Group 3), and the ceiling test fails both above and below the recorded count, so Group 2 ends with a failing gate.
+  - **Status:** open
+- **P1-4** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:822` — The build cannot commit the conversion of this repo's own `package.json`. The plan places it in Task 14, but it happens at the code-step finish of Group 1: `steps finish` runs `bkit:generate`, which runs the upgrade, and Task 2's `convertBuildPublish` then removes `build.publish`.
+  - **Status:** open
+- **P1-5** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:630` — Task 5 departs from a recorded decision without naming it. It moves `branchTree` from `worktrees.ts` to `lib.ts` and ends the import of `worktrees.ts` in `local-dev.ts`, while the ACTIVE row `849-local-dev-module-avoids-cycle` puts `branchTree` in `worktrees.ts` and lists `worktrees` among the imports of `local-dev.ts`.
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:803` — Task 13 names eight of the nine lines in each `manage` file. The missing line is the one that puts the token into every worker's brief: ``workflow with `#{N} publish={false|true}` per `Landing` `` in § Route and start workers, step 10.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:238` — The default of Q2 goes further than the owner's recorded answer. `936-published-mode-stops-on-a-newer-local-design` and success criterion 3 both say "the feature's own design", and criterion 3 allows published mode that one exception only, while the default also stops on a newer parent design.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:243` — Leaving out the `origin/dev` test drops a design item, and option A overstates what replaces it. WS-2 of the design and of the issue asks for that test.
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:706` — A debug or ship run that fails before its mode is saved still pushes. Task 9 covers that gap for build, design and plan only, while the plan says that a local run pushes nothing.
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:132` — Five planned tests have no row in the `Derived Test Matrix`. They are `seeds landing pr on install` (Task 2), `a prompt with a landing token takes the lock` (Task 3), `a design that fails before its mode is saved keeps unpushed dev commits off the remote` (Task 9), `no start step names the branch a run starts from` (Task 10) and `close refuses the retired publish flag` (Task 11).
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:763` — Task 11 has no line for the existing `--publish` cases of `workflows-close.test.ts`. Two cases pass a flag that the task removes, and only the table at `:202` names the file.
+  - **Status:** open
+- **P1-12** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:209` — The sensitive-file list looks incomplete. `.bkit/core/engine/commands/workflow/locks.ts` gets a new refusal, and `.bkit/core/engine/commands/workflow/tests-base.ts` changes which commit the base test run uses.
+  - **Status:** open
+- **P1-13** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:821` — Most of Task 14 already happens at every code step. `bkit:generate` runs the build and the upgrade at each code-step finish, so the rendered copies, `.bkit/version` and `dist/` are refreshed there.
+  - **Status:** open
+- **P1-14** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:653` — A shared refusal would send a local ship in a circle. Task 6 adds `landing=local` to the message of `assertShipEligible`, but `branches sync --reconcile-feature` calls the same function and still refuses a local run until #938.
+  - **Status:** open
+- **P1-15** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:33` — The plan does not name #1009, which waits for this work and expects another shape. #1009 calls `landingRef("published")` and looks for the function in `worktrees.ts`, while this plan puts it in `feature-base.ts` with the values `"pr"` and `"local"`.
+  - **Status:** open
+- **P1-16** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:574` — Task 2 makes the code step of Group 1 impossible to finish. That step ends with `bkit steps finish`, which runs `bkit:generate`, which builds the new code and runs `bkit upgrade`.
+  - **Status:** open
+- **P1-17** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:613` — Both push guards of Task 9 look for an open run, but they run after the run has ended. `savedLanding` ignores a run that is done or failed.
+  - **Status:** open
+- **P1-18** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:67` — A local ship or debug still publishes, although the plan tells the owner that a local run pushes nothing. Task 6 lets `landing=local` start both workflows and skips the ship refusal, but Task 9 guards only the design and plan close and the handover.
+  - **Status:** open
+- **P1-19** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:719` — Group 2 cannot pass its gate, because the word ceiling is updated only in Group 3. Task 10 changes six workflow files.
+  - **Status:** open
+- **P1-20** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:757` — No test proves that build passes the mode to the two later readers. Task 11 adds `--landing={LANDING}` to `branches sync --merge-docs` and `branches anchor-read`.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:690` — Task 8 should name `docsBehindOf`. `mergeDevDocs` decides whether to merge by counting commits against a fixed `origin/dev`, so changing only the merged ref would skip docs that exist only on local `dev`.
+  - **Status:** open
+- **P1-22** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:655` — Two sets of existing tests will break and are not named in a task. Task 11 removes `--publish`, but does not list the cases in `workflows-close.test.ts` that pass it.
+  - **Status:** open
+- **P1-23** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:364` — The source of a saved mode is not defined for a resumed run. `landingSource` allows `token`, `setting` and `coerced`, but `savedLanding` returns only the mode.
+  - **Status:** open
+- **P1-24** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:649` — Setup would ask GitHub for the login state a second time. Task 6 resolves the runtime with `detect`, which runs `gh auth status` on each call.
+  - **Status:** open
+- **P1-25** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:116` — Four promised behaviours have no test. These are the stop with exit 7 when the clone has no local `dev`, the missing "push `dev` before the feature PR" line in local mode, the start of a local debug, and `repo info` without the two old outputs.
+  - **Status:** open
+- **P1-26** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:665` — Two planned tests need a tighter setup. The CI case of Task 6 says that the run starts from `origin/dev`.
+  - **Status:** open
+- **P1-27** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:217` — The sensitive-file entry for `workflow-shape.test.ts` does not say that two cases are removed. Both cases guard against a push by a held build.
+  - **Status:** open
+- **P1-28** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:26` — Three design items are dropped only in the Context table. The design wants `landingRef` at the clean-up proof and at the close gate, and wants `repo info` to print `landing`.
+  - **Status:** open
+- **P1-29** [OPTIONAL] `Tasks 1, 2, 4, 5 and 6` — High-risk shared surfaces to watch in the build review. These are `readBkitConfig`, the settings conversion in `core.ts`, `commands/lib.ts` (the `branchTree` move), the `runtime-resolved` row and `worktrees setup`.
+  - **Status:** open
+- **P1-30** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:704` — A local debug or ship run still pushes to GitHub, and no task or test covers it. The plan promises the owner that a local run "pushes nothing" and that GitHub stays unchanged when a run "reaches a close that would push", but Task 9 only stops `landVerb` and `handoverVerb`.
+  - **Status:** open
+- **P1-31** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:552` — Task 1 removes two advisories but leaves out a test that expects them. `.bkit/core/engine/checks/before/index.test.ts` has the case `collects build publish advisories into advisories`, which asserts `bkit-build-publish-remote` and `bkit-build-publish-invalid`.
+  - **Status:** open
+- **P1-32** [CRITICAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:657` — Dropping the "publish `dev` first" narration has a build line but no verification. The issue's `Deliverable` names it as its own item.
+  - **Status:** open
+- **P1-33** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:116` — The clone without a local `dev` has no test. The `Edge Cases` table and Task 6 promise exit 7 with a message that local mode needs a local `dev`, but no matrix row or `TEST FIRST` entry covers it.
+  - **Status:** open
+- **P1-34** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:769` — Task 11's `DONE WHEN` contradicts its own test. The search for `--publish` must find only `convertBuildPublish` and its tests, but the planned test `close refuses the retired publish flag` has to pass that flag, so it is a hit in `workflows-close.test.ts`.
+  - **Status:** open
+- **P1-35** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:727` — `/bkit-auto` silently drops a retired `publish=false`. Task 10 passes on only a `landing=` token.
+  - **Status:** open
+- **P1-36** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:594` — A prompt that only writes about the old token also stops. Today's pattern matches `publish=false` anywhere in the prompt, inside backticks too.
+  - **Status:** open
+- **P1-37** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:599` — Several `TEST FIRST` entries name a missing function, not a wrong behaviour. Tasks 1, 3, 4 and 5 use "fails on `landingRoute` not existing" and similar.
+  - **Status:** open
+- **P1-38** [OPTIONAL] `docs/plans/202612/logs/936-landing-mode-local/plan-v1-draft.md:67` — The owner confirms a narrative that this plan does not deliver. The text copied from the design says that each run "brings its result onto local `dev` as one commit".
+  - **Status:** open
