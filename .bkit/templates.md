@@ -211,6 +211,12 @@ pnpm add -D prettier@^3.5.3 slop-scan@^0.3.0 lint-staged@^17.0.0 husky@^9.1.7
   - Ruff: `"bkit:lint:file": "ruff check"`.
 - `bkit:gate:changed` checks only the files an agent step changed: the tests that import them, the tests that name their paths, and static checks on them; exit 0 when clean. `bkit tests changed` appends the repo-relative paths and never calls it with none. It is not seeded, and `gate-changed-script-missing` fires until it is declared; undeclared, agents run the whole `bkit:gate:static` / `bkit:gate:static-unit` instead.
   - Copy `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` as a starting point. Its comments document five patterns for monorepos and multi-runner stacks: select by usage rather than whole packages (widen on `package.json` / `tsconfig*.json` or runner `setupFiles` / `globalTeardown` changes), classify non-package paths explicitly instead of falling back to every test, batch by runner and package with `--maxWorkers="$BKIT_TEST_WORKERS"` (sharing one runner-command builder with `bkit:test:file` and writing JUnit XML into `$BKIT_TEST_REPORT_DIR`), run every stage before failing, and scope integration / database tests to selected files.
+- `bkit:test:rules` runs the quick tests that check the repo's own rules, such as a ban on a hard-coded test time limit. Chained last in `bkit:gate:static`, it fails a push in seconds instead of after the unit tier. It is optional and not seeded.
+  - Add it when the unit tier takes minutes and holds such tests.
+  - Name each test file. Time each one, and leave out any that takes more than a few seconds.
+  - Keep the files in the unit tier too, so CI still runs them.
+  - Test that each named file exists, because Vitest skips a missing file when another named file matches.
+  - Vitest: `"bkit:test:rules": "vitest run tests/rules/imports.test.ts tests/rules/time-limits.test.ts"`.
 
 ## Local test sleep prevention
 

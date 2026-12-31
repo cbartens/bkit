@@ -129,6 +129,18 @@ describe("package.json manifest invariants (BAR-138)", () => {
     );
   });
 
+  it("bkit:gate:static runs the quick repo-rule tests, each named by a path that exists", () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf-8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(manifest.scripts["bkit:gate:static"]).toContain("&& pnpm bkit:test:rules");
+    // Vitest skips a named file that does not exist, so a renamed test would leave the step unseen.
+    const words = manifest.scripts["bkit:test:rules"]!.split(" ");
+    const named = words.filter((word) => word.endsWith(".test.ts"));
+    expect(named).toContain(".bkit/core/engine/audits/repo/vitest-timeout-budget.test.ts");
+    expect(named.filter((file) => !fs.existsSync(path.resolve(file)))).toEqual([]);
+  });
+
   it("bkit:text:ceiling runs scripts/gate/bkit-text-ceiling.mjs", () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf-8")) as {
       scripts: Record<string, string>;
