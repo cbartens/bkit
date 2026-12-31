@@ -181,7 +181,7 @@ Drop `--next-step` when `NEXT_STEP` is not held.
      ```
    Route:
    - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
-   - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 6.
+   - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 6. Add a non-null `localDev.line`.
 6. **STOP**, no further downstream steps. **If** `SUMMARY_VERDICT` = FAIL → the final message is `build-summary.md` content verbatim. Line 1 of the final message = the no-issue warning, when one was emitted.
 
 ---

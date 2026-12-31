@@ -2967,6 +2967,47 @@ describe(
       });
     });
 
+    /** `runs dispatch` on a gh that never shows a run, so the gate re-triggers once. */
+    async function dispatchWithRetrigger(cwd: string) {
+      fakeGhBin({ "pr-list": "[]", "run-list": "[]" });
+      const { id } = await issueInvocation(cwd);
+      return cli(cwd, [
+        "dispatch",
+        `--fid=${FID}`,
+        `--invocation=${id}`,
+        "--budget-s=1",
+        "--interval-s=1",
+      ]);
+    }
+
+    it("empty re-trigger via landEmptyOwnCommits emits localDev", async () => {
+      const { cwd, remoteTip } = devRepo({ record: true });
+      const r = await dispatchWithRetrigger(cwd);
+      expect(r.code, r.err).toBe(0);
+      // Local dev keeps its foreign commit and both originals; origin holds the two copies.
+      expect(r.json.localDev).toMatchObject({ state: "divergent", ahead: 3, behind: 2 });
+      expect(r.json.localDev.line).toContain(remoteTip().slice(0, 7));
+    });
+
+    it("non-empty re-trigger via pushBranch emits localDev", async () => {
+      const { cwd, remote, remoteTip } = devRepo({ record: true });
+      fs.writeFileSync(path.join(cwd, "fix.txt"), "fix\n");
+      // A landing with content needs a declared full gate.
+      const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8")) as {
+        scripts: Record<string, string>;
+      };
+      pkg.scripts["bkit:gate:static-unit"] = pkg.scripts["bkit:gate:min"]!;
+      fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify(pkg));
+      gitIn(cwd, "add", "fix.txt", "package.json");
+      gitIn(cwd, "commit", "-q", "-m", `fix(${FID}): content`);
+      appendRecordCommit(cwd, FID, gitIn(cwd, "rev-parse", "HEAD"));
+      const r = await dispatchWithRetrigger(cwd);
+      expect(r.code, r.err).toBe(0);
+      expect(gitIn(remote, "show", "dev:fix.txt")).toBe("fix");
+      expect(r.json.localDev).toMatchObject({ state: "divergent", ahead: 4, behind: 3 });
+      expect(r.json.localDev.line).toContain(remoteTip().slice(0, 7));
+    });
+
     it("re-trigger on dev with a record pushes through the own-commit push", async () => {
       const { cwd, remote, remoteTip, remoteLog } = devRepo({ record: true });
       const r = await ciDispatchGate(gateBase(cwd), {

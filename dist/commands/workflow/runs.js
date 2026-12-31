@@ -23,12 +23,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { readJsonFile } from "../../shared/json.js";
 import { appendLine, CI_HANDOFF_RESULTS, CI_TIERS, foldCiHandoff, lastRun, statusTimestamp, validateCiHandoffEvent, validateCiSelection, } from "../../ledgers/status.js";
-import { bodySkipToken, commitMessage, CommandError, DEV, EXIT, git, INVOCATION_FLAG, isSharedBranch, parseJson, runGh, runGit, runTool, SKIP_CI_TOKEN, wholeNumber, } from "../lib.js";
+import { bodySkipToken, commitMessage, CommandError, DEV, repoRoot, EXIT, git, INVOCATION_FLAG, isSharedBranch, parseJson, runGh, runGit, runTool, SKIP_CI_TOKEN, wholeNumber, } from "../lib.js";
 import { ciGeneratedSteps, readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
 import { FID_PATTERNS, fromBranch, fromMarker, issueIdOf, readIssueTracker } from "./fids.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { fetchRemoteRef, pushBranch } from "./branches.js";
+import { syncLocalDev } from "./local-dev.js";
 import { activeRecord, appendRecordCommit, checkMonthFid, checkOnlyBookkeeping, commitOwnSet, markRecordPushed, readRecord, retriggerCommit, } from "./ledgers.js";
 import { closeTransportRow, crossCheckFile, devRequiresChecks, prRepoSlug, probePr, validPrFacts, } from "./prs.js";
 import { originOwnerRepo, resolveOwnerRepo, splitSlug } from "./repo.js";
@@ -639,6 +640,11 @@ export async function ciDispatchGate(o, deps) {
         retrigger: false,
         ciWorkflow: declared.ciWorkflow,
         runBranch: byRun ? branch : null,
+        localDev: null,
+    };
+    /** Bring local dev level after the re-trigger commit `sha` reached dev. */
+    const levelDev = async (sha) => {
+        res.localDev = await syncLocalDev(repoRoot(o.cwd), { runtimeDevPushes: true, landed: sha }, deps.log);
     };
     const target = byRun
         ? {
@@ -826,12 +832,16 @@ export async function ciDispatchGate(o, deps) {
                         curRt = cur;
                         persist("poll", lastResult);
                     });
-                if (empties.kind === "landed")
+                if (empties.kind === "landed") {
                     remoteSha = empties.sha;
+                    if (branch === DEV)
+                        await levelDev(empties.sha);
+                }
                 else if (empties.kind === "failed")
                     remoteSha = null;
                 else {
                     const out = await pushBranch(o.cwd, { mode: "feature", fid: o.fid }, deps.log);
+                    res.localDev = out.out.localDev;
                     remoteSha = out.out.pushed
                         ? out.out.sha
                         : out.out.skipped === "no-run-commits"
@@ -910,8 +920,12 @@ export async function ciDispatchGate(o, deps) {
         deps.log("re-trigger pushed; re-polling");
     }
     res.retrigger = true;
-    if (shared && curRt?.remote !== undefined)
+    if (shared && curRt?.remote !== undefined) {
         landed = curRt.remote;
+        // A resumed re-trigger pushes nothing in this process, so the sync runs here.
+        if (branch === DEV && res.localDev === null)
+            await levelDev(curRt.remote);
+    }
     res.head = head();
     const second = await poll("repoll");
     if (second === null)
@@ -1708,6 +1722,7 @@ async function runDispatch(ctx) {
                     ciWorkflow: r.ciWorkflow,
                     row,
                     transport,
+                    localDev: r.localDev,
                     ...(progressLine === undefined ? {} : { progressLine }),
                 });
                 return EXIT.NO;
@@ -1730,6 +1745,7 @@ async function runDispatch(ctx) {
         ciWorkflow: r.ciWorkflow,
         row,
         transport,
+        localDev: r.localDev,
         ...(progressLine === undefined ? {} : { progressLine }),
     });
     return code;
@@ -2685,6 +2701,7 @@ export const runsCommand = {
                 ciWorkflow: "the CI workflow file the no-ci check looked for",
                 row: "--file: the step-done row written (null on a hand-off)",
                 transport: "--file: the close-transport row written for a passed verdict, else null",
+                localDev: "local dev after a re-trigger on dev: {state, reason, line, …}; line is the one-sentence report. null when this call saw none",
                 progressLine: "--file: the exact chat progress line after a numbered completion is recorded",
             },
             exitCodes: {

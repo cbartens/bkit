@@ -45,6 +45,7 @@ import {
   commitMessage,
   CommandError,
   DEV,
+  repoRoot,
   EXIT,
   git,
   INVOCATION_FLAG,
@@ -67,6 +68,7 @@ import { FID_PATTERNS, fromBranch, fromMarker, issueIdOf, readIssueTracker } fro
 import type { IssueTracker } from "../../install/manifest.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { fetchRemoteRef, pushBranch } from "./branches.js";
+import { syncLocalDev, type LocalDevSync } from "./local-dev.js";
 import {
   activeRecord,
   appendRecordCommit,
@@ -790,6 +792,8 @@ export interface DispatchResult {
   ciWorkflow: string;
   /** The branch the CI run is looked up on when there is no PR to read, else null. */
   runBranch: string | null;
+  /** The local dev sync after a re-trigger on dev; null when this call saw none. */
+  localDev: LocalDevSync | null;
 }
 
 /** Exit code: the re-trigger commit or its push failed. */
@@ -941,6 +945,15 @@ export async function ciDispatchGate(
     retrigger: false,
     ciWorkflow: declared.ciWorkflow,
     runBranch: byRun ? branch : null,
+    localDev: null,
+  };
+  /** Bring local dev level after the re-trigger commit `sha` reached dev. */
+  const levelDev = async (sha: string) => {
+    res.localDev = await syncLocalDev(
+      repoRoot(o.cwd),
+      { runtimeDevPushes: true, landed: sha },
+      deps.log,
+    );
   };
   const target: WaitTarget = byRun
     ? {
@@ -1144,10 +1157,13 @@ export async function ciDispatchGate(
               curRt = cur;
               persist("poll", lastResult);
             });
-        if (empties.kind === "landed") remoteSha = empties.sha;
-        else if (empties.kind === "failed") remoteSha = null;
+        if (empties.kind === "landed") {
+          remoteSha = empties.sha;
+          if (branch === DEV) await levelDev(empties.sha);
+        } else if (empties.kind === "failed") remoteSha = null;
         else {
           const out = await pushBranch(o.cwd, { mode: "feature", fid: o.fid }, deps.log);
+          res.localDev = out.out.localDev;
           remoteSha = out.out.pushed
             ? out.out.sha
             : out.out.skipped === "no-run-commits"
@@ -1234,7 +1250,11 @@ export async function ciDispatchGate(
     deps.log("re-trigger pushed; re-polling");
   }
   res.retrigger = true;
-  if (shared && curRt?.remote !== undefined) landed = curRt.remote;
+  if (shared && curRt?.remote !== undefined) {
+    landed = curRt.remote;
+    // A resumed re-trigger pushes nothing in this process, so the sync runs here.
+    if (branch === DEV && res.localDev === null) await levelDev(curRt.remote);
+  }
   res.head = head();
 
   const second = await poll("repoll");
@@ -2290,6 +2310,7 @@ async function runDispatch(ctx: RunContext): Promise<number> {
           ciWorkflow: r.ciWorkflow,
           row,
           transport,
+          localDev: r.localDev,
           ...(progressLine === undefined ? {} : { progressLine }),
         });
         return EXIT.NO;
@@ -2312,6 +2333,7 @@ async function runDispatch(ctx: RunContext): Promise<number> {
     ciWorkflow: r.ciWorkflow,
     row,
     transport,
+    localDev: r.localDev,
     ...(progressLine === undefined ? {} : { progressLine }),
   });
   return code;
@@ -3361,6 +3383,8 @@ export const runsCommand: CommandSpec = {
         ciWorkflow: "the CI workflow file the no-ci check looked for",
         row: "--file: the step-done row written (null on a hand-off)",
         transport: "--file: the close-transport row written for a passed verdict, else null",
+        localDev:
+          "local dev after a re-trigger on dev: {state, reason, line, …}; line is the one-sentence report. null when this call saw none",
         progressLine:
           "--file: the exact chat progress line after a numbered completion is recorded",
       },

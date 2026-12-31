@@ -40,7 +40,7 @@ import { ciRoundMatches } from "../ledgers/status.js";
 // three repos and orphans the detector corpus.
 // ---------------------------------------------------------------------------
 
-export const SHIP_STEP_ORDER = [
+export const SHIP_STEP_ORDER: readonly string[] = [
   "ship-start-workflow",
   "ship-worktree-setup",
   "ship-regression-guard",
@@ -51,9 +51,11 @@ export const SHIP_STEP_ORDER = [
   "ship-prune-skills",
   "ship-bookkeeping-push",
   "ship-merge-pr",
-  "ship-switch-to-dev",
   "ship-close-workflow",
-] as const;
+];
+
+/** Ship step keys that old logs hold: never expected and never unexpected. */
+const RETIRED_SHIP_STEPS: ReadonlySet<string> = new Set(["ship-switch-to-dev"]);
 
 /** The step that Path A skips (dev is ancestor → no integration needed). */
 const PATH_B_ONLY_STEPS = new Set<string>(["ship-conflict-resolve"]);
@@ -904,7 +906,7 @@ export function check(
 
   const unexpected: Array<CallRef | { step: string }> = [
     ...[...observed]
-      .filter((k) => !unitOf.has(k) && !pauseRows.has(k))
+      .filter((k) => !unitOf.has(k) && !pauseRows.has(k) && !RETIRED_SHIP_STEPS.has(k))
       .sort()
       .map((step) => ({ step })),
     ...(preJournal ? [] : unexpectedCalls.values()),
@@ -1069,7 +1071,9 @@ export function detectHoles(
   const universeSet = new Set(sourceUniverse);
 
   // Unexpected = observed but not in the source universe
-  const unexpected = [...observed].filter((s) => !universeSet.has(s)).sort();
+  const unexpected = [...observed]
+    .filter((s) => !universeSet.has(s) && !RETIRED_SHIP_STEPS.has(s))
+    .sort();
 
   // Missing = mandatory but not observed
   if (path === "ABORTED") {

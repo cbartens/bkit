@@ -46,9 +46,10 @@ export const SHIP_STEP_ORDER = [
     "ship-prune-skills",
     "ship-bookkeeping-push",
     "ship-merge-pr",
-    "ship-switch-to-dev",
     "ship-close-workflow",
 ];
+/** Ship step keys that old logs hold: never expected and never unexpected. */
+const RETIRED_SHIP_STEPS = new Set(["ship-switch-to-dev"]);
 /** The step that Path A skips (dev is ancestor → no integration needed). */
 const PATH_B_ONLY_STEPS = new Set(["ship-conflict-resolve"]);
 /**
@@ -698,7 +699,7 @@ export function check(rows, contract, options = {}) {
         .map((u) => u.keys[0]);
     const unexpected = [
         ...[...observed]
-            .filter((k) => !unitOf.has(k) && !pauseRows.has(k))
+            .filter((k) => !unitOf.has(k) && !pauseRows.has(k) && !RETIRED_SHIP_STEPS.has(k))
             .sort()
             .map((step) => ({ step })),
         ...(preJournal ? [] : unexpectedCalls.values()),
@@ -835,7 +836,9 @@ export function computeMandatoryForPath(path, sourceUniverse) {
 export function detectHoles(observed, sourceUniverse, path) {
     const universeSet = new Set(sourceUniverse);
     // Unexpected = observed but not in the source universe
-    const unexpected = [...observed].filter((s) => !universeSet.has(s)).sort();
+    const unexpected = [...observed]
+        .filter((s) => !universeSet.has(s) && !RETIRED_SHIP_STEPS.has(s))
+        .sort();
     // Missing = mandatory but not observed
     if (path === "ABORTED") {
         // Determine the last observed step in canonical order

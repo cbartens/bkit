@@ -5,12 +5,12 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { localLimit } from "../../../../../vitest.timeout-budget";
-import { useGateRunner } from "../../../../../vitest.gate-fixture";
+import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 
 import { isManagedRun, runCommand } from "../lib";
 import { countersCommand } from "./counters";
 import { tipsText } from "../tips";
-import { newRecord, writeRecord } from "./ledgers";
+import { appendRecordCommit, newRecord, writeRecord } from "./ledgers";
 import { EXIT_LOCK_BUSY } from "./locks";
 import { chatFingerprint } from "./run-facts";
 import { sessionPublication } from "./tracker";
@@ -3177,7 +3177,7 @@ describe("bkit workflows handover", () => {
   }
   const devSubject = (remote: string) => git(remote, "log", "-1", "--format=%s", "dev");
 
-  it("--flush lands ONE FAILED commit on dev from a throwaway checkout, the main checkout untouched", async () => {
+  it("--flush lands ONE FAILED commit on dev from a throwaway checkout, and local dev follows", async () => {
     const { cwd, remote, wt } = withDevRemote();
     write(wt, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "ship" }]));
     const head = git(cwd, "rev-parse", "HEAD");
@@ -3185,7 +3185,8 @@ describe("bkit workflows handover", () => {
     expect(r.code).toBe(0);
     expect(devSubject(remote)).toBe("chore(12-export-csv): ship FAILED bkit [skip ci]");
     expect(git(remote, "show", `dev:${REL}/status.jsonl`)).toContain("workflow-failed");
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "rev-parse", "HEAD^")).toBe(head);
     expect(git(cwd, "branch", "--show-current")).toBe("dev");
     expect(fs.existsSync(path.join(cwd, ".worktrees", `_land-${FID}`))).toBe(false);
     expect(r.json).toMatchObject({ pushed: true, ref: "dev", handover: null, comment: null });
@@ -3206,7 +3207,9 @@ describe("bkit workflows handover", () => {
     const r = await run(cwd, wf("handover", "ship", `--month=${M}`, "--flush", `--worktree=${wt}`));
     expect(r.code).toBe(0);
     expect(git(remote, "show", `dev:${REL}/ship-handover.md`)).toBe("# Handover");
-    expect(fs.existsSync(path.join(cwd, REL, "ship-handover.md"))).toBe(false);
+    // The main checkout holds it only as part of the dev it fast-forwarded to.
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "status", "--porcelain", "--", `${REL}/ship-handover.md`)).toBe("");
     expect(r.json.handover).toBe(`${REL}/ship-handover.md`);
   });
 
@@ -3972,7 +3975,8 @@ describe("bkit workflows handover", () => {
     expect(devSubject(remote)).toBe("chore(12-export-csv): debug FAILED bkit [skip ci]");
     expect(git(remote, "show", `dev:${REL}/debug-handover.md`)).toBe("# Handover");
     expect(git(remote, "ls-tree", "--name-only", "dev")).not.toContain("src.ts");
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(git(remote, "rev-parse", "dev"));
+    expect(git(cwd, "rev-parse", "HEAD^")).toBe(head);
     expect(git(cwd, "status", "--porcelain")).toContain("src.ts");
     expect(r.json).toMatchObject({ pushed: true, ref: "dev" });
     expect(r.json.comment).toContain(`https://github.com/o/r/blob/dev/${REL}/debug-handover.md`);
@@ -4015,6 +4019,175 @@ describe("bkit workflows handover", () => {
     expect(r.err).toContain("docs/decisions.jsonl");
     expect(git(cwd, "diff", "--cached", "--name-only")).toBe("docs/decisions.jsonl");
     expect(fs.existsSync(path.join(cwd, REL, "status.jsonl"))).toBe(false);
+  });
+
+  /** Lands a commit on the remote's dev from a scratch clone, so local dev is behind. */
+  function advanceDev(remote: string) {
+    const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-other-")));
+    dirs.push(other);
+    git(other, "clone", "-q", "-b", "dev", remote, ".");
+    git(other, "config", "user.email", "t@t");
+    git(other, "config", "user.name", "t");
+    write(other, "elsewhere.txt", "landed\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-qm", "chore: landed elsewhere");
+    git(other, "push", "-q", "origin", "dev");
+  }
+
+  /** A gh answering one open PR for `ship-failed/{FID}`; `pr merge` moves the remote's dev onto it. */
+  function mergingGh(remote: string) {
+    const branch = `ship-failed/${FID}`;
+    const oid = `$(git --git-dir="${remote}" rev-parse refs/heads/${branch})`;
+    const open = `{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","baseRefName":"dev","headRefName":"${branch}","headRefOid":"'"${oid}"'","isCrossRepository":false}`;
+    return ghScript((bin) => [
+      `  "pr create") : > "${bin}/created"; exit 0 ;;`,
+      `  "pr list") echo '[${open}]' ;;`,
+      `  "pr view") if [ -f "${bin}/merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else echo '${open}'; fi ;;`,
+      `  "pr merge") git --git-dir="${remote}" update-ref refs/heads/dev refs/heads/${branch}; : > "${bin}/merged"; exit 0 ;;`,
+    ]);
+  }
+
+  it("--push on dev that lands again for its comment receipt emits localDev fast-forwarded to the second landing", async () => {
+    const { cwd, remote } = withDevRemote();
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({ ...gatePackage, bkit: { tracker: { default: "linear" } } }),
+    );
+    git(cwd, "add", "package.json");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "push", "-q", "origin", "dev");
+    const base = git(cwd, "rev-parse", "dev");
+    write(cwd, `${REL}/status.jsonl`, startedThenFailed("debug", Date.now() - 1000));
+    write(
+      cwd,
+      `${REL}/debug-handover.md`,
+      "# Handover\n\n**Q1 — Open:** Which run?\n\nStopped headless.\n",
+    );
+    const tracker = waitingTracker(["customer", "bkit:debug"]);
+    const r = await run(
+      cwd,
+      wf("handover", "debug", `--month=${M}`, "--push", "--question", "--post", "--issue=ENG-4"),
+    );
+    vi.unstubAllGlobals();
+    expect(r.code, r.err).toBe(0);
+    expect(tracker.comments).toHaveLength(1);
+    expect(git(remote, "rev-list", "--count", `${base}..dev`)).toBe("2");
+    const first = git(remote, "rev-parse", "dev~1");
+    const second = git(remote, "rev-parse", "dev");
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: second });
+    expect(git(cwd, "rev-parse", "dev")).toBe(second);
+    expect(r.json.localDev.line).toContain(second.slice(0, 7));
+    expect(r.json.localDev.line).not.toContain(first.slice(0, 7));
+  });
+
+  it("--push on dev with a kept staged ledger reports the routine failure-handover line and exits 0", async () => {
+    const { cwd } = withDevRemote();
+    const start = Date.now() - 1000;
+    write(cwd, "docs/decisions.jsonl", jsonl([{ key: "a", workflow: "debug", ts: start + 1 }]));
+    git(cwd, "add", "docs/decisions.jsonl");
+    write(cwd, `${REL}/status.jsonl`, startedThenFailed("debug", start));
+    const before = git(cwd, "rev-parse", "dev");
+    const r = await run(cwd, wf("handover", "debug", `--month=${M}`, "--push"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.localDev).toMatchObject({ state: "blocked", reason: "edited-files" });
+    expect(r.json.localDev.line).toContain("expected after a failure handover on dev");
+    expect(git(cwd, "rev-parse", "dev")).toBe(before);
+    expect(git(cwd, "diff", "--cached", "--name-only")).toBe("docs/decisions.jsonl");
+  });
+
+  it("--flush from a feature worktree emits localDev with the plain wording", async () => {
+    const { cwd, remote, wt } = withDevRemote();
+    write(wt, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "ship" }]));
+    // An untracked file where the landing adds one, so the sync has a reason to word.
+    write(cwd, `${REL}/status.jsonl`, "mine\n");
+    const r = await run(wt, wf("handover", "ship", `--month=${M}`, "--flush"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.localDev).toMatchObject({ state: "blocked", reason: "edited-files" });
+    const { line } = r.json.localDev;
+    expect(line).toContain(git(remote, "rev-parse", "dev").slice(0, 7));
+    expect(line).toContain("an uncommitted or ignored file is in the way");
+    expect(line).not.toContain("expected after a failure handover on dev");
+    expect(fs.readFileSync(path.join(cwd, REL, "status.jsonl"), "utf-8")).toBe("mine\n");
+  });
+
+  it("--flush via merged ship-failed PR emits localDev fast-forwarded", async () => {
+    const { cwd, remote, wt } = devOnlyRefused();
+    leftBranch(remote, `ship-failed/${FID}`, { [`${REL}/ship-earlier.md`]: "# Earlier\n" });
+    const gh = mergingGh(remote);
+    const r = await withGhOnPath(gh.bin, () =>
+      run(wt, wf("handover", "ship", `--month=${M}`, "--flush")),
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(gh.calls().filter((c) => c.startsWith("pr create"))).toEqual([]);
+    const tip = git(remote, "rev-parse", "dev");
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip });
+    expect(git(cwd, "rev-parse", "dev")).toBe(tip);
+  });
+
+  it("--flush via unmerged ship-failed PR emits localDev pending and fetches nothing", async () => {
+    const { cwd, wt } = devOnlyRefused();
+    const gh = ghStub(`ship-failed/${FID}`, "none");
+    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    const calls = path.join(gh.bin, "git-calls");
+    fs.writeFileSync(
+      path.join(gh.bin, "git"),
+      `#!/bin/sh\necho "$*" >> "${calls}"\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const before = git(cwd, "rev-parse", "dev");
+    const r = await withGhOnPath(gh.bin, () =>
+      run(wt, wf("handover", "ship", `--month=${M}`, "--flush")),
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.localDev).toMatchObject({ state: "pending", reason: "close-pr-open" });
+    expect(r.json.localDev.line).toContain("close PR #9");
+    const made = fs.readFileSync(calls, "utf-8").split("\n");
+    const published = made.findIndex((c) => c.includes(`HEAD:refs/heads/ship-failed/${FID}`));
+    expect(published).toBeGreaterThanOrEqual(0);
+    expect(made.slice(published + 1).filter((c) => /\bfetch\b.*\bdev\b/.test(c))).toEqual([]);
+    expect(git(cwd, "rev-parse", "dev")).toBe(before);
+  });
+
+  it("--push on dev for an IN_PROGRESS debug Stop reports divergent and keeps pre-Stop fix commits and parked copy untouched", async () => {
+    const { cwd, remote } = withDevRemote();
+    writeRecord(cwd, newRecord(cwd, FID, "dev"));
+    write(cwd, "fix.ts", "export const fix = true;\n");
+    git(cwd, "add", "fix.ts");
+    git(cwd, "commit", "-qm", "fix: before the Stop");
+    const fix = git(cwd, "rev-parse", "HEAD");
+    appendRecordCommit(cwd, FID, fix);
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-started", workflow: "debug", at: new Date().toISOString() }]),
+    );
+    write(cwd, `${REL}/debug-handover.md`, "# Handover\n");
+    const r = await run(cwd, wf("handover", "debug", `--month=${M}`, "--push"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.localDev).toMatchObject({ state: "divergent", ahead: 1, behind: 1 });
+    expect(git(cwd, "rev-parse", "dev")).toBe(fix);
+    const parked = path.resolve(
+      cwd,
+      git(cwd, "rev-parse", "--git-path", `bkit/shared-checkout-parked/${FID}.json`),
+    );
+    expect(JSON.parse(fs.readFileSync(parked, "utf-8"))).toMatchObject({ commits: [fix] });
+    expect(git(remote, "ls-tree", "dev", "fix.ts")).toBe("");
+  });
+
+  it("abort-mode --push on a feature branch emits localDev null", async () => {
+    const { cwd, remote } = withRemote();
+    git(cwd, "push", "-q", "origin", "dev");
+    advanceDev(remote);
+    const local = git(cwd, "rev-parse", "dev");
+    const tracked = git(cwd, "rev-parse", "origin/dev");
+    write(cwd, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "design" }]));
+    const r = await run(cwd, wf("handover", "design", `--month=${M}`, "--push", "--open-pr=none"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ pushed: true });
+    expect(r.json).toHaveProperty("localDev", null);
+    expect(git(cwd, "rev-parse", "dev")).toBe(local);
+    expect(git(cwd, "rev-parse", "origin/dev")).toBe(tracked);
   });
 
   it("--push on dev carries only this run's rows: other sessions' rows and older rows stay put", async () => {
@@ -5130,6 +5303,173 @@ describe("bkit workflows close --final-return", () => {
   }
   const PLAIN =
     "Would you like me to explain any of this in plain English? Then write 'yes, explain in plain english'.";
+
+  /** `closable()` on a runtime that pushes dev, its origin a bare remote one commit ahead. */
+  function behindDev(workflow: "build" | "debug") {
+    const cwd = closable();
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow,
+          at: "2020-01-01T00:00:00Z",
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+      ]),
+    );
+    const temp = (name: string) => {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `bkit-wf-${name}-`)));
+      dirs.push(dir);
+      return dir;
+    };
+    const remote = temp("remote");
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    git(cwd, "push", "-q", "origin", "dev");
+    const other = temp("other");
+    git(other, "clone", "-q", "-b", "dev", remote, ".");
+    write(other, "landed.txt", "landed\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-qm", "chore: landed elsewhere");
+    git(other, "push", "-q", "origin", "dev");
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    return { cwd, remote };
+  }
+
+  /** Close that run and read what it left: the tips and where the line sits in `finalReturn`. */
+  async function closeBehindDev(workflow: "build" | "debug") {
+    const { cwd, remote } = behindDev(workflow);
+    const r = await run(
+      cwd,
+      wf("close", workflow, "--final-return", "--summary-file=out/build-summary.md"),
+    );
+    const tip = git(remote, "rev-parse", "dev");
+    const text = String(r.json.finalReturn);
+    const line = `Local dev: synced to origin/dev (${tip.slice(0, 7)})`;
+    const order = ["All green.", line, "## Suggested Replies"].map((s) => text.indexOf(s));
+    return { r, tip, local: git(cwd, "rev-parse", "dev"), text, line, order };
+  }
+
+  it("a build close re-observes local dev and adds its line to finalReturn", async () => {
+    const { r, tip, local, text, line, order } = await closeBehindDev("build");
+    expect(r.code, r.err).toBe(0);
+    expect(local).toBe(tip);
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip });
+    expect(text).toContain(line);
+    expect(order[1]).toBeGreaterThan(order[0]!);
+    expect(order[1]).toBeLessThan(order[2]!);
+  });
+
+  it("a debug close re-observes local dev and adds its line to finalReturn", async () => {
+    const { r, tip, local, text, line, order } = await closeBehindDev("debug");
+    expect(r.code, r.err).toBe(0);
+    expect(local).toBe(tip);
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip });
+    expect(text).toContain(line);
+    expect(order[1]).toBeGreaterThan(order[0]!);
+    expect(order[1]).toBeLessThan(order[2]!);
+  });
+
+  it("a debug run in place on dev leaves the localDev report to its push", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-started", workflow: "debug", at: new Date().toISOString() }]),
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "start");
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-remote-")),
+    );
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-git-")));
+    dirs.push(remote, bin);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    git(cwd, "push", "-q", "origin", "dev");
+    write(cwd, "out/build-summary.md", "# Build Summary\n\nAll green.\n");
+    writeRecord(cwd, newRecord(cwd, FID, "dev"));
+    write(cwd, "fix.txt", "fixed\n");
+    git(cwd, "add", "fix.txt");
+    git(cwd, "commit", "-qm", "fix: the run's commit");
+    appendRecordCommit(cwd, FID, git(cwd, "rev-parse", "HEAD"));
+    write(cwd, `${REL}/verify-1.md`, "Verdict: PASS\n");
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+
+    // A `git` first on PATH that records each call of the close.
+    const calls = path.join(bin, "calls");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\necho "$@" >> "${calls}"\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const savedPath = String(process.env.PATH);
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${savedPath}`);
+    const closed = await run(
+      cwd,
+      wf(
+        "close",
+        "debug",
+        "--message=chore(12-export-csv): close-workflow",
+        "--final-return",
+        "--summary-file=out/build-summary.md",
+      ),
+    );
+    vi.stubEnv("PATH", savedPath);
+
+    expect(closed.code, closed.err).toBe(0);
+    expect(closed.json).toHaveProperty("localDev", null);
+    expect(closed.json.finalReturn).not.toContain("Local dev:");
+    const gitCalls = fs.readFileSync(calls, "utf-8").split("\n");
+    expect(gitCalls.filter((c) => /(^| )fetch( |$)/.test(c))).toEqual([]);
+
+    const pushed = await run(cwd, ["branches", "push", "--mode=dev"]);
+
+    expect(pushed.code, pushed.err).toBe(0);
+    const tip = git(remote, "rev-parse", "dev");
+    expect(git(cwd, "rev-parse", "dev")).toBe(tip);
+    expect(pushed.json.localDev).toMatchObject({ state: "equal", to: tip });
+  });
+
+  it.each(["build", "debug"] as const)(
+    "a %s close on a feature branch keeps its localDev line beside a left-over dev record",
+    async (workflow) => {
+      const { cwd, remote } = behindDev(workflow);
+      writeRecord(cwd, newRecord(cwd, FID, "dev"));
+      git(cwd, "switch", "-q", "-c", "feat/12-export-csv");
+
+      const r = await run(
+        cwd,
+        wf("close", workflow, "--final-return", "--summary-file=out/build-summary.md"),
+      );
+
+      expect(r.code, r.err).toBe(0);
+      const tip = git(remote, "rev-parse", "dev");
+      expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip });
+      expect(r.json.finalReturn).toContain(`Local dev: synced to origin/dev (${tip.slice(0, 7)})`);
+      expect(git(cwd, "rev-parse", "dev")).toBe(tip);
+    },
+  );
+
+  it("a held local-only build close skips syncLocalDev and emits localDev null", async () => {
+    for (const flag of ["--publish=false", "--ending=held"]) {
+      const { cwd } = behindDev("build");
+      const local = git(cwd, "rev-parse", "dev");
+      const tracked = git(cwd, "rev-parse", "origin/dev");
+      const r = await run(
+        cwd,
+        wf("close", "build", flag, "--final-return", "--summary-file=out/build-summary.md"),
+      );
+      expect(r.code, r.err).toBe(0);
+      expect(r.json, flag).toHaveProperty("localDev", null);
+      expect(r.json.finalReturn, flag).not.toContain("Local dev:");
+      expect(git(cwd, "rev-parse", "origin/dev"), flag).toBe(tracked);
+      expect(git(cwd, "rev-parse", "dev"), flag).toBe(local);
+    }
+  });
 
   it("prints the summary verbatim, the issue link, the suggested replies and the tips", async () => {
     const cwd = closable();

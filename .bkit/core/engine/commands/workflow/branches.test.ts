@@ -1618,6 +1618,7 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
       prNumber: null,
       replayed: false,
       mergedDev: false,
+      localDev: null,
     });
     expect(remoteSha(origin, "feat/1-x")).toBe(sha(clone));
     // A rebased (rewritten) branch still pushes: that is what the lease is for.
@@ -1893,6 +1894,7 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
       prNumber: 12,
       replayed: false,
       mergedDev: false,
+      localDev: null,
     });
     expect(fs.readFileSync(log, "utf-8")).toContain(
       "pr list --head feat/1-x --state open --json number,state",
@@ -1963,6 +1965,89 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
     const { clone } = feature("push-mode");
     expect((await run(clone, ["push", "--mode=sideways"])).code).toBe(2);
   });
+
+  it("the own-commit replay log names a manual step, not git pull --rebase", async () => {
+    const fid = "650-own-push";
+    const { origin, clone } = withOrigin("replay-advice", true);
+    // A foreign commit ahead of the run makes the push replay the run's commit as a copy.
+    commit(clone, { "foreign-before.txt": "f\n" }, "foreign: made before the run");
+    writeRecord(clone, newRecord(clone, fid, "dev"));
+    commit(clone, { "run.txt": "r\n" }, "fix: the run's commit");
+    appendRecordCommit(clone, fid, sha(clone));
+    const r = await run(clone, ["push", "--mode=dev"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ pushed: true, replayed: true, sha: sha(origin, "dev") });
+    expect(r.err).not.toContain("git pull --rebase");
+    expect(r.err).toContain("still holds the originals");
+    expect(r.err).toContain("localDev");
+  });
+
+  /** A clone on dev with the run's record and its one recorded commit. */
+  function inPlace(name: string, gates = false) {
+    const fid = "650-own-push";
+    const { origin, clone } = withOrigin(name, gates);
+    writeRecord(clone, newRecord(clone, fid, "dev"));
+    commit(clone, { "run.txt": "r\n" }, "fix: the run's commit");
+    appendRecordCommit(clone, fid, sha(clone));
+    return { origin, clone };
+  }
+
+  it("--mode=dev replay emits localDev with the routine debug wording", async () => {
+    const { origin, clone } = inPlace("localdev-replay", true);
+    // origin/dev moved, so the push replays the run's commit as a copy.
+    landOnDev(origin, { "other.txt": "o\n" });
+    const local = sha(clone);
+    const r = await run(clone, ["push", "--mode=dev"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      replayed: true,
+      localDev: { state: "divergent", ahead: 1, behind: 2 },
+    });
+    const { line } = r.json?.localDev as { line: string };
+    expect(line).toContain("expected after a debug run on dev");
+    expect(line).toContain(sha(origin, "dev").slice(0, 7));
+    expect(sha(clone, "dev")).toBe(local);
+  });
+
+  it("--mode=dev plain push emits localDev equal", async () => {
+    const { origin, clone } = inPlace("localdev-plain");
+    const r = await run(clone, ["push", "--mode=dev"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      pushed: true,
+      replayed: false,
+      localDev: { state: "equal", to: sha(origin, "dev") },
+    });
+  });
+
+  it("--mode=dev with nothing to push still emits localDev", async () => {
+    const { origin, clone } = inPlace("localdev-nothing");
+    expect((await run(clone, ["push", "--mode=dev"])).code).toBe(0);
+    landOnDev(origin, { "other.txt": "o\n" });
+    const r = await run(clone, ["push", "--mode=dev"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      pushed: false,
+      skipped: "no-run-commits",
+      localDev: { state: "fast-forwarded", to: sha(origin, "dev") },
+    });
+    expect(sha(clone, "dev")).toBe(sha(origin, "dev"));
+  });
+
+  it("a feature-branch push emits localDev null and fetches no dev", async () => {
+    const { origin, clone } = feature("localdev-feature");
+    landOnDev(origin, { "other.txt": "o\n" });
+    const dev = sha(clone, "dev");
+    const tracked = sha(clone, "origin/dev");
+    const calls = path.join(tmp("calls"), "git");
+    const bin = stubBin({ git: `echo "$@" >> "${calls}"\nexec "${REAL_GIT}" "$@"` });
+    const r = await run(clone, ["push", "--mode=feature"], { PATH: withBin(bin) });
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toHaveProperty("localDev", null);
+    expect(fs.readFileSync(calls, "utf-8")).not.toMatch(/(^| )fetch /m);
+    expect(sha(clone, "dev")).toBe(dev);
+    expect(sha(clone, "origin/dev")).toBe(tracked);
+  });
 });
 
 describe(
@@ -1996,7 +2081,8 @@ describe(
       expect(r.json?.sha).not.toBe(sha(clone));
       expect(remoteLog(origin)).toContain("fix: the run's commit");
       expect(remoteLog(origin)).not.toContain("foreign: made before the run");
-      expect(r.err).toContain("git pull --rebase origin dev");
+      expect(r.err).toContain("still holds the originals beside other commits");
+      expect(r.err).not.toContain("git pull --rebase");
     });
 
     it("replay build callback cherry-picks exactly the recorded SHAs", () => {
@@ -3021,6 +3107,14 @@ describe("branches force-build", { timeout: GIT_TIMEOUT }, () => {
     const r = await run(clone, args(statusOutside(), "--title-set"), { PATH: bin });
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ prNumber: null, titleChanged: false, pushed: true });
+  });
+
+  it("emits localDev null on a feature branch", async () => {
+    const { clone } = featureBranch("fb-localdev");
+    const r = await run(clone, args(statusOutside(), "--title-set"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ pushed: true });
+    expect(r.json).toHaveProperty("localDev", null);
   });
 
   it("refuses dev and main (exit 21)", async () => {

@@ -198,15 +198,14 @@ export const WORKFLOW_STEPS: Readonly<Record<ResumableWorkflow, readonly Workflo
       title: "Merge Gate + Merge PR",
       resumeAt: "ship-merge-pr",
     },
-    { step: "ship-switch-to-dev", number: 11, title: "Update Local Dev" },
-    { step: "ship-close-workflow", number: 12, title: "Close Workflow" },
+    { step: "ship-close-workflow", number: 11, title: "Close Workflow" },
   ],
 };
 
 /**
- * Rows of steps a workflow no longer has that still place a resume point: the
- * old build challenge steps ran after the reports, so a run stopped in them
- * resumes at Run Tests.
+ * Rows of steps a workflow no longer has that still place a resume point: a run
+ * stopped in an old build challenge step resumes at Run Tests, and a ship run
+ * stopped after the old `dev` sync step resumes at Close Workflow.
  */
 export const RETIRED_STEPS: Readonly<Partial<Record<ResumableWorkflow, Record<string, string>>>> = {
   build: {
@@ -214,6 +213,7 @@ export const RETIRED_STEPS: Readonly<Partial<Record<ResumableWorkflow, Record<st
     "build-challenge-remediate": "build-run-tests",
     "build-challenge-tests": "build-run-tests",
   },
+  ship: { "ship-switch-to-dev": "ship-close-workflow" },
 };
 
 /**

@@ -194,13 +194,14 @@ describe("skip-ci subject convention", () => {
   });
 
   describe("(iv) ship never publishes local dev commits", () => {
-    // `bkit branches sync-dev` lists local-only dev commits and pushes none of
-    // them (commands/workflow/branches-sync.test.ts); ship's own dev commits are
-    // built off origin/dev and carry the token — (i) pins the subjects.
+    // The close brings local dev level by fast-forward only and pushes none of
+    // its commits (commands/workflow/local-dev.test.ts); ship's own dev commits
+    // are built off origin/dev and carry the token — (i) pins the subjects.
     const shipMd = readWorkflow("bkit-ship.md");
 
-    it("ship brings local dev level through bkit branches sync-dev", () => {
-      expect(shipMd).toMatch(/"\{BKIT\}" branches sync-dev\b/);
+    it("ship brings local dev level through bkit workflows close", () => {
+      expect(shipMd).not.toMatch(/"\{BKIT\}" branches sync-dev\b/);
+      expect(shipMd).toMatch(/"\{BKIT\}" workflows close --workflow=ship\b.*--flush\b/);
     });
   });
 });

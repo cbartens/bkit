@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-30T21:48:08Z)_
+_(refreshed 2026-12-31T02:50:09Z)_
 
 ### Design
 
@@ -50,7 +50,6 @@ _(refreshed 2026-12-30T21:48:08Z)_
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
 | 803-close-codex-opencode | 803-close-codex-opencode | 1794355498634 |
 | 836-record-host-model | 836-record-host-model | 1793671481372 |
-| 849-keep-local-dev | 849-keep-local-dev | 1794294240802 |
 | 887-review-doc-starters | 887-review-doc-starters | 1794617898860 |
 | 894-show-progress-line | 894-show-progress-line | 1794294803514 |
 | 895-one-question-format | 895-one-question-format | 1794222208628 |
@@ -141,8 +140,8 @@ _(refreshed 2026-12-30T21:48:08Z)_
 | 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
 | 1318-protect-github-token | Feature 1318-protect-github-token reached BUILT after build close. | 1798584081652 |
 | 1320-set-node-floor | Feature 1320-set-node-floor reached BUILT after build close. | 1798587406293 |
-| 1334-owner-waits-idle | Feature 1334-owner-waits-idle reached BUILT after build close. | 1798667288510 |
 | 1321-commit-lint-staged | Feature 1321-commit-lint-staged reached BUILT after build close. | 1798644614032 |
+| 1334-owner-waits-idle | Feature 1334-owner-waits-idle reached BUILT after build close. | 1798667288510 |
 | 1358-record-owner-answers | Feature 1358-record-owner-answers reached BUILT after build close. | 1798382458670 |
 | 1360-manager-approve-edits | Feature 1360-manager-approve-edits reached BUILT after build close. | 1798470965147 |
 | 1367-worktree-setup-fails | Feature 1367-worktree-setup-fails reached BUILT after build close. | 1798596701580 |
@@ -157,6 +156,7 @@ _(refreshed 2026-12-30T21:48:08Z)_
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |
 | 819-build-pre-commit | 819-build-pre-commit | 1794987291593 |
+| 849-keep-local-dev | Feature 849-keep-local-dev reached BUILT after build close. | 1798685409619 |
 | 860-move-deterministic-bookkeeping | 860-move-deterministic-bookkeeping | 1794438325395 |
 | 864-move-project-docs | 864-move-project-docs | 1794355539739 |
 | 885-necessity-simplicity-across | Feature 885-necessity-simplicity-across reached BUILT after build close. | 1797148545819 |

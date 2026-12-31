@@ -321,7 +321,7 @@ describe("ship reconciliation and retry contracts", () => {
     const mergeCommands = fencedLinesByStep(ship).filter(({ line }) => /prs merge\b/.test(line));
     expect(mergeCommands.length).toBeGreaterThan(0);
     for (const { line } of mergeCommands) expect(line).not.toContain("--delete-branch");
-    expect(step(ship, 12)).toMatch(/workflows close[^\n]*--flush[^\n]*--branch=/);
+    expect(step(ship, 11)).toMatch(/workflows close[^\n]*--flush[^\n]*--branch=/);
   });
 
   it("routes MCP safety facts through engine decisions with transport accounting", () => {
@@ -386,12 +386,12 @@ describe("ship reconciliation and retry contracts", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FROZEN — canonical 12 ship-* step-key set
+// FROZEN — canonical 11 ship-* step-key set
 // ---------------------------------------------------------------------------
 //
 // Step NUMBERS may move; KEYS may not.
 //
-// 12 keys total (the canonical ship step set), in run order. Keys are added,
+// 11 keys total (the canonical ship step set), in run order. Keys are added,
 // never renamed.
 
 export const CANONICAL_SHIP_STEP_KEYS: readonly string[] = [
@@ -405,7 +405,6 @@ export const CANONICAL_SHIP_STEP_KEYS: readonly string[] = [
   "ship-prune-skills",
   "ship-bookkeeping-push",
   "ship-merge-pr",
-  "ship-switch-to-dev",
   "ship-close-workflow",
 ] as const;
 
@@ -691,11 +690,11 @@ describe("bkit-ship.md — Step 6 SHIPPED row comes from bkit roadmap feature --
 });
 
 // ---------------------------------------------------------------------------
-// POSITIVE — canonical 12 ship-* step-key set
+// POSITIVE — canonical 11 ship-* step-key set
 // ---------------------------------------------------------------------------
 
-describe("bkit-ship.md — canonical 12 ship-* step-key set", () => {
-  it("bkit-ship.md — canonical 12 ship-* step-key set publishes the canonical 12 ship-* step-key set (no invented names)", () => {
+describe("bkit-ship.md — canonical 11 ship-* step-key set", () => {
+  it("bkit-ship.md — canonical 11 ship-* step-key set publishes the canonical 11 ship-* step-key set (no invented names)", () => {
     // Finding 7: agents invent step names. Every canonical key is written, and
     // nothing else is. `ship-close-workflow` is written by `workflows close --flush`
     // (commands/workflow/workflows-close.test.ts); every other key by a
@@ -748,14 +747,26 @@ describe("bkit-ship.md — the merge is pinned to the head the gate passed", () 
 // ---------------------------------------------------------------------------
 
 describe("bkit-ship.md — dev writes live in commands", () => {
-  it("no fence checks out, commits to or pushes dev by hand; sync-dev, close and flush do", () => {
+  it("no fence checks out, commits to or pushes dev by hand; close and flush do", () => {
     const ship = readShip();
     expect(ship).not.toMatch(/locks acquire --kind=dev\b/);
     expect(ship).not.toMatch(/\btrap\b/);
     const lines = fencedLinesByStep(ship).map((l) => l.line);
     expect(lines.some((l) => /\bgit (?:checkout|switch) dev\b/.test(l))).toBe(false);
     expect(lines.some((l) => /\bgit push\b.*\bdev\b/.test(l))).toBe(false);
-    expect(lines.some((l) => /"\{BKIT\}" branches sync-dev\b/.test(l))).toBe(true);
+    expect(
+      lines.some((l) => /"\{BKIT\}" workflows close --workflow=ship\b.*--flush\b/.test(l)),
+    ).toBe(true);
+    expect(
+      lines.some((l) =>
+        /"\{BKIT\}" workflows handover --post --workflow=ship\b.*--flush\b/.test(l),
+      ),
+    ).toBe(true);
+  });
+
+  it("no fence runs branches sync-dev; the close and the flush bring local dev level", () => {
+    const lines = fencedLinesByStep(readShip()).map((l) => l.line);
+    expect(lines.filter((l) => /"\{BKIT\}" branches sync-dev\b/.test(l))).toEqual([]);
     expect(
       lines.some((l) => /"\{BKIT\}" workflows close --workflow=ship\b.*--flush\b/.test(l)),
     ).toBe(true);
@@ -990,8 +1001,8 @@ describe("bkit-ship.md — issue-less runs and the main guard", () => {
     expect(between).toContain("**Failure Path**");
   });
 
-  it("Step 12.3 labels skip when ISSUE_ID is empty", () => {
-    const lines = section(readShip(), /^## .*Step 12 — Close Workflow/, /^### .*Gate/).split("\n");
+  it("Step 11.3 labels skip when ISSUE_ID is empty", () => {
+    const lines = section(readShip(), /^## .*Step 11 — Close Workflow/, /^### .*Gate/).split("\n");
     const start = lines.findIndex((l) => /^3\. /.test(l));
     const end = nextAfter(lines, start, /^4\. /);
     expect(start).toBeGreaterThanOrEqual(0);
@@ -1178,8 +1189,8 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
   });
 
   it("Close Workflow routes a red squash capstone to the Failure Path holding NEXT_STEP", () => {
-    const step12 = section(readShip(), /^## .*Step 12 — /, /^## /);
-    const gate = section(step12, /^1\. Assert that the capstone/, /^2\. /);
+    const step11 = section(readShip(), /^## .*Step 11 — /, /^## /);
+    const gate = section(step11, /^1\. Assert that the capstone/, /^2\. /);
     expect(gate, "no Route: after runs gate --capstone-only").toMatch(/Route:/);
     const route = gate.slice(gate.indexOf("Route:"));
     expect(route).toMatch(/Failure Path/);

@@ -114,6 +114,14 @@ A `bkit` command that fails before any write prints a structured error with `eff
 
 One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, `[bkit-review]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
 
+### Local dev sync lines
+
+The local `dev` sync (`commands/workflow/local-dev.ts`) logs under the calling command's prefix (`[bkit-branches]`, `[bkit-workflows]`, `[bkit-roadmap]`, `[bkit-runs]`). Canonical grep patterns:
+
+- `Local dev:` — the result sentence, in the output's `localDev.line` and wherever a command logs it.
+- `local dev sync` — `warning: local dev sync hit an internal error: {stack}`, `warning: local dev sync could not count {from}...{target}`, `warning: local dev sync: git refused the fast-forward: {git's error text}`, `warning: local dev sync: a staged change to a file the update changes is kept: {files}`, `warning: local dev sync: an unstaged deletion of a file the update changes is kept: {files}`, `warning: local dev sync could not list every process of the install; some may still run`, or `warning: local dev sync could not end process {pid} of the install: {error}`; the command's exit code is unchanged.
+- `git fetch origin dev failed` — `git fetch origin dev failed: {stderr}`, when the sync's own fetch fails.
+
 ### `[bkit-decisions]` prefix
 
 Decision pause engine (`commands/workflow/decisions.ts`). Canonical stderr grep patterns:

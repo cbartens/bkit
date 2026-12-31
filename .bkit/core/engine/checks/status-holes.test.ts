@@ -390,7 +390,7 @@ describe("computeMandatoryForPath", () => {
     expect(mandatory.has("ship-conflict-resolve")).toBe(false);
     expect(mandatory.has("ship-deferred-sweep")).toBe(false);
     expect(mandatory.has("ship-merge-pr")).toBe(false);
-    expect(mandatory.has("ship-switch-to-dev")).toBe(true);
+    expect(mandatory.has("ship-switch-to-dev")).toBe(false);
     expect(mandatory.has("ship-close-workflow")).toBe(true);
   });
 
@@ -521,6 +521,30 @@ describe("detectHoles", () => {
     const { missing, unexpected } = detectHoles(observed, universe, "IN_PROGRESS");
     expect(missing).toEqual([]);
     expect(unexpected).toEqual([]);
+  });
+
+  it("an old ship log that recorded ship-switch-to-dev reports no unexpected step", () => {
+    const status = pathAStatus();
+    const observed = new Set(
+      status.split("\n").map((l) => (JSON.parse(l) as { step: string }).step),
+    );
+    expect(observed).toContain("ship-switch-to-dev");
+    // The step order without the retired step, which only the old log still names.
+    const current = universe.filter((k) => k !== "ship-switch-to-dev");
+    expect(detectHoles(observed, current, "PATH_A").unexpected).toEqual([]);
+    // The full audit lists unexpected steps on its own, so it must accept the key too.
+    expect(auditStatusJsonl(status, shipMd).unexpected).toEqual([]);
+  });
+
+  it("a new ship run without ship-switch-to-dev reports no missing step", () => {
+    const status = pathAStatus()
+      .split("\n")
+      .filter((l) => !l.includes("ship-switch-to-dev"));
+    const observed = new Set(status.map((l) => (JSON.parse(l) as { step: string }).step));
+    expect(detectHoles(observed, universe, "PATH_A").missing).toEqual([]);
+    const merged = new Set(["ship-start-workflow", "ship-close-workflow"]);
+    expect(detectHoles(merged, universe, "MERGED_ON_ENTRY").missing).toEqual([]);
+    expect(auditStatusJsonl(status.join("\n"), shipMd).missing).toEqual([]);
   });
 });
 
@@ -772,7 +796,7 @@ describe("step conditionality", () => {
     plan: [8],
     build: [6, 9, 13, 14, 15, 16],
     debug: [4, 5, 6, 7, 8, 9, 10, 11],
-    ship: [4, 11],
+    ship: [4],
   } as const;
 
   it("classifies a step conditional only under the column-0 marker rule", () => {

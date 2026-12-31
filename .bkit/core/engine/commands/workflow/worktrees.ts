@@ -600,7 +600,7 @@ export function assertShipEligible(root: string, candidate: string): void {
     .join("; ");
   throw new CommandError(
     EXIT_REFUSED,
-    `${candidate} carries unpublished ${DEV} work: ${commits}. Publish ${DEV} separately (git push origin ${DEV}), then re-run ship; these commits must not be squashed into the feature.`,
+    `${candidate} carries unpublished ${DEV} work: ${commits}. Inspect them with git log --oneline ${ORIGIN_DEV}..${DEV} and bring local ${DEV} level with ${ORIGIN_DEV} by hand (publish or drop them) before re-running ship; these commits must not be squashed into the feature.`,
   );
 }
 
@@ -613,7 +613,7 @@ function inheritedDevRefusal(
 ): string {
   const ahead = git(root, ["rev-list", "--count", `${ORIGIN_DEV}..${DEV}`]) ?? "?";
   const tip = git(root, ["rev-parse", "--short", DEV]) ?? DEV;
-  return `${target} carries ${count} commit(s) of unpushed ${DEV} (tip ${tip}, ${ahead} commit(s) ahead of ${ORIGIN_DEV}), and a ${workflow} close lands docs and ledgers only — this branch cannot land. Publish ${DEV} (git push origin ${DEV}), then re-run.`;
+  return `${target} carries ${count} commit(s) of unpushed ${DEV} (tip ${tip}, ${ahead} commit(s) ahead of ${ORIGIN_DEV}), and a ${workflow} close lands docs and ledgers only — this branch cannot land. Inspect them with git log --oneline ${ORIGIN_DEV}..${DEV} and bring local ${DEV} level with ${ORIGIN_DEV} by hand (publish or drop them), then re-run.`;
 }
 
 const CODEX_WORKTREE_GUIDANCE = [
@@ -2028,6 +2028,16 @@ function onlyJournalRows(wt: string, fid: string, dirty: string[]): boolean {
   return journal !== null && journal.size === 1 && journal.has(path.relative(wt, statusFile));
 }
 
+/** The checkout that has `branch` checked out, or null, also when git cannot list them. */
+export function branchTree(root: string, branch: string): string | null {
+  for (const block of (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n\n")) {
+    const lines = block.split("\n");
+    if (lines.includes(`branch refs/heads/${branch}`))
+      return lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? null;
+  }
+  return null;
+}
+
 /** The worktree (main checkout included) with `branch` checked out, else null. */
 export function worktreeHolding(root: string, branch: string): string | null {
   const result = cleanupRead(root, ["worktree", "list", "--porcelain"]);
@@ -2310,7 +2320,7 @@ export const worktreesCommand: CommandSpec = {
         [EXIT_INSTALL]: "dependency install failed",
         [EXIT_INSTALL_COULD_NOT_RUN]: "the package manager could not run (exit 126 / 127)",
         [EXIT_REFUSED]:
-          "refused: main as the working branch (dev too, except debug in place), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (publish dev, then re-run)",
+          "refused: main as the working branch (dev too, except debug in place), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (bring local dev level with origin/dev by hand, then re-run)",
         [EXIT_WORKTREE_ADD]: "git worktree add failed",
         [EXIT_REBASE_NOT_STARTED]:
           "resume rebase could not start, even after committing what an earlier run left (e.g. a commit hook refused that commit)",

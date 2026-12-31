@@ -132,7 +132,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    ```
    Route:
    - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
-   - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 6.
+   - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 6. Add a non-null `localDev.line`.
 6. **STOP**, no further downstream steps. **If** `SUMMARY_VERDICT` = FAIL → the final message is `debug-summary.md` content verbatim. Line 1 of the final message = the no-issue warning, when one was emitted.
 
 ---
@@ -836,6 +836,7 @@ Clear `SENSITIVE_APPROVED` on entry.
      ```bash
      "{BKIT}" branches push --mode=dev --require-ci --fid={FID}
      ```
+     Hold a non-null `localDev.line` as `LOCAL_DEV_LINE`.
      Route:
      - **If** exit 81 → end turn, re-run this block.
      - **If** exit 0 **and** `skipped` null → hold `sha` as `DEV_SHA` (never the local HEAD); `BRANCH` = `dev` → `{CLOSE_PARENT}` = `{DEV_SHA}`; `DEV_PUSHED` = true.
@@ -902,6 +903,7 @@ Clear `SENSITIVE_APPROVED` on entry.
      "{BKIT}" runs dispatch --sha="{DEV_SHA}" --fid={FID} {LABEL_FLAGS} --file="{STATUS}" --workflow=debug --step=debug-close-workflow {LIVE_SKIPPED} --invocation="{INVOCATION}"
      ```
 
+     A non-null `localDev.line` replaces `LOCAL_DEV_LINE`.
      Route:
      - **If** exit 0 → hold the printed `head` as `DEV_SHA` → wait below.
      - **If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"`, `--sha="{DEV_SHA}"` re-held from each printed `head` (including `repoll`).
@@ -967,7 +969,7 @@ Clear `SENSITIVE_APPROVED` on entry.
     ```bash
     "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --step-number=11 --step-title="Close Workflow" --owner-repo={OWNER_REPO} --tree={BRANCH} {PR_LINKS} {CI_PROOF_FIELDS} --section="Artifacts={OUTBOX}/close-artifacts.md" --section="Telemetry={OUTBOX}/close-telemetry.md" --session-dir="{SESSION_DIR}"
     ```
-11. Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Original failure: {CI_RUN_URL} (run {CI_RUN_ID}). Verification: {VERIFY_RUN_URL} (run {VERIFY_RUN_ID}).` after the successful pushed-head checks. Do not auto-invoke.
+11. Final return: display `{FINAL_RETURN}` verbatim, then `{LOCAL_DEV_LINE}` when held, unless already shown there. With selected CI, append `Original failure: {CI_RUN_URL} (run {CI_RUN_ID}). Verification: {VERIFY_RUN_URL} (run {VERIFY_RUN_ID}).` after the successful pushed-head checks. Do not auto-invoke.
 12. **If** user requests plain English explanation → restate the summary in plain English; name terms and say what they mean; identifiers stay verbatim; plainness lives in sentences, not nouns; do not re-run any step.
 
 ### 🔒 Gate 11 — Close Workflow

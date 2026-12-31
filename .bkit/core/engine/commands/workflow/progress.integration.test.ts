@@ -362,9 +362,9 @@ describe("workflow progress command wiring", () => {
         point: "ship.merge",
         title: "Merge Gate + Merge PR",
         number: 10,
-        total: 12,
-        percent: 83,
-        bar: "████████░░",
+        total: 11,
+        percent: 91,
+        bar: "█████████░",
       },
       {
         workflow: "build",
@@ -544,7 +544,7 @@ describe("workflow progress command wiring", () => {
     expect(flushed.code).toBe(0);
     expect
       .soft(flushed.json.progressLine)
-      .toBe("Progress: ██████████ 100% · Step 12/12 Close Workflow");
+      .toBe("Progress: ██████████ 100% · Step 11/11 Close Workflow");
     expect(flushed.out).toHaveLength(1);
     expect(fs.existsSync(ship.worktree)).toBe(false);
     const landed = git(ship.remote, "show", `dev:${STATUS}`)
@@ -570,7 +570,7 @@ describe("workflow progress command wiring", () => {
       "--placeholder=BASE_PATH=A",
     ]);
     expect(result.code).toBe(0);
-    expect(result.json?.progressLine).toBe("Progress: ███░░░░░░░ 25% · Step 3/12 Base Check");
+    expect(result.json?.progressLine).toBe("Progress: ███░░░░░░░ 27% · Step 3/11 Base Check");
     expect(domainRows(cwd)).toEqual(before);
   });
 
@@ -583,8 +583,8 @@ describe("workflow progress command wiring", () => {
     fs.appendFileSync(path.join(cwd, STATUS), jsonl([setup, book]));
     const before = domainRows(cwd);
     for (const [step, number, expected] of [
-      ["ship-worktree-setup", "3", "Progress: ███░░░░░░░ 25% · Step 3/12 Base Check"],
-      ["ship-bookkeeping-push", "9", "Progress: ████████░░ 75% · Step 9/12 Re-validate"],
+      ["ship-worktree-setup", "3", "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check"],
+      ["ship-bookkeeping-push", "9", "Progress: ████████░░ 82% · Step 9/11 Re-validate"],
     ]) {
       const result = await run(cwd, [
         "steps",
