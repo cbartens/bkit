@@ -502,6 +502,11 @@ describe("slop-scan.config.json — required core rules (JSON deep-containment)"
     const data = JSON.parse(content) as { plugins?: Record<string, string> };
     expect(data.plugins?.boundary).toBe("./scripts/slop/bkit-slop-type-suppression.mjs");
   });
+
+  it("ignores git's own folder, which the base checkout of the slop delta never holds", () => {
+    const data = JSON.parse(readTemplate("slop-scan.config.json")) as { ignores?: string[] };
+    expect(data.ignores).toContain("**/.git/**");
+  });
 });
 
 // ---------------------------------------------------------------------------
