@@ -318,7 +318,9 @@ export function renderCloudKeysFile(host, res) {
 function writeCloudKeysFile(cwd, host, res) {
     const rel = cloudKeysRelpath(host);
     // 0 = ignored, 1 = not ignored or tracked; anything else = no git repo here.
-    if (spawnSync("git", ["check-ignore", "-q", rel], { cwd }).status === 1) {
+    const env = { ...process.env, GIT_NO_LAZY_FETCH: "1" };
+    const args = ["-c", "core.fsmonitor=false", "check-ignore", "-q", rel];
+    if (spawnSync("git", args, { cwd, env }).status === 1) {
         console.warn(`[bkit] ${rel} not written, because git does not ignore it. Repair the bkit block in .gitignore (one bkit:start and one bkit:end line), run \`git rm --cached ${rel}\` if git tracks the file, then run \`bkit upgrade\`.`);
         return;
     }

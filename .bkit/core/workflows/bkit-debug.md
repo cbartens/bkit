@@ -411,7 +411,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-3. Write the input file — session prompt, issue text, plan (when present):
+3. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    <!-- bkit:tracker true start -->
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    <!-- bkit:tracker true end -->

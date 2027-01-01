@@ -300,7 +300,7 @@ Route:
   - Explain `reason` or unverified isolation.
   - Use text search within `searchRoot`.
 
-1. Write the input file — session prompt, issue text, plan (when present):
+1. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    <!-- bkit:tracker true start -->
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    <!-- bkit:tracker true end -->

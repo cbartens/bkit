@@ -35,7 +35,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { gitEnv } from "../../ledgers/telemetry.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { readBkitConfig, type BkitConfig } from "../../shared/settings.js";
 import {
   CommandError,
@@ -503,7 +503,7 @@ export function proseFiles(cwd: string, globs?: readonly string[]): string[] {
       {
         cwd,
         encoding: "utf-8",
-        env: gitEnv(),
+        env: gitReadEnv(),
         maxBuffer: OUTPUT_LIMIT,
       },
     );

@@ -128,9 +128,9 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>384 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>3166 symbols · 69 files"]
+    n_bkit_core_engine_commands["commands<br/>3182 symbols · 69 files"]
     n_bkit_core_engine_install["install<br/>550 symbols · 22 files"]
-    n_bkit_core_engine_ledgers["ledgers<br/>307 symbols · 6 files"]
+    n_bkit_core_engine_ledgers["ledgers<br/>309 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>332 symbols · 15 files<br/>1 open finding"]
     n_bkit_core_engine_tools["tools<br/>193 symbols · 4 files"]
@@ -140,7 +140,7 @@ flowchart LR
     nscripts_gate["gate<br/>100 symbols · 4 files"]
     nscripts_harvest["harvest<br/>178 symbols · 4 files"]
   end
-  n_bkit_core_engine_commands -->|693| n_bkit_core_engine_ledgers
+  n_bkit_core_engine_commands -->|715| n_bkit_core_engine_ledgers
   n_bkit_core_engine_commands -->|616| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|260| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|212| n_bkit_core_engine_shared
@@ -252,7 +252,7 @@ flowchart LR
     n_bkit_core_engine_commands_comply[".bkit/core/engine/commands/comply<br/>20 symbols · 1 files"]
     n_bkit_core_engine_commands_stats[".bkit/core/engine/commands/stats<br/>13 symbols · 1 files"]
     n_bkit_core_engine_install_placeholders[".bkit/core/engine/install/placeholders<br/>6 symbols · 1 files"]
-    n_bkit_core_engine_ledgers_telemetry[".bkit/core/engine/ledgers/telemetry<br/>153 symbols · 1 files"]
+    n_bkit_core_engine_ledgers_telemetry[".bkit/core/engine/ledgers/telemetry<br/>155 symbols · 1 files"]
   end
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     subgraph gn_bkit_core_engine_checks[".bkit/core/engine/checks"]
@@ -328,13 +328,13 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_tasks["tasks<br/>39 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_test_identity["test-identity<br/>34 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_test_proof["test-proof<br/>42 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_tests["tests<br/>143 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_tests["tests<br/>144 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tests_base["tests-base<br/>49 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tests_changed["tests-changed<br/>22 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tests_jump["tests-jump<br/>7 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_time_split["time-split<br/>23 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tracker["tracker<br/>92 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_workflows["workflows<br/>145 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_workflows["workflows<br/>160 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_worktrees["worktrees<br/>98 symbols · 1 files"]
       end
     end
@@ -378,7 +378,7 @@ flowchart LR
   nscripts_gate["scripts/gate<br/>100 symbols · 4 files"]
   nscripts_harvest["scripts/harvest<br/>177 symbols · 3 files"]
   n_bkit_core_engine_commands_workflow_branches -->|133| n_bkit_core_engine_commands_lib
-  n_bkit_core_engine_commands_workflow_workflows -->|113| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_workflows -->|117| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_runs -->|84| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_decisions -->|75| n_bkit_core_engine_commands_workflow_open_decision
   n_bkit_core_engine_commands_workflow_worktrees -->|62| n_bkit_core_engine_commands_lib
@@ -386,19 +386,19 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_summary_findings -->|57| n_bkit_core_engine_commands_workflow_review_findings
   n_bkit_core_engine_commands_workflow_workflows -->|54| n_bkit_core_engine_commands_workflow_run_facts
   n_bkit_core_engine_commands_workflow_prs -->|52| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_workflows -->|50| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_ledgers -->|46| n_bkit_core_engine_ledgers_status
-  n_bkit_core_engine_commands_workflow_workflows -->|46| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_tests_base -->|45| n_bkit_core_engine_commands_workflow_junit
   n_bkit_core_engine_commands_workflow_workflows -->|44| n_bkit_core_engine_commands_workflow_status
   n_bkit_core_engine_commands_workflow_counters -->|43| n_bkit_core_engine_commands_workflow_status
   n_bkit_core_engine_commands_workflow_issues -->|42| n_bkit_core_engine_commands_workflow_tracker
+  n_bkit_core_engine_commands_workflow_ledgers -->|42| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_workflow_steps -->|42| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_tests -->|42| n_bkit_core_engine_commands_workflow_test_identity
   n_bkit_core_engine_commands_workflow_counters -->|41| n_bkit_core_engine_ledgers_status
-  n_bkit_core_engine_commands_workflow_ledgers -->|40| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_ci_ci -->|38| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_workflows -->|37| n_bkit_core_engine_commands_workflow_ledgers
   n_bkit_core_engine_commands_workflow_context -->|36| n_bkit_core_engine_commands_workflow_plan_blocks
-  n_bkit_core_engine_commands_workflow_workflows -->|36| n_bkit_core_engine_commands_workflow_ledgers
   n_bkit_core_engine_commands_workflow_challenge -->|35| n_bkit_core_engine_commands_workflow_review_findings
   n_bkit_core_engine_commands_workflow_steps -->|35| n_bkit_core_engine_commands_workflow_review_findings
   n_bkit_core_engine_commands_workflow_workflows -->|35| n_bkit_core_engine_commands_workflow_tracker
@@ -474,6 +474,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_roadmap -->|15| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_workflow_runs -->|15| n_bkit_core_engine_commands_workflow_status
   n_bkit_core_engine_commands_workflow_tests_changed -->|15| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_workflows -->|15| n_bkit_core_engine_commands_workflow_branches
   n_bkit_core_engine_commands_workflow_workflows -->|15| n_bkit_core_engine_commands_workflow_fids
   n_bkit_core_engine_install_modules_core -->|15| n_bkit_core_engine_shared_settings
   n_bkit_core_engine_ledgers_journal -->|15| n_bkit_core_engine_ledgers_telemetry
@@ -501,7 +502,6 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_summary -->|13| n_bkit_core_engine_commands_workflow_summary_findings
   n_bkit_core_engine_commands_workflow_tests -->|13| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_tracker -->|13| n_bkit_core_engine_shared_json
-  n_bkit_core_engine_commands_workflow_workflows -->|13| n_bkit_core_engine_commands_workflow_branches
   n_bkit_core_engine_install_modules_core -->|13| n_bkit_core_engine_shared_json
   n_bkit_core_engine_install_modules_core -->|13| n_bkit_core_engine_shared_package_roots
   n_bkit_core_engine_install_modules_index -->|13| n_bkit_core_engine_install_modules_core
@@ -559,6 +559,7 @@ flowchart LR
   n_bkit_core_engine_checks_after_index -->|9| n_bkit_core_engine_checks_before_env
   n_bkit_core_engine_commands_install_install -->|9| n_bkit_core_engine_checks_after_index
   n_bkit_core_engine_commands_install_uninstall -->|9| n_bkit_core_engine_shared_package_roots
+  n_bkit_core_engine_commands_lib -->|9| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_lib -->|9| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_branches -->|9| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_workflow_compaction_advice -->|9| n_bkit_core_engine_ledgers_status
@@ -577,6 +578,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_test_proof -->|9| n_bkit_core_engine_commands_workflow_scrub_secrets
   n_bkit_core_engine_commands_workflow_test_proof -->|9| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_tracker -->|9| n_bkit_core_engine_commands_workflow_fids
+  n_bkit_core_engine_commands_workflow_worktrees -->|9| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_install_modules_antigravity -->|9| n_bkit_core_engine_shared_package_roots
   n_bkit_core_engine_install_modules_claude -->|9| n_bkit_core_engine_install_cloud_env
   n_bkit_core_engine_install_modules_claude -->|9| n_bkit_core_engine_shared_package_roots
@@ -647,7 +649,6 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_tests -->|7| n_bkit_core_engine_shared_settings
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_commands_workflow_worktrees
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_commands_workflow_summary
-  n_bkit_core_engine_commands_workflow_worktrees -->|7| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_install_modules_cursor -->|7| n_bkit_core_engine_install_write
   n_bkit_core_engine_install_modules_opencode -->|7| n_bkit_core_engine_render_hosts
   n_bkit_core_engine_ledgers_migrate -->|7| n_bkit_core_engine_ledgers_status
@@ -667,7 +668,6 @@ flowchart LR
   n_bkit_core_engine_commands_install_upgrade -->|6| n_bkit_core_engine_install_write
   n_bkit_core_engine_commands_install_upgrade -->|6| n_bkit_core_engine_install_modules_index
   n_bkit_core_engine_commands_land -->|6| n_bkit_core_engine_commands_ci_ci
-  n_bkit_core_engine_commands_lib -->|6| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_workflow_branches -->|6| n_bkit_core_engine_install_version_file
   n_bkit_core_engine_commands_workflow_challenge -->|6| n_bkit_core_engine_commands_workflow_tests
   n_bkit_core_engine_commands_workflow_challenge -->|6| n_bkit_core_engine_commands_workflow_status
@@ -942,7 +942,7 @@ flowchart LR
   linkStyle 109 stroke:#59636e,stroke-width:6px
   linkStyle 110 stroke:#59636e,stroke-width:6px
   linkStyle 111 stroke:#59636e,stroke-width:6px
-  linkStyle 112 stroke:#59636eb3,stroke-width:3px
+  linkStyle 112 stroke:#59636e,stroke-width:6px
   linkStyle 113 stroke:#59636eb3,stroke-width:3px
   linkStyle 114 stroke:#59636eb3,stroke-width:3px
   linkStyle 115 stroke:#59636eb3,stroke-width:3px
@@ -1056,8 +1056,8 @@ flowchart LR
   linkStyle 223 stroke:#59636eb3,stroke-width:3px
   linkStyle 224 stroke:#59636eb3,stroke-width:3px
   linkStyle 225 stroke:#59636eb3,stroke-width:3px
-  linkStyle 226 stroke:#59636e80,stroke-width:2px
-  linkStyle 227 stroke:#59636e80,stroke-width:2px
+  linkStyle 226 stroke:#59636eb3,stroke-width:3px
+  linkStyle 227 stroke:#59636eb3,stroke-width:3px
   linkStyle 228 stroke:#59636e80,stroke-width:2px
   linkStyle 229 stroke:#59636e80,stroke-width:2px
   linkStyle 230 stroke:#59636e80,stroke-width:2px

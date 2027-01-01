@@ -27,6 +27,7 @@ import {
   UNJUSTIFIED_REASON,
   compareTs,
   cutNotice,
+  gitCallEnv,
   gitEnv,
   normalize,
   parse,
@@ -199,7 +200,7 @@ export function gitRaw(
   const res = spawnSync("git", args, {
     cwd,
     encoding: "utf-8",
-    env: { ...gitEnv(), ...env },
+    env: gitCallEnv(args, { ...gitEnv(), ...env }),
     maxBuffer: 1 << 28,
     ...(input === undefined ? {} : { input }),
   });

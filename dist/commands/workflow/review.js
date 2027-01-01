@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { clampLogPath } from "../../ledgers/clamp-log.js";
 import { appendLine, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { CommandError, EXIT, git } from "../lib.js";
 import { oneLine } from "../../shared/text.js";
 import { appendRecord, DIFF_GUARD, PARTIAL_MARK, rawDirFor, tryWriteDiffArtifact, } from "./context.js";
@@ -137,6 +138,7 @@ function commitResolves(cwd, sha) {
         return false;
     const res = spawnSync("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${sha}^{commit}`], {
         cwd,
+        env: gitReadEnv(process.env),
         encoding: "utf-8",
     });
     return res.status === 0;
@@ -148,6 +150,7 @@ function refResolves(cwd, ref) {
         return false;
     const res = spawnSync("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], {
         cwd,
+        env: gitReadEnv(process.env),
         encoding: "utf-8",
     });
     return res.status === 0;
@@ -207,6 +210,7 @@ function stripReviewPrefix(msg) {
 function gitDiffFile(cwd, diffSpec, file) {
     const res = spawnSync("git", ["-c", "core.quotepath=false", "diff", diffSpec, "--", file], {
         cwd: checkoutRoot(cwd),
+        env: gitReadEnv(process.env),
         encoding: "utf-8",
         maxBuffer: 1 << 29,
     });

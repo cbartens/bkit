@@ -1,10 +1,11 @@
 // shared/package-roots.ts — resolves the bkit package root and the roots under it
 // (core, shared, templates) from wherever the engine runs.
-// Imports allowed: node:path, node:url, node:fs, node:child_process only.
+// Imports allowed: node:path, node:url, node:fs, node:child_process, ../ledgers/telemetry only.
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitReadEnv } from "../ledgers/telemetry.js";
 // ---------------------------------------------------------------------------
 // ENGINE_SUBPATH — the package-relative sub-path that contains bkit's engine
 // source files. All three run-contexts derive their suffix check from this
@@ -66,7 +67,7 @@ export function isBkitOwnRepo(cwd, pkgRoot = getPkgRoot()) {
     const env = { ...process.env };
     for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"])
         delete env[k];
-    const res = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd: realCwd, encoding: "utf-8", env, stdio: ["ignore", "pipe", "ignore"] });
+    const res = spawnSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd: realCwd, encoding: "utf-8", env: gitReadEnv(env), stdio: ["ignore", "pipe", "ignore"] });
     if (res.status !== 0 || typeof res.stdout !== "string")
         return false;
     const [top, common] = res.stdout.trim().split("\n");

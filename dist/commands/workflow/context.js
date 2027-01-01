@@ -32,7 +32,7 @@ import { UNAVAILABLE_RELPATH, extractContextFetchProvisionRecipes, renderCloudCo
 import { clampLogPath, readRecords } from "../../ledgers/clamp-log.js";
 import { lastRun, validateCiSelection } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, outboxRel, outboxRoot, } from "../lib.js";
-import { SEARCH_KEEP, cutNotice, gitEnv, queryLedger, resolveRepoSlug, } from "../../ledgers/telemetry.js";
+import { SEARCH_KEEP, cutNotice, gitReadEnv, queryLedger, resolveRepoSlug, } from "../../ledgers/telemetry.js";
 import { parseJson, readTextFile } from "../../shared/json.js";
 import { checkedTable, oneLine } from "../../shared/text.js";
 import { defaultRange } from "./feature-base.js";
@@ -1929,7 +1929,7 @@ export const DIFF_GUARD = {
 };
 /** git's stdout as bytes; empty when git fails (a range it rejects diffs as nothing). */
 function gitBytes(cwd, args) {
-    const res = spawnSync("git", args, { cwd, env: gitEnv(), maxBuffer: 1 << 29 });
+    const res = spawnSync("git", args, { cwd, env: gitReadEnv(), maxBuffer: 1 << 29 });
     return res.status === 0 ? (res.stdout ?? Buffer.alloc(0)) : Buffer.alloc(0);
 }
 /** The pathspec: the whole tree, or only `paths` (repository-root relative, taken literally), less the excludes. */

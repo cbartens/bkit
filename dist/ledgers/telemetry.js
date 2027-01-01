@@ -62,6 +62,28 @@ export function gitEnv() {
     return env;
 }
 /**
+ * A copy of `env` with `safe.bareRepository=explicit` added after its `GIT_CONFIG_*` entries, so
+ * Git takes no folder inside a checkout for a repository of its own. Git before 2.38 ignores it.
+ */
+export function gitReadEnv(env = gitEnv()) {
+    const n = Number(env["GIT_CONFIG_COUNT"] ?? 0) || 0;
+    return {
+        ...env,
+        GIT_CONFIG_COUNT: String(n + 1),
+        [`GIT_CONFIG_KEY_${n}`]: "safe.bareRepository",
+        [`GIT_CONFIG_VALUE_${n}`]: "explicit",
+    };
+}
+const HOOK_COMMANDS = /^(commit|push|merge|rebase|checkout|switch|cherry-pick|revert|am|pull|clone|worktree|update-ref)$/;
+/**
+ * {@link gitReadEnv} for the Git call `args`. Git hands the entry on to hooks, so a command whose
+ * hooks do a project's own work gets `env` unchanged.
+ */
+export function gitCallEnv(args, env = gitEnv()) {
+    const command = args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "-C");
+    return command !== undefined && HOOK_COMMANDS.test(command) ? env : gitReadEnv(env);
+}
+/**
  * Resolve a rev (`HEAD~1`, a branch, a tag) to a full hex SHA. "" if it does not
  * resolve — e.g. `HEAD~1` in a repo with one commit.
  *
@@ -72,7 +94,7 @@ export function resolveGitSha(rev, cwd) {
     const res = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], {
         cwd,
         encoding: "utf-8",
-        env: gitEnv(),
+        env: gitReadEnv(),
         stdio: ["ignore", "pipe", "ignore"],
     });
     if (res.status !== 0 || typeof res.stdout !== "string")
@@ -93,7 +115,7 @@ export function resolveRepoSlug(cwd) {
     const res = spawnSync("git", ["remote", "get-url", "origin"], {
         cwd,
         encoding: "utf-8",
-        env: gitEnv(),
+        env: gitReadEnv(),
         stdio: ["ignore", "pipe", "ignore"],
     });
     if (res.status !== 0 || typeof res.stdout !== "string")

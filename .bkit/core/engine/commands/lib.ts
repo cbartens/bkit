@@ -25,7 +25,7 @@ import {
   shouldRecordFriction,
 } from "../ledgers/journal.js";
 import { fold, isInvocationEvent, privateDir, type StatusEvent } from "../ledgers/status.js";
-import { gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
+import { gitCallEnv, gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
 import { DEV, MAIN } from "../shared/branches.js";
 import { parseJson } from "../shared/json.js";
 import { renderText } from "../shared/text.js";
@@ -828,7 +828,7 @@ function resolvesInside(top: string, file: string): boolean {
     const real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
     if (real !== realTop && !real.startsWith(realTop + path.sep)) return false;
     const owner = git(path.dirname(real), ["rev-parse", "--show-toplevel"]);
-    return owner === null || fs.realpathSync(owner) === realTop;
+    return owner !== null && fs.realpathSync(owner) === realTop;
   } catch {
     return false;
   }
@@ -1163,7 +1163,7 @@ export function runGit(
   const res = spawnSync("git", args, {
     cwd,
     encoding: "utf-8",
-    env: { ...gitEnv(), ...env },
+    env: gitCallEnv(args, { ...gitEnv(), ...env }),
     maxBuffer: OUTPUT_LIMIT,
   });
   const stderr = (res.stderr ?? "").trim();
@@ -1219,10 +1219,11 @@ export function runTool(
   cwd: string,
   opts: { input?: string; env?: Record<string, string>; timeoutMs?: number } = {},
 ): ToolResult {
+  const env = { ...gitEnv(), ...opts.env };
   const res = spawnSync(cmd, args, {
     cwd,
     encoding: "utf-8",
-    env: { ...gitEnv(), ...opts.env },
+    env: cmd === "git" ? gitCallEnv(args, env) : env,
     input: opts.input,
     maxBuffer: OUTPUT_LIMIT,
     ...(opts.timeoutMs === undefined

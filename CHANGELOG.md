@@ -8,6 +8,12 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **The next run gets the failed run's handover.** When the newest finished run of a feature failed, `bkit workflows input` adds that run's handover to the input file, so `/bkit-debug` starts with what was already tried. A rerun's input file holds it too. An out-of-date handover is left out.
+
 ## [6.4.0] — 2026-12-29
 
 ### Added

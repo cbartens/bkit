@@ -14,7 +14,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { appendFrictionRow, appendJournalRow, engineCallRow, frictionRow, journalEnabled, launchedByGit, rebasePaused, shouldRecordFriction, } from "../ledgers/journal.js";
 import { fold, isInvocationEvent, privateDir } from "../ledgers/status.js";
-import { gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
+import { gitCallEnv, gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
 import { DEV, MAIN } from "../shared/branches.js";
 import { parseJson } from "../shared/json.js";
 import { renderText } from "../shared/text.js";
@@ -594,7 +594,7 @@ function resolvesInside(top, file) {
         if (real !== realTop && !real.startsWith(realTop + path.sep))
             return false;
         const owner = git(path.dirname(real), ["rev-parse", "--show-toplevel"]);
-        return owner === null || fs.realpathSync(owner) === realTop;
+        return owner !== null && fs.realpathSync(owner) === realTop;
     }
     catch {
         return false;
@@ -926,7 +926,7 @@ export function runGit(cwd, args, env = {}) {
     const res = spawnSync("git", args, {
         cwd,
         encoding: "utf-8",
-        env: { ...gitEnv(), ...env },
+        env: gitCallEnv(args, { ...gitEnv(), ...env }),
         maxBuffer: OUTPUT_LIMIT,
     });
     const stderr = (res.stderr ?? "").trim();
@@ -963,10 +963,11 @@ export { DEV, MAIN, isSharedBranch } from "../shared/branches.js";
  * so gh and friends answer for `cwd`; `input` goes to stdin.
  */
 export function runTool(cmd, args, cwd, opts = {}) {
+    const env = { ...gitEnv(), ...opts.env };
     const res = spawnSync(cmd, args, {
         cwd,
         encoding: "utf-8",
-        env: { ...gitEnv(), ...opts.env },
+        env: cmd === "git" ? gitCallEnv(args, env) : env,
         input: opts.input,
         maxBuffer: OUTPUT_LIMIT,
         ...(opts.timeoutMs === undefined

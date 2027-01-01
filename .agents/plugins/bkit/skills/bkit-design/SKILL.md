@@ -228,7 +228,7 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
    Hold `file` as `STATUS`, `run` as `RUN`.
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-4. Write the input file — session prompt, then the issue text:
+4. Write the input file — session prompt, then the issue text, any failed run's handover:
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
    "{BKIT}" workflows input --workflow=design --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" || exit 1

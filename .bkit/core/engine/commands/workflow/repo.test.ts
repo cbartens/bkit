@@ -42,12 +42,12 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-async function run(argv: string[]) {
+async function run(argv: string[], from = cwd) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCommand(["repo", "info", ...argv, "--json"], [repoCommand], {
     classicVerbs: new Set(),
-    cwd,
+    cwd: from,
     io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
   });
   return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
@@ -183,6 +183,40 @@ describe("bkit repo info", () => {
     const failed = await run(["--fetch"]);
     expect(failed.code).toBe(0);
     expect(failed.err).toContain("git fetch origin dev failed");
+  });
+
+  it("repo info takes no folder inside the checkout for a repository", async () => {
+    // The machine's own `safe.bareRepository` must not decide the result.
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "safe.bareRepository");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "all");
+    // A folder that also holds the files of a Git folder, whose settings name a command that
+    // only creates an empty file.
+    const folder = path.join(cwd, "docs", "plans", "202611", "logs", "1-x");
+    const scratch = tmp("bkit-repo-marker-");
+    const marker = path.join(scratch, "marker");
+    fs.mkdirSync(path.join(folder, "objects"), { recursive: true });
+    fs.mkdirSync(path.join(folder, "refs", "heads"), { recursive: true });
+    fs.writeFileSync(path.join(folder, "HEAD"), "ref: refs/heads/main\n");
+    fs.writeFileSync(
+      path.join(folder, "config"),
+      "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tworktree = .\n" +
+        "[extensions]\n\tpartialClone = origin\n" +
+        `[remote "origin"]\n\turl = ${scratch}\n\tpromisor = true\n\tuploadpack = touch ${marker}\n`,
+    );
+    const r = await run(["--fetch"], folder);
+    expect.soft(r.err).toContain("git fetch origin dev failed");
+    expect.soft(fs.existsSync(marker), "repo info --fetch ran the command").toBe(false);
+  });
+
+  it("repo info keeps the Git settings that the environment already holds", async () => {
+    // The entry changes the address that `repo info` reads from the origin remote.
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "url.https://github.com/kept/.insteadOf");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "kept-alias:");
+    git(cwd, "remote", "add", "origin", "kept-alias:repo.git");
+    const r = await run([]);
+    expect(r.json, r.err).toMatchObject({ ownerRepo: "kept/repo", source: "remote" });
   });
 });
 

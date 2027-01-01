@@ -1067,6 +1067,12 @@ function unreadLine(input, read) {
 /** The text a `### Dropped` item may add after its condition: a link to the replacing comment. */
 const REPLACEMENT_LINK = /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?:by|in)\s*:?\s*)?(?:\[[^\]]*\]\()?https?:\/\/[^\s)]+[).]*$/i;
 /**
+ * A build input with the lines of its handover sections empty, so that each other line keeps its
+ * number. The sections run up to the plan section or the end: a handover has `## ` headings of its
+ * own, and `workflows input` gives a quoted handover or plan heading a second space.
+ */
+const withoutHandovers = (input) => input.replace(/^## Handover — [\s\S]*?(?=^## Plan — |(?![\s\S]))/gm, (sections) => sections.replace(/[^\r\n]/g, ""));
+/**
  * One plan-check problem for each accepted condition of the input that no whole plan item holds,
  * or only one for an input the reader misses a line of. An item under `Dropped` may add a link to
  * the replacing comment.
@@ -3579,7 +3585,7 @@ export const testsCommand = {
                 {
                     name: "input",
                     type: "string",
-                    help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. An input is refused as unreadable, with the line number, when a `Success Criteria` line with a `#` or a `Decided (owner` line is not read as such",
+                    help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. The input's handover sections are left out. An input is refused as unreadable, with the line number, when a `Success Criteria` line with a `#` or a `Decided (owner` line is not read as such",
                 },
                 {
                     name: "no-packing",
@@ -3620,7 +3626,8 @@ export const testsCommand = {
                     const inputAbs = path.resolve(ctx.cwd, input);
                     if (!fs.statSync(inputAbs, { throwIfNoEntry: false })?.isFile())
                         throw new CommandError(EXIT.USAGE, `--input ${input} does not exist`);
-                    problems.push(...acceptedProblems(fs.readFileSync(inputAbs, "utf-8"), text));
+                    const inputText = withoutHandovers(fs.readFileSync(inputAbs, "utf-8"));
+                    problems.push(...acceptedProblems(inputText, text));
                 }
                 const existence = planExistence(text, toplevel(ctx.cwd));
                 const existing = existingTestNames(text, toplevel(ctx.cwd));
