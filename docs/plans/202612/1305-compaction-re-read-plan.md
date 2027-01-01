@@ -118,6 +118,10 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 | Codex sends exactly the post-compaction constant on `source: "compact"`, and OpenCode sends it once after `session.compacted` and `session.compaction.ended` (existing cases, unchanged) | Integration | `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` | 5 |
 | A resume, startup or clear session start keeps today's startup line on Claude (existing case, unchanged) | Integration | `.bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts` | 5 |
 | The rendered mirrors match their sources, and the changed docs pass the prose lint and the word ceiling | Static | `.bkit/providers.md`, `.bkit/core/.bkit/providers.md`, `docs/testing.md` and the re-rendered hook mirrors in `Breaking Changes & Naming Review` (checked by `bkit check`, `pnpm bkit:lint:prose`, `pnpm bkit:text:ceiling check`) | 18 |
+| a compacted build chat gets publish back without Steps 1-2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 19 |
+| a compacted build chat reaches the open decision without Steps 1-2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 19 |
+| bkit-build.md: Step 15 resolves a publish value the chat no longer holds before any push | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
+| bkit-build.md: a Decision Pause with no held publish value never pushes the record | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -425,6 +429,32 @@ Build order: the live check of the text, then the text itself with its tests, th
 <!-- bkit:task 18 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 19 start -->
+
+- [ ] **TASK 19:** A `/bkit-build` chat that compacts skips the only steps that set `PUBLISH` and `openDecision`, so a `publish=false` run can push and open a PR, and an open owner question is passed over
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/hooks/session-rules-advisory.js:13` · **Round:** 1
+  - **DONE WHEN:** a build chat that compacts and follows the message gets `PUBLISH` and an open decision back from a command, never from its summary, and a missing `PUBLISH` never reaches **Publish close**. No agent can settle this, because each fix leaves the recorded scope: the message wording is the owner's (Q2 A), and decision `1305-reminder-text-only-on-three-hosts` allows only the two constants to change. The owner picks one: (A) a line in the build's **Resume** rule that has a compacted chat run Step 2's `status route` block and read the open decision, without taking the lock again; (B) `status resume` prints both values and the rule reads them; (C) accept it until #910 (the engine keeps what the orchestrator remembers) lands, whose plan does not name `PUBLISH`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `a compacted build chat gets publish back without Steps 1-2` fails on `PUBLISH` being set in Step 2 only, with no route in the **Resume** rule for a chat that skips Step 2
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `a compacted build chat reaches the open decision without Steps 1-2` fails on the **Open decision** route reading only Step 2's `workflows start` output
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [ ] **TASK 20:** A build the owner set to stay local (`publish=false`) is pushed after a compaction, because the message skips the only step that sets `PUBLISH`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/hooks/session-rules-advisory.js:13` · **Round:** 1
+  - **DONE WHEN:** In `.bkit/core/workflows/bkit-build.md`, a chat that no longer holds `PUBLISH` runs Step 2's read-only `status route` block again before Step 15 uses the value, and the Decision Pause and Step 15 never push while `PUBLISH` is not held, as the Failure Path already does. The fixed message text stays as the owner approved it (`1305-compaction-message-stays-fixed-text`, `1305-reread-rules-workflow-then-run-record`), and the rendered workflow copies match their source.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build.md: Step 15 resolves a publish value the chat no longer holds before any push` fails on Step 15 holding no `status route --workflow=build` command ahead of `branches push --mode=feature`
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build.md: a Decision Pause with no held publish value never pushes the record` fails on the Decision Pause guard naming only `PUBLISH` = false, so an unset value takes the `--push` branch
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
