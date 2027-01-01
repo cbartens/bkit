@@ -14,3 +14,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T10:53:57Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"ffd3b26865c13e3c1eb0d1e2d5131701c52eb4a36bbdd08751f33ed3b0231041","ref":"https://github.com/cbartens/bkit/issues/1425#issuecomment-8279348059","at":"2027-01-01T10:53:58Z"}
 {"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-01T10:53:58Z","parentSha":"9f6b03632e9626f586813bc204a7fd524a34a6a9","artifacts":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:54:01Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:55:27Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:55:40Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1425#issuecomment-8279375237","at":"2027-01-01T10:55:41Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2027-01-01T10:55:41Z","parentSha":"5d6c63a311485609e34cf573c562c120610ca539","artifacts":["docs/plans/202701/1425-manager-rerun-recorded-plan.md","docs/plans/202701/logs/1425-manager-rerun-recorded/build-plan-check.md"],"attempt":1}
