@@ -416,7 +416,7 @@ describe("bkit workflows start", () => {
     expect(fs.readFileSync(held.json.file, "utf-8")).toBe(log);
   });
 
-  it("--lock-held checks the lock is ours", async () => {
+  it("the same session gets its own lock back; --lock-held and --token are refused", async () => {
     const t = startRepo();
     const own = t.session("design", "/bkit-design #101");
     const first = await own.start();
@@ -434,7 +434,7 @@ describe("bkit workflows start", () => {
     expect((await startRepo().session("deploy", "/bkit-deploy #101").start()).code).toBe(2);
   });
 
-  it("--branch refuses a checkout on another branch (exit 15), writing no row and taking no lock", async () => {
+  it("--branch is refused as an unknown flag (exit 2), taking no lock and making no worktree", async () => {
     const t = startRepo();
     const r = await t.session("ship", "/bkit-ship #101").start("--branch=feat/other");
     expect(r.code).toBe(2);
@@ -7850,6 +7850,7 @@ describe("bkit workflows start — the ship Step 1 comment", () => {
     const prompt = `/bkit-ship #101 branch=feat/${CSV_FID}`;
     const first = await t.session("ship", prompt).start("--post");
     expect(first.code, first.err).toBe(0);
+    expect(first.json.resume).toMatchObject({ number: 3, step: null });
     expect(commentsOn(t, "101")).toHaveLength(1);
 
     const again = await t.session("ship", prompt).start("--post");
@@ -7966,7 +7967,7 @@ describe("bkit workflows start — output contract and failures", () => {
 });
 
 describe("bkit workflows start — a refused worktree setup exits with the setup code", () => {
-  it("exits 3, not 7, when the setup refuses the checkout it would adopt", async () => {
+  it("exits 3, not 7, when the setup refuses a main checkout already on feat/{fid}", async () => {
     const t = startRepo();
     git(t.cwd, "checkout", "-q", "-b", `feat/${CSV_FID}`);
     const refused = await t.session("design", "/bkit-design #101").start();

@@ -1141,7 +1141,7 @@ describe("question option format: the Step 1 issue-and-branch stops in the share
     }
   }, 300_000);
 
-  it("the Step 1 issue question re-runs fids parse on the owner's answer file", () => {
+  it("the Step 1 issue question re-runs workflows start on the owner's answer file", () => {
     for (const name of PHASE_WORKFLOWS) {
       const text = section(workflow(name), /Step 1/);
       expect(text, `${name}: no owner-answer.md write`).toContain("{SESSION_DIR}/owner-answer.md");

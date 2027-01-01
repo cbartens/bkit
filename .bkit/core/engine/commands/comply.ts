@@ -131,9 +131,9 @@ export function ruleNoMirrorEdit(diffPaths: readonly string[]): Violation | null
  * carry `[skip ci]` (which would leave the PR's statusCheckRollup empty and admit
  * a vacuously green PR).  Fires only for the `ship` phase.
  *
- * Advisory: a `[skip ci]` HEAD is legitimate for prepare-input / create-pr commits
- * (DE-21 D2); the ship close step's CI-Dispatch Gate is the deterministic guard. This
- * rule adds a grader-level record.
+ * Advisory: a `[skip ci]` HEAD is legitimate for build's prepare-input commit
+ * (DE-21 D2); build's and debug's CI-Dispatch Gate, and ship's re-validate and merge
+ * gate, are the deterministic guards. This rule adds a grader-level record.
  */
 export function ruleSkipCiNotHead(headSubject: string, phase: string): Violation | null {
   if (phase !== "ship") return null;

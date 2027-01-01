@@ -65,7 +65,7 @@ description: "Plan Feature — Autonomous plan generation (Antigravity)"
 - **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
-- **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
+- **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `LABELS` plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 

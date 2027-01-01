@@ -536,9 +536,9 @@ describe("bkit-ship.md — push-timing invariant (feature-branch pushes before m
 // ---------------------------------------------------------------------------
 
 describe("bkit-ship.md — bookkeeping and status writes", () => {
-  it("Step 1 resolves the status log through bkit status path, inside the worktree", () => {
-    // `workflows start` resolves it and prints `file`; every status write runs after the
-    // `cd` into {WORKTREE_PATH}.
+  it("Step 1 takes the status log from workflows start, inside the worktree", () => {
+    // `workflows start` resolves it and prints `file`; every status write of the workflow's
+    // own runs after the `cd` into {WORKTREE_PATH}.
     const step1 = section(readShip(), /^## .*Step 1 —/, /^### .*Gate 1/);
     expect(step1).toContain("`file` as `STATUS`");
     expect(step1.indexOf('cd "{WORKTREE_PATH}"')).toBeGreaterThanOrEqual(0);
@@ -549,8 +549,8 @@ describe("bkit-ship.md — bookkeeping and status writes", () => {
   });
 
   it("Step 1 opens the run in the worktree straight after the lock, before any tracker write", () => {
-    // A failure after the lock then always has a book to keep its record in. `workflows start`
-    // holds that order; Step 1 runs no lock, setup or label command of its own.
+    // A failure from the first tracker write on then always has a book to keep its record in.
+    // `workflows start` holds that order; Step 1 runs no lock, setup or label command of its own.
     const step1 = section(readShip(), /^## .*Step 1 —/, /^### .*Gate 1/);
     expect(step1).toContain('"{BKIT}" workflows start --workflow=ship');
     expect(step1).not.toMatch(/locks acquire|worktrees setup|issues labels|repo preflight/);

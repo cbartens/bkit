@@ -63,7 +63,7 @@ description: "Build Feature — Autonomous implementation"
        - Hold `fixTasks` as `CHALLENGE_TASKS`, `fixTaskIds` as `CHALLENGE_TASK_IDS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS` and `overflowIds` as `CHALLENGE_OVERFLOW_IDS`.
        - NEVER go on to Step 11 sub-step 6: the pause routes.
     4. **If** `from` = `plan` and `questions` = 0 → Step 4's `plans summary`; hold `CHECK_FIRST`, `SENSITIVE_CHANGES`, `SENSITIVE_CONFIRMED`.
-    5. Route on `status resume`:
+    5. Route on the printed `resume`:
        - **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
          - **If** `counted` = false → run step 2's `decisions counts` block, `{COUNT_FLAGS}` empty.
          - Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.

@@ -5,7 +5,7 @@
 //
 //   (i)  every `runtime*` capability key has >=1 reader somewhere in
 //        `.bkit/workflows/*.md`, and every phase workflow emits the
-//        `runtime-resolved` row those readers depend on, through `bkit runtime row`.
+//        `runtime-resolved` row those readers depend on, through `bkit workflows start`.
 //   (ii) no workflow sleeps in the foreground. Every wait lives in a command:
 //        CI waits in `bkit runs wait|dispatch` (which hands a blocked sleep to
 //        the agent's turn loop with exit 81, pinned in
@@ -169,8 +169,9 @@ describe("bkit-runtime-prose-audit (presence, NOT behaviour)", () => {
     it("runtimeGithubCli's reader chain includes the runtime-resolved row it is durably read back from", () => {
       // runtimeGithubCli: BOTH halves present — the reader (the gh->MCP fallback rule,
       // close-guard) and the emission call site: Step 1's `workflows start`, which writes
-      // the row before it asserts the runtime from it. Sections above Step 1
-      // (Failure Path, Decision Pause) are entered only after Step 1 has run.
+      // the row before it asserts the runtime from it. Of the sections above Step 1,
+      // the Decision Pause is entered only after Step 1 has run; the Failure Path is also entered
+      // from a failed Step 1.
       expect(corpus).toContain("runtime-resolved");
       for (const workflow of ["design", "plan", "build", "debug", "ship"] as const) {
         const content = readWorkflow(`bkit-${workflow}.md`);

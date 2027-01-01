@@ -1,5 +1,5 @@
 // bkit repo info|preflight — the repo facts and the advisory dispatch-permission
-// preflight. `workflows start` reuses both in Step 1.
+// preflight. `workflows start` reuses the repo facts in every Step 1, and the preflight in ship's.
 //
 // `owner/repo` comes from `gh repo view`; when gh is missing, unauthed, or
 // answers nothing, from the `origin` remote URL instead (the MCP fallback the
@@ -83,10 +83,11 @@ export function resolveBkitBinary(root: string): string {
 }
 
 /**
- * The Step 1 dispatch-permission preflight: can `gh` read this repo's Actions
+ * Ship's Step 1 dispatch-permission preflight: can `gh` read this repo's Actions
  * permissions? Advisory only — a false just warns that `gh workflow run` may 403;
- * it never stops the run. gh missing or unauthed is not an error (the runtime row
- * already recorded `runtimeGithubCli`, and the workflow falls back to MCP).
+ * it never stops the run. gh missing or unauthed is not an error (`workflows start`
+ * records `runtimeGithubCli` in the runtime row it writes later, and the workflow
+ * falls back to MCP).
  */
 export function actionsPermissionsReadable(
   cwd: string,

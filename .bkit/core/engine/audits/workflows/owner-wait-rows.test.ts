@@ -143,7 +143,7 @@ describe("an owner wait the manager opens", () => {
 });
 
 describe("a wait before the run's status file exists", () => {
-  it("a pre-status wait sits before workflows start and names no owner-pause row", () => {
+  it("a pre-status wait sits on the ask route of workflows start and names no owner-pause row", () => {
     const lines = workflows.find((w) => w.name === "bkit-debug.md")!.content.split("\n");
     const waitAt = lines.findIndex((l) => l.includes(PRE_STATUS_WAIT));
     expect(waitAt, "no pre-status wait found in bkit-debug.md").toBeGreaterThanOrEqual(0);
@@ -156,7 +156,7 @@ describe("a wait before the run's status file exists", () => {
     expect(lines[waitAt]).not.toContain("owner-pause");
   });
 
-  it("every pre-status wait in every workflow sits before workflows start and names no owner-pause row", () => {
+  it("every pre-status wait in every workflow sits on the ask route of workflows start and names no owner-pause row", () => {
     const preStatusWaits = workflows.flatMap(({ name, content }) => {
       const lines = content.split("\n");
       const startAt = lines.findIndex((l) => l.includes('"{BKIT}" workflows start'));

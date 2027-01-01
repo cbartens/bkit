@@ -121,7 +121,7 @@ it("the engine skips a target that excludes activate_project and explains the wo
   expect(serenaWorktreeCheck(target).canSwitch).toBe(false);
 });
 
-it("serena-check refuses local overrides and ambiguous eligibility while allowing comment-only local files", async () => {
+it("the language-server check refuses local overrides and ambiguous eligibility while allowing comment-only local files", async () => {
   const cwd = repo();
   const directory = path.join(cwd, ".serena");
   fs.mkdirSync(directory);
@@ -153,7 +153,7 @@ it("serena-check refuses local overrides and ambiguous eligibility while allowin
   }
 });
 
-it("serena-check refuses a worktree project.yml that sets activation_command or ls_path / ls_base_cmd", () => {
+it("the language-server check refuses a worktree project.yml that sets activation_command or ls_path / ls_base_cmd", () => {
   const cwd = repo();
   const target = linked(cwd);
   const config = path.join(target, ".serena", "project.yml");
@@ -202,7 +202,7 @@ it("serena-check refuses a worktree project.yml that sets activation_command or 
   }
 });
 
-it("serena-check refuses targets outside the repository and project.yml with non-empty initial_prompt", async () => {
+it("the language-server check refuses targets outside the repository and project.yml with non-empty initial_prompt", async () => {
   const cwd = repo();
   const target = linked(cwd);
   const config = path.join(target, ".serena", "project.yml");

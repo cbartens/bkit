@@ -664,8 +664,9 @@ export function resolveWorkflowFid(o) {
     return { kind: "ok", fid, source: pick.source, month, fids };
 }
 /**
- * The plan's parent design, audit reports and workstreams that `texts` name (description,
- * then prompt). A linked design or named audit that is not a file exits EXIT_NO_FILE.
+ * The plan's parent design (the one `texts` link, else the feature's own), and the audit
+ * reports and workstreams that `texts` name (description, then prompt). A linked design or
+ * named audit that is not a file exits EXIT_NO_FILE.
  */
 export function resolvePlanInputs(root, fid, month, texts) {
     const own = designDoc(root, fid, month);

@@ -51,7 +51,6 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
   - Explicit references and `[local]` override saved evidence.
   - Hold `testVerdict` as `TEST_VERDICT`, `testSource` as `TEST_SOURCE` and `normalAttempt` as `NORMAL_ATTEMPT`, because Steps 4-11 route on Step 3's verdict and source and name their artifacts by its round.
   - Route — first match wins:
-    - **If** exit 4 → **Failure Path**: the run continues after Step 3, but Step 3's test round cannot be read back.
     - **If** `CI_GENERATION` changed → Step 3, then collect current-generation context before diagnosis.
     - **If** `number` = 7 → Step 6 sub-step 5 in either mode, to re-ask sensitive-file approval.
     - **Else** → Step `number`.
@@ -90,7 +89,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 <!-- bkit:tracker jira end -->
 <!-- bkit:tracker true start -->
 
-- **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
+- **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `LABELS` plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 <!-- bkit:tracker true end -->

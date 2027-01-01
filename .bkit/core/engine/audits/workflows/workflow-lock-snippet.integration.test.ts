@@ -116,7 +116,7 @@ function runLookup(
 }
 
 describe("Resolve FID — issue lookup reuses only that issue's feature", () => {
-  it("every phase workflow carries the lookup", () => {
+  it("every phase workflow starts through workflows start, which runs the lookup", () => {
     for (const file of PHASES) {
       const phase = file.replace(/^bkit-|\.md$/g, "");
       expect(readPhase(file), file).toContain(`"{BKIT}" workflows start --workflow=${phase}`);
@@ -166,7 +166,7 @@ describe("Resolve FID — issue lookup reuses only that issue's feature", () => 
   });
 });
 
-describe("every phase takes its feature lock through bkit locks acquire", () => {
+describe("every phase takes its feature lock through workflows start", () => {
   // `workflows start` takes it, and owns the month bucket and the split-bucket refusal.
   it.each(PHASES)("%s", (file) => {
     const content = readPhase(file);

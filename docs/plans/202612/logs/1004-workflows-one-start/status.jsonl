@@ -453,3 +453,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T09:58:24Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T09:59:06Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T10:00:35Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:08:00Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:08:56Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:09:15Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"invocation","workflow":"build","at":"2027-01-01T10:09:21Z","id":"inv-5660c37ae0d7fe052e226740013448b8","step":"build-plan-gaps-remediate","number":9,"title":"Plan Gaps Remediate","run":1,"statusPath":"docs/plans/202612/logs/1004-workflows-one-start/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:09:21Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:10:41Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:11:42Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"invocation","workflow":"build","at":"2027-01-01T10:18:14Z","id":"inv-6392c429f83b08686513fa0378b0c79a","step":"build-plan-gaps-remediate","number":9,"title":"Plan Gaps Remediate","run":1,"statusPath":"docs/plans/202612/logs/1004-workflows-one-start/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:18:15Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:22:45Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:31:42Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:32:35Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","trend","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate/1/7/comment","hash":"75425a8735e06e48003d39b1f44b3f696cd6263fb4f8815c57d64f128add110c","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8279030974","at":"2027-01-01T10:34:16Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-01T10:34:16Z","parentSha":"8a4ea77835a6dcea4bfac69fff69f73a23b9861a","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-gaps-remediate-1-7-log.md"],"verdict":"PASS","attempt":7,"group":1,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

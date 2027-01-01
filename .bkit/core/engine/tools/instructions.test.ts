@@ -188,7 +188,7 @@ it("update-tracker keeps the waiting next label on a failed issue", () => {
   expect(failed).toContain("next:debug");
 });
 
-it("workflow-labels-transition fallback applies the delta to one MCP read, else the Step 1 snapshot", () => {
+it("workflow-labels-transition fallback applies the delta to one MCP read, else Step 1 `LABELS`", () => {
   const clause = parseClauses(STORE).find((entry) => entry.name === "workflow-labels-transition");
   expect(clause).toBeDefined();
   const text = clause!.texts.join("\n");
@@ -197,9 +197,7 @@ it("workflow-labels-transition fallback applies the delta to one MCP read, else 
   expect(text).toMatch(/\badd\b[\s\S]*\bremove\b/);
   expect(text).toMatch(/one read[^\n]*MCP|MCP[^\n]*one read/i);
   expect(text).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
-  expect(text).toMatch(
-    /Step 1[^\n]*`--label`[^\n]*snapshot[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i,
-  );
+  expect(text).toMatch(/Step 1[^\n]*`LABELS`[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
   expect(text).toMatch(/no (?:further|second) read|no retry/i);
 });
 
@@ -222,26 +220,25 @@ it("Tracker Integration label fallback matches the workflow-labels-transition cl
   expect(start).toBeGreaterThan(-1);
   const section = doc.slice(start).split("\n## ")[0];
   expect(section).not.toContain("Omit fallback label writes");
-  expect(section).not.toContain("has no supplied `--label` snapshot");
+  expect(section).not.toContain("`--label` snapshot");
   expect(section).toContain("labels: null");
   expect(section).toMatch(/one (?:MCP )?read|MCP[^\n]*one read/i);
   expect(section).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
-  expect(section).toMatch(
-    /Step 1[^\n]*`--label`[^\n]*snapshot[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i,
-  );
+  expect(section).toMatch(/Step 1[^\n]*`LABELS`[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
 });
 
-it("workflow-labels-transition fallback writes only the rule additions from an empty snapshot", () => {
+it("workflow-labels-transition fallback writes only the rule additions from empty `LABELS`", () => {
   const entry = parseClauses(STORE).find((item) => item.name === "workflow-labels-transition");
   expect(entry).toBeDefined();
   const text = entry!.texts.join("\n");
-  expect(text).toMatch(/`--label` snapshot plus `add` minus `remove`, else `add` alone/i);
+  expect(text).toMatch(/`LABELS` plus `add` minus `remove`, else `add` alone/i);
   expect(text).toMatch(/(?:only|alone)[^\n]*`add`|`add`[^\n]*(?:only|alone)/i);
   expect(text).toContain("bkit:failed");
 });
 
 it("phase-start label write keeps the snapshot when labels is null", () => {
-  // `workflows start --post` writes the labels and prints the fetched set when the read fails.
+  // `workflows start --post` writes the labels. When the read fails, it prints the fetched set
+  // with the phase change applied.
   for (const name of ["design", "plan", "build", "debug", "ship"]) {
     const text = fs.readFileSync(
       path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${name}.md`),
@@ -1678,7 +1675,7 @@ describe("issue-less workflow clauses", () => {
     }
   });
 
-  it("the fids parse routes: hit, no issue, non-slug STOP", () => {
+  it("the workflows start routes replace the fids parse routes", () => {
     // The engine takes these routes inside `workflows start`; the workflow routes on `route`.
     for (const name of ["parse-hit", "parse-none", "parse-slug"]) {
       expect(clause(`workflow-issue-id-${name}`).fullyRetired, name).toBe(true);

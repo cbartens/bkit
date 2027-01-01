@@ -51,7 +51,7 @@ New places:
 | Commit dirty core ledgers before the worktree, never push | design, plan, build | `wf:945` |
 | Dirty or unpushed primary checkout is not a blocker; never stash or clean; branch off `origin/dev` | All | `worktrees.ts:2796` (`setupWorktreeForWorkflow`), which stashes and cleans nothing; `.agents/rules.md` § Destructive git |
 | Create, resume or adopt the worktree | All | `wf:953` |
-| Rebase conflict (exit 3) → rebase, then set up again; else Failure Path | All but ship | `wf:954`-`wf:973` |
+| Rebase conflict (exit 3) → rebase, then set up again; else Failure Path. Changed on purpose (plan, `Edge cases`; manager's answer Q3 A, 2027-01-01): a refused rebase now releases the lock inside `workflows start` and exits 3, so the Failure Path posts the failure comment and sets `bkit:failed`, but writes no `workflow-failed` row and no handover. Before, it wrote the row and, for build, the handover | All but ship | `wf:954`-`wf:973` |
 | Ship of `dev` or `main` → print the refusal, release the lock, stop; line 1 is the no-issue warning | ship | `wf:975`-`wf:981`, `ship:176`, `ship:181` |
 | `branchWarning` non-null → emit it | ship | `ship:175` |
 | Any other setup exit → Failure Path | All | `wf:983`, `wf:986` |

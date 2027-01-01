@@ -553,7 +553,7 @@ describe("workflow progress command wiring", () => {
     expect(landed.filter((row) => row.step === "ship-close-workflow")).toHaveLength(1);
   });
 
-  it("workflow progress command wiring progress accepts the ship base-check regression guard gate", async () => {
+  it("workflow progress command wiring progress accepts a ship gate whose --progress-number names a later step", async () => {
     const cwd = repo("ship");
     fs.appendFileSync(path.join(cwd, STATUS), jsonl([completed(cwd, "ship", "ship-verify-pr")]));
     const before = domainRows(cwd);

@@ -51,7 +51,6 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
   - Explicit references and `[local]` override saved evidence.
   - Hold `testVerdict` as `TEST_VERDICT`, `testSource` as `TEST_SOURCE` and `normalAttempt` as `NORMAL_ATTEMPT`, because Steps 4-11 route on Step 3's verdict and source and name their artifacts by its round.
   - Route — first match wins:
-    - **If** exit 4 → **Failure Path**: the run continues after Step 3, but Step 3's test round cannot be read back.
     - **If** `CI_GENERATION` changed → Step 3, then collect current-generation context before diagnosis.
     - **If** `number` = 7 → Step 6 sub-step 5 in either mode, to re-ask sensitive-file approval.
     - **Else** → Step `number`.

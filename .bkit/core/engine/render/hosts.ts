@@ -667,8 +667,7 @@ const ANTIGRAVITY_SUBAGENT_PROTOCOL =
  *   `<agentsDir>/<name>.md` using the same **Subagent spawns** rule. Does NOT rewrite body prose
  *   or gate-checklist `@agent` refs.
  * - Rewrites stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines,
- *   blocks that open with `cd "{WORKTREE_PATH}" || exit 1` and the start-workflow
- *   `steps done` row to fresh-shell `run_command` guidance.
+ *   and the start-workflow `steps done` row to fresh-shell `run_command` guidance.
  * - Injects `ANTIGRAVITY_SUBAGENT_PROTOCOL` into workflows that spawn subagents.
  */
 export function applyAntigravityToolRewrites(
@@ -721,10 +720,6 @@ export function applyAntigravityToolRewrites(
   result = result.replace(
     /Switch into the working directory with `cd "(\{[A-Z_]+\})"`, check it with `pwd`, and use it for every file operation that follows\./g,
     'Your working directory is `$1`: resolve every file path against `$1`, and prefix every `run_command` call with `cd "$1" && ...` (`run_command` does not persist `cd` across calls).',
-  );
-  result = result.replace(
-    /^([ \t]*)cd "\{WORKTREE_PATH\}" \|\| exit 1\r?\n[ \t]*("\{BKIT\}")/gm,
-    '$1cd "{WORKTREE_PATH}" && $2',
   );
   result = result.replace(
     /^([ \t]*)("\{BKIT\}" steps done --workflow=\w+ --step=\w+-start-workflow\b)/gm,

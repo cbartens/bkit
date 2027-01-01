@@ -795,7 +795,7 @@ const engine = () =>
 describe("debug Step 1 start decisions", () => {
   const step1 = () => section(workflow("debug"), /Step 1 — Start Workflow/);
 
-  it("decides attempt, mode, repro and gates with one `status route --prompt-file`", () => {
+  it("decides attempt, mode, repro and gates with one `workflows start --prompt-file`", () => {
     // `workflows start` runs that route on the prompt file; Step 1 holds what it prints.
     expect(commandLines(step1(), "status route")).toEqual([]);
     const [line] = commandLines(step1(), "workflows start");
@@ -826,7 +826,7 @@ describe("debug Step 1 start decisions", () => {
 
 describe("Step 1 FID check", () => {
   it.each(PHASES)(
-    "%s resolves the FID at Step 1 with `fids resolve`, outside every tracker block",
+    "%s resolves the FID at Step 1 with `workflows start`, outside every tracker block",
     (name) => {
       // `workflows start` resolves it, as `fids resolve` does.
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
@@ -852,7 +852,7 @@ describe("Step 1 FID check", () => {
   );
 
   it.each(PHASES)(
-    "%s writes the session prompt to a file and reads it with `fids parse`",
+    "%s writes the session prompt to a file and passes it to `workflows start`",
     (name) => {
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
       expect(step1).toContain("`sessionDir` as `SESSION_DIR`");
@@ -1070,14 +1070,17 @@ describe("resume facts", () => {
 });
 
 describe("pre-worktree commit", () => {
-  it.each(["design", "plan", "build"])("%s passes the repo root explicitly", (name) => {
-    // `workflows start` commits the dirty core ledgers at the repo root.
-    const lines = commandLines(workflow(name), "ledgers commit").filter((l) =>
-      l.includes("pre-worktree"),
-    );
-    expect(lines, name).toEqual([]);
-    expect(engine()).toContain("commitDirtyCoreLedgers({ root, month, fid }, log)");
-  });
+  it.each(["design", "plan", "build"])(
+    "%s leaves the commit to `workflows start`, which passes the repo root",
+    (name) => {
+      // `workflows start` commits the dirty core ledgers at the repo root.
+      const lines = commandLines(workflow(name), "ledgers commit").filter((l) =>
+        l.includes("pre-worktree"),
+      );
+      expect(lines, name).toEqual([]);
+      expect(engine()).toContain("commitDirtyCoreLedgers({ root, month, fid }, log)");
+    },
+  );
 });
 
 describe("Failure Path", () => {
@@ -2127,7 +2130,7 @@ describe("live docs", () => {
 });
 
 describe("resume", () => {
-  it.each(PHASES)("%s: the Resume line calls `status resume`", (name) => {
+  it.each(PHASES)("%s: the Resume line reads `resume` from `workflows start`", (name) => {
     // `workflows start` makes that call and prints its result as `resume`.
     const line = workflow(name)
       .split("\n")
@@ -2971,24 +2974,27 @@ describe("issue-less runs", () => {
     }
   });
 
-  it.each(PHASES)("%s: fids resolve and steps gate carry --issue in every workflow", (name) => {
-    // The flag sits in a tracker block (a `none` run has no issue), so read the wired render.
-    const text = substituteWorkflow(workflow(name), "github").output;
-    const step1 = section(text, /Step 1 — Start Workflow/);
-    // `workflows start` resolves the FID from the issue it read.
-    expect(commandLines(step1, "workflows start"), name).toHaveLength(1);
-    expect(engine()).toContain('title: facts?.title ?? ""');
-    const gate = commandLines(step1, "steps gate");
-    expect(gate, name).toHaveLength(1);
-    expect(gate[0]).toContain('--issue="{ISSUE_ID}"');
-    expect(text).not.toMatch(/--placeholder[ =]ISSUE_ID/);
-    // An empty ISSUE_ID must reach the engine as an empty value, never a bare flag.
-    for (const verb of ["prs open", "branches land"]) {
-      for (const line of commandLines(text, verb).filter((l) => l.includes("--issue"))) {
-        expect(line, `${name}: ${verb}`).toContain('--issue="{ISSUE_ID}"');
+  it.each(PHASES)(
+    "%s: steps gate carries --issue, and `workflows start` resolves the FID",
+    (name) => {
+      // The flag sits in a tracker block (a `none` run has no issue), so read the wired render.
+      const text = substituteWorkflow(workflow(name), "github").output;
+      const step1 = section(text, /Step 1 — Start Workflow/);
+      // `workflows start` resolves the FID from the issue it read.
+      expect(commandLines(step1, "workflows start"), name).toHaveLength(1);
+      expect(engine()).toContain('title: facts?.title ?? ""');
+      const gate = commandLines(step1, "steps gate");
+      expect(gate, name).toHaveLength(1);
+      expect(gate[0]).toContain('--issue="{ISSUE_ID}"');
+      expect(text).not.toMatch(/--placeholder[ =]ISSUE_ID/);
+      // An empty ISSUE_ID must reach the engine as an empty value, never a bare flag.
+      for (const verb of ["prs open", "branches land"]) {
+        for (const line of commandLines(text, verb).filter((l) => l.includes("--issue"))) {
+          expect(line, `${name}: ${verb}`).toContain('--issue="{ISSUE_ID}"');
+        }
       }
-    }
-  });
+    },
+  );
 
   it.each(PHASES)("%s: the No issue bullet sits in a tracker true block", (name) => {
     const text = workflow(name);
@@ -3034,7 +3040,7 @@ describe("issue-less runs", () => {
   });
 
   it.each(PHASES)(
-    "%s: Step 1 recovers ISSUE_ID from the branch in the true block, with a Route for every exit",
+    "%s: `workflows start` recovers ISSUE_ID from the branch, with a line for every route",
     (name) => {
       // `workflows start` recovers it; a suffix that is not a slug asks for a rename.
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
@@ -3057,7 +3063,7 @@ describe("issue-less runs", () => {
     }
   });
 
-  it("plan reads the parent design and audit reports from `fids design`", () => {
+  it("plan reads the parent design and audit reports from `workflows start`", () => {
     const plan = workflow("plan");
     const step1 = section(plan, /Step 1 — Start Workflow/);
     const step2 = section(plan, /Step 2 — Prepare Input/);
@@ -3203,7 +3209,7 @@ describe("issue-less runs", () => {
   });
 
   it("build Step 1 blocker check skips when ISSUE_ID is empty", () => {
-    // `workflows start` checks blockers, only for a named issue.
+    // `workflows start` checks blockers, only when it has an issue.
     const step1 = section(workflow("build"), /Step 1 — Start Workflow/);
     expect(step1).not.toContain("issues blocked-by");
     expect(step1).toContain("`mcpStep` = `blocked-by`");
@@ -3486,7 +3492,7 @@ describe("build publish ending", () => {
     };
   };
 
-  it("resolves publish through status route", () => {
+  it("resolves publish through workflows start", () => {
     // `workflows start` asserts the runtime, then resolves publish from the run and the prompt.
     const text = step1();
     expect(commandLines(text, "status route")).toEqual([]);

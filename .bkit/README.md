@@ -23,12 +23,12 @@ Here is a typical cycle for `ISSUE-123` "Add feature X":
 1. **Tracker issue** — the issue has the `bkit:auto` label and a non-terminal state (`Backlog`, `In Progress`).
 2. **Trigger** — a tracker comment (`@cursor /bkit-plan ISSUE-123`) or a slash command (`/bkit-plan ISSUE-123`) starts the workflow.
 3. **Workflow Step 1** — one `bkit workflows start` call reads the issue, resolves the feature id, takes the `.lock`, creates the worktree, sets `bkit:plan` and `In Progress`, and posts the start comment.
-   The git worktree is at `.worktrees/issue-123-add-feature/` on `feat/issue-123-add-feature`. The call cuts the branch from `origin/dev`, or from local `dev` when that branch holds unpushed commits on top. Then it:
+   The git worktree is at `.worktrees/issue-123-add-feature-x/` on `feat/issue-123-add-feature-x`. The call cuts the branch from `origin/dev`; outside `/bkit-design` and `/bkit-plan` it cuts from local `dev` instead when that branch holds unpushed commits on top. Then it:
    - Copies each `bkit.workflows.worktrees.copy` path from the main checkout. This `package.json` setting defaults to `.env`, `.env.local`. Paths are exact, and folders copy recursively. A missing path is logged, and is never fatal.
    - Links `.bkit/.env` (bkit's own token file) to the main checkout's copy, so the worktree can sign in.
    - Runs `direnv allow` when the worktree's `.envrc` matches the main checkout's.
    - Runs `pnpm install --frozen-lockfile`, unless `bkit.workflows.worktrees.install: false`.
-4. **Step 2 — prepare input** — the workflow saves the session prompt and issue text as the phase's input file and commits it as `chore(issue-123-add-feature): prepare-input`.
+4. **Step 2 — prepare input** — the workflow saves the session prompt and issue text as the phase's input file and commits it as `chore(issue-123-add-feature-x): prepare-input`.
 5. **Phase steps** — the workflow dispatches subagents: `@bkit-plan-generate`, then `@bkit-plan-review-1`, `-2` and `@bkit-plan-scope-check` in parallel, and so on. Each one writes to `docs/plans/{YYYYMM}/logs/{FID}/`. The orchestrator posts each completed step as a new tracker comment. `{YYYYMM}` is the canonical month bucket, taken at design start.
 6. **Phase summary** — `bkit workflows summary` writes the summary from the run's status rows, with a verdict (`PASS` / `CONCERNS` / `FAIL`). The workflow commits it as `chore(issue-123-…): summary bkit [skip ci]` for design / plan, or as `chore(issue-123-…): summary` for build/debug/ship. Build and debug push it in the same step, ship pushes it with its bookkeeping, and design and plan land it when the run closes.
 7. **Close Workflow** — the tracker issue moves to `In Review`, and the phase label stays. `/bkit-design` / `/bkit-plan` prune the worktree and delete `feat/issue-123-…`, which is merged into `dev`. `/bkit-build` / `/bkit-debug` keep the worktree.

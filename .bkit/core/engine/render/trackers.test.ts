@@ -375,7 +375,7 @@ describe("issue-less runs render only under a wired tracker", () => {
     fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "workflows", `${wf}.md`), "utf-8");
   // Text that only a wired tracker run can need: the warning, the recovery, the skips.
   const WIRED_ONLY = ["**No issue:**", "Warning: no issue named", "**Skip if** `ISSUE_ID` empty"];
-  // The wired-only Step 1 call: `--post` writes the tracker.
+  // The wired-only flag of the Step 1 call: `--post` writes the tracker.
   const wiredStart = (wf: string) => `workflows start --workflow=${wf.replace("bkit-", "")} --post`;
 
   for (const wf of phases) {

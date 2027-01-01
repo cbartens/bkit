@@ -64,7 +64,7 @@ import { checkEscalateCap, EXIT_MISSING_ESCALATE_SETTING as EXIT_COUNTERS_MISSIN
 import { addAllButCopied, EXIT_REBASE_CONFLICT, EXIT_REFUSED as EXIT_SETUP_REFUSED, removeWorktree, resolveFeatureWorktree, serenaWorktreeCheck, setupWorktreeForWorkflow, } from "./worktrees.js";
 /** Sentinels a workflow leaves in its logs folder; either one existing means a handover is due. */
 export const SENTINELS = [".rebase-failed", ".deferred-blocked"];
-/** Exit code (start): the repo, worktree, run or runtime setup failed. */
+/** Exit code (start): anything else failed: the repo, branch, FID, issue files, PR probe, worktree, run or runtime. */
 export const EXIT_START_SETUP = 3;
 /** Exit code (start): more than one FID is logged for the issue. */
 export const EXIT_SEVERAL = 4;
@@ -93,7 +93,7 @@ function workflowName(workflow) {
         throw new CommandError(EXIT.USAGE, `--workflow must be ${Object.keys(FEATURE_STATUS).join(", ")}`);
     return workflow;
 }
-/** start and close work in the current tree, the root `git rev-parse --show-toplevel` reports. */
+/** Where a run lives in the tree at `cwd`: `start` passes the prepared worktree, close its own checkout. */
 function whereInTree(cwd, o) {
     const root = repoRoot(cwd);
     const month = resolveMonth(root, o.fid, o.month);
@@ -785,7 +785,7 @@ async function startFromPrompt(run) {
     out.resume =
         first === undefined
             ? resume.out
-            : { ...resume.out, step: first.step, number: first.number, title: first.title };
+            : { ...resume.out, step: first.step ?? null, number: first.number, title: first.title };
     return EXIT.OK;
 }
 // ---------------------------------------------------------------------------
@@ -3946,7 +3946,10 @@ export const workflowsCommand = {
             flags: [
                 WORKFLOW_FLAG,
                 { name: "prompt-file", type: "string", required: true, help: "the session prompt" },
-                SESSION_DIR_FLAG,
+                {
+                    ...SESSION_DIR_FLAG,
+                    help: "the run's session folder (`repo info` sessionDir; default: a new one): holds start-state.json between calls; `fail` or `close` deletes it when given it",
+                },
                 {
                     name: "answer-file",
                     type: "string",
@@ -3957,14 +3960,18 @@ export const workflowsCommand = {
                     type: "string",
                     help: "debug: the open PR's number, or none, when the probe was unavailable",
                 },
-                { name: "post", type: "boolean", help: "write the phase labels and the Step 1 comment" },
+                {
+                    name: "post",
+                    type: "boolean",
+                    help: "write the phase labels, the tracker state or board move, and the Step 1 comment to the issue; nothing without an issue",
+                },
                 { name: "no-fetch", type: "boolean", help: "do not fetch origin dev first" },
             ],
             output: {
                 route: "go | ask | stop; null on a non-zero exit",
                 askKind: "ask: issue-ambiguous | issue-reference | branch-rename | branch-select",
                 question: "ask: the question to show the owner intact",
-                message: "stop: what to tell the owner",
+                message: "stop: what to tell the owner; empty when the owner's answer was stop",
                 advisories: "lines to show the owner",
                 bkit: "the bkit binary to call",
                 ownerRepo: "owner/repo",
@@ -3976,7 +3983,7 @@ export const workflowsCommand = {
                 repoRoot: "the main checkout",
                 outboxRoot: "<git common dir>/bkit-outbox",
                 outbox: "the run's scratch folder, <outboxRoot>/<fid>",
-                sessionDir: "the session folder holding prompt.md and start-state.json",
+                sessionDir: "the session folder holding start-state.json",
                 bkitAdvisory: "a newer bkit release, or null",
                 fid: "feature id",
                 month: "month bucket, YYYYMM",
@@ -3990,8 +3997,8 @@ export const workflowsCommand = {
                 issueId: 'the run\'s issue id, or "" for none',
                 ref: 'the issue as written in commits and comments, or ""',
                 state: "the issue's state",
-                labels: "the issue's labels, after --post the written set",
-                add: "--post: the labels added",
+                labels: "the issue's labels; with --post the full set to write (`labelsWrite` says whether it was)",
+                add: "--post: the labels the write adds",
                 title: "the issue's title",
                 url: "the issue's URL",
                 noIssueWarning: "the warning of a wired run with no issue, or null",
@@ -4003,7 +4010,7 @@ export const workflowsCommand = {
                 commentFile: "--post: the Step 1 comment's body file",
                 tracker: "--post: the comment's outcome",
                 mcpStep: "exit 80: issue-fetch | blocked-by | prs-probe",
-                reason: "why a non-zero exit happened",
+                reason: "why a non-zero exit happened; null on exit 4 (`fids`) and 14 (`blockers`)",
                 tasks: "plan, build: the plan caps",
                 worktreePath: "directory the workflow must cd into",
                 mode: "created | resumed | adopted",
@@ -4040,10 +4047,10 @@ export const workflowsCommand = {
                 shipBranch: "ship: the branch being shipped",
             },
             exitCodes: {
-                [EXIT_START_SETUP]: "the repo, worktree, run or runtime setup failed (reason)",
+                [EXIT_START_SETUP]: "anything else failed: the repo, branch, FID, issue files, PR probe, worktree, run or runtime (reason)",
                 [EXIT_SEVERAL]: "more than one FID is logged for the issue (fids)",
                 [EXIT_NO_FREE]: "no free FID is left for the run",
-                [EXIT_SPLIT_BUCKET]: "the feature has logs in more than one month bucket, or a file the prompt names is missing",
+                [EXIT_SPLIT_BUCKET]: "the feature has logs in more than one month bucket; plan: the parent design or an audit report that the issue or the prompt names is missing",
                 [EXIT_NO_INPUT]: "--prompt-file or --answer-file is missing",
                 [EXIT_BLOCKED_BY]: "build: the issue has open blockers (blockers)",
             },
@@ -4095,7 +4102,7 @@ export const workflowsCommand = {
                 STATUS_FILE_FLAG,
                 {
                     ...TOKEN_FLAG,
-                    help: "the lock token Step 1 took; without it nothing is written or released (the run holds no lock)",
+                    help: "the lock token Step 1 took; without it (the run holds no lock) no status row, rebase, lock or sentinel is touched",
                 },
                 {
                     name: "max-exceeded",
@@ -4191,7 +4198,7 @@ export const workflowsCommand = {
             },
             textOmit: ["row"],
             exitCodes: {
-                [EXIT_NO_STATUS]: "managed run: status.jsonl is invalid or a manager directed-fix row lacks a non-empty episode; error/stderr files are scrubbed in place while lock, session dir, and status.jsonl stay untouched",
+                [EXIT_NO_STATUS]: "managed run, at the hand-off check: status.jsonl is invalid or a manager directed-fix row lacks a non-empty episode; error/stderr files are scrubbed in place while lock, session dir, and status.jsonl stay untouched. Any other call with --token: status.jsonl is invalid, read after the rebase was aborted, the lock released and the sentinels cleared; no row, comment or label is written",
                 [EXIT_NEXT_STEP_REFUSED]: "a refused --next-step (not one /bkit-* command line, or an unsubstituted placeholder): refused before any write, so the call can run again without it",
                 [EXIT_SPLIT_BUCKET]: "no --month and the feature has logs in more than one month bucket",
                 [EXIT_REMOVE_FAILED]: "the lock file is still there after removing it (everything else was done; the comment says so)",
