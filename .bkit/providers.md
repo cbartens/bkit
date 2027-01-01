@@ -425,14 +425,20 @@ The session-start nudge, on all five hosts (Claude, Codex, Antigravity, Cursor, 
 | Cursor | `.cursor/hooks/bkit-preflight.sh` | `.cursor/hooks.json` → `hooks.sessionStart` | same part, same one-document merge, in Cursor's `{ additional_context }` shape |
 | OpenCode | `.opencode/plugin/bkit-rules.js` | `.opencode/opencode.json` → `plugin` array (spec `./plugin/bkit-rules.js`) | no session-start event: appended to the first deliverable tool result in `execute.after` (`tool.execute.after` on 1.x), and re-armed on each session compaction |
 
-**After a compaction:** A compaction replaces the agent's read of `.agents/rules.md` with a summary, so the read must be repeated.
+**After a compaction:** A compaction replaces the agent's reads of `.agents/rules.md` and of the `/bkit-*` workflow file it runs with a summary, and the agent can lose its place in the run. On Claude, Codex and OpenCode, one fixed message asks for three steps:
 
-- Claude: `SessionStart` fires again with `source: "compact"`. The hook sends `BKIT_RULES_COMPACT_ADVISORY` in place of the startup sentence: the earlier read is gone, read the file again before the next action. Every other `source` gets the startup sentence.
+1. Read `.agents/rules.md` again.
+2. When running a `/bkit-*` workflow, read its workflow file again to its last line, continuing from where a read stops early.
+3. Find the place in the run's record (the `status resume` command the workflow's **Resume** rule names, or the manager notes for `/bkit-manage`) and carry on without first running Steps 1-2 again.
+
+A subagent whose context compacts gets the same message. A resumed session does not get it.
+
+- Claude: `SessionStart` fires again with `source: "compact"`. The hook sends `BKIT_RULES_COMPACT_ADVISORY` in place of the startup sentence. Every other `source` gets the startup sentence.
 - Codex: `SessionStart` fires with `source: "compact"`. `bkit-rules.cjs` emits `RULES_COMPACT_ADVISORY` under `hookEventName: "SessionStart"` and marks the session advised so `PreToolUse` stays silent.
 - OpenCode: 1.x fires the `event` hook with `event.type === "session.compacted"` in `server()`, and 2.x, including 2.6.5, delivers `session.compaction.ended` (`ev.data.sessionID`) on the stream that `ctx.event.subscribe({ types: ["session.compaction.ended"] })` returns in `setup(ctx)`; `bkit-rules.js` reads that stream in the background. Either event re-arms the session so the next deliverable tool result appends `RULES_COMPACT_ADVISORY` once; an undeliverable call leaves the re-armed nudge unspent for the next valid call.
-- Cursor, Antigravity: neither host exposes a verified native post-compaction context-injection route. Cursor `preCompact` fires before the summary and `sessionStart` is not verified to re-fire after compaction, and Antigravity exposes no compaction hook (§ ReadGuard). No advisory follows `/compact` or a resumed session on Grok Build 2.0.25 (`agent -c`), Antigravity CLI 1.6.1 (`--continue`) or Antigravity App 2.41.3.
+- Cursor, Antigravity: bkit sends no message after a compaction on either host. Cursor `preCompact` fires before the summary and `sessionStart` does not fire again after `/compact` (Grok Build 2.0.25), and Antigravity has no compaction hook (§ ReadGuard). No advisory follows `/compact` or a resumed session on Grok Build 2.0.25 (`agent -c`), Antigravity CLI 1.6.1 (`--continue`) or Antigravity App 2.41.3.
 
-**Live check:** Each row sends, after a real compaction, the message that asks the agent to read `.agents/rules.md` again and, when it runs a `/bkit-*` workflow, to read that workflow's file to its last line, find its place with `status resume` and carry on without first running Steps 1-2 again. The result comes from the agent's tool calls in the host's transcript.
+**Live check:** Each row sends the message above after a real compaction. The result comes from the agent's tool calls in the host's transcript.
 
 <!-- prettier-ignore -->
 | Host | Version | Check | Result | Date |
@@ -445,7 +451,7 @@ The session-start nudge, on all five hosts (Claude, Codex, Antigravity, Cursor, 
 
 **Codex registration:** `SessionStart` plus two single-value `PreToolUse` groups (`apply_patch`, `Bash`), the shape every shipped Codex matcher uses. Alternation is unverified on that host, where a matcher that never fires still installs and exits 0 silently. Project-local hooks load only once the `.codex/` layer is trusted (§ Supported hosts).
 
-**Dedup scope:** once per session at startup, plus once per compaction on Claude, Codex and OpenCode. Claude and Cursor's `SessionStart` hooks hold no state on disk. The three JS hooks dedup by the host's session id (Codex `session_id`, Antigravity `conversationId`, OpenCode `sessionID`), with their state in the OS temp dir (in-process fallback when unwritable), GC'd after 24h. A payload with no session id falls back to one shared bucket. Codex reports the parent's `session_id` inside a subagent (its payload also carries the subagent's own `agent_id`, but this hook keys on `session_id` only), so a subagent can miss a startup advisory its parent already consumed. § GateGuard keys on `agent_id` and has no such limit. On Antigravity (`invoke_subagent`) and OpenCode, each subagent runs in its own conversation / session and gets its own advisory.
+**Dedup scope:** once per session at startup, plus once per compaction on Claude, Codex and OpenCode. The three JS hooks dedup by the host's session id (Codex `session_id`, Antigravity `conversationId`, OpenCode `sessionID`), with their state in the OS temp dir (in-process fallback when unwritable), GC'd after 24h. A payload with no session id falls back to one shared bucket. Codex reports the parent's `session_id` inside a subagent (its payload also carries the subagent's own `agent_id`, but this hook keys on `session_id` only), so a subagent can miss a startup advisory its parent already consumed. § GateGuard keys on `agent_id` and has no such limit. On Antigravity (`invoke_subagent`) and OpenCode, each subagent runs in its own conversation / session and gets its own advisory.
 
 **Ownership:** as in § GateGuard. bkit owns the advisory sentences and session helpers between the markers, and the consumer owns the driver below them.
 
@@ -764,6 +770,8 @@ Configure one compaction threshold in `package.json` under `bkit.providers.autoC
 | OpenCode | none — no agent field (sst/opencode `packages/schema/src/config/agent.ts`) | none — no absolute-count trigger. Auto-compaction fires at the model's input (else context) limit minus `compaction.buffer` (default 15%, at least 16,000 tokens); a buffer larger than the window is ignored | per model: `providers.<id>.models.<alias>` = `{modelID: "<real>", limit: {input: N}}` with the agent pinned to `<id>/<alias>`, `N` ~ target + buffer (~471,000 for 400k); one entry per model per provider, catalog models only, untested end to end. Not `compaction.buffer`: one global buffer large enough for a 1M model compacts too early on 128k-200k models |
 
 **Floor:** keep the window well above the largest single tool result plus the recent turns kept after a summary. Claude ends an agent whose context refills to the limit within 3 turns of a summary, 3 times in a row (`Autocompact is thrashing`).
+
+**Re-read cost:** after a compaction, reading `.claude/commands/bkit-build.md` and `.agents/rules.md` again (§ Rules-read advisory) costs about 44,000 tokens, at about 4 characters per token.
 
 ### Per-surface compaction behaviour
 

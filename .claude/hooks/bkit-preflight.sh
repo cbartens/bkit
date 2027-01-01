@@ -86,7 +86,7 @@ BKIT_RULES_ADVISORY='[bkit] Required reading before any other action: read `.age
 
 # A session start whose payload carries `"source": "compact"` follows a context
 # compaction: the summary replaced the earlier read of the rules, so the nudge says so.
-BKIT_RULES_COMPACT_ADVISORY='[bkit] Your context was just summarised, so your earlier read of `.agents/rules.md` is gone. Read it again now, before your next action, and follow every rule in it.'
+BKIT_RULES_COMPACT_ADVISORY='[bkit] Your context was just summarised, so your earlier read of `.agents/rules.md` is gone. Read it again now, before your next action, and follow every rule in it. If you are running a /bkit-* workflow, read its workflow file again too, to its last line, continuing from where a read stops early. Then find your place with the `status resume` command its **Resume** rule names, or in the manager notes for /bkit-manage, and carry on from there without first running Steps 1-2 again.'
 BKIT_COMPACT_SOURCE='"source"[[:space:]]*:[[:space:]]*"compact"'
 
 if [[ "${INPUT:-}" =~ $BKIT_COMPACT_SOURCE ]]; then
