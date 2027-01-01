@@ -83,7 +83,7 @@ None.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Take the name in the sentence from the record
+- [x] **TASK 1:** Take the name in the sentence from the record
   - **UPDATE:** `answerRerun` in `.bkit/core/engine/commands/workflow/decisions.ts`: work out `by` once, and use it for both the row and its sentence; the owner's sentence stays word for word
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: add one test beside the two `route --rerun records Try again` tests that checks the sentence with and without the run's `active` file; change no existing assertion
   - **UPDATE:** `docs/testing.md`: in the `commands/workflow/decisions.test.ts` row of § Key test files, only the clause on the sentence of the Q1 row that `--rerun` appends: in a managed run it names the manager
