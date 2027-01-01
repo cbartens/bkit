@@ -226,3 +226,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:05Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:13Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T13:54:13Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:11:10Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:12:11Z","noun":"context","verb":"provision","flags":[]}
