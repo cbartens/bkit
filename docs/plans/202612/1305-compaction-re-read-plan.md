@@ -354,7 +354,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Prove the fixed text works on Claude Code, codex-cli and OpenCode, in a main chat running no workflow and in a Claude subagent (WS-13)
+- [x] **TASK 1:** Prove the fixed text works on Claude Code, codex-cli and OpenCode, in a main chat running no workflow and in a Claude subagent (WS-13)
   - **READ:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, § Context compaction (the hosts' compaction triggers and current routes)
   - **READ:** `docs/testing.md`: § Runner configuration (`tests/experiments/hooks/`, live host checks run by hand)
   - **READ:** `docs/plans/202612/logs/1305-compaction-re-read/spike/c2c3-claude-compact.sh`: the Claude Code probe to adapt, its hook now sending the Q2 A text word for word in place of the spike's text. The adapted copy also allows the shell tool and gives the scratch workspace a working `bkit` and a status log to resume from: an active build run whose last `DONE` row is `build-plan-tasks`, so `status resume` prints Step 8. A second adapted copy runs a main chat that runs no `/bkit-*` workflow
@@ -369,7 +369,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** The wider fixed message in both hook parts (WS-2, WS-3)
+- [x] **TASK 5:** The wider fixed message in both hook parts (WS-2, WS-3)
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, § Test first
   - **READ:** `docs/security.md`: § Trust boundaries ("CLI and project hooks")
   - **READ:** `docs/architecture.md`: § File placement ("Shared hook source and host-specific hook drivers")
@@ -388,7 +388,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 16 start -->
 
-- [ ] **TASK 16:** Update the host facts in `providers.md` (WS-7; Success criterion 4)
+- [x] **TASK 16:** Update the host facts in `providers.md` (WS-7; Success criterion 4)
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, "After a compaction" — a compaction also replaces the agent's read of its workflow file and can lose its place in the run; the message on Claude, Codex and OpenCode asks for the three steps of Q2 A; a subagent gets the same text, and a resume does not get it
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, the "Cursor, Antigravity" line — bkit sends no message after a compaction on either host; on Cursor `preCompact` fires before the summary and `sessionStart` does not fire again after `/compact` (Grok Build 2.0.25); Antigravity has no compaction hook; keep the checked versions the line already names
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, "Dedup scope" — delete the sentence "Claude and Cursor's `SessionStart` hooks hold no state on disk."
@@ -401,7 +401,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 17 start -->
 
-- [ ] **TASK 17:** Test-file rows in `docs/testing.md` (WS-7)
+- [x] **TASK 17:** Test-file rows in `docs/testing.md` (WS-7)
   - **UPDATE:** `docs/testing.md`: § Key test files rows for `session-rules-advisory.integration.test.ts` and `preflight-sh.integration.test.ts` name the post-compaction text they check
   - **DEPENDS ON:** 5
   - **DONE WHEN:** the two `docs/testing.md` rows name the new coverage and `pnpm bkit:lint:prose` passes on the file.
@@ -411,7 +411,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 18 start -->
 
-- [ ] **TASK 18:** Re-render the mirrors, landing chores and the packed-tarball run (WS-7)
+- [x] **TASK 18:** Re-render the mirrors, landing chores and the packed-tarball run (WS-7)
   - **UPDATE:** `.claude/hooks/bkit-preflight.sh`: re-rendered by `pnpm tsx .bkit/core/engine/cli.ts upgrade`, never edited by hand
   - **UPDATE:** `.cursor/hooks/bkit-preflight.sh`: re-rendered the same way
   - **UPDATE:** `.codex/hooks/bkit-rules.cjs`: re-rendered the same way
