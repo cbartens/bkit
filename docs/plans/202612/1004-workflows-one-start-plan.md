@@ -765,7 +765,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 11 end -->
 <!-- bkit:task 12 start -->
 
-- [ ] **TASK 12:** The owner answers the issue question with "not #101, use #102", and the run starts on #101, the issue the owner ruled out
+- [x] **TASK 12:** The owner answers the issue question with "not #101, use #102", and the run starts on #101, the issue the owner ruled out
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:744` · **Round:** 1
   - **DONE WHEN:** an answer picks an issue only when it is a single option letter, a letter with its option text (`A) Use #101 ...`), or one issue reference standing alone or after `use`. Any other reply that names an issue (`not #101, use #102`, `B, not #101`, `not #101`) saves no issue and returns the same question with `route: "ask"`. `stop` and `continue` work as they do now.
   - **TEST FIRST:**
