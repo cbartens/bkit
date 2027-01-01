@@ -343,3 +343,8 @@
 {"type":"test-span","workflow":"build","step":"tests-changed","at":"2027-01-01T05:47:37Z","startedAt":"2027-01-01T05:44:25.785Z","endedAt":"2027-01-01T05:47:37.786Z","testMs":191565,"lockWaitMs":51,"outcome":"acquired","slots":1}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T05:48:12Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T05:48:12Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:51:02Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:18:50Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:18:58Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T06:18:58Z","by":"owner"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:19:01Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
