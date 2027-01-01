@@ -925,3 +925,26 @@ describe("bkit status progress", () => {
     });
   });
 });
+
+describe("bkit status progress on a repeated debug fix step", () => {
+  it("status progress takes the newer of two debug-failure-remediate rows and counts it as attempt 2", async () => {
+    const file = log([
+      ...setUp("debug"),
+      done("debug", "debug-failure-remediate"),
+      done("debug", "debug-failure-remediate"),
+    ]);
+    const out: string[] = [];
+    const err: string[] = [];
+
+    const code = await runCommand(["status", "progress", `--file=${file}`, "--json"], COMMANDS, {
+      classicVerbs: new Set(["status"]),
+      cwd: path.dirname(file),
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+
+    expect(code, err.join("")).toBe(0);
+    expect(JSON.parse(out.join(""))).toEqual({
+      progressLine: "Progress: ██████░░░░ 64% · Step 7/11 Failure Remediate · Attempt 2",
+    });
+  });
+});

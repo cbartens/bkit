@@ -222,6 +222,7 @@ None
 | --- | --- | --- | --- | --- | --- |
 | Print the current progress line without writing anything | `.bkit/core/engine/commands/workflow/status.ts` | `git grep -n progressLine -- .bkit/core/engine`, `docs/capabilities.md` | `status resume` reads the same run but prints no line; `steps done` and `steps finish` print the line but write a row | EXTEND | Add the verb `progress` to `bkit status`, by the owner's answer to Q1 |
 | Work out the line of a step already in the log | `.bkit/core/engine/commands/workflow/steps.ts` | the callers of `stepProgress` and `runProgress` | `stepProgress` covers a step being recorded now, and counts attempts from every row in the log | EXTEND | Let it count only the rows before the step |
+| Pick the newest finished step of a run log | `.bkit/core/engine/commands/workflow/latest-progress.ts` | `git grep -n latestProgress -- .bkit/core/engine`, the importers of `steps.ts` and `status.ts` | None — `resumePoint` names the next step, not the last finished one | NEW | In `steps.ts` it would make `status.ts` and `steps.ts` import each other |
 | Keep one command out of the run log | `.bkit/core/engine/commands/lib.ts` | `git grep -n selfRecorded -- .bkit/core/engine` | the rule that keeps `status invocation` from adding a row | EXTEND | Let the rule cover `status progress` too |
 
 ## Architecture & Component Changes
@@ -233,7 +234,13 @@ None
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.ts`
 
 - **Existence Check:** the file exists, and `stepProgress` is in it.
-- `stepProgress` takes an optional list of the rows before the step. Without it, it behaves as today.
+- `stepProgress` takes an optional list of the rows before the step. Without it, it behaves as today. It becomes an export, for the new file below.
+
+#### [NEW] `.bkit/core/engine/commands/workflow/latest-progress.ts`
+
+- **Existence Check:** no file of this name exists.
+- It holds `latestProgress` apart from `steps.ts`, because `pnpm bkit:graph:check` and its clean-checkout form disagreed on the register while `status.ts` and `steps.ts` imported each other.
+- It imports `stepProgress` from `steps.ts`. `steps.ts` never imports it.
 - New export `latestProgress(file)` returns `string | null`:
   - Take the last run in `file` whose workflow is in `WORKFLOW_STEPS`, whatever its status. **If** there is none, or no file → `null`.
   - Pick the newest `DONE` row found in `WORKFLOW_STEPS` that is not a setup step. **If** there is none → the newest `DONE` setup row. **If** there is none → `null`.
@@ -245,7 +252,7 @@ None
 - **Existence Check:** the file exists, and holds the `status` verbs. None is called `progress`.
 - New verb `progress`, `use: "by-hand"`, with the flag `--file` and the exit code `EXIT_NO_STATUS`. It prints `progressLine` from `latestProgress`. **If** that is `null` → print nothing and exit 0.
 - Never take the line from `resumePoint`: that names the next step, not the last finished one.
-- Load `latestProgress` with `await import("./steps.js")`, because `steps.ts` already imports `status.ts`.
+- Load `latestProgress` with `await import("./latest-progress.js")`, because that file reaches `steps.ts`, which already imports `status.ts`.
 - Let a `CommandError` through: the command then prints the reason on stderr and exits 2 for a broken plan, or 3 for a run log that is not valid.
 
 #### [MODIFY] `.bkit/core/engine/commands/lib.ts`
@@ -310,7 +317,8 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 1 start -->
 
 - [x] **TASK 1:** Add `bkit status progress`, which prints the newest progress line
-  - **UPDATE:** `stepProgress` in `.bkit/core/engine/commands/workflow/steps.ts`: optional rows before the step, and the new export `latestProgress` beside it
+  - **UPDATE:** `stepProgress` in `.bkit/core/engine/commands/workflow/steps.ts`: optional rows before the step, and the function becomes an export
+  - **CREATE:** `.bkit/core/engine/commands/workflow/latest-progress.ts`: the new export `latestProgress`
   - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: the new verb `progress`
   - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: `selfRecorded` covers `status progress`
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: "Progress output", then `pnpm cli:sync`

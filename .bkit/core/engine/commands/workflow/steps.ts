@@ -65,7 +65,6 @@ import {
 import {
   activeRunRows,
   assignFindingIds,
-  checkoutRoot,
   countedItems,
   findingGoal,
   matchRoundFindings,
@@ -842,7 +841,7 @@ function progressPoint(workflow: string, step: string, soak: boolean): AskPoint 
  * The progress line of `r`; progress is never persisted. `before` is the run's rows ahead of
  * a step already in the log, and stands in for the run's rows when counting attempts.
  */
-function stepProgress(
+export function stepProgress(
   cwd: string,
   r: StepRow,
   number?: number,
@@ -920,40 +919,6 @@ function stepProgress(
     max:
       point === undefined ? undefined : savedPointLimit(r.file, r.workflow, point, r.group, false),
   }).progressLine;
-}
-
-/**
- * The progress line of the newest finished step of the latest run in `file`, or null without one.
- * A setup step's line stands only when no other step is done, because a resume runs setup again.
- */
-export function latestProgress(file: string): string | null {
-  if (!fs.existsSync(file)) return null;
-  const run = readRuns(file)
-    .filter((item) => isResumable(item.workflow))
-    .at(-1);
-  if (run === undefined || !isResumable(run.workflow)) return null;
-  const table = WORKFLOW_STEPS[run.workflow];
-  const done = run.steps.filter((s) => s.status === "DONE" && table.some((t) => t.step === s.step));
-  const row =
-    done.filter((s) => table.find((t) => t.step === s.step)?.setup !== true).at(-1) ?? done.at(-1);
-  if (row === undefined) return null;
-  // The plan is read from the checkout that holds the log, wherever the caller stands.
-  const line = stepProgress(
-    checkoutRoot(path.dirname(file)),
-    {
-      file,
-      workflow: run.workflow,
-      step: row.step,
-      attempt: row.attempt,
-      group: row.group,
-      artifacts: row.artifacts,
-      extras: { ...row },
-      commit: "none",
-    },
-    undefined,
-    run.steps.slice(0, run.steps.indexOf(row)),
-  );
-  return line ?? null;
 }
 
 export interface StepRow {

@@ -1003,7 +1003,7 @@ export const statusCommand = {
             output: { progressLine: "the progress line of that step" },
             exitCodes: { [EXIT_NO_STATUS]: "status.jsonl unreadable or not valid NDJSON" },
             run: async (ctx) => {
-                const { latestProgress } = await import("./steps.js");
+                const { latestProgress } = await import("./latest-progress.js");
                 const progressLine = latestProgress(statusFile(ctx));
                 if (progressLine !== null)
                     ctx.emit({ progressLine });

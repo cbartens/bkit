@@ -12,7 +12,7 @@ Plan: `docs/plans/202611/894-show-progress-line-plan.md`. Caps: 5 tasks and 25 T
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Newest progress line | 3 | 6 | 3.9 |
+| 1 | Newest progress line | 3 | 6 | 4.0 |
 
 ## Tasks
 

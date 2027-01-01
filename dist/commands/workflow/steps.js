@@ -27,7 +27,7 @@ import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
 import { finalizeCompactionAdvice, prepareCompactionAdvice, } from "./compaction-advice.js";
 import { decisionHeader, openTakeoverGroups, readRunPlan, skipProblem, sourceChangedSinceVerify, } from "./open-decision.js";
-import { activeRunRows, assignFindingIds, checkoutRoot, countedItems, findingGoal, matchRoundFindings, mergeFindings, mergeSectionFindings, orderReportPaths, parseFindings, parseSectionFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
+import { activeRunRows, assignFindingIds, countedItems, findingGoal, matchRoundFindings, mergeFindings, mergeSectionFindings, orderReportPaths, parseFindings, parseSectionFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 import { buildComment } from "./issues.js";
@@ -649,7 +649,7 @@ function progressPoint(workflow, step, soak) {
  * The progress line of `r`; progress is never persisted. `before` is the run's rows ahead of
  * a step already in the log, and stands in for the run's rows when counting attempts.
  */
-function stepProgress(cwd, r, number, before) {
+export function stepProgress(cwd, r, number, before) {
     if (r.status === "FAILED" || !isResumable(r.workflow))
         return undefined;
     const entry = WORKFLOW_STEPS[r.workflow].find((s) => number === undefined ? s.step === r.step : s.number === number);
@@ -712,36 +712,6 @@ function stepProgress(cwd, r, number, before) {
         attempt,
         max: point === undefined ? undefined : savedPointLimit(r.file, r.workflow, point, r.group, false),
     }).progressLine;
-}
-/**
- * The progress line of the newest finished step of the latest run in `file`, or null without one.
- * A setup step's line stands only when no other step is done, because a resume runs setup again.
- */
-export function latestProgress(file) {
-    if (!fs.existsSync(file))
-        return null;
-    const run = readRuns(file)
-        .filter((item) => isResumable(item.workflow))
-        .at(-1);
-    if (run === undefined || !isResumable(run.workflow))
-        return null;
-    const table = WORKFLOW_STEPS[run.workflow];
-    const done = run.steps.filter((s) => s.status === "DONE" && table.some((t) => t.step === s.step));
-    const row = done.filter((s) => table.find((t) => t.step === s.step)?.setup !== true).at(-1) ?? done.at(-1);
-    if (row === undefined)
-        return null;
-    // The plan is read from the checkout that holds the log, wherever the caller stands.
-    const line = stepProgress(checkoutRoot(path.dirname(file)), {
-        file,
-        workflow: run.workflow,
-        step: row.step,
-        attempt: row.attempt,
-        group: row.group,
-        artifacts: row.artifacts,
-        extras: { ...row },
-        commit: "none",
-    }, undefined, run.steps.slice(0, run.steps.indexOf(row)));
-    return line ?? null;
 }
 /** Exit code: a debug run on a shared branch has no shared-checkout record, so nothing was written or committed. */
 export const EXIT_NO_RECORD = 14;
