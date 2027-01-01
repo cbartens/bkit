@@ -1021,3 +1021,223 @@ test("the template gate fails its named stage when git grep's list of tests is c
   assert.match(res.stderr, /named: git grep failed.*ENOBUFS/);
   assert.match(res.stderr, /failed:.*named/);
 });
+
+// ---------------------------------------------------------------------------
+// A test file that a passing `related` run has reported does not run again in `named`.
+// ---------------------------------------------------------------------------
+
+test("a test reported by related is left out of named", (t) => {
+  const repo = gitRepo(t, {
+    ".gitignore": "node_modules\n",
+    "package.json": JSON.stringify({ type: "module" }),
+    "vitest.config.mjs": 'export default { test: { include: ["**/*.test.ts"] } };\n',
+    "thing.js": "export const thing = 1;\n",
+    // Imports the changed file and, by doing so, names it.
+    "thing.test.ts": [
+      'import { appendFileSync } from "node:fs";',
+      'import { expect, test } from "vitest";',
+      'import { thing } from "./thing.js";',
+      'test("thing", () => {',
+      '  appendFileSync(process.env.RUN_LOG, "run\\n");',
+      "  expect(thing).toBe(1);",
+      "});",
+      "",
+    ].join("\n"),
+  });
+  symlinkSync(join(root, "node_modules"), join(repo, "node_modules"));
+  for (const file of [
+    "scripts/gate/bkit-gate-changed.mjs",
+    "scripts/ci/bkit-test-file.mjs",
+    "scripts/ci/bkit-test-limits.mjs",
+    "scripts/ci/bkit-test-powers.mjs",
+    "vitest.timeout-budget.ts",
+  ]) {
+    mkdirSync(join(repo, file, ".."), { recursive: true });
+    copyFileSync(join(root, file), join(repo, file));
+  }
+  const logDir = mkdtempSync(join(tmpdir(), "bkit-gate-runs-"));
+  t.after(() => rmSync(logDir, { recursive: true, force: true }));
+  const runLog = join(logDir, "runs.log");
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
+  const res = spawnSync(process.execPath, ["scripts/gate/bkit-gate-changed.mjs", "thing.js"], {
+    cwd: repo,
+    encoding: "utf-8",
+    env: { ...env, BKIT_TEST_REPORT_DIR: "", RUN_LOG: runLog },
+  });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(readFileSync(runLog, "utf-8"), "run\n", res.stdout + res.stderr);
+});
+
+/**
+ * Stands in for every tool of a gate. It logs each call, and on `related` writes the JSON report
+ * the gate asked for, as `FAKE_REPORT` says: `full`, `empty`, `truncated` or `missing`.
+ */
+const REPORTING_TOOL = [
+  'import { appendFileSync, writeFileSync } from "node:fs";',
+  'import { resolve } from "node:path";',
+  "const args = process.argv.slice(2);",
+  'appendFileSync(process.env.FAKE_CALLS, JSON.stringify(args) + "\\n");',
+  'if (args[0] !== "related") process.exit(0);',
+  "let report;",
+  "args.forEach((arg, i) => {",
+  "  const joined = /^--outputFile(?:\\.json)?=(.+)$/.exec(arg);",
+  "  if (joined) report = joined[1];",
+  "  else if (/^--outputFile(?:\\.json)?$/.test(arg)) report = args[i + 1];",
+  "});",
+  'if (report && process.env.FAKE_REPORT !== "missing") {',
+  "  const testResults = JSON.parse(process.env.FAKE_PASSED).map((file) => ({",
+  "    name: resolve(file),",
+  '    status: "passed",',
+  '    assertionResults: [{ status: "passed" }],',
+  "  }));",
+  "  const full = JSON.stringify({ success: true, testResults });",
+  "  const body = { full, empty: '', truncated: full.slice(0, -10) }[process.env.FAKE_REPORT];",
+  "  writeFileSync(report, body);",
+  '  appendFileSync(process.env.FAKE_REPORTS, resolve(report) + "\\n");',
+  "}",
+  "process.exit(Number(process.env.FAKE_STATUS));",
+  "",
+].join("\n");
+
+/** A scratch repository holding one changed file, the tests naming it, and the fake tools. */
+function reportingGate(t, gateScript, copies, testFiles) {
+  const repo = gitRepo(t, {
+    "package.json": JSON.stringify({ type: "module" }),
+    "subject.js": "export const subject = 1;\n",
+    ...testFiles,
+  });
+  for (const [from, to] of copies) {
+    mkdirSync(join(repo, to, ".."), { recursive: true });
+    copyFileSync(join(root, from), join(repo, to));
+  }
+  const logDir = mkdtempSync(join(tmpdir(), "bkit-gate-report-"));
+  t.after(() => rmSync(logDir, { recursive: true, force: true }));
+  const tool = join(logDir, "tool.mjs");
+  writeFileSync(tool, REPORTING_TOOL);
+  const body = join(logDir, "tool.sh");
+  writeFileSync(body, `exec '${process.execPath}' '${tool}' "$@"\n`);
+  const bin = join(repo, "node_modules/.bin");
+  mkdirSync(bin, { recursive: true });
+  const dispatcher = join(root, "tests/fixtures/gh/bin/gh");
+  for (const name of ["vitest", "prettier", "bats", "pnpm"])
+    symlinkSync(dispatcher, join(bin, name));
+  const calls = join(logDir, "calls.log");
+  const reports = join(logDir, "reports.log");
+  const lines = (file) =>
+    existsSync(file) ? readFileSync(file, "utf-8").split("\n").filter(Boolean) : [];
+  return ({ passed, report = "full", status = 0, reportDir = false }) => {
+    rmSync(calls, { force: true });
+    rmSync(reports, { force: true });
+    const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
+    const res = spawnSync(process.execPath, [join(repo, gateScript), "subject.js"], {
+      cwd: repo,
+      encoding: "utf-8",
+      env: {
+        ...env,
+        PATH: `${bin}:/usr/bin:/bin`,
+        BKIT_FAKE_TOOL_SCRIPT: body,
+        BKIT_TEST_REPORT_DIR: reportDir ? join(logDir, "junit") : "",
+        FAKE_CALLS: calls,
+        FAKE_REPORTS: reports,
+        FAKE_PASSED: JSON.stringify(passed),
+        FAKE_REPORT: report,
+        FAKE_STATUS: String(status),
+      },
+    });
+    const ran = lines(calls).map((line) => JSON.parse(line));
+    return {
+      status: res.status,
+      out: res.stdout + res.stderr,
+      related: ran.find((args) => args[0] === "related") ?? [],
+      // The files of each `vitest run` and `bats` call of the named stage.
+      vitest: ran
+        .filter((args) => args[0] === "run")
+        .map((args) => args.slice(1).filter((arg) => !arg.startsWith("-"))),
+      bats: ran.filter((args) => args.at(-1).endsWith(".bats")).map((args) => args.at(-1)),
+      written: lines(reports),
+    };
+  };
+}
+
+/**
+ * The cases both gates share. `alpha` and `beta` are Vitest files that name the changed file.
+ * `related` keeps the reporters it has without the JSON report, and the report is removed.
+ */
+function assertOnlyReportedFilesAreLeftOut(run) {
+  const both = ["alpha.test.ts", "beta.test.ts"];
+  const reporters = (args) =>
+    args.flatMap((arg, i) => {
+      if (arg === "--reporter") return [args[i + 1]];
+      return arg.startsWith("--reporter=") ? [arg.slice("--reporter=".length)] : [];
+    });
+
+  const partial = run({ passed: ["alpha.test.ts"] });
+  assert.equal(partial.status, 0, partial.out);
+  assert.deepEqual(partial.vitest, [["beta.test.ts"]], partial.out);
+
+  const all = run({ passed: both });
+  assert.equal(all.status, 0, all.out);
+  assert.deepEqual(all.vitest, [], "no Vitest run may start with an empty file list");
+  assert.equal(all.written.length, 1, all.out);
+  assert.ok(!existsSync(all.written[0]), "the JSON report is removed afterwards");
+  assert.ok(reporters(all.related).includes("default"), all.related.join(" "));
+
+  const junit = run({ passed: both, reportDir: true });
+  assert.ok(reporters(junit.related).includes("default"), junit.related.join(" "));
+  assert.ok(reporters(junit.related).includes("junit"), junit.related.join(" "));
+
+  const failed = run({ passed: both, status: 1 });
+  assert.notEqual(failed.status, 0, failed.out);
+  assert.deepEqual(failed.vitest, [both], failed.out);
+  assert.ok(!failed.written.some((file) => existsSync(file)), "a failed run removes its report");
+
+  for (const report of ["missing", "empty", "truncated"]) {
+    const res = run({ passed: both, report });
+    assert.equal(res.status, 0, `${report}: ${res.out}`);
+    assert.deepEqual(res.vitest, [both], `${report}: ${res.out}`);
+  }
+}
+
+const namingTests = {
+  "alpha.test.ts": "// subject.js\n",
+  "beta.test.ts": "// subject.js\n",
+};
+
+test("the gate leaves out only what a passing related run reported", (t) => {
+  const run = reportingGate(
+    t,
+    "scripts/gate/bkit-gate-changed.mjs",
+    [
+      "scripts/gate/bkit-gate-changed.mjs",
+      "scripts/ci/bkit-test-file.mjs",
+      "scripts/ci/bkit-test-limits.mjs",
+      "scripts/ci/bkit-test-powers.mjs",
+      "vitest.timeout-budget.ts",
+    ].map((file) => [file, file]),
+    {
+      ...namingTests,
+      "gamma.test.mjs":
+        'import { test } from "node:test";\n// subject.js\ntest("gamma", () => {});\n',
+      "delta.bats": "# subject.js\n",
+    },
+  );
+  assertOnlyReportedFilesAreLeftOut(run);
+
+  // `node` and `bats` files are never left out, whatever the report says.
+  const res = run({ passed: ["alpha.test.ts", "beta.test.ts", "gamma.test.mjs", "delta.bats"] });
+  assert.equal(res.status, 0, res.out);
+  assert.match(res.out, /named: node --test .*gamma\.test\.mjs/);
+  assert.deepEqual(res.bats, ["delta.bats"], res.out);
+});
+
+test("the template gate leaves out only what a passing related run reported", (t) => {
+  const script = "scripts/ci/bkit-gate-changed.mjs";
+  const run = reportingGate(
+    t,
+    script,
+    // Adopted by copying the template to its consumer path.
+    [[`.bkit/templates/${script}`, script]],
+    namingTests,
+  );
+  assertOnlyReportedFilesAreLeftOut(run);
+});

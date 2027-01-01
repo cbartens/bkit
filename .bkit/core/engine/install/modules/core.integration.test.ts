@@ -350,6 +350,19 @@ describe("machine-lock copy migration", () => {
     expect(migrateAwake().writes).toEqual([]);
   });
 
+  it("replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, once", () => {
+    // Read here, so a missing fixture fails only this test.
+    const older = fs.readFileSync(
+      path.join(getPkgRoot(), "tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt"),
+    );
+    seed();
+    fs.writeFileSync(awake, older);
+    expect(migrateAwake().writes).toEqual([{ path: awake, action: "update", unhashed: true }]);
+    expect(fs.readFileSync(awake)).toEqual(currentAwake);
+    expect(fs.readFileSync(awake)).not.toEqual(older);
+    expect(migrateAwake().writes).toEqual([]);
+  });
+
   it("an edited bkit-test-awake.mjs without --hold-s is left alone, warning that tests-lock runs are refused with exit 73", () => {
     seed(currentLock);
     const custom = Buffer.concat([shippedAwake, Buffer.from("\n// consumer customization\n")]);
