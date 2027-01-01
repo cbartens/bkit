@@ -507,3 +507,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:39:03Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:39:04Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:55:43Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:56:40Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:56:40Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}

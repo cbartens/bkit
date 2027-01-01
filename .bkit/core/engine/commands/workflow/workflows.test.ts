@@ -8061,6 +8061,31 @@ describe("bkit workflows start — what the prepared run prints and keeps", () =
     expect(await ship("claude/issue-101-fix")).toBeNull();
   });
 
+  it("workflows start warns and ships on when the Actions permissions cannot be read", async () => {
+    const readable = await begin(ready("ship"), "ship").start();
+    expect(readable.code, readable.err).toBe(0);
+    expect(readable.json.advisories.join("\n")).not.toContain("actions:write preflight");
+
+    const t = ready("ship");
+    executable(
+      t.cwd,
+      ".git/shim/gh",
+      `case "$2" in */actions/permissions) exit 1 ;; esac\nPATH="${process.env.PATH}" exec gh "$@"`,
+    );
+    vi.stubEnv(
+      "PATH",
+      `${path.join(t.cwd, ".git", "shim")}${path.delimiter}${String(process.env.PATH)}`,
+    );
+    const r = await begin(t, "ship").start();
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ route: "go", shipBranch: BRANCH });
+    expect(r.json.lockToken).toBeTruthy();
+    expect(r.json.advisories.join("\n")).toMatch(
+      /\[bkit-ship\] actions:write preflight: .*actions\/permissions \(exit 1\).* may 403/,
+    );
+    expect(opened(r.json.file)).toHaveLength(1);
+  });
+
   it("workflows start judges a session blocker with no open field by its state", async () => {
     const t = startRepo({ tracker: "linear" });
     const s = t.session("build", "/bkit-build issue ENG-4");
