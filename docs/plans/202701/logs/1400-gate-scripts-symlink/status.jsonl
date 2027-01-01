@@ -253,3 +253,16 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:26:28Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:20Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:20Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:30Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:30Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:30Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-01T04:28:30Z","parentSha":"4c18bf424e2b6d963189c30bcf4efe3aa8b8bedf","artifacts":[],"group":2,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:30Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:54Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:31:02Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:31:38Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:32:01Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:32:03Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:33:58Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/2/1/comment","hash":"f90346d7f8fae56f78022d052a8d5c2890923bd830c3967f62c39391a9b1db8c","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8273132249","at":"2027-01-01T04:34:30Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-01T04:34:30Z","parentSha":"4c18bf424e2b6d963189c30bcf4efe3aa8b8bedf","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-plan-tests-2-log.md"],"verdict":"PASS","attempt":1,"group":2,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

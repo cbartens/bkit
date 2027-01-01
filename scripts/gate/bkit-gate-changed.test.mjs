@@ -1070,13 +1070,40 @@ test("a test reported by related is left out of named", (t) => {
 
 /**
  * Stands in for every tool of a gate. It logs each call, and on `related` writes the JSON report
- * the gate asked for, as `FAKE_REPORT` says: `full`, `empty`, `truncated` or `missing`.
+ * the gate asked for, as `FAKE_REPORT` says: `full`, `empty`, `truncated` or `missing`. The report
+ * holds one passed entry per name in `FAKE_PASSED` and one failed entry per name in
+ * `FAKE_NOT_PASSED`.
+ *
+ * On `list` it prints one entry for each project that passed each asked file (at least one), plus
+ * one per name in `FAKE_LISTED`. `FAKE_LIST` says how: `full`, `fail` (prints it and exits 1),
+ * `unreadable` (cut short), `silent` (prints nothing) or `empty` (prints no entry).
  */
 const REPORTING_TOOL = [
   'import { appendFileSync, writeFileSync } from "node:fs";',
   'import { resolve } from "node:path";',
   "const args = process.argv.slice(2);",
   'appendFileSync(process.env.FAKE_CALLS, JSON.stringify(args) + "\\n");',
+  "const named = (variable) => JSON.parse(process.env[variable]).map((file) => resolve(file));",
+  'if (args[0] === "list") {',
+  '  const passed = named("FAKE_PASSED");',
+  '  const listed = named("FAKE_LISTED");',
+  "  const count = (list, file) => list.filter((name) => name === file).length;",
+  "  const entries = args",
+  "    .slice(1)",
+  '    .filter((arg) => !arg.startsWith("-"))',
+  "    .map((arg) => resolve(arg))",
+  "    .flatMap((file) =>",
+  "      Array.from(",
+  "        { length: Math.max(1, count(passed, file)) + count(listed, file) },",
+  "        (_, i) => ({ file, projectName: `p${i}` }),",
+  "      ),",
+  "    );",
+  "  const full = JSON.stringify(entries);",
+  "  const mode = process.env.FAKE_LIST;",
+  "  const body = { full, fail: full, unreadable: full.slice(0, -3), silent: '', empty: '[]' };",
+  "  process.stdout.write(body[mode]);",
+  '  process.exit(mode === "fail" ? 1 : 0);',
+  "}",
   'if (args[0] !== "related") process.exit(0);',
   "let report;",
   "args.forEach((arg, i) => {",
@@ -1085,11 +1112,11 @@ const REPORTING_TOOL = [
   "  else if (/^--outputFile(?:\\.json)?$/.test(arg)) report = args[i + 1];",
   "});",
   'if (report && process.env.FAKE_REPORT !== "missing") {',
-  "  const testResults = JSON.parse(process.env.FAKE_PASSED).map((file) => ({",
-  "    name: resolve(file),",
-  '    status: "passed",',
-  '    assertionResults: [{ status: "passed" }],',
-  "  }));",
+  "  const entry = (status) => (name) => ({ name, status, assertionResults: [{ status }] });",
+  "  const testResults = [",
+  '    ...named("FAKE_PASSED").map(entry("passed")),',
+  '    ...named("FAKE_NOT_PASSED").map(entry("failed")),',
+  "  ];",
   "  const full = JSON.stringify({ success: true, testResults });",
   "  const body = { full, empty: '', truncated: full.slice(0, -10) }[process.env.FAKE_REPORT];",
   "  writeFileSync(report, body);",
@@ -1121,11 +1148,30 @@ function reportingGate(t, gateScript, copies, testFiles) {
   const dispatcher = join(root, "tests/fixtures/gh/bin/gh");
   for (const name of ["vitest", "prettier", "bats", "pnpm"])
     symlinkSync(dispatcher, join(bin, name));
+  // Stands in for the `vitest` package, for a gate that reads the Vitest config.
+  const vitestPackage = join(repo, "node_modules/vitest");
+  mkdirSync(vitestPackage, { recursive: true });
+  writeFileSync(
+    join(vitestPackage, "package.json"),
+    JSON.stringify({ name: "vitest", type: "module", exports: { "./node": "./node.js" } }),
+  );
+  writeFileSync(
+    join(vitestPackage, "node.js"),
+    'export const resolveConfig = async () => ({ test: { reporters: [["default", {}]] } });\n',
+  );
   const calls = join(logDir, "calls.log");
   const reports = join(logDir, "reports.log");
   const lines = (file) =>
     existsSync(file) ? readFileSync(file, "utf-8").split("\n").filter(Boolean) : [];
-  return ({ passed, report = "full", status = 0, reportDir = false }) => {
+  return ({
+    passed,
+    notPassed = [],
+    listed = [],
+    list = "full",
+    report = "full",
+    status = 0,
+    reportDir = false,
+  }) => {
     rmSync(calls, { force: true });
     rmSync(reports, { force: true });
     const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
@@ -1140,6 +1186,9 @@ function reportingGate(t, gateScript, copies, testFiles) {
         FAKE_CALLS: calls,
         FAKE_REPORTS: reports,
         FAKE_PASSED: JSON.stringify(passed),
+        FAKE_NOT_PASSED: JSON.stringify(notPassed),
+        FAKE_LISTED: JSON.stringify(listed),
+        FAKE_LIST: list,
         FAKE_REPORT: report,
         FAKE_STATUS: String(status),
       },
@@ -1149,6 +1198,7 @@ function reportingGate(t, gateScript, copies, testFiles) {
       status: res.status,
       out: res.stdout + res.stderr,
       related: ran.find((args) => args[0] === "related") ?? [],
+      lists: ran.filter((args) => args[0] === "list"),
       // The files of each `vitest run` and `bats` call of the named stage.
       vitest: ran
         .filter((args) => args[0] === "run")
@@ -1240,4 +1290,164 @@ test("the template gate leaves out only what a passing related run reported", (t
     namingTests,
   );
   assertOnlyReportedFilesAreLeftOut(run);
+});
+
+// ---------------------------------------------------------------------------
+// The project's own reporters and projects still decide: `related` keeps the configured reporters,
+// and a file is left out of `named` only when every project that includes it passed it.
+// ---------------------------------------------------------------------------
+
+/** The two gates, each with the files its copy needs in a scratch repository. */
+const REPO_GATE = {
+  label: "repo gate",
+  script: "scripts/gate/bkit-gate-changed.mjs",
+  copies: [
+    "scripts/gate/bkit-gate-changed.mjs",
+    "scripts/ci/bkit-test-file.mjs",
+    "scripts/ci/bkit-test-limits.mjs",
+    "scripts/ci/bkit-test-powers.mjs",
+    "vitest.timeout-budget.ts",
+  ].map((file) => [file, file]),
+};
+const TEMPLATE_GATE = {
+  label: "template gate",
+  script: "scripts/ci/bkit-gate-changed.mjs",
+  copies: [
+    [".bkit/templates/scripts/ci/bkit-gate-changed.mjs", "scripts/ci/bkit-gate-changed.mjs"],
+  ],
+};
+
+/** Run `gate` on `changed` in a scratch repository that holds `files` and the installed tools. */
+function gateWithInstalledVitest(t, gate, files, changed) {
+  const repo = gitRepo(t, {
+    ".gitignore": "node_modules\n",
+    "package.json": JSON.stringify({ type: "module" }),
+    ...files,
+  });
+  symlinkSync(join(root, "node_modules"), join(repo, "node_modules"));
+  for (const [from, to] of gate.copies) {
+    mkdirSync(join(repo, to, ".."), { recursive: true });
+    copyFileSync(join(root, from), join(repo, to));
+  }
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
+  const res = spawnSync(process.execPath, [gate.script, changed], {
+    cwd: repo,
+    encoding: "utf-8",
+    env: { ...env, BKIT_TEST_REPORT_DIR: "" },
+  });
+  return { status: res.status, out: res.stdout + res.stderr };
+}
+
+test("the template gate keeps the reporters the project configures", (t) => {
+  const res = gateWithInstalledVitest(
+    t,
+    TEMPLATE_GATE,
+    {
+      "vitest.config.mjs":
+        'export default { test: { include: ["**/*.test.ts"], reporters: ["default", "./strict.mjs"] } };\n',
+      // Fails a run in which a test file ran no test, which Vitest itself passes.
+      "strict.mjs": [
+        "export default class {",
+        "  onTestModuleEnd(module) {",
+        '    const ran = [...module.children.allTests()].some((c) => c.result().state !== "skipped");',
+        "    if (ran) return;",
+        '    console.error("strict reporter: a test file ran no test");',
+        "    process.exitCode = 1;",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+      "thing.js": "export const thing = 1;\n",
+      "thing.test.ts": [
+        'import { expect, test } from "vitest";',
+        'import { thing } from "./thing.js";',
+        'test.runIf(false)("thing", () => {',
+        "  expect(thing).toBe(1);",
+        "});",
+        "",
+      ].join("\n"),
+    },
+    "thing.js",
+  );
+  assert.equal(res.status, 1, res.out);
+  assert.match(res.out, /strict reporter: a test file ran no test/);
+  assert.match(res.out, /failed:.*related/, res.out);
+});
+
+test("both gates run a file again that one of its projects has not run", (t) => {
+  // `two.test.ts` runs in both projects. It imports `impl.a.js` only in project `a`, so `related`
+  // runs it there alone, and it fails in project `b`.
+  const files = {
+    "vitest.config.mjs": [
+      'import { fileURLToPath } from "node:url";',
+      "const project = (name) => ({",
+      '  resolve: { alias: { "@impl": fileURLToPath(new URL(`./impl.${name}.js`, import.meta.url)) } },',
+      '  test: { name, include: ["two.test.ts"] },',
+      "});",
+      'export default { test: { projects: [project("a"), project("b")] } };',
+      "",
+    ].join("\n"),
+    "impl.a.js": 'export const impl = "a";\n',
+    "impl.b.js": 'export const impl = "b";\n',
+    "two.test.ts": [
+      'import { expect, test } from "vitest";',
+      'import { impl } from "@impl";',
+      "// Holds for impl.a.js only.",
+      'test("two", () => {',
+      '  expect(impl).toBe("a");',
+      "});",
+      "",
+    ].join("\n"),
+  };
+  for (const gate of [REPO_GATE, TEMPLATE_GATE]) {
+    const res = gateWithInstalledVitest(t, gate, files, "impl.a.js");
+    assert.equal(res.status, 1, `${gate.label}: ${res.out}`);
+    assert.match(res.out, /failed:.*named/, `${gate.label}: ${res.out}`);
+  }
+});
+
+test("both gates leave a file out only when every project passed it", (t) => {
+  const both = ["alpha.test.ts", "beta.test.ts"];
+  const alpha = ["alpha.test.ts"];
+  for (const gate of [REPO_GATE, TEMPLATE_GATE]) {
+    const run = reportingGate(t, gate.script, gate.copies, namingTests);
+    const check = (label, options, ran) => {
+      const res = run(options);
+      const message = `${gate.label}, ${label}: ${res.out}`;
+      assert.equal(res.status, 0, message);
+      assert.deepEqual(res.vitest, ran, message);
+      return res;
+    };
+
+    check("fewer passed entries than listed", { passed: both, listed: alpha }, [alpha]);
+    check("an entry that is not passed", { passed: both, notPassed: alpha }, [alpha]);
+
+    for (const [label, passed] of [
+      ["one project", both],
+      ["two projects", [...both, ...both]],
+    ]) {
+      const res = check(`passed in ${label}`, { passed }, []);
+      assert.equal(res.lists.length, 1, `${gate.label}: ${res.out}`);
+      const [args] = res.lists;
+      assert.ok(args.includes("--filesOnly"), args.join(" "));
+      // Vitest reads a path after `--json` as the file to write the list to.
+      assert.equal(args.at(-1), "--json", args.join(" "));
+    }
+
+    for (const list of ["fail", "unreadable", "silent"]) {
+      const res = check(`list ${list}`, { passed: both, list }, [both]);
+      assert.match(res.out, /leaves (no file|nothing) out/, `${gate.label}, list ${list}`);
+    }
+    check("an empty list", { passed: both, list: "empty" }, [both]);
+
+    for (const [label, options] of [
+      ["nothing passed", { passed: [] }],
+      ["related failed", { passed: both, status: 1 }],
+      ["no report", { passed: both, report: "missing" }],
+    ]) {
+      const res = run(options);
+      assert.deepEqual(res.vitest, [both], `${gate.label}, ${label}: ${res.out}`);
+      assert.deepEqual(res.lists, [], `${gate.label}, ${label}: no file can be left out`);
+    }
+  }
 });
