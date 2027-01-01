@@ -859,7 +859,11 @@ describe("Step 1 FID check", () => {
       expect(step1).toContain("Write the session prompt verbatim to `{SESSION_DIR}/prompt.md`");
       expect(step1).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
       expect(step1).not.toContain("tr '[:upper:]' '[:lower:]'");
-      expect(engine()).toContain("parsePromptIssues(ctx.cwd, promptText, tracker)");
+      // The parser reads the prompt's text with an answered branch in place of its branch names.
+      expect(engine()).toContain(
+        "const namingText = featureText(ctx.cwd, promptText, state.branch);",
+      );
+      expect(engine()).toContain("parsePromptIssues(ctx.cwd, namingText, tracker)");
     },
   );
 });
