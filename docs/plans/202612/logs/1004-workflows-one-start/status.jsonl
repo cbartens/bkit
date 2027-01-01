@@ -175,3 +175,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:43Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/1/2/comment","hash":"a58c3b413dc5b43a14637c9d0234b5ef9b8f770e6825d3bd094c4ecdd110cc93","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8273064770","at":"2027-01-01T04:30:10Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-01T04:30:10Z","parentSha":"a7985f9ef237159fe6b34bf3517a4fce727105dd","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tasks-1-log.md"],"verdict":"FAIL","attempt":2,"group":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:47:08Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:47:26Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns"]}
