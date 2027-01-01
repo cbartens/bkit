@@ -1,1 +1,0 @@
-Step 2, Worktree Setup: `worktrees setup` exited 3 because its resume rebase onto dev stopped on conflicts. `branches rebase` then refused `.bkit/core/engine/commands/workflow/workflows.ts`, which it cannot resolve by itself, and aborted the rebase. The branch is back at its commit from before the rebase.
