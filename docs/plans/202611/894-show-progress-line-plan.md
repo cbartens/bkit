@@ -309,7 +309,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add `bkit status progress`, which prints the newest progress line
+- [x] **TASK 1:** Add `bkit status progress`, which prints the newest progress line
   - **UPDATE:** `stepProgress` in `.bkit/core/engine/commands/workflow/steps.ts`: optional rows before the step, and the new export `latestProgress` beside it
   - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: the new verb `progress`
   - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: `selfRecorded` covers `status progress`
@@ -328,7 +328,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Show the group start line in build
+- [x] **TASK 2:** Show the group start line in build
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Step 7 sub-step 2, as in `Architecture & Component Changes`
   - **UPDATE:** `.bkit/instructions.md`: its copy of the changed line, through `pnpm instructions:sync`
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: the rendered text, through `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u`
@@ -341,7 +341,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Have the manager read each worker's newest line, and refresh the copies
+- [x] **TASK 3:** Have the manager read each worker's newest line, and refresh the copies
   - **UPDATE:** `.claude/commands/manage.md`: § Reports and finish, item 2 and **Output format** item 3
   - **UPDATE:** `.agents/skills/manage/SKILL.md`: the same text
   - **UPDATE:** `.agents/plugins/bkit/skills/manage/SKILL.md`: the same text
