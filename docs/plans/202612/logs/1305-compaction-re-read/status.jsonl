@@ -364,3 +364,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:51:46Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
 {"type":"invocation","workflow":"build","at":"2027-01-01T22:51:56Z","id":"inv-c05844158f85bff367944e363a034225","step":"build-plan-tasks","number":7,"title":"Plan Execute","run":1,"statusPath":"docs/plans/202612/logs/1305-compaction-re-read/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":"bkit-build-plan-tasks","host":null,"configuredModel":null,"observedModel":"unavailable","worktree":"b0fd62cde9901aa9"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:51:56Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:23:50Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:39:25Z","noun":"ci","verb":"prose","flags":["glob"]}

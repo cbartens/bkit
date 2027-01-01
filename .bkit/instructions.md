@@ -11591,9 +11591,14 @@ Write the decisions through the engine. **If** an owner answer is left that step
 **If** exit non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool, run `decisions answers` and show the owner's words beside each recorded option and fix task.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
 **If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
-**If** the command failed **or** `PUBLISH` is still not held → `PUBLISH` = false, and say so.
-Look for an open owner question, dropping `--token` or `--session-dir` when not held:
-**If** `openDecision` != null → the **Resume** rule's **Open decision** steps.
+**If** `status route` failed **or** `PUBLISH` is still not held → read the recorded runtime:
+Find the run's state:
+**If** `active` = false → the run has ended: finish what is left of Step 16 or the **Failure Path**. NEVER run `workflows start` or enter the **Failure Path** anew.
+**If** `verificationRecovery` != null → its **Resume** route.
+**If** `questions` != null → get the open question, dropping `--token` when not held:
+**If** exit 6 → the lock is missing or another run's: **STOP**, report it and push nothing.
+**Else** → the **Resume** rule's **Open decision** steps for `openDecision`.
+**Else** → go on where the chat was.
 Read the takeover group whose tests are not recorded yet:
 **If** `pending` != null → record the group's tests now:
 Hold `GROUP` as `TAKEOVER_RETURN`, then set `GROUP` = `pending.group`.

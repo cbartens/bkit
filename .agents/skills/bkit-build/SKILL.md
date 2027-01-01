@@ -713,12 +713,25 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    "{BKIT}" status route --workflow=build --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md"
    ```
    Hold `publish` as `PUBLISH`.
-2. **If** the command failed **or** `PUBLISH` is still not held → `PUBLISH` = false, and say so.
-3. Look for an open owner question, dropping `--token` or `--session-dir` when not held:
+2. **If** `status route` failed **or** `PUBLISH` is still not held → read the recorded runtime:
    ```bash
-   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=build --fid={FID} --month={YYYYMM} --lock-held --token={LOCK_TOKEN} --session-dir="{SESSION_DIR}"
+   "{BKIT}" runtime assert --workflow=build --file="{STATUS}"
    ```
-   **If** `openDecision` != null → the **Resume** rule's **Open decision** steps.
+   `PUBLISH` = false when `runtime` = LOCAL, otherwise true. Say so.
+3. Find the run's state:
+   ```bash
+   "{BKIT}" status resume --workflow=build --file="{STATUS}"
+   ```
+   Route — first match wins:
+   - **If** `active` = false → the run has ended: finish what is left of Step 16 or the **Failure Path**. NEVER run `workflows start` or enter the **Failure Path** anew.
+   - **If** `verificationRecovery` != null → its **Resume** route.
+   - **If** `questions` != null → get the open question, dropping `--token` when not held:
+     ```bash
+     "{BKIT}" workflows start --workflow=build --fid={FID} --month={YYYYMM} --file="{STATUS}" --lock-held --token={LOCK_TOKEN}
+     ```
+     - **If** exit 6 → the lock is missing or another run's: **STOP**, report it and push nothing.
+     - **Else** → the **Resume** rule's **Open decision** steps for `openDecision`.
+   - **Else** → go on where the chat was.
 
 ---
 
