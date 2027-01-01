@@ -526,3 +526,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:10Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/9/comment","hash":"ddb5a618abf14607c0064df61a3aa93910071d89dc140d5b7d56f307ccdf4016","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8280745811","at":"2027-01-01T12:14:11Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-01T12:14:11Z","parentSha":"a6b6e71cd241f7df036239fe9e335ceb0ece8cec","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-verify-1-9.md"],"verdict":"PASS","attempt":9,"group":1,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:13Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:14Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:14Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:19Z","noun":"context","verb":"brief","flags":["plan","next","dir","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:19Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:19Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:44Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:45Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:45Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:17:22Z","noun":"tests","verb":"plan-check","flags":["plan","log","existence"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:18:55Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:21:48Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/1/comment","hash":"17fc0daeb15018b27bab9c5c6e931c0e44c4517cb39ef3d1c096681ea293607d","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8280876772","at":"2027-01-01T12:21:49Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-01T12:21:49Z","parentSha":"83ac7546e62fc42847bb1a5e1fb473d5bd13bad3","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-verify-holistic-1-1.md"],"verdict":"CONCERNS","attempt":1,"failures":2}
