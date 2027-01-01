@@ -128,7 +128,7 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>384 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>3207 symbols · 69 files"]
+    n_bkit_core_engine_commands["commands<br/>3210 symbols · 69 files"]
     n_bkit_core_engine_install["install<br/>550 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>307 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
@@ -141,7 +141,7 @@ flowchart LR
     nscripts_harvest["harvest<br/>178 symbols · 4 files"]
   end
   n_bkit_core_engine_commands -->|705| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|632| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|634| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|262| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|212| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|171| n_bkit_core_engine_shared
@@ -334,7 +334,7 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_tests_jump["tests-jump<br/>7 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_time_split["time-split<br/>23 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tracker["tracker<br/>93 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_workflows["workflows<br/>169 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_workflows["workflows<br/>172 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_worktrees["worktrees<br/>99 symbols · 1 files"]
       end
     end
@@ -380,7 +380,7 @@ flowchart LR
   nvitest_workflows_fixture_ts["vitest.workflows-fixture.ts<br/>31 symbols · 1 files"]
   nvitest_workflows_start_fixture_ts["vitest.workflows-start-fixture.ts<br/>18 symbols · 1 files"]
   n_bkit_core_engine_commands_workflow_branches -->|134| n_bkit_core_engine_commands_lib
-  n_bkit_core_engine_commands_workflow_workflows -->|119| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_workflows -->|120| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_runs -->|84| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_decisions -->|75| n_bkit_core_engine_commands_workflow_open_decision
   n_bkit_core_engine_commands_workflow_worktrees -->|64| n_bkit_core_engine_commands_lib
@@ -651,6 +651,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_tests -->|7| n_bkit_core_engine_shared_json
   n_bkit_core_engine_commands_workflow_tests -->|7| n_bkit_core_engine_commands_workflow_open_decision
   n_bkit_core_engine_commands_workflow_tests -->|7| n_bkit_core_engine_shared_settings
+  n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_shared_branches
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_commands_workflow_prs
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_shared_json
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_commands_workflow_summary
@@ -1166,6 +1167,7 @@ flowchart LR
   linkStyle 325 stroke:#59636e80,stroke-width:2px
   linkStyle 326 stroke:#59636e80,stroke-width:2px
   linkStyle 327 stroke:#59636e80,stroke-width:2px
+  linkStyle 328 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graphify:end -->

@@ -347,14 +347,20 @@ function answeredBranch(cwd, reply) {
     const named = words.length === 1 ? words : words.filter((w) => w.includes("/"));
     return named.length === 1 && named[0] !== ANOTHER_BRANCH ? named[0] : null;
 }
-/** The one issue a reply names, or null when it names none or several. */
+/** An issue option's line without its letter: `Use #N — the run works on #N`. */
+const ISSUE_OPTION_TEXT = /^(use\s+(\S+))\s+[—–-]\s+the run works on \2\.?$/i;
+/** The issue a reply is: one reference standing alone or after `use`. Null for any other reply. */
 function answeredIssue(cwd, reply, tracker) {
+    const unwrapped = (text) => text.replace(/^[`"'(<[]+|[`"')>\].]+$/g, "");
+    const ref = unwrapped(unwrapped(reply.replace(ISSUE_OPTION_TEXT, "$1")).replace(/^use\s+/i, ""));
+    if (/\s/.test(ref))
+        return null;
     const kind = tracker === "none" ? "github" : tracker;
-    const { explicit, bare, skipped } = parsePromptIssues(cwd, reply, kind).refs;
+    const { explicit, bare, skipped } = parsePromptIssues(cwd, ref, kind).refs;
     const ids = [...new Set([...explicit, ...bare, ...skipped].map((h) => h.value))];
     if (ids.length > 0)
         return ids.length === 1 ? ids[0] : null;
-    return kind === "github" ? (/^#?([0-9]+)\.?$/.exec(reply)?.[1] ?? null) : null;
+    return kind === "github" ? (/^#?([0-9]+)$/.exec(ref)?.[1] ?? null) : null;
 }
 /** What a reply to `asked` picks. An empty result picks nothing, so the question is asked again. */
 function readAnswer(cwd, reply, asked, tracker) {
@@ -366,8 +372,14 @@ function readAnswer(cwd, reply, asked, tracker) {
     if (picked === "stop" || ANSWER_STOP.test(plain))
         return { stop: true };
     if (asked.kind !== "branch-select") {
-        const issue = picked ?? answeredIssue(cwd, plain, tracker);
-        return issue === null ? {} : { issue };
+        if (picked === undefined) {
+            const issue = answeredIssue(cwd, plain, tracker);
+            return issue === null ? {} : { issue };
+        }
+        // A letter picks its option alone or before that option's text.
+        const said = plain.slice(match?.[0].length).trim();
+        const own = said === "" || (/^use\s/i.test(said) && answeredIssue(cwd, said, tracker) === picked);
+        return own ? { issue: picked } : {};
     }
     // The new name can follow the letter of the option that asks for one.
     const branch = picked === ANOTHER_BRANCH
@@ -386,6 +398,26 @@ function featureText(cwd, promptText, branch) {
         .join(" ");
     return `${branch} ${rest}`;
 }
+/** What precedes a word that names the merge target. */
+const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
+/** The `dev` or `main` a ship prompt names as the branch to ship. */
+function namedSharedBranch(promptText) {
+    const words = promptText.split(/\s+/);
+    return words.find((w, i) => isSharedBranch(w) && !MERGE_TARGET.test(words.slice(0, i).join(" ")));
+}
+/** The existing local and `origin` branches without a `/`, `dev` and `main` excepted. */
+function bareBranches(cwd) {
+    const refs = git(cwd, [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/remotes/origin",
+    ]);
+    return new Set((refs ?? "")
+        .split("\n")
+        .map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""))
+        .filter((name) => !name.includes("/") && name !== "HEAD" && !isSharedBranch(name)));
+}
 function releaseStartLock(run) {
     if (run.lock === undefined || run.opened)
         return;
@@ -394,7 +426,7 @@ function releaseStartLock(run) {
 }
 /** `start` end to end: fills `run.out` and returns the exit code. */
 async function startFromPrompt(run) {
-    const { ctx, workflow, promptText, out, log } = run;
+    const { ctx, workflow, out, log } = run;
     if (git(ctx.cwd, ["rev-parse", "--git-dir"]) === null)
         throw new CommandError(EXIT_START_SETUP, `${ctx.cwd} is not a git repository`);
     const root = repoRoot(ctx.cwd);
@@ -506,6 +538,15 @@ async function startFromPrompt(run) {
             save();
         }
     }
+    // Only ship reads a word without a `/` as a branch.
+    const bare = workflow === "ship" ? bareBranches(ctx.cwd) : new Set();
+    // An answered branch also replaces those words in the text that names the feature.
+    const promptText = state.branch === undefined || bare.size === 0
+        ? run.promptText
+        : run.promptText
+            .split(/\s+/)
+            .filter((w) => !bare.has(w))
+            .join(" ");
     const namingText = featureText(ctx.cwd, promptText, state.branch);
     /** Drops the branch answer, so that the corrected name replies to the same question. */
     const dropBranch = () => {
@@ -542,9 +583,16 @@ async function startFromPrompt(run) {
             }
         }
     }
-    let namedBranch = null;
-    if (workflow === "debug" || workflow === "ship") {
-        const parsed = parsePromptBranches(ctx.cwd, state.branch === undefined ? promptText : `branch=${state.branch}`);
+    // The setup refuses a shared branch, so ship takes it before it reads any other branch name.
+    const shared = workflow === "ship" && state.branch === undefined ? namedSharedBranch(promptText) : undefined;
+    let namedBranch = shared ?? null;
+    if (shared === undefined && (workflow === "debug" || workflow === "ship")) {
+        const parsed = parsePromptBranches(ctx.cwd, state.branch === undefined
+            ? promptText
+                .split(/\s+/)
+                .map((w) => (bare.has(w) ? `branch=${w}` : w))
+                .join(" ")
+            : `branch=${state.branch}`);
         if (parsed.status === "ambiguous")
             return askBranch(`the prompt names more than one branch (${parsed.candidates.join(", ")})`, parsed.candidates);
         if (parsed.status === "missing") {
@@ -601,7 +649,7 @@ async function startFromPrompt(run) {
             return EXIT_BLOCKED_BY;
         }
     }
-    const started = startHash(workflow, promptText);
+    const started = startHash(workflow, run.promptText);
     // A repeated issue-less call keeps the name it holds the lock of: a new mint would suffix it.
     const kept = issue === "" && state.lockStart === started ? heldFid(root, state) : undefined;
     const found = kept ??
@@ -620,6 +668,8 @@ async function startFromPrompt(run) {
     }
     if (found.kind === "bare-number") {
         log(found.hint);
+        // A question holds no issue.
+        Object.assign(out, { issueId: null, ref: null });
         return ask("issue-reference", '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".');
     }
     if (found.kind === "no-free") {

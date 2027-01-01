@@ -9034,3 +9034,19 @@ describe("bkit workflows start — branch words and ruled-out issue replies", ()
     expect(results).toEqual(expected);
   });
 });
+
+describe("bkit workflows start — words that only name the merge target", () => {
+  const BRANCH = `feat/${CSV_FID}`;
+
+  it.each(["into main", "onto dev", "into the dev branch", "and merge to main."])(
+    "workflows start ships the feature branch for `%s`",
+    async (words) => {
+      const t = startRepo();
+      t.branch("main");
+      t.branch(BRANCH);
+      const r = await t.session("ship", `/bkit-ship #101 ${words}`).start();
+      expect(r.code, r.err).toBe(0);
+      expect(r.json).toMatchObject({ route: "go", shipBranch: BRANCH });
+    },
+  );
+});
