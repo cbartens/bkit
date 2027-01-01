@@ -744,6 +744,9 @@ Unattended multi-issue managed runs depend as much on each host's execution sett
 - **Worker checkout:** Verify the intended branch and absolute checkout path when a worker or reviewer starts, resumes or takes over. Use § Serena worktree isolation when inspecting another checkout. Parallel workers can use scoped text search.
 - **Workflow defaults and authority:** Keep non-grill workflow ask points at `ask: false`, settle fact- and goal-decided open questions by `Decision order`, and apply `.bkit/workflows.md` § Managed-run ask-point authority so routine pauses resolve without interrupting the owner.
 - **Local environment hygiene:** Run from the main checkout on `dev`, keep feature worktrees under `.worktrees/{FID}`, respect the machine load limit (`bkit.testing.maxLoadPerCore`) and shared test or database locks, and maintain at least 40 GB of free disk space before creating new worktrees.
+- **One-hour prompt cache:** Keep Claude's saved conversation for one hour. Anthropic drops it after five minutes by default, and a worker that pauses for longer pays to save the whole conversation again.
+  - Claude CLI (2.1.242 or later): start the manager with `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h`, because its workers count as subagents. Claude Desktop needs no setting, because its workers are main chats, which get one hour on a subscription.
+  - OpenCode on `anthropic`: the shipped `.opencode/opencode.json` sets it (§ Per-provider live model lookup, **One-hour prompt cache**).
 
 **Live owner-answer checks (packed tarball scratch install, `decisions apply --by=owner` against a missing decision file):**
 
