@@ -177,3 +177,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T16:08:18Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"ac20931845c7f22c62dc68da84d3f95c8820d307874d5a131391716d8ca29d8d","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8285134812","at":"2027-01-01T16:08:20Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-01T16:08:20Z","parentSha":"5aca7c6ee418bc0fafb2a9b2453930ddc22aa249","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:08:30Z","noun":"branches","verb":"sync","flags":["merge-docs"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:08:31Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"256cd07ffd1a30c12f489df3e0b8ced26764a4c843774e050ead03b0aded0808","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8285134812","at":"2027-01-01T16:08:33Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-01T16:08:34Z","parentSha":"c75b8aec75a0cef793d760686b29f4144aebf90c","artifacts":[]}
