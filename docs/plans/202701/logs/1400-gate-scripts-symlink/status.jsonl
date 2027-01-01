@@ -59,3 +59,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:57:56Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"be6e38bae6bc99b9fd6919d5df8cf2a09c1fdb4ae483f43fb23b68ba4bbe09db","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8270621493","at":"2027-01-01T01:57:57Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T01:57:57Z","parentSha":"e42444c2f8149860df169abb434ef6c08a740f15","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-decision-1-1.md"],"attempt":1,"route":"plan"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:57:59Z","noun":"branches","verb":"anchor-read","flags":["file","field","against-dev-base"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:58:08Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","number","post","title","comment-field","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-current/-/1/comment","hash":"738f7d3d0f87cff6c4486c893308ed5b63cec34a65df3b5b41fc1100cdb8842c","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8270624768","at":"2027-01-01T01:58:09Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-current","status":"DONE","at":"2027-01-01T01:58:09Z","parentSha":"08c15647b775305f7b93b85a8834df6207dbc4be","artifacts":[],"attempt":1}
