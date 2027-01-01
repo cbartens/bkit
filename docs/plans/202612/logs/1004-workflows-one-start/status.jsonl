@@ -79,6 +79,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:23:55Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns"]}
 {"workflow":"build","at":"2027-01-01T01:23:56Z","file":"docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept (assumed) — The owner confirmed this plan on 2026-12-28 and its protected files with Q58 A on 2026-12-30, and nothing was added since (manager, LOCAL, 2027-01-01)","by":"manager","questionHash":"3a735f04afb83a9c3aca151a089a861172b5ffa2c1f1eb9f4bfa8217932d6f34","why":"managed-run","point":"build.plan","question":"Plan review","chose":"A) Accept","reason":"The owner confirmed this plan on 2026-12-28 and its protected files with Q58 A on 2026-12-30, and nothing was added since","step":7,"runnerUp":"B Stop: it would hold a plan the owner has already approved","overturns":"none","runtime":"LOCAL","assumed":true}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:24:04Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:56:41Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:44:57Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:44:57Z","noun":"status","verb":"resume","flags":["workflow","file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:57:44Z","noun":"context","verb":"provision","flags":[]}
@@ -174,6 +175,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:28:43Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/1/2/comment","hash":"a58c3b413dc5b43a14637c9d0234b5ef9b8f770e6825d3bd094c4ecdd110cc93","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8273064770","at":"2027-01-01T04:30:10Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-01T04:30:10Z","parentSha":"a7985f9ef237159fe6b34bf3517a4fce727105dd","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tasks-1-log.md"],"verdict":"FAIL","attempt":2,"group":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:47:08Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:47:26Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:30:22Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:30:22Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:32:13Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
@@ -290,3 +293,6 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T06:44:21Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T06:44:21Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T06:53:03Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:47:53Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns"]}
+{"workflow":"build","at":"2027-01-01T06:47:53Z","file":"docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Try again — Both gaps are text corrections that one fix round makes directly; the count fell from 19 to 2 and the last check found no code gap (manager, 2027-01-01)","by":"manager","why":"managed-run","point":"build.verify","question":"Verify","chose":"A) Try again","reason":"Both gaps are text corrections that one fix round makes directly; the count fell from 19 to 2 and the last check found no code gap","step":6,"runnerUp":"B Decide: Fix now twice adds a new task group for two sentences, with its own tests, verify and gate","overturns":"none","runtime":"LOCAL"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:48:04Z","noun":"decisions","verb":"answers","flags":["file"]}
