@@ -523,13 +523,14 @@ function testsNaming(changed) {
 }
 
 /**
- * Repo-relative test files the Vitest JSON report at `report` shows as passed. A missing or
- * unreadable report shows none, so `named` runs every file.
+ * Repo-relative test files the Vitest JSON report at `report` shows only as passed, each with its
+ * number of passed entries (one per project that ran it). A missing or unreadable report shows
+ * none, so `named` runs every file.
  */
 function passedTestFiles(report) {
   const none = (why) => {
     console.error(`[bkit:gate:changed] related: ${why}, so named leaves no file out`);
-    return new Set();
+    return new Map();
   };
   if (!fs.existsSync(report)) return none("no JSON report");
   let parsed;
@@ -540,11 +541,104 @@ function passedTestFiles(report) {
     return none(`unreadable JSON report (${err.message})`);
   }
   if (!Array.isArray(parsed?.testResults)) return none("the JSON report lists no files");
-  return new Set(
-    parsed.testResults
-      .filter((result) => result?.status === "passed")
-      .map((result) => normalizeRelPath(result.name)),
+  const passed = countFiles(
+    parsed.testResults.filter((result) => result?.status === "passed").map((result) => result.name),
   );
+  for (const result of parsed.testResults)
+    if (result?.status !== "passed") passed.delete(normalizeRelPath(result?.name));
+  return passed;
+}
+
+/** How often each file occurs in `names`, keyed by repo-relative path. */
+function countFiles(names) {
+  const counts = new Map();
+  for (const name of names) {
+    const file = normalizeRelPath(name);
+    counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The files of `passed` among `tests` that every project including them passed: the report holds at
+ * least as many passed entries as `vitest list` prints. Without a readable list, none.
+ */
+function passedInEveryProject(tests, passed) {
+  const candidates = tests.filter((f) => passed.has(f));
+  if (candidates.length === 0) return new Set();
+  // `--json` stays last: Vitest reads a path after it as the file to write the list to.
+  const res = spawnSync(bin("vitest"), ["list", "--filesOnly", ...candidates, "--json"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  let listed;
+  if (res.status === 0) {
+    try {
+      listed = JSON.parse(res.stdout);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+    }
+  }
+  if (!Array.isArray(listed)) {
+    console.error(
+      "[bkit:gate:changed] related: vitest list failed or is unreadable, so named leaves no file out",
+    );
+    return new Set();
+  }
+  const included = countFiles(listed.map((entry) => entry?.file));
+  return new Set(candidates.filter((f) => passed.get(f) >= included.get(f)));
+}
+
+// Child process source: writes the configured reporters to the file named in its first argument,
+// because config code may print to stdout.
+const READ_REPORTERS = `
+import fs from "node:fs";
+import { resolveConfig } from "vitest/node";
+const { test } = await resolveConfig();
+const reporters = Array.isArray(test.reporters)
+  ? test.reporters.map((entry) =>
+      Array.isArray(entry) && typeof entry[0] === "string"
+        ? [entry[0], Object.keys(entry[1] ?? {}).length]
+        : null,
+    )
+  : null;
+fs.writeFileSync(process.argv[1], JSON.stringify({ root: test.root, reporters }));
+process.exit(0);
+`;
+
+/**
+ * The `--reporter` arguments that keep the reporters the project's Vitest config sets, read in a
+ * child process so config code cannot change this one. Null when the config cannot be read or a
+ * reporter cannot be named without losing it or its options.
+ */
+function configuredReporterArgs(dir) {
+  const unnamed = () => {
+    console.error(
+      "[bkit:gate:changed] related: cannot name the configured reporters, so it runs without --reporter and named leaves no file out",
+    );
+    return null;
+  };
+  const answer = path.join(dir, "reporters.json");
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", READ_REPORTERS, answer], {
+    cwd: ROOT,
+    stdio: "ignore",
+  });
+  if (res.status !== 0 || !fs.existsSync(answer)) return unnamed();
+  const { root, reporters } = JSON.parse(fs.readFileSync(answer, "utf-8"));
+  if (!reporters) return unnamed();
+  const names = new Set();
+  for (const entry of reporters) {
+    if (!entry) return unnamed();
+    const [name, options] = entry;
+    // Vitest resolves a relative `--reporter` path against the working directory and drops its
+    // options. The project's own `json` would clash with the report this gate reads.
+    const lost =
+      /^\.\.?\//.test(name) && (options > 0 || path.resolve(root ?? ROOT) !== path.resolve(ROOT));
+    if (lost || name === "json" || names.has(name)) return unnamed();
+    names.add(name);
+  }
+  return [...names].map((name) => `--reporter=${name}`);
 }
 
 function runCli() {
@@ -556,6 +650,7 @@ function runCli() {
     ? [`--maxWorkers=${process.env.BKIT_TEST_WORKERS}`]
     : [];
   const reportDir = process.env.BKIT_TEST_REPORT_DIR || "";
+  // A repo whose Vitest config names other reporters names them here too: `--reporter` replaces them.
   const junitArgs = (label) =>
     reportDir
       ? [
@@ -575,27 +670,20 @@ function runCli() {
     stage("unit", run("unit", bin("vitest"), ["run", ...workerArgs, ...junitArgs("vitest-unit")]));
   } else {
     // A `--reporter` argument replaces the configured reporters, so the JSON report is named
-    // beside the console and JUnit ones.
-    const reporters = reportDir
-      ? junitArgs("vitest-related")
-      : [
-          "--reporter=default",
-          ...(process.env.GITHUB_ACTIONS === "true" ? ["--reporter=github-actions"] : []),
-        ];
+    // beside the JUnit ones, or beside the configured ones.
     const reportHome = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-related-"));
     const report = path.join(reportHome, "related.json");
+    const reporters = reportDir ? junitArgs("vitest-related") : configuredReporterArgs(reportHome);
     const code = run("related", bin("vitest"), [
       "related",
       "--run",
       "--passWithNoTests",
       ...workerArgs,
-      ...reporters,
-      "--reporter=json",
-      `--outputFile.json=${report}`,
+      ...(reporters ? [...reporters, "--reporter=json", `--outputFile.json=${report}`] : []),
       ...files,
     ]);
-    // A failed run leaves nothing out.
-    const passed = code === 0 ? passedTestFiles(report) : new Set();
+    // A failed run, or one without the JSON report, leaves nothing out.
+    const passed = code === 0 && reporters ? passedTestFiles(report) : new Map();
     fs.rmSync(reportHome, { recursive: true, force: true });
     stage("related", code);
 
@@ -603,9 +691,9 @@ function runCli() {
     const named = testsNaming(files);
     if (named === null) stage("named", 1);
     else {
-      const tests = [...new Set([...named, ...files.filter(isTest)])]
-        .filter((f) => !passed.has(f))
-        .sort();
+      const all = [...new Set([...named, ...files.filter(isTest)])].sort();
+      const done = passedInEveryProject(all, passed);
+      const tests = all.filter((f) => !done.has(f));
       if (tests.length > 0) {
         stage(
           "named",

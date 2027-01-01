@@ -11,8 +11,10 @@
  *                  `$BKIT_TEST_REPORT_DIR` when set); also the text ceiling test when a changed
  *                  path or a deletion against HEAD is under .bkit/core/workflows/ or
  *                  .bkit/core/prompts/, or is the ceiling record (fails the named stage when
- *                  the ceiling test file is missing)
- *   lint         → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
+ *                  the ceiling test file is missing); leaves out a Vitest file that a passing
+ *                  related run reported as passed, unless `vitest list` does not show that every
+ *                  project including it passed it
+ *   lint        → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
  *   format       → prettier --check on every changed file it knows, symlinks excluded (writes JUnit XML)
  *   prose        → bkit ci prose on changed .md files matching package.json bkit:lint:prose globs, symlinks excluded
  *   types        → pnpm typecheck when a .ts file changed (writes JUnit XML with scope-entry labels)
@@ -743,13 +745,14 @@ function testsNaming(paths) {
 }
 
 /**
- * Repo-relative test files the Vitest JSON report at `report` shows as passed. A missing or
- * unreadable report shows none, so `named` runs every file.
+ * Repo-relative test files the Vitest JSON report at `report` shows only as passed, each with its
+ * number of passed entries (one per project that ran it). A missing or unreadable report shows
+ * none, so `named` runs every file.
  */
 function passedTestFiles(report) {
   const none = (why) => {
     console.error(`[bkit:gate:changed] related: ${why}, so named leaves no file out`);
-    return new Set();
+    return new Map();
   };
   if (!fs.existsSync(report)) return none("no JSON report");
   let parsed;
@@ -760,11 +763,53 @@ function passedTestFiles(report) {
     return none(`unreadable JSON report (${err.message})`);
   }
   if (!Array.isArray(parsed?.testResults)) return none("the JSON report lists no files");
-  return new Set(
-    parsed.testResults
-      .filter((result) => result?.status === "passed")
-      .map((result) => normalizeRelPath(result.name, ROOT)),
+  const passed = countFiles(
+    parsed.testResults.filter((result) => result?.status === "passed").map((result) => result.name),
   );
+  for (const result of parsed.testResults)
+    if (result?.status !== "passed") passed.delete(normalizeRelPath(result?.name, ROOT));
+  return passed;
+}
+
+/** How often each file occurs in `names`, keyed by repo-relative path. */
+function countFiles(names) {
+  const counts = new Map();
+  for (const name of names) {
+    const file = normalizeRelPath(name, ROOT);
+    counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The files of `passed` among `tests` that every project including them passed: the report holds at
+ * least as many passed entries as `vitest list` prints. Without a readable list, none.
+ */
+function passedInEveryProject(tests, passed) {
+  const candidates = tests.filter((f) => passed.has(f));
+  if (candidates.length === 0) return new Set();
+  // `--json` stays last: Vitest reads a path after it as the file to write the list to.
+  const res = spawnSync(bin("vitest"), ["list", "--filesOnly", ...candidates, "--json"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  let listed;
+  if (res.status === 0) {
+    try {
+      listed = JSON.parse(res.stdout);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+    }
+  }
+  if (!Array.isArray(listed)) {
+    console.error(
+      "[bkit:gate:changed] related: vitest list failed or is unreadable, so named leaves no file out",
+    );
+    return new Set();
+  }
+  const included = countFiles(listed.map((entry) => entry?.file));
+  return new Set(candidates.filter((f) => passed.get(f) >= included.get(f)));
 }
 
 function runCli() {
@@ -779,7 +824,7 @@ function runCli() {
   const failed = [];
   const stage = stageRecorder(reportDir, failed);
 
-  let passed = new Set();
+  let passed = new Map();
   if (plan.fullVitestUnit) {
     stage(
       "unit",
@@ -822,12 +867,14 @@ function runCli() {
   if (named === null) stage("named", 1);
   else {
     const tests = [...new Set([...named, ...files.filter(isTest), ...ceiling.tests])].sort();
+    // Only Vitest files can be in the `related` report.
+    const done = passedInEveryProject(
+      tests.filter((f) => kindOf(f) === "vitest"),
+      passed,
+    );
     for (const kind of ["vitest", "node", "bats"]) {
       if (kind === "vitest" && plan.fullVitestUnit) continue;
-      // Only Vitest files can be in the `related` report.
-      const batch = tests.filter(
-        (f) => kindOf(f) === kind && !(kind === "vitest" && passed.has(f)),
-      );
+      const batch = tests.filter((f) => kindOf(f) === kind && !done.has(f));
       if (batch.length === 0) continue;
       const spec = runnerCommand(kind, batch, {
         report: reportFor(kind),
