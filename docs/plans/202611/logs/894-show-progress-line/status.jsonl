@@ -196,3 +196,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T13:22:04Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","tier","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate-holistic/-/1/comment","hash":"c9799f2ffa56c1199b459fc90cb8f9ad6095771081c4ac73868ebe20cb05a952","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8281957755","at":"2027-01-01T13:23:35Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate-holistic","status":"DONE","at":"2027-01-01T13:23:35Z","parentSha":"1118687edea229810666ac4122cb16cb3792e75e","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-gaps-remediate-holistic-1-1-log.md"],"verdict":"CONCERNS","attempt":1,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:23:37Z","noun":"loops","verb":"next","flags":["file","workflow","loop","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:23:38Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:23:45Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:23:45Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:23:52Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:24:21Z","noun":"decisions","verb":"answers","flags":["file","json"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:27:34Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/2/comment","hash":"0aa43ef2eac2c821d8039d5bd86a744cf23085dffa1a08eb46cdd53dc768cb8c","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8282026941","at":"2027-01-01T13:27:35Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-01T13:27:35Z","parentSha":"247b6e9bd29d2f45d6abc7434868aa56f54e2915","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-verify-holistic-1-2.md"],"verdict":"FAIL","attempt":2,"failures":1}
