@@ -390,16 +390,29 @@ function readAnswer(cwd, reply, asked, tracker) {
         : (picked ?? answeredBranch(cwd, plain));
     return branch === null ? {} : { branch };
 }
+/** A `feat/` word names a feature even when no such branch exists. */
+const namesBranch = (cwd, word) => /\bfeat\//.test(word) || parsePromptBranches(cwd, word).status !== "none";
 /** The text that names the run's feature: an answered branch replaces the prompt's branch names. */
 function featureText(cwd, promptText, branch) {
     if (branch === undefined)
         return promptText;
-    // A `feat/` word names a feature even when no such branch exists.
     const rest = promptText
         .split(/\s+/)
-        .filter((w) => !/\bfeat\//.test(w) && parsePromptBranches(cwd, w).status === "none")
+        .filter((w) => !namesBranch(cwd, w))
         .join(" ");
     return `${branch} ${rest}`;
+}
+/** The prompt without its `bare` branch words, except one whose removal loses an issue the prompt names. */
+function withoutBareBranches(cwd, promptText, bare, tracker) {
+    const words = promptText.split(/\s+/);
+    const rest = words.filter((w) => !namesBranch(cwd, w));
+    const issues = (kept) => parsePromptIssues(cwd, kept.join(" "), tracker).candidates;
+    const named = issues(rest);
+    const loses = (word) => {
+        const left = issues(rest.filter((w) => w !== word));
+        return named.some((id) => !left.includes(id));
+    };
+    return words.filter((w) => !bare.has(w) || loses(w)).join(" ");
 }
 /** What precedes a word that names the merge target. */
 const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
@@ -546,10 +559,7 @@ async function startFromPrompt(run) {
     // An answered branch also replaces those words in the text that names the feature.
     const promptText = state.branch === undefined || bare.size === 0
         ? run.promptText
-        : run.promptText
-            .split(/\s+/)
-            .filter((w) => !bare.has(w) || parsePromptIssues(ctx.cwd, w, tracker).candidates.length > 0)
-            .join(" ");
+        : withoutBareBranches(ctx.cwd, run.promptText, bare, tracker);
     const namingText = featureText(ctx.cwd, promptText, state.branch);
     /** Drops the branch answer, so that the corrected name replies to the same question. */
     const dropBranch = () => {

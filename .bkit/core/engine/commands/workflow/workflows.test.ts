@@ -9195,4 +9195,73 @@ describe("bkit workflows start — key-named branches and the edges of an issue 
       replies.map((reply) => ({ reply, code: 0, route: "go", issueId: "101" })),
     );
   });
+
+  it.each([
+    {
+      tracker: "linear",
+      keys: {},
+      branches: ["ENG-101", "release-2"],
+      prompt: "/bkit-ship issue ENG-101 release-2",
+      issueId: "ENG-101",
+      fid: "eng-101-title",
+    },
+    {
+      tracker: "jira",
+      keys: {},
+      branches: ["ENG-101", "release-2"],
+      prompt: "/bkit-ship issue ENG-101 release-2",
+      issueId: "ENG-101",
+      fid: "eng-101-title",
+    },
+    {
+      tracker: "github",
+      keys: {},
+      branches: ["101", "release-2"],
+      prompt: "/bkit-ship GitHub issue: 101 release-2",
+      issueId: "101",
+      fid: "101-title",
+    },
+    {
+      tracker: "linear",
+      keys: { linear: { team: "ENG" } },
+      branches: ["ENG-101", "release-2", "fix/ENG-101"],
+      prompt: "/bkit-ship ENG-101 release-2 fix/ENG-101",
+      issueId: "ENG-101",
+      fid: "eng-101-title",
+    },
+  ] as const)(
+    "workflows start keeps the issue `$prompt` names on $tracker after a branch answer",
+    async ({ tracker, keys, branches, prompt, issueId, fid }) => {
+      const config = {
+        tracker: { default: tracker, ...keys },
+        workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+      };
+      const t = startRepo({
+        tracker,
+        files: { "package.json": JSON.stringify({ ...gatePackage, bkit: config }) },
+      });
+      branches.forEach((branch) => t.branch(branch));
+      const s = t.session("ship", prompt);
+      s.write("issue-description.md", "");
+      s.write("issue-comments.json", "[]");
+      s.write(
+        "issue-facts.json",
+        JSON.stringify({
+          title: "Title",
+          url: "https://linear.app/o/issue/ENG-101/title",
+          state: "Todo",
+          labels: [],
+          terminal: false,
+        }),
+      );
+      expect((await s.start()).json).toMatchObject({ askKind: "branch-select" });
+      const r = await s.answer("B");
+      expect(r.json, r.err).toMatchObject({
+        route: "go",
+        shipBranch: "release-2",
+        issueId,
+        fid,
+      });
+    },
+  );
 });
