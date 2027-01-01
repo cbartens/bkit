@@ -431,7 +431,7 @@ The session-start nudge, on all five hosts (Claude, Codex, Antigravity, Cursor, 
 2. When running a `/bkit-*` workflow, read its workflow file again to its last line, continuing from where a read stops early.
 3. Find the place in the run's record (the `status resume` command the workflow's **Resume** rule names, or the manager notes for `/bkit-manage`) and carry on without first running Steps 1-2 again.
 
-A subagent whose context compacts gets the same message. A resumed session does not get it.
+A Claude subagent whose context compacts gets the same message (checked live, in the table below). This is not verified on Codex. On OpenCode, the hook sends the message to the session that the compaction event names, and no live check covers a subagent's session. A resumed session does not get the message.
 
 - Claude: `SessionStart` fires again with `source: "compact"`. The hook sends `BKIT_RULES_COMPACT_ADVISORY` in place of the startup sentence. Every other `source` gets the startup sentence.
 - Codex: `SessionStart` fires with `source: "compact"`. `bkit-rules.cjs` emits `RULES_COMPACT_ADVISORY` under `hookEventName: "SessionStart"` and marks the session advised so `PreToolUse` stays silent.
