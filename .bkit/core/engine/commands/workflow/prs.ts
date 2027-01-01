@@ -43,6 +43,7 @@ import {
   type RunContext,
 } from "../lib.js";
 import { fidProblem } from "./fids.js";
+import { shipMergeRoute } from "./counters.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { resolveOwnerRepo } from "./repo.js";
 import { writeBodyFile } from "./tracker.js";
@@ -754,6 +755,38 @@ export function mergePr(cwd: string, o: MergeInput, log: (m: string) => void): M
   return classify(after.pr);
 }
 
+/**
+ * What ship does after `merge --ship-retry`. A retried refusal counts this attempt, whose
+ * `ship-merge-pr` row is not written yet.
+ */
+function mergeRoute(o: {
+  cwd: string;
+  file: string;
+  result: MergeResult;
+  log: (m: string) => void;
+}): Record<string, unknown> {
+  const fixed = (next: "merged" | "failure" | null) => ({ next, nextStep: null, limitNext: null });
+  const { code, out } = o.result;
+  if (out.state === "MERGED") return fixed("merged");
+  if (code === EXIT.USE_MCP) return fixed(null);
+  if (out.route !== "revalidate" && out.route !== "integrate") return fixed("failure");
+  const within = out.route === "revalidate" ? "step-9" : "step-3";
+  return {
+    ...shipMergeRoute({
+      cwd: o.cwd,
+      file: o.file,
+      within,
+      limitNext: within,
+      extraAttempts: 1,
+      log: o.log,
+    }),
+    nextStep: null,
+    ...(out.route === "revalidate"
+      ? { reconcileRequired: true, revalidateReason: "gate-refusal" }
+      : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // update-branch
 // ---------------------------------------------------------------------------
@@ -1278,7 +1311,7 @@ export const prsCommand: CommandSpec = {
     },
     merge: {
       summary:
-        "Squash-merge a PR with an empty body (skipped when already MERGED) and read its state back.",
+        "Squash-merge a PR with an empty body (skipped when already MERGED) and read its state back; with --ship-retry --file it prints next, nextStep and limitNext.",
       use: "workflow",
       flags: [
         {
@@ -1319,6 +1352,11 @@ export const prsCommand: CommandSpec = {
           type: "boolean",
           help: "exit 7 when the PR did not reach MERGED (default: report it, exit 0)",
         },
+        {
+          name: "file",
+          type: "string",
+          help: "with --ship-retry: status.jsonl, to print the next ship route against ship.merge",
+        },
       ],
       output: {
         merged: "the PR is MERGED",
@@ -1330,6 +1368,15 @@ export const prsCommand: CommandSpec = {
         failures: "0 when merged, else 1",
         route: "--ship-retry: merged | revalidate | integrate | stop",
         reason: "--ship-retry: the reread decision or refusal",
+        next: "--ship-retry --file: merged | step-9 | step-3 | ask | failure; null on exit 80; absent when the merge count cannot be read",
+        nextStep: "--ship-retry --file: null",
+        limitNext: "next = ask: the route a further allowance takes (step-9 | step-3)",
+        reconcileRequired: "--ship-retry --file, route revalidate: true",
+        revalidateReason: "--ship-retry --file, route revalidate: gate-refusal",
+        mergeRounds:
+          "revalidate / integrate: arrivals counted against ship.merge, this one included",
+        mergeMax: "revalidate / integrate: the ship.merge limit, allowances included",
+        mergeAsk: "revalidate / integrate: the ship.merge ask setting, false when headless",
       },
       exitCodes: {
         [EXIT_GH_FAILED]: "gh could not read the PR",
@@ -1350,6 +1397,7 @@ export const prsCommand: CommandSpec = {
         if (parsed !== undefined && !parsed.ok)
           throw new CommandError(EXIT.USAGE, "merge facts JSON is unreadable");
         const facts = parsed?.ok ? parsed.value : undefined;
+        const file = ctx.flags.shipRetry === true ? str(ctx.flags.file) : undefined;
         let subject = str(ctx.flags.subject);
         if (subject === undefined) {
           const candidate =
@@ -1364,6 +1412,7 @@ export const prsCommand: CommandSpec = {
               : probePr(ctx.cwd, { number, state: "open", repo: str(ctx.flags.ownerRepo) });
           if (pr.kind === "unavailable") {
             ctx.log(`${pr.message} — merge through merge_pull_request`);
+            if (file !== undefined) ctx.emit({ next: null });
             return EXIT.USE_MCP;
           }
           if (pr.kind === "failed" || !pr.pr) {
@@ -1387,7 +1436,12 @@ export const prsCommand: CommandSpec = {
           },
           ctx.log,
         );
-        ctx.emit(r.out);
+        ctx.emit({
+          ...r.out,
+          ...(file === undefined
+            ? {}
+            : mergeRoute({ cwd: ctx.cwd, file, result: r, log: ctx.log })),
+        });
         if (r.code !== EXIT.OK) return r.code;
         return ctx.flags.expectMerged === true && !r.out.merged ? EXIT_NOT_MERGED : EXIT.OK;
       },

@@ -6165,7 +6165,7 @@ Body over 32,767 characters → post as consecutive comments split at line break
 - carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
-**Limits:** {{caps}} `ask` and `maxAttempts`, read via `bkit counters route --point=`.
+**Limits:** {{caps}} `ask` and `maxAttempts`
 ```
 
 ```retired
@@ -12049,28 +12049,29 @@ Branch pushed
 Validated head resolved
 CI re-validated (`runs revalidate`)
 [merge-bodies] Assert the gate at the PR's current head with CI checked at `VALIDATED_HEAD`. This gate is the ONLY merge precondition. It writes the pre-merge snapshot first, refuses titles with a skip token (18), and records refusals in `{STATUS}`:
-[polls-loops] **If** exit 21 → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
-[polls-loops] **If** exit 17 (non-bookkeeping change past `VALIDATED_HEAD`) → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
-[polls-loops] **If** exit 11 (in progress — poll), 14 (stale green) **or** 10 (no run) → route on the failed arrivals at Step 10, without asking:
-**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-**If** exit 1 → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
-**If** exit 1 → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
-**If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
-**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
+[polls-loops] **If** exit 21 → set `RECONCILE_REQUIRED` = true, hold `limitNext` as `LIMIT_NEXT`, `mergeRounds` as `MERGE_ROUNDS`, `mergeMax` as `MERGE_MAX` and `mergeAsk` as `MERGE_ASK`, then route the recorded failed arrival on the printed `next`:
+**If** `next` = step-3 → Step 3.
+**If** `next` = ask → **Merge Question**.
+**If** `next` = merge (exit 0) → hold `mergeHead` as `GATE_HEAD` → sub-step 2.
+**If** `next` = step-3 (exit 19 stale base, or 17 non-bookkeeping change past `VALIDATED_HEAD`) → Step 3.
+**If** `next` = step-9 (exit 11 in progress — poll, 14 stale green, or 10 no run) → Step 9.
+**If** `next` = regenerate (exit 12, every failed step is in `bkit.testing.ciGenerated`) → regenerate. The block commits only the paths `bkit:generate` changed:
+**If** `next` = ask (a used-up limit) → **Merge Question**.
+**If** `next` = failure (exit 12 not regenerable, 13, 15, 16, 18 or 20) → **Failure Path**.
+**If** `MERGE_NEXT` = merged (`state` = MERGED) → Step 11.
+**If** `MERGE_NEXT` = step-9 (revalidate, exit 9) → Step 9.
+**If** `MERGE_NEXT` = step-3 (integrate, exit 10) → Step 3.
+**If** `MERGE_NEXT` = ask (a used-up limit) → **Merge Question**.
+The printed `next` followed (`runs gate`, `prs merge`)
 Used-up merge step sent to the **Merge Question**
 **If** `MERGE_ASK` = false **and** a live session resumes on an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again with step 3's `--no-comment` handover command.
 Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
 Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
-**If** exit 12 **and** `regenerable` = false → red CI cannot be regenerated. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
-**If** exit 12 **and** `regenerable` = true → every failed step is regenerable (`bkit.testing.ciGenerated`). Route failed Step 10 arrivals without asking:
 **If** exit 0 **and** `REGEN_OUTCOME` = committed → push the fix, and NEVER force:
 Clear `REVALIDATE_REASON` → Step 9 (re-validate at the regenerated head, then re-run the gate).
 **Else** (`unchanged`, `undeclared`, or command error) → **Failure Path**. **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
 [integration-merge] Merge with an empty body and `--match-head`, so GitHub refuses if the head moved. Re-read tracker labels (never reuse Step 1's `{LABELS}`) so ` bkit [auto route]` rides the squash subject on `bkit:auto`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 Merge gate asserted (`runs gate`)
-Failed arrivals counted against `ship.merge.maxAttempts` (`counters route`)
 A red CI run regenerated only when every failed step is a generated file (`branches regenerate`)
 PR merge attempted (`prs merge`)
 The merge options:
@@ -12096,23 +12097,19 @@ Reconciled feature-code state compared with recorded sweep coverage
 Read the latest successful `ship-feature-coverage` row for `step=ship-update-docs` from `{STATUS}`. **If** its recorded feature-code state matches `FEATURE_CODE_STATE` and the docs artifact exists → reuse it and skip sub-steps 1-3. **If** the state changed, differs or is missing → run the docs agent again. Always refresh the summary in sub-step 4.
 **If** `RECONCILE_REQUIRED` = true → clear it → Step 3 before validation. A previous `DONE` row alone never proves coverage of imported feature code.
 **If** exit 80 **or** `runtimeGithubCli` = false → read the PR, Actions and `dev`-vs-`VALIDATED_HEAD` comparison via MCP. The engine must establish `base.ref` = `dev`; a mismatch takes **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json` with full Actions payloads, every jobs page, fresh `base.sha`, run `id` / `path` (or `workflow_id`) / `head_sha` / `head_branch` matching `VALIDATED_HEAD` and `headRefName`, and job `run_id` / `head_sha`. Reread the PR and base, record the fallback transition, and fail on missing or mismatched evidence before re-running:
-**If** exit 19 (stale base) → the gate already recorded one failed arrival; route to integration:
-**If** exit 0, 5, 7, 8, 9 **or** 10 → hold `route` as `MERGE_ROUTE`, `reason` as `MERGE_REASON`, `verdict` as `MERGE_VERDICT`, `failures` as `MERGE_FAILURES`, and hold `state` → sub-step 3. Missing output fields → **Failure Path**.
+**If** exit 0, 5, 7, 8, 9 **or** 10 → hold `next` as `MERGE_NEXT`, `reason` as `MERGE_REASON`, `verdict` as `MERGE_VERDICT`, `failures` as `MERGE_FAILURES`, `state`, and sub-step 1's printed, non-null fields → sub-step 3. Missing `next`/`verdict`/`failures` field → **Failure Path**.
 **If** exit 80 **or** `runtimeGithubCli` = false:
 Read fresh PR facts via `pull_request_read` (`get`), refresh gate facts with fresh CI and base evidence, and run that engine gate again before mutation.
 **If** the gate refuses → take sub-step 1's route.
 Only exit 0 authorizes `merge_pull_request` (`sha` = `GATE_HEAD`, skip-token-free subject, empty body).
 Reread post-attempt PR state via `pull_request_read`, and never copy the mutation response or `before` into `after`.
 Write complete `PrInfo` `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` (`matchHead` = `GATE_HEAD`) to `{OUTBOX}/ship-merge-facts.json`, record the fallback transition, fail on missing or mismatched evidence, and classify without mutating again:
-Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
-**If** `MERGE_ROUTE` = revalidate (exit 9) → Step 9 through the durable counter:
-**If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
+Hold the same fields as the gh-backed result → sub-step 3.
 **If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
 Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (or opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only clean, landed worktrees and local or remote branches at their inspected tip, preserves dirty or unlanded work, and reports retained paths and refs without blocking close or lock release:
 Guarded cleanup and retained paths/refs reported, back in the repo root
 **If** `state` = MERGED → record the resume marker → Step 11:
-**If** `state` = MERGED → Step 11.
-**Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each merge attempt has one `ship-merge-pr` row and each refused gate has one `ship-gate-refusal` row; add no extra refusal row.
+**Else** (`failure`, a terminal stop) → **Failure Path**, naming `MERGE_REASON`. Each merge attempt has one `ship-merge-pr` row and each refused gate has one `ship-gate-refusal` row; add no extra refusal row.
 **If** the answer is `Try again` → grant one more full merge allowance, clear `LIMIT_NEXT` and `NEXT_STEP`, and go to the step `LIMIT_NEXT` named:
 **If** `NEXT_STEP` is held → end the final message with `Next step: {NEXT_STEP}`.
 `ship merge: attempt {MERGE_ROUNDS} of {MERGE_MAX}`, then `**Q1 — Merge:** The merge attempts are used up ({the last refusal or failure in one line}). Stop here instead of trying one more set of attempts?`

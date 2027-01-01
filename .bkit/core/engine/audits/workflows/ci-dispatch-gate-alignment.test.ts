@@ -235,8 +235,21 @@ describe("bkit-ship.md — Step 9 re-validates through runs revalidate", () => {
 // unbounded loop otherwise, with nothing in it able to change the gate's answer.
 // ---------------------------------------------------------------------------
 describe("bkit-ship.md — Step 10 gate-refusal re-entry is a bounded poll", () => {
+  const step10 = shipMd.split(/^## .*Step 10 —/m)[1]!.split(/^## /m)[0]!;
+  /** The line of each `**If**` arm that routes on the printed `next` = `value`. */
+  const armsOn = (value: string) =>
+    step10
+      .split("\n")
+      .filter((line) =>
+        new RegExp(`\\*\\*If\\*\\*.*\`(?:next|MERGE_NEXT)\`.*(?<![\\w-])${value}(?![\\w-])`).test(
+          line,
+        ),
+      );
+
   it("a refusal re-enters Step 9 as gate-refusal", () => {
-    expect(shipMd).toContain("set `{REVALIDATE_REASON}` = `gate-refusal` → Step 9");
+    // `runs gate` prints the reason (runs.test.ts); ship holds it and follows the route.
+    expect(step10).toMatch(/`revalidateReason`[^\n]*REVALIDATE_REASON/);
+    expect(armsOn("step-9").length).toBeGreaterThan(0);
   });
 
   it("re-validate sits after the deferred sweep and the bookkeeping commit, before the merge gate", () => {
@@ -256,26 +269,39 @@ describe("bkit-ship.md — Step 10 gate-refusal re-entry is a bounded poll", () 
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
   });
 
-  it("bounds the re-entry by bkit.workflows.ship.merge through bkit counters route, never a local value", () => {
-    expect(shipMd).toMatch(
-      /"\{BKIT\}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="\{STATUS\}" --workflow=ship --point=ship\.merge --continue=step-9 --exceeded=failure-path/,
-    );
+  it("bounds the re-entry by bkit.workflows.ship.merge through the printed next route, never a local value", () => {
+    expect(shipMd).toContain("bkit.workflows.ship.merge");
+    expect(armsOn("step-9").length).toBeGreaterThan(0);
+    expect(armsOn("ask").length).toBeGreaterThan(0);
+    expect(shipMd).not.toMatch(/counters route --name=MERGE_ATTEMPT/);
     expect(shipMd).not.toMatch(/^\s*MERGE_ATTEMPT=/m);
   });
 
-  it("one count covers refusals and failed merges: each merge route reads both row types", () => {
-    // Run scoping (a resumed run does not inherit a prior run's rows) is
-    // pinned in commands/workflow/counters.test.ts 'bkit counters rows'.
+  it("one count covers refusals and failed merges: the workflow holds no routing block of its own", () => {
+    // Both row types are counted by `routeShipMergeAttempt` (counters.test.ts).
     const blocks = fences(shipMd).filter((f) =>
       /"\{BKIT\}" counters route --name=MERGE_ATTEMPT\b/.test(f),
     );
-    // Step 9: late-code reconciliation. Step 10: stale-base and late-code
-    // reconciliation, polling, regeneration and both merge transports.
-    expect(blocks.length, "MERGE_ATTEMPT routing blocks, including two late-code routes").toBe(7);
-    for (const block of blocks) {
-      expect(block).toContain("--of=ship-merge-pr:count --rows=ship-gate-refusal:count");
-      expect(block).not.toMatch(/MERGE_ATTEMPT=|\bjq\b/);
+    expect(blocks, "MERGE_ATTEMPT routing blocks").toEqual([]);
+    // Every call that can refuse hands the engine the log it counts from.
+    const gate = /"\{BKIT\}" runs gate\b/;
+    for (const [source, command, flag, count] of [
+      [shipMd, /"\{BKIT\}" runs revalidate\b/, '--file="{STATUS}"', 1],
+      [step10, gate, '--record="{STATUS}"', 2],
+      [shipMd, /"\{BKIT\}" prs merge\b/, '--file="{STATUS}"', 2],
+    ] as const) {
+      const calls = fences(source).filter((f) => command.test(f));
+      expect(calls, String(command)).toHaveLength(count);
+      for (const call of calls) expect(call).toContain(flag);
     }
+    // The one gate call outside Step 10 reads the squash commit's CI after the merge.
+    const outside = fences(shipMd)
+      .filter((f) => gate.test(f))
+      .filter((f) => !fences(step10).includes(f));
+    expect(outside, "runs gate outside Step 10").toHaveLength(1);
+    expect(outside[0]).toContain("--capstone-only");
+    expect(outside[0]).toContain('--record="{STATUS}"');
+    expect(shipMd).not.toMatch(/MERGE_ATTEMPT=\$|\bjq\b[^\n]*ship-gate-refusal/);
   });
 });
 

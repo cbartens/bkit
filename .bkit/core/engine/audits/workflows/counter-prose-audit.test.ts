@@ -450,11 +450,11 @@ describe("3. commit cadence — every counted step commits in-block or is explic
 // 4. Completeness — a block that routes on or writes a counter derives it
 // ---------------------------------------------------------------------------
 
-/** Every counter the corpus routes on or derives. */
+/** Every counter the corpus routes on, grants or derives. */
 function counterNames(files: Corpus): string[] {
   const names = new Set<string>();
   for (const f of files) {
-    for (const m of f.content.matchAll(/\bcounters route --name=([A-Z][A-Z0-9_]*)/g))
+    for (const m of f.content.matchAll(/\bcounters (?:route|grant) --name=([A-Z][A-Z0-9_]*)/g))
       names.add(m[1]!);
     for (const m of f.content.matchAll(
       /\b([A-Z][A-Z0-9_]*)=\$\(\s*"\{BKIT\}" counters (?:derive|run|rows)\b/g,
@@ -529,15 +529,31 @@ describe("4. completeness — every block that routes on or writes a counter der
     );
   });
 
-  it("MERGE_ATTEMPT counts ship-merge-pr rows plus ship-gate-refusal rows through `bkit counters route`", () => {
-    const blocks = files.flatMap((f) => fencedBlocks(f.content).map((b) => b.block));
+  it("MERGE_ATTEMPT is granted via counters grant and routed by the engine", () => {
+    const blocks = files.flatMap((f) =>
+      fencedBlocks(f.content).map((b) => b.block.replace(/\\\n\s*/g, " ")),
+    );
     expect(
       blocks.some((b) =>
-        /"\{BKIT\}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="\{STATUS\}" --workflow=ship\b/.test(
+        /"\{BKIT\}" counters grant --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --point=ship\.merge --file="\{STATUS\}" --workflow=ship\b/.test(
           b,
         ),
       ),
     ).toBe(true);
+    expect(blocks.filter((b) => /counters route --name=MERGE_ATTEMPT\b/.test(b))).toEqual([]);
+    // The engine routes the counter from the log ship's three calls name.
+    const ship = fencedBlocks(readRepo(".bkit/core/workflows/bkit-ship.md")).map((b) =>
+      b.block.replace(/\\\n\s*/g, " "),
+    );
+    for (const [command, flag] of [
+      [/"\{BKIT\}" runs gate\b/, '--record="{STATUS}"'],
+      [/"\{BKIT\}" runs revalidate\b/, '--file="{STATUS}"'],
+      [/"\{BKIT\}" prs merge\b/, '--file="{STATUS}"'],
+    ] as const) {
+      const calls = ship.filter((b) => command.test(b));
+      expect(calls.length, String(command)).toBeGreaterThan(0);
+      for (const call of calls) expect(call).toContain(flag);
+    }
   });
 
   it("real corpus: no counter is derived by raw jq over status.jsonl", () => {

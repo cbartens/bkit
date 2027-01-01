@@ -327,7 +327,9 @@ describe("every ask point records the choice it takes without asking", () => {
 
   it("ship.merge records its unasked Stop and never takes the Failure Path on a used-up limit", () => {
     const ship = lines("bkit-ship.md");
-    const used = ship.filter((l) => /\*\*If\*\* exit 1 →.*\*\*Merge Question\*\*/.test(l));
+    const used = ship.filter((l) =>
+      /\*\*If\*\* `(?:next|MERGE_NEXT)` = ask\b.*→.*\*\*Merge Question\*\*/.test(l),
+    );
     expect(used.length).toBeGreaterThan(0);
     expect(ship.filter((l) => /`MERGE_ASK` = true/.test(l))).toEqual([]);
     expect(ship.some((l) => /`MERGE_ASK` = false/.test(l))).toBe(true);
