@@ -23,10 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2027-01-01T00:35:27Z)_
-_(refreshed 2026-12-31T06:57:22Z)_
-_(refreshed 2026-12-31T15:40:53Z)_
-_(refreshed 2026-12-31T19:15:33Z)_
+_(refreshed 2027-01-01T15:40:48Z)_
 
 ### Design
 
@@ -156,6 +153,7 @@ _(refreshed 2026-12-31T19:15:33Z)_
 | 1376-manager-answers | Feature 1376-manager-answers reached BUILT after build close. | 1798647137885 |
 | 1383-plans-prune | Feature 1383-plans-prune reached BUILT after build close. | 1798623518410 |
 | 1395-git-calls-without | Feature 1395-git-calls-without reached BUILT after build close. | 1798605360937 |
+| 1425-manager-rerun-recorded | Feature 1425-manager-rerun-recorded reached BUILT after build close. | 1798818048410 |
 | 1435-close-remaining-gaps | Feature 1435-close-remaining-gaps reached BUILT after build close. | 1798738757649 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 688-stats-run-tokens | Feature 688-stats-run-tokens reached BUILT after build close. | 1797721086060 |

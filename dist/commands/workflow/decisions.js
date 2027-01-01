@@ -759,7 +759,8 @@ function answerRerun(file, cwd) {
         throw new CommandError(EXIT.USAGE, `${name}: Q1 is not the loop question (no decision-counts loop), so a re-run cannot answer it; undecided: ${undecided.join(", ") || "none"}`);
     if (undecided.length > 0)
         throw new CommandError(EXIT.USAGE, `${name} has undecided questions besides the loop question: ${undecided.join(", ")}`);
-    answerRow(file, cwd, 1, `Try again — the owner resumed the run, so the gate runs again first (${today()})`, managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager", { why: "rerun" });
+    const by = managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager";
+    answerRow(file, cwd, 1, `Try again — the ${by} resumed the run, so the gate runs again first (${today()})`, by, { why: "rerun" });
 }
 /**
  * Each undecided item's recommendation as a `decision-answer` row; hard blockers left for the

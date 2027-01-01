@@ -5317,6 +5317,33 @@ describe("bkit decisions route", () => {
     expect(lines[0]).not.toContain('"by":"owner"');
   });
 
+  it("route --rerun names in its sentence whoever the record names", async () => {
+    const alone = fixture({ pause: redGatePause() });
+    const managed = fixture({ pause: redGatePause() });
+    const run1 = path.join(managed.root, ".git", "bkit-outbox", "manage", "1");
+    fs.mkdirSync(run1, { recursive: true });
+    fs.writeFileSync(path.join(run1, "active"), "7-x\n");
+    const recorded: unknown[] = [];
+    for (const f of [alone, managed]) {
+      const r = await f.route("--rerun");
+      expect(r.code, r.err).toBe(0);
+      const lines = rawAnswers(f.status);
+      expect(lines).toHaveLength(1);
+      const row = JSON.parse(String(lines[0])) as Record<string, unknown>;
+      recorded.push({ by: row["by"], answer: row["answer"] });
+    }
+    const sentence = (by: string) =>
+      expect.stringMatching(
+        new RegExp(
+          `^Try again — the ${by} resumed the run, so the gate runs again first \\(\\d{4}-\\d{2}-\\d{2}\\)$`,
+        ),
+      ) as unknown;
+    expect(recorded).toEqual([
+      { by: "owner", answer: sentence("owner") },
+      { by: "manager", answer: sentence("manager") },
+    ]);
+  });
+
   /** `bkit tests base` output for a gate red on the branch only, outside the checkout. */
   const redBase = () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-base-"));
