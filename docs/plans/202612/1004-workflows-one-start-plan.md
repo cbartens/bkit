@@ -515,7 +515,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Rework `bkit workflows start` with prompt resolution, the `{SESSION_DIR}/start-state.json` `ask` state machine, and `stop` routes for `design`, `plan`, and `build`
+- [x] **TASK 1:** Rework `bkit workflows start` with prompt resolution, the `{SESSION_DIR}/start-state.json` `ask` state machine, and `stop` routes for `design`, `plan`, and `build`
   - **UPDATE:** `fidsCommand` in `.bkit/core/engine/commands/workflow/fids.ts`: extract and export programmatic helpers (`parsePromptIssues`, `recoverBranchFid`, `resolveWorkflowFid`, `resolvePlanInputs`) shared by `fids parse|resolve|design` and `workflows start`, calling `freeFid` directly without duplicating its branch/log-scan logic (for parallel `#981` compatibility) and preserving `EXIT_SEVERAL` `fids`
   - **UPDATE:** `issuesCommand` in `.bkit/core/engine/commands/workflow/issues.ts`: extract and export programmatic helpers (`fetchIssueForSession`, `readIssueBlockersForSession`, `writeStartLabels`, `postStartWorkflowComment`) reusing `{SESSION_DIR}/issue-*` and `{SESSION_DIR}/issue-blockers.json` (`Array<{ id, state, open? }>`) when populated via MCP fallback, surfacing exit `80` `reason` on read transport failure, emitting `add: string[]` on label writes for Linear MCP fallback, and posting Step 1 comments via `--session-dir` `sessionPublication` (`o.file: undefined`, explicit `o.key = actionKey(workflow, 1, "step", "1", "comment")`)
   - **UPDATE:** `workflowsCommand` in `.bkit/core/engine/commands/workflow/workflows.ts`: rework the `start` verb (`--workflow`, `--prompt-file`, `--session-dir`, `--answer-file`, `--open-pr`, `--post`, `--no-fetch`, declaring `EXIT_START_SETUP = 3`, `EXIT_SEVERAL = 4`, `EXIT_NO_FREE = 5`, `EXIT_SPLIT_BUCKET = 7`, `EXIT_NO_INPUT = 13`, and `EXIT_BLOCKED_BY = 14` on `exitCodes`; the old flags stay until TASK 3) covering repo facts, lenient `{SESSION_DIR}/start-state.json` persistence, `[bkit-workflows]` stderr diagnostics, `route: "go" | "ask" | "stop"`, `design` / `plan` / `build` derivations (`outbox`, `add`, null-safe `longBranchAdvisory`), `lockToken` release on fatal errors before the run is open, exit `80` `mcpStep` (`"issue-fetch" | "blocked-by"`), exit `4` exclusively with non-empty `fids`, and exit `14` `blockers`
@@ -540,7 +540,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Extend `bkit workflows start` to `debug` and `ship` start modes, multi-turn `ask` chaining, lock cleanup, and uniform text/JSON output parity
+- [x] **TASK 2:** Extend `bkit workflows start` to `debug` and `ship` start modes, multi-turn `ask` chaining, lock cleanup, and uniform text/JSON output parity
   - **UPDATE:** `branchesCommand` in `.bkit/core/engine/commands/workflow/branches.ts`: extract and export `parsePromptBranches` returning `{ status: "ok" | "none" | "missing" | "ambiguous" }` for `branches parse` (`debug`) and `workflows start` (`debug` mandatory/current branch resolution and `ship` `optional: true` prompt branch without prompting when omitted)
   - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: extract and export `resolveDebugStartRoute` shared by `status route --workflow=debug --prompt-file` and `workflows start`
   - **UPDATE:** `worktreesCommand` in `.bkit/core/engine/commands/workflow/worktrees.ts`: export programmatic `setupWorktreeForWorkflow` shared by `worktrees setup` and `workflows start`, used here for `ship`
@@ -594,7 +594,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Consolidate Steps 1 and 2 of the five workflow files into shared `.bkit/instructions.md` clauses, lower `bkit-text-ceiling.json`, and update render rules and workflow audits
+- [x] **TASK 4:** Consolidate Steps 1 and 2 of the five workflow files into shared `.bkit/instructions.md` clauses, lower `bkit-text-ceiling.json`, and update render rules and workflow audits
   - **UPDATE:** `.bkit/instructions.md`: add shared `workflow-start-*` clauses (`carriers: workflow all except bkit-auto`, preserving `"end turn → wait for the answer; no status file yet"` on `route = ask`), update `workflow-locks`, `workflow-resume`, `workflow-worktrees`, `workflow-session-prompt` and the four switch clauses (moving old texts to `retired` without retired-prefix collisions), retire every clause the `Architecture & Component Changes` entry for this file lists once no file carries it, keep the active ones it lists, and hand-update `## Local Instructions` (`Once Step 1 holds FID`) before running `pnpm instructions:sync`
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: replace Step 1 with the shared start pattern, the language-server switch included, reduce Step 2 to `workflows input` and `steps finish`, and hold `BASE_SHA`, `STATUS`, `RUN`, `LOG_DIR` and `RUNTIME_HEADLESS` in Step 1
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: same change as `bkit-design.md`, also holding `PARENT_FID`, `PARENT_YYYYMM`, `AUDIT_PATHS`, `WORKSTREAMS`, and `` `tasks.maxPerGroup` `` / `` `tasks.maxTestsPerGroup` `` / `` `tasks.maxTestsPerTask` `` / `` `tasks.maxTestFilesPerTask` ``
@@ -650,7 +650,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Sync CLI/workflow/provider/testing/observability/capability documentation, rebuild `dist/`, re-render host mirrors, and verify end-to-end `workflows start` CLI execution
+- [x] **TASK 5:** Sync CLI/workflow/provider/testing/observability/capability documentation, rebuild `dist/`, re-render host mirrors, and verify end-to-end `workflows start` CLI execution
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: document `bkit workflows start`, `route: go | ask | stop`, `{SESSION_DIR}/start-state.json`, `{SESSION_DIR}/issue-blockers.json`, `resume`, `languageServer` and held outputs, and correct each Step 1, Step 2, **Resume**, **Locks**, resume-rule, language-server and status-row line that names the commands `workflows start` replaces or an old Step 2 title, step name or commit subject
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: run `pnpm cli:sync` to regenerate `workflows start` in the CLI reference, and update `§ Contract` (**Invocation**, **Outdated bkit** and the exit-code row) to describe Step 1 bare `repo info` + `workflows start`
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: describe where Antigravity gets the worktree `cd` prefix
