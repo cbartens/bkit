@@ -149,6 +149,21 @@ After this change the owner sees no difference in a run that starts cleanly. The
 | End-to-end `workflows start` in a temporary git repository drives `ask` → `--answer-file` → `go`, creates the worktree, opens the run, holds the lock and resumes on a second call | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 5 |
 | End-to-end `workflows start` exits `0` with `route: "stop"` without mutating git or leaving `.lock` behind when `ship` targets `dev` or another run holds the lock | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 5 |
 | Extracted Step 1 `workflows start` snippets from all five workflow files resolve only the target issue's FID, list `EXIT_SEVERAL` `fids` (exit `4`), take `.lock`, and stop cleanly on a live lock holder | Integration | `.bkit/core/engine/audits/workflows/workflow-lock-snippet.integration.test.ts` | 5 |
+| workflows start ships the picked branch under its own feature and issue | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
+| workflows start ships the picked branch when the other branch of the issue has a worktree | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
+| workflows start takes the feature id from the answered branch when the prompt names a missing feature | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
+| workflows start opens the run of the answered branch, not of the missing one the prompt names | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
+| workflows start refuses to ship a named branch when the feature's worktree is on another branch | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 7 |
+| workflows start reads an option's own text and letter forms as that branch option | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 8 |
+| workflows start stops on the full Stop option of the branch question | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 8 |
+| workflows start ships after a mistyped branch answer is corrected in the same session | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 8 |
+| workflows start asks again when a Linear or Jira reply is a bare number | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 9 |
+| workflows start takes a corrected issue answer after the first could not be read | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 9 |
+| workflows start asks again when the issue reply names two issues | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 10 |
+| workflows start stops ship when the prompt names dev or main without branch= | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 11 |
+| workflows start ships an existing branch the prompt names without a slash | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 11 |
+| workflows start asks again when the answer names more than one issue | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 12 |
+| workflows start does not take the issue an answer rules out | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 12 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -676,6 +691,89 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** The owner picks branch B in the branch question, and the start still resolves the feature and issue from the branch named first in the prompt, so ship lands branch B under another feature's record or ships the branch that was not picked
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:776` · **Round:** 1
+  - **DONE WHEN:** Once `state.branch` is set from an answer, it replaces every branch name of the prompt when the issue, the feature id and the month are resolved, while `prompt.md` and its modifiers stay as they are. The run, its worktree, its labels and its comment belong to the picked branch's feature.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships the picked branch under its own feature and issue` fails on `fid` 101-export and a comment on #101 after the answer `B` picks feat/102-import
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships the picked branch when the other branch of the issue has a worktree` fails on `shipBranch` feat/101-export after the answer picks feat/101-other
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start takes the feature id from the answered branch when the prompt names a missing feature` fails on exit 3 for `#101 branch=feat/nope` answered with feat/101-real, and for `#101 #102 branch=feat/nope` answered with the issue and then the branch
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start opens the run of the answered branch, not of the missing one the prompt names` fails on `fid` 101-nope for `#101 branch=feat/101-nope` answered with feat/101-real
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** `/bkit-ship #101 branch=claude/fix-export` ships `feat/101-export` without a word, because the feature's worktree already exists on that other branch
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1020` · **Round:** 1
+  - **DONE WHEN:** A ship whose prompt or answer names a branch never returns `go` with a different `shipBranch`: it exits 3 before the run opens, names both branches in `reason`, releases its lock and leaves the existing worktree as it was.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start refuses to ship a named branch when the feature's worktree is on another branch` fails on `route` go with `shipBranch` feat/101-export
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** The owner answers ship's branch question with the option's own text, and the start reads it as a branch called "Use", exits 3 into the Failure Path, and keeps the bad answer so a corrected one fails too
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:739` · **Round:** 1
+  - **DONE WHEN:** The letter forms and the text of an option pick that option, Stop included, and a reply that contains one existing branch name picks that branch. An answer that names no existing branch does not stay in `start-state.json`, so a corrected answer in the same session is read. A missing branch that the prompt itself names still exits 3 in ship.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start reads an option's own text and letter forms as that branch option` fails on exit 3 for `Use branch feat/101-two`, `Q1: B` and `B.`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start stops on the full Stop option of the branch question` fails on exit 3 `branch Stop does not exist`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships after a mistyped branch answer is corrected in the same session` fails on a second exit 3 for the corrected name
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** On a Linear or Jira repo the owner answers the issue question with `#1004`, as the question suggests, and the session is stuck on an issue id that can never resolve
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:746` · **Round:** 1
+  - **DONE WHEN:** With Linear or Jira, a reply without a valid key is not saved and the issue question is asked again. A later answer in the same session replaces an issue that came from an earlier answer and could not be read.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start asks again when a Linear or Jira reply is a bare number` fails on exit 80 with `start-state.json` holding issue `1004`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start takes a corrected issue answer after the first could not be read` fails on `start-state.json` still holding issue `999` after the answer `#101`
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [ ] **TASK 10:** The owner answers "not #101 but #102", and the run starts on #101
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:744` · **Round:** 1
+  - **DONE WHEN:** A reply that names more than one issue picks none: the start asks the issue question again, and takes no lock and writes nothing to the tracker.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start asks again when the issue reply names two issues` fails on `route` go with `issueId` 101 for the reply `not #101 but #102`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 11 start -->
+
+- [ ] **TASK 11:** `/bkit-ship #101 main` (or `dev`, or any branch name without a slash) drops the named branch without a word, and ship goes on to merge another branch
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:797` · **Round:** 1
+  - **DONE WHEN:** for `ship` only, a prompt word that is exactly `dev` or `main` ends in `route: "stop"` with the refusal message and no lock left, and a word without a slash that is an existing local or `origin` branch is used as the named branch, or asked about when the prompt names more than one. A word that only names the merge target (`/bkit-ship #101 to dev`) does not stop the run. `debug` reads its prompt as it does now.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start stops ship when the prompt names dev or main without branch=` fails on `/bkit-ship #101 main` returning `route: "go"` with `shipBranch` = the feature branch instead of `stop`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships an existing branch the prompt names without a slash` fails on `/bkit-ship #101 hotfix-login` returning `shipBranch` = `feat/101-export-csv-report` instead of `hotfix-login`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [ ] **TASK 12:** The owner answers the issue question with "not #101, use #102", and the run starts on #101, the issue the owner ruled out
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:744` · **Round:** 1
+  - **DONE WHEN:** an answer picks an issue only when it is a single option letter, a letter with its option text (`A) Use #101 ...`), or one issue reference standing alone or after `use`. Any other reply that names an issue (`not #101, use #102`, `B, not #101`, `not #101`) saves no issue and returns the same question with `route: "ask"`. `stop` and `continue` work as they do now.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start asks again when the answer names more than one issue` fails on `.answer("not #101, use #102")` returning `route: "go"` with `issueId` `"101"` instead of `ask` with no lock
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start does not take the issue an answer rules out` fails on `.answer("B, not #101")` returning `issueId` `"101"`
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 3 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
