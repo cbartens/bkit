@@ -498,3 +498,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:32:42Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:35:43Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","trend","number","post","title","message"]}
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-01T11:37:10Z","parentSha":"295c325f2f54838eca1927197c9ef82d7c566489","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-gaps-remediate-1-8-log.md"],"verdict":"PASS","attempt":8,"group":1,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:38:58Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:39:03Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:39:04Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:55:43Z","noun":"context","verb":"provision","flags":[]}
