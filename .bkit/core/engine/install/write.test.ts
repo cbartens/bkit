@@ -25,6 +25,7 @@ import {
 import { stripManagedBlock, detectMarkerStyle } from "./managed-block";
 import { renderOpencodeJson } from "./modules/opencode";
 import { CURSOR_HOOK_EVENTS } from "./manifest";
+import { renderClaudeSettingsJson } from "./shell-permissions";
 import type { PreflightFinding } from "../checks/before/index";
 
 // ---------------------------------------------------------------------------
@@ -1717,6 +1718,37 @@ it("retired settings entries — find and prune › upgrade removes the v6.3.0 t
   expect(pruneRetiredSettingsEntries(".opencode/opencode.json", opencode as JsonValue)).toEqual({
     permission: { bash: { "pnpm bkit:text:ceiling lower*": "deny" } },
   });
+});
+
+it("an upgrade removes the four old force-push rows and keeps the person's rows", () => {
+  const old = [
+    "Bash(git push * +*)",
+    "Bash(git -* push* +*)",
+    "Bash(git push * -f*)",
+    "Bash(git -* push* -f*)",
+  ];
+  const mine = ["Bash(git push * +release*)", "Read(./secrets/**)"];
+  const src = path.join(tmpDir, "template-settings.json");
+  const dst = path.join(tmpDir, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.writeFileSync(src, renderClaudeSettingsJson(), "utf-8");
+  fs.writeFileSync(
+    dst,
+    JSON.stringify({ permissions: { deny: [...old, ...mine] } }, null, 2) + "\n",
+    "utf-8",
+  );
+
+  writeTier2JsonContained(src, dst, false, makeWriteSet());
+  const onDisk = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+    permissions: { deny: string[] };
+  };
+  expect(onDisk.permissions.deny.filter((row) => old.includes(row))).toEqual([]);
+  expect(onDisk.permissions.deny).toEqual(expect.arrayContaining(mine));
+
+  // A second upgrade changes nothing.
+  const firstRun = fs.readFileSync(dst, "utf-8");
+  writeTier2JsonContained(src, dst, false, makeWriteSet());
+  expect(fs.readFileSync(dst, "utf-8")).toBe(firstRun);
 });
 
 it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask and over-broad root row and the v6.3.0 text-ceiling deny", () => {

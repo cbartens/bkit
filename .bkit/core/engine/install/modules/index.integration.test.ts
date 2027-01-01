@@ -1279,6 +1279,41 @@ describe("permissions-parity", () => {
     expect(renderedShellGateMismatches()).toEqual([]);
   });
 
+  it("Claude's deny rows let an ordinary push run when a plus or -f stands later in the command", () => {
+    const { deny } = claudePermissions();
+    const ordinary = [
+      "git push origin feat/x 2>&1 | tail -5; date -u +%FT%TZ",
+      "git push origin feat/x; rm -f nothing.txt",
+    ];
+    for (const cmd of ordinary) {
+      // Claude Code checks these as one piece, so each row sees the whole text, unsplit.
+      const refusedBy = deny
+        .filter((row) => row.startsWith("Bash("))
+        .filter((row) => claudeRuleMatches(row.slice("Bash(".length, -1), cmd));
+      expect({ cmd, refusedBy }).toEqual({ cmd, refusedBy: [] });
+    }
+  });
+
+  it("Claude's deny rows hold the narrower force-push patterns and none of the four old ones", () => {
+    const narrower = [
+      "Bash(git push* origin +*)",
+      "Bash(git -* push* origin +*)",
+      "Bash(git push * -f)",
+      "Bash(git push* origin -f *)",
+      "Bash(git -* push -f*)",
+      "Bash(git -* push* -f)",
+      "Bash(git -* push* origin -f *)",
+    ];
+    const old = [
+      "Bash(git push * +*)",
+      "Bash(git -* push* +*)",
+      "Bash(git push * -f*)",
+      "Bash(git -* push* -f*)",
+    ];
+    const held = claudePermissions().deny.filter((row) => [...narrower, ...old].includes(row));
+    expect(held.sort()).toEqual(narrower.sort());
+  });
+
   const RETRY_LINE = /Repeat the same call to proceed/;
   let hostCalls = 0;
   function cursorVerdict(payload: unknown): Verdict {
