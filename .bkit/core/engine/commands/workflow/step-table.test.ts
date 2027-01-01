@@ -948,3 +948,48 @@ describe("bkit status progress on a repeated debug fix step", () => {
     });
   });
 });
+
+describe("bkit status progress after another workflow ran in between", () => {
+  /** The line the command prints for this log, or undefined when it prints nothing. */
+  async function progressOf(rows: object[]) {
+    const file = log(rows);
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand(["status", "progress", `--file=${file}`, "--json"], COMMANDS, {
+      classicVerbs: new Set(["status"]),
+      cwd: path.dirname(file),
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+    expect(code, err.join("")).toBe(0);
+    return out.length ? (JSON.parse(out.join("")) as { progressLine: string }) : undefined;
+  }
+
+  it("status progress follows a resumed build after another workflow ran in between", async () => {
+    const stopped = [
+      ...setUp("build"),
+      done("build", "build-plan-tasks", { group: 1, verdict: "PASS" }),
+    ];
+    const planStarted = [...stopped, started("plan")];
+    // The newer run is still working: nothing shows until it has a finished step.
+    expect(await progressOf(planStarted)).toBeUndefined();
+
+    const planFinished = [
+      ...planStarted,
+      done("plan", "plan-generate"),
+      done("plan", "plan-close-workflow"),
+    ];
+    expect(await progressOf(planFinished)).toEqual({
+      progressLine: "Progress: ██████████ 100% · Step 8/8 Close Workflow",
+    });
+
+    // A resumed build writes no new start row, only its repeated setup steps.
+    const resumed = [
+      ...planFinished,
+      done("build", "build-start-workflow"),
+      done("build", "build-worktree-setup"),
+    ];
+    expect(await progressOf(resumed)).toEqual({
+      progressLine: "Progress: ████░░░░░░ 44% · Step 7/16 Plan Execute · Group 1 of 1",
+    });
+  });
+});
