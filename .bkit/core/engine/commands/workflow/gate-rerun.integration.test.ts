@@ -110,15 +110,13 @@ function failedGateWithPassingFix() {
     `--derived-artifact=${artifact}`,
     "--clamp-log=build-holistic-gate:<attempt>",
   ];
-  const finish = (verdict: string, scope: string, ...attachments: string[]) => {
+  const finish = (...attachments: string[]) => {
     const result = run(
       "steps",
       "finish",
       `--file=${STATUS}`,
       "--workflow=build",
       "--step=build-holistic-gate",
-      `--verdict=${verdict}`,
-      `--scope=${scope}`,
       "--attempt-of=build-plan-verify-holistic:current",
       ...attachments,
       "--commit=none",
@@ -136,11 +134,7 @@ function failedGateWithPassingFix() {
   const first = gate();
   expect(first.status, first.stderr).toBe(1);
   expect(first.json.verdict).toBe("FAIL");
-  const firstFinish = finish(
-    first.json.verdict,
-    first.json.scope,
-    ...evidence(first.json.artifact),
-  );
+  const firstFinish = finish(...evidence(first.json.artifact));
   expect(firstFinish).toMatchObject([
     { verdict: "FAIL", attempt: 1, artifacts: [ARTIFACT], clamped: [first.json.clamp] },
   ]);
@@ -170,7 +164,7 @@ it("same-attempt holistic gate rerun records a zero-file pass without attaching 
   expect(unchanged.status, unchanged.stderr).toBe(0);
   expect(unchanged.json).toMatchObject({ verdict: "PASS", artifact: null, clamp: null });
   expect(unchanged.json.scope).toContain("(0 changed files)");
-  const rows = finish(unchanged.json.verdict, unchanged.json.scope);
+  const rows = finish();
   expect(rows).toMatchObject([
     { attempt: 1, verdict: "FAIL" },
     { attempt: 1, verdict: "PASS", scope: unchanged.json.scope, artifacts: [] },
@@ -193,7 +187,7 @@ it("same-attempt holistic gate rerun accepts both rows and updates the gate arti
   ]);
   expect(second.json.clamp).toMatchObject({ clamped: false, raw: null, source: second.json.scope });
   expect(fs.readFileSync(path.join(cwd, "tmp/invocations"), "utf-8")).toBe("FPP");
-  const rows = finish(second.json.verdict, second.json.scope, ...evidence(second.json.artifact));
+  const rows = finish(...evidence(second.json.artifact));
   expect(rows).toMatchObject([
     { attempt: 1, verdict: "FAIL" },
     {

@@ -44,6 +44,22 @@ function readStatusRows(): Array<Record<string, unknown>> {
     .map((l) => JSON.parse(l) as Record<string, unknown>);
 }
 
+/** Record the passing `test-run` row `steps finish` reads for a group gate. */
+function recordGroupGate(group: number, attempt: number): void {
+  writeStatusRows([
+    ...readStatusRows(),
+    {
+      type: "test-run",
+      workflow: "build",
+      step: `build-group-gate-${group}`,
+      at: "2026-12-14T11:00:00Z",
+      attempt,
+      verdict: "PASS",
+      scope: "changed",
+    },
+  ]);
+}
+
 function bkit(...args: string[]) {
   const res = spawnSync(requireTsx(), [CLI, ...args, "--json"], {
     cwd,
@@ -1890,6 +1906,7 @@ describe("disabled candidate challenge round 1 findings (group 5)", () => {
     expect(candidateContext.pendingCandidateFullReviews(cwd, STATUS)).toEqual([]);
 
     // Confirm subsequent step progression is not wedged by the quoted handover heading.
+    recordGroupGate(1, 2);
     const gateFinish = bkit(
       "steps",
       "finish",
@@ -1898,8 +1915,6 @@ describe("disabled candidate challenge round 1 findings (group 5)", () => {
       "--step=build-group-gate",
       "--attempt=2",
       "--group=1",
-      "--verdict=PASS",
-      "--field=scope=changed",
       `--parent-sha=${current}`,
       "--commit=none",
     );
@@ -3125,14 +3140,13 @@ describe("disabled candidate challenge round 2 findings (group 9)", () => {
     git("commit", "-q", "-m", "add open takeover task 3");
 
     // Takeover group's gate step succeeds while Group 1's pending full review stays intact.
+    recordGroupGate(2, 1);
     const gateFinish = bkit(
       "steps",
       "finish",
       `--file=${STATUS}`,
       "--workflow=build",
       "--step=build-group-gate",
-      "--verdict=PASS",
-      "--scope=unit",
       "--attempt=1",
       "--group=2",
       "--commit=none",
@@ -3903,6 +3917,7 @@ describe("disabled candidate challenge round 2 findings (group 11)", () => {
       requiredScope: "full",
     });
     expect(candidateContext.pendingCandidateFullReviews(cwd, STATUS)).toHaveLength(1);
+    recordGroupGate(1, 2);
 
     const subRes = spawnSync(
       requireTsx(),
@@ -3915,8 +3930,6 @@ describe("disabled candidate challenge round 2 findings (group 11)", () => {
         "--workflow=build",
         "--group=1",
         "--attempt=2",
-        "--verdict=PASS",
-        "--field=scope=changed",
         `--parent-sha=${current}`,
         "--commit=none",
         "--json",

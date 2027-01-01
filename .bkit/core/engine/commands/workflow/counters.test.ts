@@ -410,7 +410,8 @@ function tierFixture(item: (typeof tierLoops)[number], max = 3) {
   let attempt = 0;
   const save = () =>
     fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
-  const check = (failures: number | undefined, names?: string[], scope = "unit") => {
+  /** One round; `names` null records a `test-run` row that names no test. */
+  const check = (failures: number | undefined, names?: string[] | null, scope = "unit") => {
     attempt++;
     fs.writeFileSync(path.join(cwd, "source.ts"), `export const round = ${attempt};\n`);
     git("add", "source.ts");
@@ -427,7 +428,7 @@ function tierFixture(item: (typeof tierLoops)[number], max = 3) {
       failures: failures ?? null,
       scope,
       log: "fixture.log",
-      failedTests: names ?? [`round-${attempt}`],
+      ...(names === null ? {} : { failedTests: names ?? [`round-${attempt}`] }),
     });
     rows.push(
       done(item.workflow, item.check, at(), {
@@ -474,10 +475,10 @@ function tierFixture(item: (typeof tierLoops)[number], max = 3) {
 describe("fix-loop tier selection", () => {
   it("counters progress sums build-group-gate failures with loop verify and preserves legacy check/fix including build-failure-remediate", async () => {
     const verify = tierFixture(tierLoops[0]);
-    verify.check(3);
+    verify.check(3, null);
     Object.assign(verify.rows.at(-1)!, { failures: 1 });
     verify.fixed("normal");
-    verify.check(2);
+    verify.check(2, null);
     Object.assign(verify.rows.at(-1)!, { failures: 2 });
     verify.save();
     const loop = await verify.progress();
@@ -516,9 +517,9 @@ describe("fix-loop tier selection", () => {
     expect(legacy.json).toEqual(loop.json);
 
     const tests = tierFixture(tierLoops[2]);
-    tests.check(4);
+    tests.check(4, null);
     tests.fixed("normal");
-    tests.check(4);
+    tests.check(4, null);
     const remediate = await run(
       [
         "counters",
@@ -679,9 +680,10 @@ describe("fix-loop tier selection", () => {
 
   it("counters progress raises on repeats during closing or unknown after round one", async () => {
     for (const item of tierLoops) {
+      // A closing round needs a test of the first round to be gone from the second.
       for (const scenario of [
-        { failures: 1, trend: "closing" },
-        { failures: undefined, trend: "unknown" },
+        { failures: 1, trend: "closing", first: ["recurring", "gone"] },
+        { failures: undefined, trend: "unknown", first: ["recurring"] },
       ]) {
         const f = tierFixture(item);
         f.rows.push({
@@ -698,7 +700,7 @@ describe("fix-loop tier selection", () => {
           log: "fixture.log",
           failedTests: ["recurring"],
         });
-        f.check(4, ["recurring"]);
+        f.check(4, scenario.first);
         expect((await f.progress()).json).toMatchObject({
           rowTrend: null,
           tier: "normal",
@@ -730,10 +732,10 @@ describe("fix-loop tier selection", () => {
   it("counters progress returns to normal after 4 → 4 → 1 failures without repeats on ordinary rounds", async () => {
     for (const item of tierLoops) {
       const f = tierFixture(item);
-      f.check(4);
+      f.check(4, null);
       expect((await f.progress()).json).toMatchObject({ tier: "normal", agent: item.agent });
       f.fixed("normal");
-      f.check(4);
+      f.check(4, null);
       expect((await f.progress()).json).toMatchObject({
         tier: "raised",
         agent: `${item.agent}-raised`,
@@ -768,7 +770,7 @@ describe("fix-loop tier selection", () => {
         { failures: 5, trend: "worse" },
       ]) {
         const f = tierFixture(item);
-        f.check(4, ["recurring"]);
+        f.check(4, null);
         const first = await f.progress();
         expect(first.code).toBe(0);
         expect(first.json).toMatchObject({
@@ -778,7 +780,7 @@ describe("fix-loop tier selection", () => {
           alreadyRaised: false,
         });
         f.fixed("normal");
-        f.check(failures, ["different"]);
+        f.check(failures, null);
         const next = await f.progress();
         expect(next.code).toBe(0);
         expect(next.json).toMatchObject({
@@ -825,13 +827,13 @@ describe("fix-loop tier selection", () => {
     exhausted.check(2);
     exhausted.fixed("normal");
     cleanPass(exhausted);
-    exhausted.check(4);
+    exhausted.check(4, null);
     expect((await exhausted.progress()).json).toMatchObject({
       tier: "normal",
       alreadyRaised: false,
     });
     exhausted.fixed("normal");
-    exhausted.check(4);
+    exhausted.check(4, null);
     expect((await exhausted.progress()).json).toMatchObject({
       tier: "raised",
       rowTrend: "stuck",
@@ -2093,9 +2095,11 @@ describe("bkit counters progress", () => {
     expect(r.json).toMatchObject({ trend: "unknown", recommend: null });
   });
 
-  it("compares the last round with the earliest round of the same scope", async () => {
+  it("compares the last round with the previous round of the same scope", async () => {
+    // Against the earliest round of the same scope (1 → 2) the trend would be worse.
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
+      scoped("2026-10-01T00:05:00Z", GATE, 1, "a"),
       scoped("2026-10-01T00:10:00Z", "ci:123", 2, "a"),
       scoped("2026-10-01T00:20:00Z", GATE, 5, "b"),
       scoped("2026-10-01T00:30:00Z", GATE, 2, "c"),
@@ -3049,7 +3053,8 @@ describe("bkit counters progress without strategy fields", () => {
       "build-plan-gaps-remediate",
       1,
     );
-    expect(pPrev.codeChanged).toBe(true);
+    // The previous round holds the unusable parentSha, so git cannot tell.
+    expect(pPrev.codeChanged).toBeNull();
     expect(pPrev.trend).toBe("closing");
     expect(fs.readFileSync(sentinelPrev, "utf-8")).toBe("keep-prev\n");
 

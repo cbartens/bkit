@@ -907,13 +907,13 @@ Run § Pending takeovers first.
    "{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since={GROUP_BASE} --since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix --log="{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=build --step=build-group-gate-{GROUP} --attempt={VERIFY_ATTEMPT}
    ```
    Route:
-   - **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT`, `scope` as `TEST_SCOPE` and `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 8.
+   - **If** exit 0 **or** 1 → hold `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 8.
    - **Else** → **Failure Path**.
 8. Finish:
    ```bash
    set --
    if [ -n "{GATE_ARTIFACT}" ]; then set -- --derived-artifact="{GATE_ARTIFACT}" --clamp-log="build-group-gate-{GROUP}:<attempt>"; fi
-   "{BKIT}" steps finish --workflow=build --step=build-group-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify:current --group={GROUP} "$@" --number=8 --post --title="Group Gate" --message="chore({FID}): group-gate group {GROUP} attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-group-gate --file="{STATUS}" --attempt-of=build-plan-verify:current --group={GROUP} "$@" --number=8 --post --title="Group Gate" --message="chore({FID}): group-gate group {GROUP} attempt <attempt>"
    ```
 9. Route the recorded round:
    ```bash
@@ -1049,13 +1049,13 @@ This step checks the whole feature against the plan after the last group, and ag
    "{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since=feature-base --since-pass-of=build-holistic-gate,build-holistic-gate-fix --log="{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=build --step=build-holistic-gate --attempt={HOLISTIC_ATTEMPT}
    ```
    Route:
-   - **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT`, `scope` as `TEST_SCOPE` and `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 5.
+   - **If** exit 0 **or** 1 → hold `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 5.
    - **Else** → **Failure Path**.
 5. Finish:
    ```bash
    set --
    if [ -n "{GATE_ARTIFACT}" ]; then set -- --derived-artifact="{GATE_ARTIFACT}" --clamp-log="build-holistic-gate:<attempt>"; fi
-   "{BKIT}" steps finish --workflow=build --step=build-holistic-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify-holistic:current "$@" --number=10 --post --title="Holistic Gate" --message="chore({FID}): holistic-gate attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-holistic-gate --file="{STATUS}" --attempt-of=build-plan-verify-holistic:current "$@" --number=10 --post --title="Holistic Gate" --message="chore({FID}): holistic-gate attempt <attempt>"
    ```
 6. Route the recorded round:
    ```bash
@@ -1190,14 +1190,12 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    "{BKIT}" tests run --gate=bkit:gate:static-unit-integration --gate=bkit:gate:static-unit --log="{OUTBOX}/run-tests-{TEST_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/run-tests-{TEST_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=build --step=build-run-tests --attempt={TEST_ATTEMPT}
    ```
-   Hold `scope` as `TEST_SCOPE` and `failures` as `TEST_FAILURES`.
-   Decide `TEST_VERDICT`:
-   - **If** exit 0 → `TEST_VERDICT` = PASS.
-   - **If** exit 1 → `TEST_VERDICT` = FAIL.
+   Route:
+   - **If** exit 0 **or** 1 → sub-step 3.
    - **Else** → **Failure Path**.
-3. Finish — `{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null (count unknown):
+3. Finish:
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-run-tests --file="{STATUS}" --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --attempt=next --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/run-tests-<attempt>.md" --clamp-log="build-run-tests:<attempt>" --number=12 --post --title="Run Tests" --message="chore({FID}): run-tests attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-run-tests --file="{STATUS}" --attempt=next --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/run-tests-<attempt>.md" --clamp-log="build-run-tests:<attempt>" --number=12 --post --title="Run Tests" --message="chore({FID}): run-tests attempt <attempt>"
    ```
 4. Route the recorded round:
    ```bash

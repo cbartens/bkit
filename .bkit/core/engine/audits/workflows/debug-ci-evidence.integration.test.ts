@@ -210,7 +210,6 @@ reject("unsupported fixture endpoint "+endpoint);
     CI_TEST_FLAGS: "",
     GATE_FLAGS: "",
     TEST_SOURCE: "ci",
-    FAILURES_FLAG: "",
     CLAMP_FLAG: "",
     TEST_VERDICT: "FAIL",
     TEST_SCOPE: "ci:123",
@@ -309,11 +308,9 @@ reject("unsupported fixture endpoint "+endpoint);
     vars.TEST_ARTIFACT_FLAG = vars.TEST_SOURCE === "ci" ? "--artifact" : "--derived-artifact";
     vars.TEST_SCOPE = result.json.scope;
     vars.TEST_VERDICT = result.json.verdict;
-    vars.FAILURES_FLAG = "";
-    if (result.json.failures !== null) vars.FAILURES_FLAG = `--failures=${result.json.failures}`;
     vars.CLAMP_FLAG = "";
     if (result.json.source === "local")
-      vars.CLAMP_FLAG = `--clamp-log=debug-run-tests:${vars.DEBUG_ATTEMPT}`;
+      vars.CLAMP_FLAG = `--clamp-log=debug-run-tests:${vars.NORMAL_ATTEMPT}`;
     return result;
   };
   const finishRound = () => execute(3, "steps finish");

@@ -587,6 +587,13 @@ export const ROW_FIELDS = {
     "ship/ship-summary": ["attempt"],
     "ship/ship-merge-pr": ["attempt"],
 };
+/** The test steps, keyed `workflow/step`, whose result `steps finish` reads from the `test-run` row. */
+export const TEST_RUN_STEPS = new Set([
+    "build/build-group-gate",
+    "build/build-holistic-gate",
+    "build/build-run-tests",
+    "debug/debug-run-tests",
+]);
 /** The required fields missing (absent or empty) from a row. */
 export function missingRowFields(workflow, step, row) {
     return (ROW_FIELDS[`${workflow}/${step}`] ?? []).filter((k) => row[k] === undefined || row[k] === null || row[k] === "");
@@ -1453,6 +1460,20 @@ function refreshGraph(ctx, top, step) {
     }
     return { refused: null, snapshot: graphBefore };
 }
+/** The latest `test-run` row for `step` and `attempt` in `workflow`'s active run. */
+function latestTestRun(file, workflow, step, attempt) {
+    if (!fs.existsSync(file))
+        return undefined;
+    const rows = readStatusRows(file);
+    const start = rows.map((r) => r.type === "workflow-started" && r.workflow === workflow);
+    return rows
+        .slice(start.lastIndexOf(true) + 1)
+        .filter((r) => r.type === "test-run" &&
+        r.workflow === workflow &&
+        r.step === step &&
+        r.attempt === attempt)
+        .at(-1);
+}
 async function finish(ctx) {
     let graphSnapshot = null;
     let graphCommitted = false;
@@ -1515,7 +1536,20 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
             throw new CommandError(EXIT.USAGE, `--count-field "${spec}" must be key=<counter>`);
         extras[spec.slice(0, eq)] = derivedCounter(ctx.cwd, file, workflow, spec.slice(eq + 1), group);
     }
-    const scope = str(f.scope);
+    let scope = str(f.scope);
+    const testStep = TEST_RUN_STEPS.has(`${workflow}/${step}`);
+    if (testStep) {
+        const overrides = [
+            ...(f.verdict === undefined ? [] : ["--verdict"]),
+            ...(f.scope === undefined ? [] : ["--scope"]),
+            ...("scope" in extras ? ["--field=scope=..."] : []),
+            ...(f.failures === undefined ? [] : ["--failures"]),
+        ];
+        if (overrides.length > 0)
+            throw new CommandError(EXIT.USAGE, `${step} reads the verdict, scope and failures from its test-run row; drop ${overrides.join(", ")}`);
+        if (step === "build-group-gate" && group === undefined)
+            throw new CommandError(EXIT.USAGE, `--group is required to finish ${step}`);
+    }
     if (scope !== undefined)
         extras.scope = scope;
     const requiredDerived = list(f.requiredDerivedArtifact).map((a) => fill(a, attempt));
@@ -1727,6 +1761,32 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
     else if (verdict !== undefined && !allowed.includes(verdict)) {
         throw new CommandError(EXIT.USAGE, `--verdict must be ${allowed.join("|")}`);
     }
+    const clampLog = str(f.clampLog);
+    const evidenceStep = testStep
+        ? step === "build-group-gate"
+            ? `${step}-${group}`
+            : step
+        : workflow === "build" && clampLog !== undefined
+            ? fill(clampLog, attempt).split(":")[0]
+            : step;
+    if (testStep &&
+        clampLog !== undefined &&
+        fill(clampLog, attempt) !== `${evidenceStep}:${attempt}`)
+        throw new CommandError(EXIT.USAGE, `${step} needs --clamp-log=${evidenceStep}:${attempt ?? ATTEMPT_TOKEN}, got ${fill(clampLog, attempt)}`);
+    const round = testStep || clampLog !== undefined
+        ? latestTestRun(file, workflow, evidenceStep, attempt)
+        : undefined;
+    if (testStep) {
+        if (round === undefined ||
+            (round.verdict !== "PASS" && round.verdict !== "FAIL") ||
+            typeof round.scope !== "string" ||
+            round.scope === "")
+            throw new CommandError(EXIT.USAGE, `${step} needs a test-run row for ${evidenceStep}, attempt ${attempt ?? "none"}, with a PASS or FAIL verdict and a scope; the active run's is ${round === undefined ? "missing" : "malformed"}`);
+        verdict = round.verdict;
+        scope = round.scope;
+        extras.scope = scope;
+        failures = typeof round.failures === "number" ? round.failures : undefined;
+    }
     const mismatch = failuresProblem(verdict, failures);
     if (mismatch) {
         ctx.log(mismatch);
@@ -1902,27 +1962,12 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
         extras.reproduced = fields.Reproduced;
     if (workflow === "build" && step === "build-plan-verify" && fields.Loosened !== undefined)
         extras.loosened = fields.Loosened;
-    const clampLog = str(f.clampLog);
     if (clampLog !== undefined) {
         const [clampStep, clampAttempt] = fill(clampLog, attempt).split(":");
         const fid = path.basename(path.dirname(file));
         extras.clamped = readRecords(clampLogPath(ctx.cwd, fid, clampStep, positiveInt(clampAttempt, "clamp-log attempt")), (l) => ctx.log(`skipping a malformed clamp record: ${l}`));
     }
     if (clampLog !== undefined || (workflow === "debug" && step === "debug-run-tests")) {
-        const active = readRuns(file).at(-1);
-        const rows = readStatusRows(file);
-        const evidenceStep = workflow === "build" && clampLog !== undefined ? fill(clampLog, attempt).split(":")[0] : step;
-        const start = rows
-            .map((r, i) => (r.type === "workflow-started" && r.workflow === workflow ? i : -1))
-            .filter((i) => i >= 0)
-            .at(-1) ?? -1;
-        const round = rows
-            .slice(start + 1)
-            .reverse()
-            .find((r) => r.type === "test-run" &&
-            r.workflow === workflow &&
-            r.step === evidenceStep &&
-            r.attempt === attempt);
         if (round?.source === "local" && typeof round.artifact === "string") {
             const problem = artifactProblem(ctx.cwd, round.artifact);
             if (problem !== undefined || !allArtifacts.includes(round.artifact))
@@ -1930,6 +1975,7 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
         }
         if (workflow === "debug" && step === "debug-run-tests") {
             if (extras.source === "ci" || round?.source === "ci") {
+                const active = readRuns(file).at(-1);
                 const matching = active?.workflow === "debug" &&
                     active.status === "IN_PROGRESS" &&
                     round &&
@@ -1937,17 +1983,12 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
                     extras.source === "ci" &&
                     extras.ciGeneration === active.ciGeneration &&
                     verdict === "FAIL" &&
-                    (typeof round.failures === "number"
-                        ? failures === round.failures
-                        : failures === undefined) &&
-                    extras.scope === round.scope &&
                     artifacts.includes(String(round.artifact));
                 if (!matching)
                     throw new CommandError(EXIT.USAGE, "CI evidence does not match the active selection");
                 delete extras.clamped;
             }
-            else if ((clampLog !== undefined || round !== undefined) &&
-                (!Array.isArray(extras.clamped) || extras.clamped.length === 0)) {
+            else if (!Array.isArray(extras.clamped) || extras.clamped.length === 0) {
                 throw new CommandError(EXIT.USAGE, "local test completion needs clamp evidence");
             }
         }
@@ -2834,10 +2875,14 @@ export const stepsCommand = {
                 {
                     name: "verdict",
                     type: "string",
-                    help: "the verdict, when no --agent reads it (checked against --allowed)",
+                    help: "the verdict, when no --agent reads it (checked against --allowed); refused on a test step, which reads its test-run row",
                 },
                 { name: "allowed", type: "string", help: "allowed --verdict values, comma-separated" },
-                { name: "failures", type: "string", help: "failure count, when no --agent reads it" },
+                {
+                    name: "failures",
+                    type: "string",
+                    help: "failure count, when no --agent reads it; refused on a test step, which reads its test-run row",
+                },
                 {
                     name: "attempt",
                     type: "string",
@@ -2855,7 +2900,11 @@ export const stepsCommand = {
                     help: "key=<step>:<next|current|count>[:all] — a row field holding another counter; :all counts every run",
                 },
                 GROUP_FLAG,
-                { name: "scope", type: "string", help: "test scope: row field scope, comment Scope" },
+                {
+                    name: "scope",
+                    type: "string",
+                    help: "test scope: row field scope, comment Scope; refused on a test step, which reads its test-run row",
+                },
                 {
                     name: "field",
                     type: "string",

@@ -681,7 +681,7 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
   - Before the branches of a step that routes on the answer, say that a reply naming a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
   - Example (`bkit-debug.md` § Loop Question): the count did not fall.
     ```markdown
-    **Q1 — Fix:** The count did not fall between the first and the last round (4 → 4). Stop here instead of trying again?
+    **Q1 — Fix:** The count did not fall since the previous round (4 → 4). Stop here instead of trying again?
     A) Stop — the run ends here with a handover; the next run resumes here
     B) Try again — another round runs with the same limit
     Recommended: A) Stop — another round is unlikely to change a count that stayed at 4

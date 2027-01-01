@@ -448,9 +448,9 @@ $ARGUMENTS
    - **If** exit 1 → `TEST_VERDICT` = FAIL.
    - **If** exit 81 → end turn, re-run this block.
    - **Else** → **Failure Path**.
-2. Finish, with no commit: a `chore(...)` commit at HEAD would let a preview host's ignore rule cancel the preview, and the next step's commit carries the row. `{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null (count unknown): `{CLAMP_FLAG}` = `--clamp-log=debug-run-tests:{NORMAL_ATTEMPT}` only when `source` = `local`; otherwise empty:
+2. Finish, with no commit: a `chore(...)` commit at HEAD would let a preview host's ignore rule cancel the preview, and the next step's commit carries the row. `{CLAMP_FLAG}` = `--clamp-log=debug-run-tests:{NORMAL_ATTEMPT}` only when `source` = `local`; otherwise empty:
    ```bash
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-run-tests --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --field=source={TEST_SOURCE} --field=ciGeneration={CI_GENERATION} --attempt=next {TEST_ARTIFACT_FLAG}=docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md {CLAMP_FLAG} --commit=none --number=3 --post --title="Run Tests"
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-run-tests --field=source={TEST_SOURCE} --field=ciGeneration={CI_GENERATION} --attempt=next {TEST_ARTIFACT_FLAG}=docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md {CLAMP_FLAG} --commit=none --number=3 --post --title="Run Tests"
    ```
    Hold `attempt` as `NORMAL_ATTEMPT`.
 3. **If** `TEST_VERDICT` = PASS → route on the fix and reproduce rows in the active run:

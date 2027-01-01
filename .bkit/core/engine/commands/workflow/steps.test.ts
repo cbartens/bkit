@@ -19,6 +19,7 @@ import {
   EXIT_SOURCE_TOUCHED,
   EXIT_TESTS_TOUCHED,
   ROW_FIELDS,
+  TEST_RUN_STEPS,
   generateFailure,
   headerDeclaration,
   placeholderLines,
@@ -1216,8 +1217,6 @@ function ciFinishFixture() {
     "--workflow=debug",
     "--step=debug-run-tests",
     "--attempt=1",
-    "--verdict=FAIL",
-    "--scope=ci:123",
     `--artifact=${artifact}`,
     "--field=source=ci",
     "--field=ciGeneration=1",
@@ -1266,9 +1265,6 @@ function localFinishFixture(workflow = "debug", step = "debug-run-tests") {
     `--workflow=${workflow}`,
     `--step=${step}`,
     "--attempt=1",
-    "--verdict=PASS",
-    "--failures=0",
-    `--scope=${row.scope}`,
     `--derived-artifact=${artifact}`,
     "--field=source=local",
     `--clamp-log=${step}:1`,
@@ -1338,14 +1334,14 @@ describe("test-round completion evidence", () => {
   });
 
   it("requires local evidence for the Build producer named by its clamp log", async () => {
-    for (const [producer, finish] of [
-      ["build-group-gate-1", "build-group-gate"],
-      ["build-group-gate-1-fix", "build-group-gate"],
-      ["build-holistic-gate", "build-holistic-gate"],
-      ["build-run-tests", "build-run-tests"],
+    for (const { producer, finish, extra } of [
+      { producer: "build-group-gate-1", finish: "build-group-gate", extra: ["--group=1"] },
+      { producer: "build-holistic-gate", finish: "build-holistic-gate", extra: [] },
+      { producer: "build-run-tests", finish: "build-run-tests", extra: [] },
     ]) {
       const local = localFinishFixture("build", producer);
       local.args.splice(local.args.indexOf(`--step=${producer}`), 1, `--step=${finish}`);
+      local.args.push(...extra);
       const present = await run(local.cwd, local.args);
       expect(present.code, producer).toBe(0);
       fs.unlinkSync(path.join(local.cwd, local.artifact));
@@ -1354,16 +1350,44 @@ describe("test-round completion evidence", () => {
     }
   });
 
+  it("refuses a group gate finish backed only by its fix run's test row", async () => {
+    // The fix run's row belongs to another step, so it is no evidence for the group gate.
+    const local = localFinishFixture("build", "build-group-gate-1-fix");
+    local.args.splice(
+      local.args.indexOf("--step=build-group-gate-1-fix"),
+      1,
+      "--step=build-group-gate",
+    );
+    local.args.push("--group=1");
+    const result = await run(local.cwd, local.args);
+    expect(result.code, result.err).toBe(2);
+    expect(fs.readFileSync(path.join(local.cwd, "logs/status.jsonl"), "utf-8")).toBe(local.status);
+  });
+
   it("finishes an empty changed test scope with no named artifact", async () => {
     const cwd = repo();
     write(
       cwd,
       "logs/status.jsonl",
-      JSON.stringify({
-        type: "workflow-started",
-        workflow: "build",
-        at: "2026-10-01T00:00:00Z",
-      }) + "\n",
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-group-gate-1",
+          at: "2026-10-01T00:00:01Z",
+          attempt: 1,
+          run: 1,
+          source: "local",
+          verdict: "PASS",
+          exitCode: 0,
+          failures: 0,
+          scope: "pnpm bkit:gate:changed (0 changed files)",
+          log: "logs/local.log",
+        },
+      ]
+        .map((value) => JSON.stringify(value))
+        .join("\n") + "\n",
     );
     const result = await run(cwd, [
       "steps",
@@ -1373,8 +1397,6 @@ describe("test-round completion evidence", () => {
       "--step=build-group-gate",
       "--group=1",
       "--attempt=1",
-      "--verdict=PASS",
-      "--scope=none",
       "--derived-artifact=logs/absent.md",
       "--clamp-log=build-group-gate-1:1",
       "--commit=none",
@@ -1414,7 +1436,7 @@ describe("test-round completion evidence", () => {
     const counted = ciFinishFixture();
     counted.row.failures = 2;
     counted.save();
-    const finished = await run(counted.cwd, [...counted.args, "--failures=2"]);
+    const finished = await run(counted.cwd, counted.args);
     expect(finished.code).toBe(0);
     expect(finished.json.row).toMatchObject({ step: "debug-run-tests", source: "ci", failures: 2 });
     expect(stepDone(counted)).toBe(true);
@@ -1470,9 +1492,6 @@ describe("test-round completion evidence", () => {
       "--workflow=debug",
       "--step=debug-run-tests",
       "--attempt=1",
-      "--verdict=PASS",
-      "--failures=0",
-      "--scope=pnpm bkit:gate:static-unit",
       "--artifact=logs/local-round-1.md",
       "--field=source=local",
       "--clamp-log=debug-run-tests:1",
@@ -2085,9 +2104,11 @@ function workflowRowFields(texts: string[] = shippedWorkflows()): Record<string,
       const workflow = /--workflow=([a-z]+)/.exec(line)?.[1];
       const step = /--step=([a-z0-9-]+)/.exec(line)?.[1];
       if (!workflow || !step) continue;
+      // `steps finish` takes a test step's scope from its test-run row, not from a flag.
+      const derived = / steps finish /.test(line) && TEST_RUN_STEPS.has(`${workflow}/${step}`);
       const fields = [
         /--attempt(-of)?[= ]/.test(line) ? "attempt" : "",
-        /--field="?scope=|--scope=/.test(line) ? "scope" : "",
+        derived || /--field="?scope=|--scope=/.test(line) ? "scope" : "",
       ].filter(Boolean);
       if (fields.length) written[`${workflow}/${step}`] = fields;
     }
@@ -2139,16 +2160,33 @@ describe("bkit steps gate checks attempt / scope where the step writes them", ()
         "--file=logs/status.jsonl",
         "--workflow=build",
         "--step=build-holistic-gate",
-        "--verdict=FAIL",
         "--attempt=2",
         "--commit=none",
         ...extra,
       ]);
-    const unscoped = await finish();
-    expect(unscoped.code).not.toBe(0);
-    expect(`${unscoped.err} ${JSON.stringify(unscoped.json)}`).toContain("row would miss scope");
-    const r = await finish("--scope=pnpm bkit:gate:changed");
-    expect(r.code).toBe(0);
+    const unrecorded = await finish();
+    expect(unrecorded.code).toBe(2);
+    expect(unrecorded.err).toContain("test-run");
+    write(
+      cwd,
+      "logs/status.jsonl",
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-holistic-gate",
+          at: "2026-10-01T00:00:01Z",
+          attempt: 2,
+          verdict: "FAIL",
+          scope: "pnpm bkit:gate:changed",
+        },
+      ]
+        .map((value) => JSON.stringify(value))
+        .join("\n") + "\n",
+    );
+    const r = await finish();
+    expect(r.code, r.err).toBe(0);
     expect(r.json.row).toMatchObject({
       step: "build-holistic-gate",
       attempt: 2,
@@ -5897,30 +5935,51 @@ describe("bkit steps finish — the attempt matches the saved artifacts", () => 
     "--file=logs/status.jsonl",
     "--workflow=build",
     "--step=build-group-gate",
-    "--verdict=PASS",
-    "--scope=unit",
     "--group=3",
     "--artifact=logs/gate-3-<attempt>.md",
     "--message=chore(1-x): group-gate group 3 attempt <attempt>",
   ];
   const gate = (cwd: string, attempt: number) =>
     write(cwd, `logs/gate-3-${attempt}.md`, `Verdict: PASS\n\n<!-- verdict:end -->\n`);
+  /** The active build run with group 3's gate result for `attempt`; returns the file's text. */
+  const seedRun = (cwd: string, attempt: number, started: Record<string, unknown> = {}) => {
+    const text =
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-01-01T00:00:00Z", ...started },
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-group-gate-3",
+          at: "2026-01-01T00:00:01Z",
+          attempt,
+          verdict: "PASS",
+          failures: 0,
+          scope: "unit",
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n";
+    write(cwd, "logs/status.jsonl", text);
+    return text;
+  };
 
   it("refuses (exit 12) an attempt below the highest saved artifact, writing nothing", async () => {
     const cwd = repo();
     for (const n of [2, 3, 6]) gate(cwd, n);
+    const status = seedRun(cwd, 2);
     const head = git(cwd, "rev-parse", "HEAD");
     const r = await run(cwd, [...GATE, "--attempt=2"]);
     expect(r.code).toBe(12);
     expect(r.json.later).toEqual(["logs/gate-3-3.md", "logs/gate-3-6.md"]);
     expect(r.err).toContain("logs/gate-3-6.md");
-    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")).toBe(status);
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 
   it("passes the highest saved attempt, and ignores another group's artifacts", async () => {
     const cwd = repo();
     for (const n of [1, 2]) gate(cwd, n);
+    seedRun(cwd, 2);
     write(cwd, "logs/gate-13-5.md", "Verdict: PASS\n\n<!-- verdict:end -->\n");
     expect((await run(cwd, [...GATE, "--attempt=2"])).code).toBe(0);
   });
@@ -5930,16 +5989,7 @@ describe("bkit steps finish — the attempt matches the saved artifacts", () => 
     gate(cwd, 4);
     git(cwd, "add", "-A");
     git(cwd, "commit", "-q", "-m", "an earlier run");
-    write(
-      cwd,
-      "logs/status.jsonl",
-      `${JSON.stringify({
-        type: "workflow-started",
-        workflow: "build",
-        at: "2026-01-01T00:00:00Z",
-        parentSha: git(cwd, "rev-parse", "HEAD"),
-      })}\n`,
-    );
+    seedRun(cwd, 1, { parentSha: git(cwd, "rev-parse", "HEAD") });
     gate(cwd, 1);
     expect((await run(cwd, [...GATE, "--attempt=1"])).code).toBe(0);
   });

@@ -776,11 +776,13 @@ describe("gate logs", () => {
   it.each(["build", "debug"])(
     "%s routes the test failures on the engine's count, never a count from the log",
     (name) => {
-      const text = workflow(name);
-      expect(text).toContain("`failures` as `TEST_FAILURES`");
-      expect(text).toContain(
-        "`{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null",
+      const finishes = commandLines(workflow(name), "steps finish").filter((line) =>
+        line.includes(`--step=${name}-run-tests `),
       );
+      expect(finishes).toHaveLength(1);
+      // `steps finish` reads the count from the test-run row, so the call passes none.
+      expect(finishes[0]).not.toMatch(/--failures\b|FAILURES/);
+      expect(workflow(name)).not.toContain("{FAILURES_FLAG}");
     },
   );
 });
@@ -908,32 +910,31 @@ describe("resume facts", () => {
       const finish = [...build.matchAll(/```bash\n([\s\S]*?)```/g)]
         .map((match) => match[1]!)
         .find((block) => block.includes(`steps finish --workflow=build --step=${finishStep} `))!;
-      const args = (artifact: string, scope: string) =>
+      const args = (artifact: string) =>
         execFileSync(
           "sh",
           [
             "-ec",
-            `capture() { printf '%s\\n' "$@"; }\n${finish.replaceAll("{BKIT}", "capture").replaceAll("{GATE_ARTIFACT}", artifact).replaceAll("{TEST_SCOPE}", scope)}`,
+            `capture() { printf '%s\\n' "$@"; }\n${finish.replaceAll("{BKIT}", "capture").replaceAll("{GATE_ARTIFACT}", artifact)}`,
           ],
           { encoding: "utf8" },
         )
           .trimEnd()
           .split("\n");
-      const emptyScope = "changed (0 changed files)";
-      const empty = args("", emptyScope);
-      expect.soft(empty).toContain(`--scope=${emptyScope}`);
+      const empty = args("");
+      expect.soft(empty).toContain(`--step=${finishStep}`);
       expect
         .soft(empty.filter((arg) => /^--(?:derived-artifact|clamp-log)=/.test(arg)))
         .toEqual([]);
-      const newScope = "changed (1 changed file)";
-      const fresh = args("fresh gate.md", newScope);
+      const fresh = args("fresh gate.md");
       expect(fresh).toEqual(
         expect.arrayContaining([
-          `--scope=${newScope}`,
           "--derived-artifact=fresh gate.md",
           `--clamp-log=${step}:<attempt>`,
         ]),
       );
+      // The result comes from this run's test-run row, never from a flag.
+      expect(fresh.filter((arg) => /^--(?:verdict|scope|failures)=/.test(arg))).toEqual([]);
       expect(build.slice(build.indexOf(run), build.indexOf(finish))).toMatch(
         /`artifact` as `GATE_ARTIFACT` \(empty when null\)/,
       );

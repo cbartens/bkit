@@ -47,6 +47,7 @@ import {
 } from "../../shared/settings.js";
 import { DECISION_STEP } from "../../shared/decision-order.js";
 import { oneLine } from "../../shared/text.js";
+import { FAILED_TESTS_CAP } from "./junit.js";
 import { findLoopByCheckFix, LOOPS, type FixLoop } from "./loop-defs.js";
 import {
   checkoutOf,
@@ -685,24 +686,14 @@ export function loopTrend(
   return "stuck";
 }
 
-/**
- * The failing tests of the latest `test-run` row for `step` and `attempt` in `workflow`'s
- * active run. `ran` is false when no row exists (the gate did not run: not run, never 0);
- * `failures` is null when unknown (no count, or red with 0 counted failures) and 0 only for a
- * row that counted 0.
- */
-function gateFailuresOf(
-  file: string,
-  workflow: string,
-  step: string,
-  attempt: number | undefined,
-): { ran: boolean; failures: number | null } {
+/** The latest `test-run` row for `step` and `attempt` in `workflow`'s active run. */
+function testRunOf(file: string, workflow: string, step: string, attempt: number | undefined) {
   const rows = readStatusRows(file);
   let start = -1;
   rows.forEach((r, i) => {
     if (r.type === "workflow-started" && r.workflow === workflow) start = i;
   });
-  const row = rows
+  return rows
     .slice(start + 1)
     .filter(
       (r) =>
@@ -712,6 +703,20 @@ function gateFailuresOf(
         r.attempt === attempt,
     )
     .at(-1);
+}
+
+/**
+ * The failing tests of `testRunOf`'s row. `ran` is false when no row exists (the gate did not
+ * run: not run, never 0); `failures` is null when unknown (no count, or red with 0 counted
+ * failures) and 0 only for a row that counted 0.
+ */
+function gateFailuresOf(
+  file: string,
+  workflow: string,
+  step: string,
+  attempt: number | undefined,
+): { ran: boolean; failures: number | null } {
+  const row = testRunOf(file, workflow, step, attempt);
   if (row === undefined) return { ran: false, failures: null };
   const failures = row.failures;
   if (typeof failures !== "number") return { ran: true, failures: null };
@@ -779,6 +784,19 @@ export interface LoopProgress {
 }
 
 /**
+ * The tests a `test-run` row says were failing: none for a PASS, and undefined when there is no
+ * row or a red row names no test.
+ */
+function failingTests(row: ReturnType<typeof testRunOf>): string[] | undefined {
+  if (row?.verdict === "PASS") return [];
+  return Array.isArray(row?.failedTests)
+    ? row.failedTests.filter((t): t is string => typeof t === "string")
+    : undefined;
+}
+
+const newTestsFailed = (n: number) => `${n} new test${n === 1 ? "" : "s"} failed`;
+
+/**
  * A fix loop's progress in the active run: `check` counts problems, `fix` fixes them. With
  * `sinceClean`, only the rounds after `check`'s last clean round: a loop that reopens. With
  * `gate` (a step prefix, e.g. `build-group-gate`), each round also counts the failing tests
@@ -786,8 +804,9 @@ export interface LoopProgress {
  * not run (unknown, never 0) with no row, and unknown (null) when that row's count is null or
  * the row is red with 0 counted failures. A round is clean only when its gate also counted 0,
  * so a clean verify with no gate row (not run) is not clean once the gate ran in any round, and
- * a `sinceClean` loop never closes on a gate that did not run. Only rounds with the same scope and the same gate state
- * (ran or not) are compared.
+ * a `sinceClean` loop never closes on a gate that did not run. The last round is compared with the
+ * previous one that had the same scope and the same gate state (ran or not): by the names of the
+ * failing tests where the test step or gate recorded them, else by the problem counts.
  */
 export function loopProgress(
   file: string,
@@ -837,8 +856,7 @@ export function loopProgress(
     last === undefined
       ? []
       : rounds.filter((r, i) => r.scope === last.scope && gateRan[i] === gateRan[lastIndex]);
-  const first = comparable[0];
-  const prev = comparable.length >= 3 ? comparable.at(-2) : undefined;
+  const prev = comparable.at(-2);
   const isHexSha = (sha: unknown): sha is string =>
     typeof sha === "string" && /^[0-9a-f]{7,64}$/i.test(sha);
   const sourceChanged = (fromSha: unknown, toSha: unknown): boolean | null => {
@@ -893,49 +911,87 @@ export function loopProgress(
     const normalize = (text: string) => text.replace(/^(\s*- )\[[ xX]\]/gm, "$1[ ]");
     return normalize(before.stdout) !== normalize(after.stdout);
   };
-  let latestUnchanged = false;
-  if (first && last && first !== last) {
-    codeChanged = changed(first, last);
-    if (codeChanged !== false && prev && changed(prev, last) === false) {
-      codeChanged = false;
-      latestUnchanged = true;
-    }
-  }
-  const sameScope = first !== undefined && last !== undefined && first !== last;
-  const incomparable = rounds.length >= 2 && !sameScope;
+  if (prev && last) codeChanged = changed(prev, last);
+  const incomparable = rounds.length >= 2 && prev === undefined;
   const gateMixed = incomparable && rounds.slice(0, -1).some((r) => r.scope === last?.scope);
   const differentScopes = incomparable && !gateMixed;
+  const testStep =
+    gateStep ?? (check === "build-run-tests" || check === "debug-run-tests" ? check : undefined);
+  const testRowOf = (r: Step | undefined) =>
+    r === undefined || testStep === undefined || (gateStep !== undefined && !gateRan[lastIndex])
+      ? undefined
+      : testRunOf(file, workflow, testStep, r.attempt);
+  const prevRow = testRowOf(prev);
+  const lastRow = testRowOf(last);
+  const prevTests = failingTests(prevRow);
+  const lastTests = last !== undefined && clean(last) ? [] : failingTests(lastRow);
+  // Whether the two rounds are judged by test names: the previous round named its failing
+  // tests, or it passed and the last one is red.
+  const byNames = prevTests !== undefined && (prevTests.length > 0 || lastRow?.verdict === "FAIL");
+  const fixed = byNames && lastTests ? prevTests.filter((t) => !lastTests.includes(t)).length : 0;
+  const added = byNames && lastTests ? lastTests.filter((t) => !prevTests.includes(t)).length : 0;
+  // A name missing from a cut list may have moved past the cut, not passed.
+  const cut = fixed > 0 && lastRow?.failedTestsTruncated === true && (lastTests?.length ?? 0) > 0;
+  // The previous round was red outside any named test, and this one names its results.
+  const recovered =
+    prevRow?.verdict === "FAIL" &&
+    prevTests === undefined &&
+    lastTests !== undefined &&
+    (lastTests.length > 0 || lastRow?.verdict === "PASS");
+  const compare = (from: Step, to: Step): LoopTrend => {
+    const progressed = codeChanged !== false ? "closing" : "stuck";
+    if (byNames) {
+      if (lastTests === undefined || cut) return "unknown";
+      if (fixed > 0) return progressed;
+      if (added > 0) return "worse";
+      if (from.failures === undefined || to.failures === undefined) return "unknown";
+      // The same tests fail: a gated round can still close verify gaps.
+      return gateStep === undefined ? "stuck" : loopTrend([from, to], codeChanged);
+    }
+    return recovered ? progressed : loopTrend([from, to], codeChanged);
+  };
   const trend: LoopTrend =
-    rounds.length < 2
-      ? "first-round"
-      : incomparable
-        ? "unknown"
-        : loopTrend([first as Step, last as Step], codeChanged);
+    rounds.length < 2 ? "first-round" : prev && last ? compare(prev, last) : "unknown";
   const countOf = (r: Step | undefined) => (r?.failures === undefined ? "?" : String(r.failures));
-  const pairCounts = `${countOf(first)} → ${countOf(last)}`;
-  const firstFailures = first?.failures;
-  const lastFailures = last?.failures;
+  const pairCounts = `${countOf(prev)} → ${countOf(last)}`;
+  const countFell =
+    prev?.failures !== undefined && last?.failures !== undefined && last.failures < prev.failures;
+  const fixedLine = `${fixed} of ${prevTests?.length} failing test${prevTests?.length === 1 ? "" : "s"} from the previous round now pass${fixed === 1 ? "es" : ""}`;
   let trendLine: string;
   if (trend === "first-round") trendLine = "This was the first round, so there is no trend yet.";
   else if (gateMixed)
     trendLine = `The gate ran in only some of the rounds (${gateRan.map((g) => (g ? "ran" : "not run")).join(" → ")}), so their counts cannot be compared.`;
   else if (differentScopes)
     trendLine = `The rounds ran different tests (${scopeText(rounds[0]?.scope)}, then ${scopeText(last?.scope)}), so their counts cannot be compared.`;
+  else if (cut)
+    trendLine = `The list of failing tests was cut at ${FAILED_TESTS_CAP} names, so bkit cannot tell which tests were fixed.`;
   else if (trend === "unknown")
-    trendLine = `A round recorded no count (${rounds.map(countOf).join(" → ")}), so progress cannot be judged.`;
+    trendLine =
+      prev?.failures === undefined || last?.failures === undefined
+        ? `A round recorded no count (${rounds.map(countOf).join(" → ")}), so progress cannot be judged.`
+        : `The latest round failed without naming a failing test (${pairCounts}), so progress cannot be judged.`;
   else if (trend === "closing")
-    trendLine = `The count fell between the first and the last round (${pairCounts}), and the code changed.`;
+    trendLine =
+      fixed > 0
+        ? `${fixedLine} and ${newTestsFailed(added)} (${pairCounts}), and the code changed.`
+        : recovered
+          ? `The previous round failed without naming a test and this one names its results (${pairCounts}), and the code changed.`
+          : `The count fell since the previous round (${pairCounts}), and the code changed.`;
   else if (trend === "worse")
-    trendLine = `The count rose between the first and the last round (${pairCounts}).`;
-  else if (
-    firstFailures !== undefined &&
-    lastFailures !== undefined &&
-    lastFailures < firstFailures
-  )
-    trendLine = latestUnchanged
-      ? `The count fell (${pairCounts}), but no source code changed on the latest round.`
-      : `The count fell (${pairCounts}), but no source code changed between the rounds.`;
-  else trendLine = `The count did not fall between the first and the last round (${pairCounts}).`;
+    trendLine =
+      added > 0
+        ? `No failing test from the previous round now passes and ${newTestsFailed(added)} (${pairCounts}).`
+        : `The count rose since the previous round (${pairCounts}).`;
+  else if (codeChanged === false)
+    trendLine =
+      fixed > 0
+        ? `${fixedLine} (${pairCounts}), but no source code changed.`
+        : countFell
+          ? `The count fell since the previous round (${pairCounts}), but no source code changed.`
+          : `The count did not fall since the previous round (${pairCounts}), and no source code changed.`;
+  else if (countFell)
+    trendLine = `No failing test from the previous round now passes (${pairCounts}).`;
+  else trendLine = `The count did not fall since the previous round (${pairCounts}).`;
   const span =
     rounds[0] && last && rounds.length > 1
       ? (Date.parse(last.at) - Date.parse(rounds[0].at)) / 60000 / (rounds.length - 1)
@@ -1726,7 +1782,7 @@ export const countersCommand: CommandSpec = {
         gateCounts:
           "the group gate's failing tests after each round, e.g. 3 → 3; a round whose gate did not run reads ? (absent without a gate)",
         codeChanged:
-          "source changed between the compared rounds, the earliest and the last that ran the same tests (same scope) (null when git cannot tell)",
+          "source changed between the compared rounds, the last one and the previous one that ran the same tests (same scope) (null when git cannot tell)",
         minutesPerRound: "average minutes between check rounds (null under two rounds)",
         trend:
           "first-round | closing | stuck | worse | unknown (a missing count, rounds of different scopes, or the gate ran in only some of the rounds)",
