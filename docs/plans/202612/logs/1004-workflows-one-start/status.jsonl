@@ -51,3 +51,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:18:38Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"5a49bbccca03f18c13942aeb29fa98370b3a6ed6a0ed37f2ef2e79c8be58e957","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8269939104","at":"2027-01-01T01:18:39Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-01T01:18:39Z","parentSha":"ce8e3fcc1f4638a92a14d3b7e071615bbafe7c00","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:18:48Z","noun":"branches","verb":"sync","flags":["merge-docs"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:18:48Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"c54846be55ac5f64f1bc20f5fed134d7b9251a65bb07b6024acfaf31cce16d5e","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8269941873","at":"2027-01-01T01:18:49Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-01T01:18:49Z","parentSha":"d1e31d6769c2ceaec922b71d1d43bf774e00dbd4","artifacts":[]}
