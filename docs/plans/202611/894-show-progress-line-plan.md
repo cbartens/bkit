@@ -130,6 +130,8 @@ When a build starts a task group, its chat shows the progress line for that grou
 
 - **Assumption:** #1073 has not landed when this is built, so the manager's text is in five `manage` files. → **If** it has landed, Task 3 changes `.bkit/core/workflows/bkit-manage.md` instead. Neither issue waits for the other.
 - **Assumption:** The manager can read each worker's run log on this machine. → For a cloud worker the line is as old as the last push.
+- **Decided (owner, 2027-01-01):** This issue shows the line that is hidden today when a task group starts, and has the manager read each worker's newest progress just before it reports. Nothing else.
+- **Decided (owner, 2027-01-01) — Q1, where the current line is printed:** in a new command, `bkit status progress`, as the owner first decided on [#948 — Show step progress and open questions as tracker labels](https://github.com/cbartens/bkit/issues/948) on 10 December 2026. #948 no longer builds it.
 - **Decided (owner, 2027-01-01) — Q1, where the current line is printed:** in a new command, `bkit status progress`, as the owner first decided on #948 on 10 December 2026. → #948 drops its Task 3, which would build the same command.
 
 ### 👤 ✅ Human Confirmation
