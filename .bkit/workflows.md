@@ -764,7 +764,7 @@ The percentage uses nearest-integer rounding, and the ten-cell bar uses nearest-
 
 A task group's start is a completion too: `/bkit-build` Step 7 records `build-group-start` and shows its line, whose percentage counts Step 7 as done.
 
-`bkit status progress --file={STATUS}` prints the line of the newest finished step of the latest run in that log. A setup step, which a resume runs again, counts only when no other step is done. The command works the line out from that step's row and the rows before it, the current plan's groups and the saved retry allowance. It writes nothing, and prints nothing when no step is done.
+`bkit status progress --file={STATUS}` prints the line of the newest finished step of one run in that log: the run with the newest start or finished step. A setup step, which a resume runs again, counts only when no other step is done. The command works the line out from that step's row and the rows before it, the current plan's groups and the saved retry allowance. It writes nothing, and prints nothing when no step is done.
 
 `steps gate --progress-number` explicitly renders a gate-only completion after validation, without appending a completion row. The five Step 1 gates use their feature, month and held lock; ship's Base Check and Re-validate gates use their status file and numbers 3 and 9. Their existing step validation remains in force. Gates without the flag remain read-only validation and print no progress line; ordinary command journaling still applies.
 

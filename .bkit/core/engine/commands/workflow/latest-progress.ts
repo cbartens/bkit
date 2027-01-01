@@ -2,6 +2,7 @@ import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { tsCompare, type WorkflowRun } from "../../ledgers/status.js";
 import { CommandError } from "../lib.js";
 import { checkoutRoot } from "./review-findings.js";
 import { EXIT_NO_STATUS, readRuns } from "./status.js";
@@ -22,14 +23,19 @@ function hasLog(file: string): boolean {
   return true;
 }
 
+/** The time of a run's newest step row, or of its start without one. */
+const lastRowAt = (run: WorkflowRun): string => run.steps.at(-1)?.at ?? run.startedAt;
+
 /**
- * The progress line of the newest finished step of the latest run in `file`, or null without one.
+ * The progress line of the newest finished step of the run in `file` with the newest start or step
+ * row, or null without one.
  * A setup step's line stands only when no other step is done, because a resume runs setup again.
  */
 export function latestProgress(file: string): string | null {
   if (!hasLog(file)) return null;
   const run = readRuns(file)
     .filter((item) => isResumable(item.workflow))
+    .sort((a, b) => tsCompare(lastRowAt(a), lastRowAt(b)))
     .at(-1);
   if (run === undefined || !isResumable(run.workflow)) return null;
   const table = WORKFLOW_STEPS[run.workflow];

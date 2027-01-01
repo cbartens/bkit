@@ -992,4 +992,16 @@ describe("bkit status progress after another workflow ran in between", () => {
       progressLine: "Progress: ████░░░░░░ 44% · Step 7/16 Plan Execute · Group 1 of 1",
     });
   });
+
+  it("status progress shows a newer run's own line while that run is still working", async () => {
+    const rows = [
+      ...setUp("build"),
+      done("build", "build-plan-tasks", { group: 1, verdict: "PASS" }),
+      started("plan"),
+      done("plan", "plan-generate"),
+    ];
+    expect(await progressOf(rows)).toEqual({
+      progressLine: "Progress: ████░░░░░░ 38% · Step 3/8 Generate Plan",
+    });
+  });
 });
