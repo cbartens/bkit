@@ -2,7 +2,7 @@
   "pinnedVersion": "6.4.0",
   "canonicalHashes": {
     ".cursor/mcp.json": "355e01cadabed3b924ebe339dc07ecbf7179397ebc9accf8618d5d7d6af6c438",
-    ".claude/settings.json": "2b1f2e2e253299128da80f7e6c3846a784e3af80223fa849d3df90ee7c4c2d7c",
+    ".claude/settings.json": "ec872645f413939ba19e772b64b16675e0633e18acf0a4738f6bb20fa2a7a0c5",
     "AGENTS.md": "7d613324e0056f521f4e10a6a2fd395e37b721210622c2138bcaef0abb7b7e37",
     "CLAUDE.md": "53037efeae1de1ba570c753ed8ed0e5a772b1914ed676d91315d505022699758",
     ".gitattributes": "dca245fc9d91bf0a6b7266e07c3325b44287adbfe1a9ca36e99785d4b44c1451",
@@ -208,7 +208,7 @@
     ".bkit/comparison.md": "1a108d1dde2ecaea73e9d83728dadc4d6b49270f26898c984cfdc291d4c8bca6",
     ".bkit/install.md": "4bd4bdbc9b99a18903e41cb77ba82af693983029c9ed9251a0b840db74b54ce4",
     ".bkit/jsonl.md": "36f4fc87e32e4778bf6ba3d3d6e78aa9c730ac0ff143335c1d280fa5eef6315f",
-    ".bkit/providers.md": "b339da51535aac7b785fb6cc4b055f7a8125b9a839a5dc16ccd242cb546368ab",
+    ".bkit/providers.md": "3fa9ff2f03e5bdf858785b1a763dff9c977fd728f3fa49250b69221f6a2fb5bb",
     ".bkit/prompts.md": "89aac58ab10524df8b557b4c9692106b9fac8ef24b51ade6a33ed5bf9d8849be",
     ".bkit/trackers.md": "f501a3a345e46aeefda36b5938843d2ac1bb765cb8f1ded3c77e30ae964f5d4d",
     ".bkit/workflows.md": "0bacefe896594de05897f15a4d1580cbbf8558d7587a09dd01dd351615e53e06",

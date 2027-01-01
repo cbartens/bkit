@@ -10518,7 +10518,7 @@ One `### {name}` section per pattern group: `- tier:`, `- rule:`, `- count:`, th
 
 - tier: deny
 - rule: destructive-git-prohibited, force-push
-- count: 45
+- count: 48
 
 ```text
 Bash(git push --force)
@@ -10542,16 +10542,19 @@ Bash(git push * --force-with-lease)
 Bash(git push * --force-with-lease *)
 Bash(git push * --force-if-includes)
 Bash(git push * --force-if-includes *)
-Bash(git push * -f*)
-Bash(git push * +*)
+Bash(git push * -f)
+Bash(git push* origin -f *)
+Bash(git push* origin +*)
 Bash(git -* push* --force)
 Bash(git -* push* --force *)
 Bash(git -* push* --force-with-lease)
 Bash(git -* push* --force-with-lease *)
 Bash(git -* push* --force-if-includes)
 Bash(git -* push* --force-if-includes *)
-Bash(git -* push* -f*)
-Bash(git -* push* +*)
+Bash(git -* push -f*)
+Bash(git -* push* -f)
+Bash(git -* push* origin -f *)
+Bash(git -* push* origin +*)
 Bash(git push* -uf*)
 Bash(git -* push* -uf*)
 Bash(git push* -vf*)

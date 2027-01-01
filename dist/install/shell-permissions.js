@@ -130,18 +130,23 @@ function claudePatternsForDenyRule(rule) {
         out.push(wrapClaudeBash(`git ${sub} * ${lf}`));
         out.push(wrapClaudeBash(`git ${sub} * ${lf} *`));
     }
+    // Claude checks some commands as one piece, so a short flag or refspec row is tied to
+    // `origin`, the subcommand or the end: a later `+` or `-f` in the command does not match.
     for (const sf of rule.shortFlags) {
-        out.push(wrapClaudeBash(`git ${sub} * -${sf}*`));
+        out.push(wrapClaudeBash(`git ${sub} * -${sf}`));
+        out.push(wrapClaudeBash(`git ${sub}* origin -${sf} *`));
     }
-    out.push(wrapClaudeBash(`git ${sub} * ${rule.refspecPrefix}*`));
+    out.push(wrapClaudeBash(`git ${sub}* origin ${rule.refspecPrefix}*`));
     for (const lf of rule.longFlags) {
         out.push(wrapClaudeBash(`git -* ${sub}* ${lf}`));
         out.push(wrapClaudeBash(`git -* ${sub}* ${lf} *`));
     }
     for (const sf of rule.shortFlags) {
-        out.push(wrapClaudeBash(`git -* ${sub}* -${sf}*`));
+        out.push(wrapClaudeBash(`git -* ${sub} -${sf}*`));
+        out.push(wrapClaudeBash(`git -* ${sub}* -${sf}`));
+        out.push(wrapClaudeBash(`git -* ${sub}* origin -${sf} *`));
     }
-    out.push(wrapClaudeBash(`git -* ${sub}* ${rule.refspecPrefix}*`));
+    out.push(wrapClaudeBash(`git -* ${sub}* origin ${rule.refspecPrefix}*`));
     for (const sf of rule.shortFlags) {
         for (const pfx of rule.clusterPrefixes) {
             out.push(wrapClaudeBash(`git ${sub}* -${pfx}${sf}*`));

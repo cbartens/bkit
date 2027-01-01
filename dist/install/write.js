@@ -542,6 +542,17 @@ export const RETIRED_SETTINGS_ENTRIES = [
         path: "permissions.deny",
         value: "Bash(pnpm bkit:text:ceiling raise:*)",
     },
+    // Shipped through v6.4.0: `*` matches any text, so these also refused ordinary pushes.
+    ...[
+        "Bash(git push * +*)",
+        "Bash(git -* push* +*)",
+        "Bash(git push * -f*)",
+        "Bash(git -* push* -f*)",
+    ].map((value) => ({
+        file: ".claude/settings.json",
+        path: "permissions.deny",
+        value,
+    })),
     // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
     {
         file: ".claude/settings.json",

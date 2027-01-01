@@ -1754,7 +1754,7 @@ it("an upgrade removes the four old force-push rows and keeps the person's rows"
 it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask and over-broad root row and the v6.3.0 text-ceiling deny", () => {
   const claudeRows = RETIRED_SETTINGS_ENTRIES.filter((e) => e.file === ".claude/settings.json");
   expect(claudeRows).toHaveLength(
-    12 + V620_CLAUDE_ASKS.length + OVER_BROAD_CLAUDE_ROOT_ROWS.length + 1,
+    12 + V620_CLAUDE_ASKS.length + OVER_BROAD_CLAUDE_ROOT_ROWS.length + 1 + 4,
   );
   const keys = claudeRows.map((e) => `${e.file}|${e.path}|${e.value}`);
   expect(keys).toEqual(
