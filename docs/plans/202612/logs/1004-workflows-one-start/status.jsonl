@@ -59,3 +59,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:19:00Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","number","post","title","comment-field","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"3cfb345e449cbbab37f8a013a0ea246125d422c30a7e8e8f8cf8edddf2a676ff","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8269945328","at":"2027-01-01T01:19:01Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2027-01-01T01:19:01Z","parentSha":"ffd5377d973fd9aeee2276200c8b1ed42f99d848","artifacts":[],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:19:04Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:19:04Z","noun":"plans","verb":"summary","flags":["plan","status","decision-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:19:12Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"01c873f0589e6c591c9ca3433f6a7b82b1ad17c0e57ffe7afd331a76000884dc","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8269948659","at":"2027-01-01T01:19:13Z"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:19:13Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:09Z","noun":"decisions","verb":"counts","flags":["decision"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:09Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:09Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:10Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:13Z","noun":"decisions","verb":"counts","flags":["decision"]}
+{"workflow":"build","at":"2027-01-01T01:20:13Z","file":"docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:14Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:20Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T01:20:20Z","reason":"decision"}
