@@ -20,6 +20,7 @@ import {
 } from "../lib.js";
 import { readBkitConfig, type BkitConfig } from "../../shared/settings.js";
 import { auditHeaderFields, parseAuditReport, type AuditReport } from "./audit-report.js";
+import { actionKey } from "../../ledgers/status.js";
 import { str } from "./status.js";
 import { isCloudOrCi } from "../../checks/before/env.js";
 import {
@@ -34,6 +35,7 @@ import {
   commentFileOf,
   commentRunProof,
   fetchIssue,
+  isTerminalStateName,
   moveOnBoard,
   postForVerb,
   readBlockers,
@@ -787,12 +789,19 @@ async function fetchVerb(ctx: RunContext): Promise<number> {
   } catch (err) {
     return useMcp(ctx, err);
   }
-  const dir = path.resolve(ctx.cwd, out);
-  const files = {
-    description: path.join(dir, "issue-description.md"),
-    comments: path.join(dir, "issue-comments.json"),
-    facts: path.join(dir, "issue-facts.json"),
-  };
+  ctx.emit(writeIssueFiles(path.resolve(ctx.cwd, out), issue));
+  return EXIT.OK;
+}
+
+const issueFiles = (dir: string) => ({
+  description: path.join(dir, "issue-description.md"),
+  comments: path.join(dir, "issue-comments.json"),
+  facts: path.join(dir, "issue-facts.json"),
+});
+
+/** Write the description, comments and facts files into `dir`; returns the facts and the paths. */
+function writeIssueFiles(dir: string, issue: Awaited<ReturnType<typeof fetchIssue>>) {
+  const files = issueFiles(dir);
   const facts = {
     title: issue.title,
     url: issue.url,
@@ -805,8 +814,118 @@ async function fetchVerb(ctx: RunContext): Promise<number> {
   const comments = sortOldestFirst(issue.comments).comments;
   fs.writeFileSync(files.comments, `${JSON.stringify(comments, null, 2)}\n`);
   fs.writeFileSync(files.facts, `${JSON.stringify(facts, null, 2)}\n`);
-  ctx.emit({ ...facts, files });
-  return EXIT.OK;
+  return { ...facts, files };
+}
+
+export interface SessionIssue {
+  title: string;
+  url: string;
+  state: string;
+  labels: string[];
+  description: string;
+}
+
+/**
+ * The issue's facts and description for a session: its `issue-*` files when `reuse` and all
+ * three are there (written by an earlier call or the MCP fallback), else fetched from the
+ * tracker and written. A failed tracker read throws.
+ */
+export async function fetchIssueForSession(
+  cwd: string,
+  dir: string,
+  issue: string,
+  reuse: boolean,
+): Promise<SessionIssue> {
+  const files = issueFiles(dir);
+  if (!reuse || !Object.values(files).every((f) => fs.existsSync(f)))
+    writeIssueFiles(dir, await fetchIssue(trackerTarget(cwd, { issue })));
+  const parsed = parseJson(fs.readFileSync(files.facts, "utf-8"));
+  if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null)
+    throw new CommandError(EXIT_BAD_INPUT, `${files.facts} is not a JSON object`);
+  const facts = parsed.value as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  return {
+    title: text(facts.title),
+    url: text(facts.url),
+    state: text(facts.state),
+    labels: Array.isArray(facts.labels) ? facts.labels.filter((l) => typeof l === "string") : [],
+    description: fs.readFileSync(files.description, "utf-8"),
+  };
+}
+
+export interface SessionBlocker {
+  id: string;
+  state: string;
+  open: boolean;
+}
+
+/**
+ * The issue's blockers for a session: `issue-blockers.json` when `reuse` and the MCP
+ * fallback wrote it (an entry without `open` is classified from its state), else read
+ * from the tracker. A failed tracker read throws.
+ */
+export async function readIssueBlockersForSession(
+  cwd: string,
+  dir: string,
+  issue: string,
+  reuse: boolean,
+): Promise<SessionBlocker[]> {
+  const t = trackerTarget(cwd, { issue });
+  const file = path.join(dir, "issue-blockers.json");
+  if (!reuse || !fs.existsSync(file)) return readBlockers(t);
+  const parsed = parseJson(fs.readFileSync(file, "utf-8"));
+  const bad = new CommandError(EXIT_BAD_INPUT, `${file} is not a JSON list of {id, state}`);
+  if (!parsed.ok || !Array.isArray(parsed.value)) throw bad;
+  return parsed.value.map((entry: unknown) => {
+    const { id, state, open } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof id !== "string" || typeof state !== "string") throw bad;
+    return {
+      id,
+      state,
+      open: typeof open === "boolean" ? open : !isTerminalStateName(t.tracker, state),
+    };
+  });
+}
+
+/** Write the phase label and board transition as `labels --write` does; returns what it prints. */
+export async function writeStartLabels(
+  ctx: RunContext,
+  o: { phase: string; issue: string; ownerRepo: string; labels: string[] },
+): Promise<Record<string, unknown>> {
+  let out: Record<string, unknown> = {};
+  await labelsWrite({
+    ...ctx,
+    flags: {
+      write: true,
+      phase: o.phase,
+      board: "progress",
+      issue: o.issue,
+      ownerRepo: o.ownerRepo,
+      label: o.labels,
+    },
+    emit: (value) => {
+      out = value as Record<string, unknown>;
+    },
+  });
+  return out;
+}
+
+/**
+ * Post the Step 1 `Start Workflow` comment, associated with the session (`--session-dir`). With
+ * the run's `file`, post it once per run: a later session of the same run posts nothing.
+ */
+export async function postStartWorkflowComment(
+  ctx: RunContext,
+  body: string,
+  o: { workflow: string; issue: string; sessionDir: string; file?: string },
+): Promise<TrackerOutcome> {
+  const runKey = runActionKey(o.file, o.workflow, "step", "1");
+  return postForVerb({ ...ctx, flags: { sessionDir: o.sessionDir, workflow: o.workflow } }, body, {
+    issue: o.issue,
+    key: runKey ?? actionKey(o.workflow, 1, "step", "1", "comment"),
+    ...(runKey === undefined ? {} : { file: o.file }),
+    purpose: "routine",
+  });
 }
 
 /** Hit ids from a search the orchestrator ran: ids, or objects carrying `number` / `identifier` / `key` / `id`. */

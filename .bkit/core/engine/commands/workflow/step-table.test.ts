@@ -170,9 +170,9 @@ describe("workflow progress", () => {
     expect(runProgress({ workflow: "ship", number: 3 }).progressLine).toBe(
       "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check",
     );
-    expect(
-      runProgress({ workflow: "ship", step: "ship-regression-guard", number: 3 }).progressLine,
-    ).toBe("Progress: ███░░░░░░░ 27% · Step 3/11 Base Check");
+    expect(runProgress({ workflow: "ship", step: "ship-verify-pr", number: 3 }).progressLine).toBe(
+      "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check",
+    );
     expect(runProgress({ workflow: "ship", number: 9 }).progressLine).toBe(
       "Progress: ████████░░ 82% · Step 9/11 Re-validate",
     );

@@ -334,7 +334,7 @@ export interface WorkflowLockBusy {
   heldBy: LockHeldBy;
 }
 
-const busyMessage = (fid: string, by: LockHeldBy) =>
+export const busyMessage = (fid: string, by: LockHeldBy) =>
   `workflow already running for ${fid} (workflow=${by.workflow ?? "?"}, ${by.idleSeconds === null ? "just started" : `idle ${by.idleSeconds}s`})`;
 
 /**

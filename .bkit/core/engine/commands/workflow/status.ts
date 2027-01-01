@@ -1435,3 +1435,40 @@ export const statusCommand: CommandSpec = {
     },
   },
 };
+
+/** `status route --workflow=debug`'s start decisions for an in-process caller. */
+export function resolveDebugStartRoute(
+  cwd: string,
+  input: { fid: string; month: string; promptText: string },
+) {
+  const file = statusLocation({ cwd, workflow: "debug", fid: input.fid, month: input.month }).path;
+  const rows = fs.existsSync(file) ? readStatusRows(file) : [];
+  const runs = fold(rows as StatusEvent[]);
+  const config = readBkitConfig(git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd);
+  const fixMax = openDebugLimit(runs, rows, "debug.fix", config.asks["debug.fix"].max);
+  const soakMax = openDebugLimit(runs, rows, "debug.soak", config.asks["debug.soak"].max);
+  return debugStart(runs, input.promptText, fixMax, soakMax);
+}
+
+/** Build's `publish` and `publishSource` from its status file, the prompt and the configuration. */
+export function resolvePublish(cwd: string, file: string, promptText: string) {
+  const config = readBkitConfig(git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd);
+  return publishRoute(readStatusRows(file), promptText, config.buildPublish);
+}
+
+/** `status resume` for an in-process caller: its exit code and printed output. */
+export async function readResumeState(
+  ctx: RunContext,
+  workflow: string,
+  file: string,
+): Promise<{ code: number; out: Record<string, unknown> | null }> {
+  let out: Record<string, unknown> | null = null;
+  const code = await statusCommand.verbs.resume!.run({
+    ...ctx,
+    flags: { workflow, file },
+    emit: (value) => {
+      out = value as Record<string, unknown>;
+    },
+  });
+  return { code, out };
+}

@@ -1069,15 +1069,16 @@ describe("11. debug per-run counters and Step 1 budget", () => {
   it("debug Step 1 holds budget and posts it on the first comment", () => {
     const text = debug();
     const start = text.indexOf("## 🤖 Step 1 — Start Workflow");
-    const end = text.indexOf("## 🤖 Step 2 — Worktree Setup");
+    const end = text.indexOf("## 🤖 Step 2 — Prepare Input");
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
-    const step1 = text.slice(start, end);
-    expect(step1).toContain("`budget` as `DEBUG_BUDGET`");
-    const commentLine = step1
-      .split("\n")
-      .find((l) => /issues comment\b.*--step-number=1\b/.test(l));
-    expect(commentLine, "Step 1 posts a tracker comment").toBeDefined();
-    expect(commentLine).toContain('--field="Budget={DEBUG_BUDGET}"');
+    // `workflows start --post` holds the budget and posts it on the Step 1 comment.
+    expect(text.slice(start, end)).toMatch(/workflows start --workflow=debug[^\n]*--post/);
+    const engine = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/engine/commands/workflow/workflows.ts"),
+      "utf8",
+    );
+    expect(engine).toContain("budget = route.budget;");
+    expect(engine).toContain('["Budget", budget]');
   });
 });

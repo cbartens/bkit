@@ -189,7 +189,7 @@ describe("bkit completeness check", () => {
     });
     const rows = [
       { type: "workflow-started", workflow: "build", at: "2026-10-29T00:00:00.000Z" },
-      { ...step("build-worktree-setup"), at: "2026-10-29T00:00:01.000Z" },
+      { ...step("build-prepare-input"), at: "2026-10-29T00:00:01.000Z" },
       { type: "workflow-started", workflow: "build", at: "2026-10-29T01:00:00.000Z" },
       {
         type: "engine-call",
@@ -208,7 +208,7 @@ describe("bkit completeness check", () => {
     expect(r.json.verdicts[0].evidenceHoles).toEqual([]);
     expect(r.json.verdicts[1].preJournal).toBe(false);
     expect(r.json.verdicts[1].evidenceHoles.map((h: { step: string }) => h.step)).not.toContain(
-      "build-worktree-setup",
+      "build-prepare-input",
     );
   });
 

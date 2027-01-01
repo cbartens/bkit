@@ -1761,6 +1761,23 @@ export function commitBookkeeping(
   }
 }
 
+/** The pre-worktree commit of a feature's dirty tracked core ledgers; nothing when none is dirty. */
+export function commitDirtyCoreLedgers(
+  input: { root: string; month: string; fid: string },
+  log: (m: string) => void,
+): BookkeepingResult {
+  return commitBookkeeping(
+    {
+      ...input,
+      scope: "core",
+      mode: "commit",
+      onlyIfDirtyTracked: true,
+      message: `chore(${input.fid}): pre-worktree uncommitted changes bkit [skip ci]`,
+    },
+    log,
+  );
+}
+
 function commit(ctx: RunContext): number {
   const f = ctx.flags;
   ctx.emit({

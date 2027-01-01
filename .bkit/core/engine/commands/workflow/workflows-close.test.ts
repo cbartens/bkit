@@ -37,6 +37,7 @@ import {
   DEV_ONLY_HOOK,
   withGhOnPath,
   ghScript,
+  openStart,
 } from "../../../../../vitest.workflows-fixture";
 
 useGateRunner();
@@ -131,7 +132,7 @@ describe("bkit workflows fail", () => {
       }
     }
     // A run that took its lock and fails for a non-debug reason still clears the queue label.
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const locked = await run(
       cwd,
       wf(
@@ -192,7 +193,7 @@ describe("bkit workflows fail", () => {
   });
   it("writes workflow-failed, releases its lock, and reports no handover", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const r = await run(
       cwd,
       wf("fail", "build", `--month=${M}`, `--token=${started.json.lock.token}`),
@@ -493,7 +494,7 @@ describe("bkit workflows fail", () => {
 
   it("without --token changes nothing: the failure came before Step 1 locked", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     write(cwd, `${REL}/.rebase-failed`, "");
     const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--max-exceeded"));
     expect(r.code).toBe(0);
@@ -834,7 +835,7 @@ describe("bkit workflows fail", () => {
         write(cwd, "package.json", pkg);
         const valid = `tests failed: token=${["fakeInside", "Value", "5678"].join("")}\n`;
         write(cwd, `${REL}/build-error.md`, valid);
-        const started = await run(cwd, wf("start", "build"));
+        const started = openStart(cwd, "build");
         const r = await run(
           cwd,
           wf(
@@ -880,7 +881,7 @@ describe("bkit workflows fail", () => {
         write(cwd, `${REL}/${otherName}`, "tests failed\n");
         const link = path.join(cwd, REL, name);
         fs.symlinkSync(target, link);
-        const started = await run(cwd, wf("start", "build"));
+        const started = openStart(cwd, "build");
         const r = await run(
           cwd,
           wf(
@@ -912,7 +913,7 @@ describe("bkit workflows fail", () => {
 
   it("skips a log-folder file other than {workflow}-error.md and {workflow}-stderr.md, such as status.jsonl", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const secret = ["fakeNotes", "Value", "1357"].join("");
     const notes = `token=${secret}\n`;
     write(cwd, `${REL}/notes.md`, notes);
@@ -944,7 +945,7 @@ describe("bkit workflows fail", () => {
 
   it("skips an error file it cannot rewrite, quotes none of it, and still records the failure", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const secret = ["fakeReadOnly", "Value", "2468"].join("");
     write(cwd, `${REL}/build-error.md`, `tests failed: token=${secret}\n`);
     fs.chmodSync(path.join(cwd, REL, "build-error.md"), 0o444);
@@ -974,7 +975,7 @@ describe("bkit workflows fail", () => {
 
   /** Runs `workflows fail` for a started build with `flags`, and asserts the failure is recorded and the lock released. */
   async function failRecorded(cwd: string, ...flags: string[]) {
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const r = await run(
       cwd,
       wf(
@@ -1247,7 +1248,7 @@ describe("bkit workflows fail", () => {
 
   it("bkit workflows fail refuses a multi-line, non-/bkit- or markdown-carrying --next-step before any write", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const token = `--token=${started.json.lock.token}`;
     const before = fs.readFileSync(statusOf(cwd), "utf-8");
     const bads = [
@@ -1277,7 +1278,7 @@ describe("bkit workflows fail", () => {
 
   it("bkit workflows fail refuses a bad --next-step with an exit code no other usage error shares", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const token = `--token=${started.json.lock.token}`;
     // A usage error raised after the state write: a step number that is not a number.
     const other = await run(
@@ -1298,7 +1299,7 @@ describe("bkit workflows fail", () => {
 
   it("bkit workflows fail refuses an unsubstituted --next-step placeholder with the --next-step refusal exit", async () => {
     const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     const token = `--token=${started.json.lock.token}`;
     const before = fs.readFileSync(statusOf(cwd), "utf-8");
     for (const bad of ["/bkit-debug {FID}", "{NEXT_STEP}"]) {
@@ -1347,7 +1348,7 @@ describe("bkit workflows fail", () => {
   it("workflows fail writes cause and step on workflow-failed and appends a failed outcome row", async () => {
     const cwd = repo();
     git(cwd, "checkout", "-q", "-b", `feat/${FID}`);
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     fs.appendFileSync(
       statusOf(cwd),
       `${JSON.stringify({
@@ -1423,7 +1424,7 @@ describe("bkit workflows fail", () => {
   it("workflows fail after a prior finished run does not inherit its workflow-started timestamp or overwrite its failed outcome row", async () => {
     const cwd = repo();
     git(cwd, "checkout", "-q", "-b", `feat/${FID}`);
-    const started = await run(cwd, wf("start", "build"));
+    const started = openStart(cwd, "build");
     expect(started.code).toBe(0);
     const now = Date.now();
     const sAt = (offsetMs: number) => new Date(now + offsetMs).toISOString();
@@ -1599,7 +1600,7 @@ describe("bkit workflows fail", () => {
   it("workflows fail derives every closed-list cause and validates --cause", async () => {
     const runValid = async (setup: (cwd: string) => void, extraFlags: string[]) => {
       const cwd = repo();
-      const started = await run(cwd, wf("start", "build"));
+      const started = openStart(cwd, "build");
       setup(cwd);
       const r = await run(
         cwd,
@@ -1638,7 +1639,7 @@ describe("bkit workflows fail", () => {
     expect(ciFailed.outcome).toMatchObject({ ending: "failed", cause: "ci-failed" });
 
     const lockCwd = repo();
-    await run(lockCwd, wf("start", "build"));
+    openStart(lockCwd, "build");
     write(lockCwd, `${REL}/.lock`, "2026-07-01T00:00:00Z design 12-export-csv other\n");
     const lockFailed = await run(
       lockCwd,
@@ -1674,7 +1675,7 @@ describe("bkit workflows fail", () => {
 
     // Unknown --cause is rejected with exit 2 before any state mutation.
     const badCwd = repo();
-    const badStarted = await run(badCwd, wf("start", "build"));
+    const badStarted = openStart(badCwd, "build");
     const bad = await run(
       badCwd,
       wf(
@@ -1892,7 +1893,7 @@ describe("bkit workflows close", () => {
       // 2. workflows fail also writes time.split, time.activeSpans, steps.*.split, and testsLock.
       const failCwd = repo();
       git(failCwd, "checkout", "-q", "-b", `feat/${FID}`);
-      const started = await run(failCwd, wf("start", "build"));
+      const started = openStart(failCwd, "build");
       const now = Date.now();
       const sAt = (offsetMs: number) => new Date(now + offsetMs).toISOString();
       fs.appendFileSync(
@@ -2049,7 +2050,7 @@ describe("bkit workflows close", () => {
       vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
       const cwd = repo();
-      const started = await run(cwd, wf("start", "build"));
+      const started = openStart(cwd, "build");
       expect(started.code).toBe(0);
       const logDir = path.join(appDataDir, "brain", SID, ".system_generated", "logs");
       fs.mkdirSync(logDir, { recursive: true });
@@ -2134,7 +2135,7 @@ describe("bkit workflows close", () => {
       vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
       const cwd = repo();
-      const started = await run(cwd, wf("start", "build"));
+      const started = openStart(cwd, "build");
       expect(started.code).toBe(0);
       const logDir = path.join(appDataDir, "brain", SID, ".system_generated", "logs");
       fs.mkdirSync(logDir, { recursive: true });
@@ -2195,7 +2196,7 @@ describe("bkit workflows close", () => {
       vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
       const cwd = repo();
-      const started = await run(cwd, wf("start", "build"));
+      const started = openStart(cwd, "build");
       expect(started.code).toBe(0);
       for (const [id, input] of [
         [SID, 350_000],

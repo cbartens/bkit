@@ -46,11 +46,11 @@ Design Feature — Autonomous design phase
 - **Friction:** Watch own context and subagent returns for manual installs, agent rework, repeated tool failures, destructive backouts → append rows to `.bkit/friction.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) → continue or escalate; an owner pause is not friction, so do not log one; logging does not replace **Failure Path**.
 - **Finish:** `bkit steps finish` checks artifacts and row, writes the row, commits, prints `comment`. **Interrupted review** overrides review repair. Exit 5 **or** 6 → invoke `reask.agent` again: `"Your prior output '<reask.artifact>' was refused: <problem>."` → wait, retry once; if unsuccessful → **Failure Path**, otherwise continue. Exit 8 changes nothing: fix hook, retry. Hold `verdict`, `fields`.
 - **Interrupted review:** Share one continuation per reviewer across turn-limit interruption and report repair. Resume: `"Complete the existing report from collected evidence, preserving findings and disclosing gaps."` Require successful current-dispatch host completion before finishing. Preserve completed siblings and the round. Another `reask.agent` gets its own allowance. If that reviewer needs recovery after exhausting its allowance → **Failure Path** before invocation. Retry `steps finish`; exit 0 → continue.
-- **Resume:** After Step 2, `"{BKIT}" status resume --workflow=design --file="{STATUS}"` names where the active `IN_PROGRESS` run picks up — after its last `DONE` step; Steps 1-2 run again on every resume, and rows of steps this workflow no longer has are ignored → continue at Step `number`.
+- **Resume:** Step 1's `workflows start` prints `resume`, where the active `IN_PROGRESS` run picks up — after its last `DONE` step; Steps 1-2 run again on every resume, and rows of steps this workflow no longer has are ignored → after Step 2, continue at Step `resume.number`.
 - **Status:** `status.jsonl` = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
-- **Locks:** Step 1 takes `$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock` with `bkit locks acquire --kind=workflow` (hold `token`); release in last step with `bkit branches land` and in Failure Path with `bkit workflows fail`; a lock left in place → **Failure Path** with `Lock removal failed`. **If** existing lock — its owning workflow's folded status.jsonl decides: `IN_PROGRESS` and last step <30min idle → `locks acquire` exits 8 and the run stops without the **Failure Path**; any other holder (`DONE`, `FAILED`, `IN_PROGRESS` idle >=30min, no run) → reclaimed.
+- **Locks:** Step 1 takes `$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock` in `bkit workflows start`; release in last step with `bkit branches land` and in Failure Path with `bkit workflows fail`; a lock left in place → **Failure Path** with `Lock removal failed`. **If** existing lock — its owning workflow's folded status.jsonl decides: `IN_PROGRESS` and last step <30min idle → `route` = `stop` and the run stops without the **Failure Path**; any other holder (`DONE`, `FAILED`, `IN_PROGRESS` idle >=30min, no run) → reclaimed.
 - **Status branch:** status.jsonl committed on `{BRANCH}` (`$(git rev-parse --show-toplevel)/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`); per-step commits, no mid-lifecycle pushes. State reaches `dev` once, in Close Workflow: `bkit branches land` pushes a squash built off `origin/dev`, or squash-merges a PR when that push is refused.
-- **Worktrees:** **If** `runtimeWorktrees` = true (mint mode) → setup `cd`s into `.worktrees/{FID}`. **Else** → adopt current branch in place, `WORKTREE_PATH=$REPO_ROOT`; no `git worktree add`. cwd persists across subsequent Bash calls. **If** steps ever find `pwd` != `{WORKTREE_PATH}` → **Failure Path**.
+- **Worktrees:** **If** `runtimeWorktrees` = true (mint mode) → Step 1 mints / resumes `.worktrees/{FID}`. **Else** → adopt current branch in place, `WORKTREE_PATH=$REPO_ROOT`; no `git worktree add`. cwd persists across subsequent Bash calls. **If** steps ever find `pwd` != `{WORKTREE_PATH}` → **Failure Path**.
 - **gh MCP fallback:** `gh` primary for PR / CI / merge surface. **If** a command exits 80, **or** `runtimeGithubCli` = false in the `runtime-resolved` row of `{STATUS}` → use mapped MCP tool (needs `actions` toolset in `.mcp.json`): `bkit prs open` / `bkit branches land` stage `open` → `create_pull_request` with the printed `title` / `base` / `head` and the content of the printed `bodyFile` as `body`, byte-for-byte; `bkit prs probe --number` → `pull_request_read` (`get`, minimal fields); `bkit prs probe --head` / `bkit workflows handover --push` → `list_pull_requests`; `bkit prs merge` / `bkit branches land` stage `merge` → `merge_pull_request` (printed skip-token-free `subject` as `commit_message`, empty body; `--match-head` SHA as `sha`); `bkit prs verbose-ci` → `update_pull_request`; `bkit prs update-branch --number` → `update_pull_request_branch`; `bkit prs checks --number` → `pull_request_read` (`get_check_runs`, the check-run conclusions for the PR head; or `actions_list` runs for the head SHA), never `get_status`; `bkit runs wait` / `bkit runs dispatch` / `bkit runs revalidate` / `bkit runs gate` → `actions_list`; `gh run view {id} --json jobs` → `actions_get`; `gh run view --log-failed` → `get_job_logs` (`failed_only=true`). Max 1 transition per run, recorded as a `transport-fallback` row via `bkit prs transport-row --file={STATUS} --kind=fallback --from=<gh command> --to=<MCP tool> --reason=<why> --asserted-by=<re-read>` — **Skip if** `{STATUS}` not set. Tracker reads and writes go through `bkit` verbs; the tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.
 
 
@@ -60,7 +60,7 @@ Design Feature — Autonomous design phase
 
 
 - **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
-- **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 sub-step 4 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
+- **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 
 **Rules:** Copied word for word from `.agents/rules.md`.
@@ -112,56 +112,41 @@ Design Feature — Autonomous design phase
 
 ## 🤖 Step 1 — Start Workflow
 
-1. Resolve repo and initial branch:
+1. Resolve the binary and the session folder:
    ```bash
-   "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" repo info --fetch
+   "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" repo info
    ```
-   Hold `bkit` as `BKIT`, `ownerRepo` as `OWNER_REPO`, `owner` as `OWNER`, `repo` as `REPO`, `branch` as `BRANCH`, `repoRoot` as `REPO_ROOT`, `outboxRoot` as `OUTBOX_ROOT`, `sessionDir` as `SESSION_DIR`, `bkitAdvisory` as `BKIT_ADVISORY`. **If** `BKIT_ADVISORY` != null → emit advisory `[bkit-design] {BKIT_ADVISORY}`.
+   Hold `bkit` as `BKIT`, `sessionDir` as `SESSION_DIR`.
+2. Write the session prompt verbatim to `{SESSION_DIR}/prompt.md` → resolve the issue, `FID`, lock and worktree and open the run:
+   ```bash
+   "{BKIT}" workflows start --workflow=design --post --session-dir="{SESSION_DIR}" --prompt-file="{SESSION_DIR}/prompt.md"
+   ```
+   A re-run below appends its flags to this command and keeps those added before it.
+   **If** exit 80 with `mcpStep` = `issue-fetch` → read the issue via the tracker MCP (**Tracker**) → write the description raw to `{SESSION_DIR}/issue-description.md`, the comments oldest first as JSON to `{SESSION_DIR}/issue-comments.json` and `{ title, url, state, labels }` as JSON to `{SESSION_DIR}/issue-facts.json` → re-run the command.
+   Hold `ownerRepo` as `OWNER_REPO`, `owner` as `OWNER`, `repo` as `REPO`, `branch` as `BRANCH`, `repoRoot` as `REPO_ROOT`, `outboxRoot` as `OUTBOX_ROOT`, `outbox` as `OUTBOX`, `fid` as `FID`, `month` as `YYYYMM`, `lockToken` as `LOCK_TOKEN`, `issueId` as `ISSUE_ID`, `ref` as `REF`, `title` as `TITLE`, `url` as `URL`, `state` as `STATE`, `file` as `STATUS`, `run` as `RUN`, `worktreePath` as `WORKTREE_PATH`, `logDir` as `LOG_DIR`, `runtimeHeadless` as `RUNTIME_HEADLESS`.
    Hold `trackerTeam` as `TRACKER_TEAM`, `trackerProject` as `TRACKER_PROJECT`, `trackerSite` as `TRACKER_SITE`.
-2. Write the session prompt verbatim to `{SESSION_DIR}/prompt.md` → read the issue and the `FID` it names:
-   ```bash
-   "{BKIT}" fids parse --prompt-file="{SESSION_DIR}/prompt.md"
-   ```
-   **If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
-   Hold `fidNamed` as `FID_NAMED`. Hold `issue` as `ISSUE_ID`, `ref` as `REF`.
-   **If** `ISSUE_ID` empty → recover `ISSUE_ID` from the branch, `{FID}` = `FID_NAMED`, else the `BRANCH` suffix; `FID_NAMED` null and `BRANCH` != `feat/{FID}` → as exit 0 with `issueId` null:
-   ```bash
-   "{BKIT}" fids parse --branch="feat/{FID}"
-   ```
+   Hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE`, `board` as `BOARD`, `boardSkipped`.
+   Hold `baseSha` as `BASE_SHA` (empty when null).
+   Emit each `advisories` line.
    Route:
-   - **If** exit 0 and `issueId` non-null → hold `issueId` as `ISSUE_ID`.
-   - **Issue-less:** **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held; NEVER create a tracker issue.
-   - **If** exit 3 → **Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue". Write no status row; end turn → wait for the answer; no status file yet. On "continue" re-run this block; never the **Failure Path**.
-   - **Else** → **Failure Path**.
-3. **Skip if** `ISSUE_ID` empty (`STATE`, `LABELS` empty; input artifact built from session prompt alone). Read the issue into `{SESSION_DIR}`:
+   - **If** `route` = `go` → next sub-step.
+   - **If** `route` = `ask` → ask the owner `question` in this session, using the available host question tool when permitted, or intact in plain text, with no tests or edits. Write no status row; end turn → wait for the answer; no status file yet. Then write the reply with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run the command with `--answer-file="{SESSION_DIR}/owner-answer.md"`; never the **Failure Path**.
+   - **If** `route` = `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row.
+   - **Else** (non-zero exit) → hold `fid`, `month`, `lockToken`, `file` and `worktreePath` when printed → **Failure Path**, naming `fids` on exit 4 and `blockers` on exit 14.
+3. **If** `labelsWrite.done`, `boardWrite.done` or `tracker.done` = false → make each failed write via the tracker MCP: the printed `labels` (`add` on Linear), `trackerState` and `board` (**Labels** fallback), and the comment in `commentFile` (**Comments**).
+4. Enter the worktree and check `pwd`:
    ```bash
-   "{BKIT}" issues fetch --issue="{ISSUE_ID}" --session-dir="{SESSION_DIR}"
+   cd "{WORKTREE_PATH}"
+   pwd
    ```
-   Hold `state` as `STATE`, `labels` as `LABELS`, `title` as `TITLE`, `url` as `URL`. **If** exit 80 → read the issue via the tracker MCP (**Tracker**) → write the description raw to `{SESSION_DIR}/issue-description.md`, the comments oldest first as JSON to `{SESSION_DIR}/issue-comments.json` and `{ title, url, state, labels }` as JSON to `{SESSION_DIR}/issue-facts.json`.
-4. Resolve `FID` — never borrow another feature's `FID` from a leftover lock or the newest bucket.
-   **If** `ISSUE_ID` empty → drop `--title-file`.
+5. **Language-server lookups:** Route on the printed `languageServer`:
+   - **If** this Claude Code or Codex desktop parent chat has verified per-chat isolation **and** `languageServer.canSwitch` = true → it may switch to `{WORKTREE_PATH}`.
+   - **Else** → leave the project unchanged.
+     - Explain `languageServer.reason` or unverified isolation.
+     - Use text search within `languageServer.searchRoot`.
+6. Record the step:
    ```bash
-   "{BKIT}" fids resolve --prompt-file="{SESSION_DIR}/prompt.md" --issue="{ISSUE_ID}" --title-file="{SESSION_DIR}/issue-facts.json" --workflow=design
-   ```
-   Route:
-   - **If** exit 0 → hold `fid` as `FID`; one `FID` for all artifacts.
-   - **If** exit 4 → **Failure Path** listing `fids` (name the `FID` in the session prompt to pick one).
-   - **If** exit 9 → **Action needed — Issue reference:** name the issue as `#N`, its key or its URL. Then say "continue". Write no status row; end turn → wait for the answer; no status file yet. On "continue" write the named reference with the file-write tool to `{SESSION_DIR}/owner-answer.md`, re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"` and this block on it; never the **Failure Path**.
-   - **Else** → **Failure Path**.
-5. Acquire concurrency lock:
-   ```bash
-   "{BKIT}" locks acquire --kind=workflow --workflow=design --fid={FID}
-   ```
-   Route: hold `token` as `LOCK_TOKEN`, `month` as `YYYYMM`. Follow `route`: `go` → next sub-step; `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row, because the other run is healthy and keeps its lock; no `route` → **Failure Path**.
-6. **Skip if** `ISSUE_ID` empty. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry:
-   ```bash
-   "{BKIT}" issues labels --write --phase=design --board=progress --issue={ISSUE_ID} --owner-repo={OWNER_REPO} {LABEL_FLAGS}
-   ```
-   Hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE`, `board` as `BOARD`, `boardSkipped`. Null → hold `--label` snapshot as `LABELS`.
-   **If** `tracker.done` = false **or** `boardWrite.done` = false → apply the printed `labels` / `trackerState` / `board` via the tracker MCP (**Labels** fallback).
-7. **Skip if** `ISSUE_ID` empty. Comment:
-   ```bash
-   "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --workflow=design --workflow-heading --step-number=1 --step-title="Start Workflow" --owner-repo={OWNER_REPO} --tree=dev --session-dir="{SESSION_DIR}"
+   "{BKIT}" steps done --workflow=design --step=design-start-workflow --file="{STATUS}" --commit=none >/dev/null || exit 1
    ```
 
 ### 🔒 Gate 1 — Start Workflow
@@ -173,6 +158,7 @@ Design Feature — Autonomous design phase
 - [ ] Mechanical checks passed (`steps gate`)
 - [ ] Issue comment attempted when applicable
 - [ ] Issue resolved
+- [ ] Worktree ready and run opened
 
 
 - [ ] Issue update attempted
@@ -180,62 +166,21 @@ Design Feature — Autonomous design phase
 
 ---
 
-## 🤖 Step 2 — Worktree Setup
+## 🤖 Step 2 — Prepare Input
 
-1. Commit any uncommitted changes before new worktree branch — NEVER push:
-   ```bash
-   "{BKIT}" ledgers commit --root="{REPO_ROOT}" --only-if-dirty-tracked --scope=core --mode=commit --month={YYYYMM} --fid={FID} --message="chore({FID}): pre-worktree uncommitted changes bkit [skip ci]"
-   ```
-   **If** primary checkout dirty / unpushed → not blocker; NEVER stash or clean it, and do not route to **Failure Path** → create `feat/{FID}` branch off `origin/dev` instead (never `main` / current branch).
-2. Create / resume worktree, or adopt current branch in place:
-   ```bash
-   "{BKIT}" worktrees setup --workflow=design --fid={FID} --month={YYYYMM} --detect
-   ```
-   Hold `worktreePath` as `WORKTREE_PATH`, `{OUTBOX_ROOT}/{FID}` as `OUTBOX`, `branch` as `BRANCH`, `logDir` as `LOG_DIR`, `sentinel` as `SENTINEL`, `baseSha` as `BASE_SHA` (empty when null).
-   Route:
-   - **If** exit 0 → step 3.
-   - **If** exit 3 → run the rebase block below; **If** it exits 0 → re-run step 2, **Else** → **Failure Path**.
-   - **Else** → **Failure Path**.
-   ```bash
-   cd "{WORKTREE_PATH}" && "{BKIT}" branches rebase --sentinel="{SENTINEL}" --log-file="{LOG_DIR}/rebase-resolve-log.md" --file="{LOG_DIR}/status.jsonl"
-   ```
-3. Enter the worktree, open the run and record the runtime:
-   **Language-server lookups:** Before switching:
-
-   ```bash
-   "{BKIT}" worktrees serena-check --target="{WORKTREE_PATH}"
-   ```
-
-   Route:
-   - **If** this Claude Code or Codex desktop parent chat has verified per-chat isolation **and** `canSwitch` = true → it may switch to `{WORKTREE_PATH}`.
-   - **Else** → leave the project unchanged.
-     - Explain `reason` or unverified isolation.
-     - Use text search within `searchRoot`.
-
-   ```bash
-   cd "{WORKTREE_PATH}" && mkdir -p "{OUTBOX}" || exit 1
-   "{BKIT}" workflows start --workflow=design --fid={FID} --month={YYYYMM} --lock-held --token={LOCK_TOKEN} --session-dir="{SESSION_DIR}" || exit 1
-   "{BKIT}" runtime row --workflow=design --base-sha="{BASE_SHA}" --file="{LOG_DIR}/status.jsonl" >/dev/null || exit 2
-   "{BKIT}" runtime assert --file="{LOG_DIR}/status.jsonl" --workflow=design
-   ```
-
-   Hold `file` as `STATUS`, `run` as `RUN`.
-   Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
-
-4. Write the input file — session prompt, then the issue text:
+1. Write the input file — session prompt, then the issue text:
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
    "{BKIT}" workflows input --workflow=design --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" || exit 1
    ```
-5. Finish:
+2. Finish:
    ```bash
-   "{BKIT}" steps done --file="{STATUS}" --workflow=design --step=design-start-workflow --commit=none >/dev/null || exit 1
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=design --step=design-worktree-setup --required-derived-artifact=docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md --message="chore({FID}): worktree-setup" --number=2 --post --title="Worktree Setup" --link-ref=dev
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=design --step=design-prepare-input --required-derived-artifact=docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md --message="chore({FID}): prepare-input" --number=2 --post --title="Prepare Input" --link-ref=dev
    ```
 
-### 🔒 Gate 2 — Worktree Setup
+### 🔒 Gate 2 — Prepare Input
 
-- [ ] Worktree ready
+- [ ] Input file written (`workflows input`)
 - [ ] Mechanical checks passed (`steps finish`)
 
 ---

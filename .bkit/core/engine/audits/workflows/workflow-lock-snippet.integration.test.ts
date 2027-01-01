@@ -12,6 +12,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startRepo } from "../../../../../vitest.workflows-start-fixture";
+import { substituteWorkflow } from "../../render/trackers";
 import { getWorkflowsRoot } from "../../shared/package-roots";
 import { parseText } from "../../shared/text";
 
@@ -70,16 +72,13 @@ const workflowFiles = fs
 // Resolve FID: with an issue ID and nothing named, every phase reuses the feature
 // already logged for THAT issue, never the newest leftover `.lock` or newest bucket.
 const PHASES = ["bkit-build.md", "bkit-debug.md", "bkit-design.md", "bkit-plan.md", "bkit-ship.md"];
-const issueLookups = workflowFiles
-  .map((file) => ({
-    file: path.basename(file),
-    line: fs
-      .readFileSync(file, "utf-8")
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l.startsWith('"{BKIT}" fids resolve --prompt-file=')),
-  }))
-  .filter((x): x is { file: string; line: string } => x.line !== undefined);
+/** The FID lookup `workflows start` runs for an issue, as a command line per phase. */
+const issueLookups = PHASES.map((file) => ({
+  file,
+  line: `"{BKIT}" fids resolve --prompt-file="{SESSION_DIR}/prompt.md" --issue="{ISSUE_ID}" --title-file="{SESSION_DIR}/issue-facts.json" --workflow=${file.replace(/^bkit-|\.md$/g, "")}`,
+}));
+
+const readPhase = (file: string) => fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf-8");
 
 const HAS_ZSH = spawnSync("zsh", ["-c", "true"]).status === 0;
 
@@ -117,7 +116,10 @@ function runLookup(
 
 describe("Resolve FID — issue lookup reuses only that issue's feature", () => {
   it("every phase workflow carries the lookup", () => {
-    expect(issueLookups.map((l) => l.file).sort()).toEqual(PHASES);
+    for (const file of PHASES) {
+      const phase = file.replace(/^bkit-|\.md$/g, "");
+      expect(readPhase(file), file).toContain(`"{BKIT}" workflows start --workflow=${phase}`);
+    }
   });
 
   it.each(issueLookups)("$file: names issue 68's feature, not 680's or a locked one", (lookup) => {
@@ -164,29 +166,25 @@ describe("Resolve FID — issue lookup reuses only that issue's feature", () => 
 });
 
 describe("every phase takes its feature lock through bkit locks acquire", () => {
-  // The command owns the month bucket and the split-bucket refusal.
+  // `workflows start` takes it, and owns the month bucket and the split-bucket refusal.
   it.each(PHASES)("%s", (file) => {
-    const phase = file.replace(/^bkit-|\.md$/g, "");
-    const content = fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf-8");
-    expect(content).toMatch(
-      new RegExp(`"\\{BKIT\\}" locks acquire --kind=workflow --workflow=${phase} --fid=`),
-    );
+    const content = readPhase(file);
+    expect(content).toContain("`lockToken` as `LOCK_TOKEN`");
+    expect(content).not.toContain("locks acquire --kind=workflow");
   });
 });
 
 describe("a start refused by a live lock stops without the Failure Path", () => {
-  // `locks acquire` prints the route: `go` for a taken lock, `stop` for a live holder (the other
-  // run is healthy, so this start writes no failed run, label or comment). An error prints none.
+  // `workflows start` prints the route: `stop` for a live holder (the other run is healthy, so this
+  // start writes no failed run, label or comment).
   it.each(PHASES)("%s", (file) => {
-    const lines = fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf-8").split("\n");
-    const at = lines.findIndex((l) => l.includes('"{BKIT}" locks acquire --kind=workflow'));
-    expect(at).toBeGreaterThan(-1);
-    const after = lines.slice(at + 1, at + 4).map((l) => l.trim());
-    const route = after.find((l) => l.startsWith("Route:"));
-    expect(route).toBe(
-      "Route: hold `token` as `LOCK_TOKEN`, `month` as `YYYYMM`. Follow `route`: `go` → next sub-step; `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row, because the other run is healthy and keeps its lock; no `route` → **Failure Path**.",
+    const lines = readPhase(file)
+      .split("\n")
+      .map((l) => l.trim());
+    expect(lines).toContain(
+      "- **If** `route` = `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row.",
     );
-    expect(after.join("\n")).not.toMatch(/\*\*If\*\* exit [08] →/);
+    expect(lines.join("\n")).not.toMatch(/\*\*If\*\* exit [08] → hold `token`/);
   });
 });
 
@@ -196,4 +194,124 @@ describe("no workflow guesses FID from a leftover lock or the newest bucket", ()
     expect(content).not.toMatch(/`FID` hint/);
     expect(content).not.toMatch(/logs\/\*\/\.lock/);
   });
+});
+
+describe("Step 1 workflows start, run as each workflow writes it", () => {
+  const PHASE_NAMES = ["build", "debug", "design", "plan", "ship"] as const;
+  type Phase = (typeof PHASE_NAMES)[number];
+  type Repo = ReturnType<typeof startRepo>;
+
+  /** The phase's Step 1 `workflows start` line as a wired consumer renders it; "" when it has none. */
+  function startLine(phase: Phase): string {
+    const source = fs.readFileSync(path.join(WORKFLOWS_DIR, `bkit-${phase}.md`), "utf-8");
+    const line = substituteWorkflow(source, "github")
+      .output.replace(/\\\n\s*/g, " ")
+      .split("\n")
+      .map((l) => l.trim())
+      .find(
+        (l) =>
+          l.startsWith(`"{BKIT}" workflows start --workflow=${phase} `) &&
+          l.includes("--prompt-file="),
+      );
+    return line ?? "";
+  }
+
+  /** A ship adopts an existing branch, so only its repo gets one. */
+  function seedBranch(t: Repo, phase: Phase, fid: string) {
+    if (phase === "ship") t.branch(`feat/${fid}`);
+  }
+
+  /** Runs the extracted line in bash for a new session holding `prompt`. */
+  function start(t: Repo, phase: Phase, prompt: string, sessionFiles: Record<string, string> = {}) {
+    const session = t.session(phase, prompt);
+    for (const [name, body] of Object.entries(sessionFiles)) session.write(name, body);
+    const script = `${startLine(phase)
+      .replaceAll("{BKIT}", BKIT_BIN)
+      .replaceAll("{SESSION_DIR}", session.dir)} --json`;
+    const res = spawnSync("bash", ["-c", script], { cwd: t.cwd, encoding: "utf-8" });
+    return {
+      code: res.status,
+      err: res.stderr,
+      json: res.stdout.trim() ? JSON.parse(res.stdout) : undefined,
+    };
+  }
+
+  const logFile = (month: string, fid: string) => `docs/plans/${month}/logs/${fid}/note.md`;
+
+  /** The facts an MCP read leaves in the session folder for a keyed tracker. */
+  const keyedFacts = (key: string) => ({
+    "issue-description.md": "Digital agent.\n",
+    "issue-comments.json": "[]\n",
+    "issue-blockers.json": "[]\n",
+    "issue-facts.json": JSON.stringify({
+      title: "Digital agent MVP",
+      url: `https://tracker.example/issue/${key}`,
+      state: "Todo",
+      labels: [],
+      terminal: false,
+    }),
+  });
+
+  /** Every Step 1 case for one phase's line. */
+  function check(phase: Phase) {
+    const issue = { title: "Digital agent MVP" };
+
+    const logged = startRepo({
+      issues: { "68": issue },
+      files: {
+        [logFile(MONTH, FID)]: "68\n",
+        [logFile(OTHER_MONTH, "680-longer-issue")]: "680\n",
+        [`docs/plans/${OTHER_MONTH}/logs/70-some-other-feature/.lock`]:
+          "2026-08-01T00:00:00Z design\n",
+      },
+    });
+    seedBranch(logged, phase, FID);
+    const first = start(logged, phase, `/bkit-${phase} #68`);
+    expect(first.code, `${phase}: ${first.err}`).toBe(0);
+    expect(first.json, phase).toMatchObject({ route: "go", fid: FID });
+    const lock = path.join(logged.cwd, `docs/plans/${MONTH}/logs/${FID}/.lock`);
+    expect(logged.locks(), phase).toContain(lock);
+    const held = fs.readFileSync(lock, "utf-8");
+    expect(held, phase).toContain(first.json.lockToken);
+
+    const second = start(logged, phase, `/bkit-${phase} #68`);
+    expect(second.code, `${phase}: ${second.err}`).toBe(0);
+    expect(second.json.route, phase).toBe("stop");
+    expect(second.json.message, phase).toBeTruthy();
+    expect(fs.readFileSync(lock, "utf-8"), phase).toBe(held);
+
+    const several = startRepo({
+      issues: { "68": issue },
+      files: {
+        [logFile(MONTH, "68-first-try")]: "one\n",
+        [logFile(MONTH, "68-second-try")]: "two\n",
+      },
+    });
+    const many = start(several, phase, `/bkit-${phase} #68`);
+    expect(many.code, `${phase}: ${many.err}`).toBe(4);
+    expect(many.json.fids, phase).toEqual(["68-first-try", "68-second-try"]);
+    expect(several.locks(), phase).toEqual([]);
+
+    const fresh = startRepo({ issues: { "999": issue } });
+    seedBranch(fresh, phase, "999-digital-agent-mvp");
+    const minted = start(fresh, phase, `/bkit-${phase} #999`);
+    expect(minted.code, `${phase}: ${minted.err}`).toBe(0);
+    expect(minted.json, phase).toMatchObject({ route: "go", fid: "999-digital-agent-mvp" });
+
+    for (const { tracker, key, fid } of [
+      { tracker: "linear", key: "ENG-12", fid: "eng-12-linear-feature" },
+      { tracker: "jira", key: "AB1-12", fid: "ab1-12-jira-feature" },
+    ] as const) {
+      const keyed = startRepo({ tracker, files: { [logFile(MONTH, fid)]: `${key}\n` } });
+      seedBranch(keyed, phase, fid);
+      const found = start(keyed, phase, `/bkit-${phase} ${key}`, keyedFacts(key));
+      expect(found.code, `${phase}/${tracker}: ${found.err}`).toBe(0);
+      expect(found.json, `${phase}/${tracker}`).toMatchObject({ route: "go", fid });
+    }
+  }
+
+  it("extracted Step 1 workflows start lines resolve issue FIDs acquire locks and stop on live holders", () => {
+    expect(PHASE_NAMES.filter((phase) => startLine(phase) === "")).toEqual([]);
+    for (const phase of PHASE_NAMES) check(phase);
+  }, 300_000);
 });

@@ -233,7 +233,7 @@ export function workflowLockFresh(root, fid) {
         return stat !== undefined && (Date.now() - stat.mtimeMs) / 1000 < WORKFLOW_LOCK_IDLE_S;
     });
 }
-const busyMessage = (fid, by) => `workflow already running for ${fid} (workflow=${by.workflow ?? "?"}, ${by.idleSeconds === null ? "just started" : `idle ${by.idleSeconds}s`})`;
+export const busyMessage = (fid, by) => `workflow already running for ${fid} (workflow=${by.workflow ?? "?"}, ${by.idleSeconds === null ? "just started" : `idle ${by.idleSeconds}s`})`;
 /**
  * Take the feature's workflow lock, reclaiming an idle holder's. A holder still
  * stepping keeps its lock, and the result names it in `heldBy`.

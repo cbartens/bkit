@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openRun } from "../../commands/workflow/workflows";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..", "..", "..", "..");
 const SHIP_MD = path.join(REPO_ROOT, ".bkit", "core", "workflows", "bkit-ship.md");
@@ -454,7 +455,7 @@ describe("choices taken without the owner reach the summary (headless, built CLI
     fs.readFileSync(path.join(repo, LOG_REL, `${workflow}-summary.md`), "utf-8");
   const sectionOf = (md: string) => md.split(`${SECTION}\n`)[1]?.split("\n## ")[0]?.trim() ?? "";
   const startRun = (workflow: string) =>
-    runLine(`"{BKIT}" workflows start --workflow=${workflow} --fid={FID} --month={YYYYMM}`);
+    openRun({ cwd: repo, workflow, fid: WF_FID, month: WF_MONTH, log: () => undefined });
 
   /** The body of every comment the `gh` shim was asked to post or patch. */
   function postedBodies(): string[] {

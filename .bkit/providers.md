@@ -61,7 +61,7 @@ A host with a subscription has a pinned provider and a flag that takes no value 
 
 #### Codex sandbox profile for worktrees
 
-Under `sandbox_mode = "workspace-write"`, Codex mounts `<repo>/.git` read-only, which blocks `git worktree add` during `bkit worktrees setup`. To allow feature worktrees while keeping `.codex` and `.agents` read-only, add this profile to `~/.codex/config.toml`:
+Under `sandbox_mode = "workspace-write"`, Codex mounts `<repo>/.git` read-only, which blocks `git worktree add` during Step 1's `bkit workflows start`. To allow feature worktrees while keeping `.codex` and `.agents` read-only, add this profile to `~/.codex/config.toml`:
 
 ```toml
 default_permissions = "bkit"
@@ -173,7 +173,7 @@ The persistent variant is a `RunAtLoad` LaunchAgent plist (`~/Library/LaunchAgen
 - Replace literal `` `Skill` tool `` (and `bkit-auto` Step 2 / Gate 2 exit wording) with `` `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`) `` executed in-session.
 - Replace `@<name>` on `**Subagent:**` lines and actionable retry / re-ask `` invoke `@bkit-...` `` directives (rewriting every backticked `@bkit-*` token on the line, including normal and `-raised` twins) with `.agents/plugins/bkit/agents/<name>.md` (referring fresh dispatches, retries and re-asks to **Subagent spawns**, and `send_message` / `@name` to continue an active subagent), leaving prose mentions and gate checklists unchanged.
 - Open a skill over 24,000 bytes with the **Whole prompt:** line, which names the skill's own path and its last section.
-- Rewrite stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines and step bodies so `run_command`'s fresh-shell behaviour does not conflict with worktree checks.
+- Rewrite stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines and step bodies so `run_command`'s fresh-shell behaviour does not conflict with worktree checks. The `cd "{WORKTREE_PATH}" && …` prefix goes on the `**Worktrees:**` line, the `Context:` line, the Step 1 enter-the-worktree sub-step, each block that opens with `cd "{WORKTREE_PATH}" || exit 1` and the start-workflow `steps done` row.
 - Insert `- **Subagent spawns:**` and `- **Shell cwd:**` protocol bullets in every workflow skill that invokes subagents, naming the effective-pin rule (read `model:` and `effort:` from `.agents/plugins/bkit/agents/<name>.md` with explicit dispatch pins taking precedence; `invoke_subagent` with `TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"` only when the session matches both model and effort; `swarm` `action: "add"` with exact `<model>-<effort>` repeated in the brief, a `<= 24`-character lowercase worker `name` dropping the `bkit-<phase>-` prefix, `swarm_wait` or turn-end before `kill` on completion whenever model or effort differs; report the missing `<model>-<effort>` and leave the role pending instead of silently falling back if `swarm` is unavailable; never `Model: "pro"`; `send_message` / `@name` for continuations) and `cd "{WORKTREE_PATH}" && ...` for worktree shell calls.
 
 **Transform (Claude → Cursor, command bodies):**

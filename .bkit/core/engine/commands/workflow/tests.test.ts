@@ -6716,7 +6716,7 @@ describe("bkit tests red / green", () => {
       const unproven = (r: { json: Record<string, unknown> }) =>
         (r.json.unproven as Array<{ name: string }>).map((u) => u.name);
       writePlan([testTask(1, [[TEST, NAME]], [EXCEPTION])]);
-      statusRow({ step: "build-worktree-setup", artifacts: [] });
+      statusRow({ step: "build-prepare-input", artifacts: [] });
       vi.stubEnv("FAKE_EXIT", "0");
       vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
       let r = await green();
@@ -6837,7 +6837,7 @@ describe("bkit tests red / green", () => {
 
     it("green clears an exception-only task from a human commit", async () => {
       writePlan([EXCEPTION_ONLY]);
-      statusRow({ step: "build-worktree-setup", artifacts: [] });
+      statusRow({ step: "build-prepare-input", artifacts: [] });
       let r = await green();
       expect(kinds(r)).toEqual(["exception-refused"]);
       expect(report()).toContain("not committed");

@@ -386,18 +386,17 @@ describe("ship reconciliation and retry contracts", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FROZEN — canonical 11 ship-* step-key set
+// FROZEN — canonical 10 ship-* step-key set
 // ---------------------------------------------------------------------------
 //
 // Step NUMBERS may move; KEYS may not.
 //
-// 11 keys total (the canonical ship step set), in run order. Keys are added,
-// never renamed.
+// 10 keys total (the canonical ship step set), in run order. `status-holes.ts` SHIP_STEP_ORDER
+// holds the same set.
 
 export const CANONICAL_SHIP_STEP_KEYS: readonly string[] = [
   "ship-start-workflow",
-  "ship-worktree-setup",
-  "ship-regression-guard",
+  "ship-verify-pr",
   "ship-conflict-resolve",
   "ship-deferred-sweep",
   "ship-update-docs",
@@ -468,7 +467,7 @@ describe("bkit-ship.md — push-timing invariant (feature-branch pushes before m
         "Commit + Push Bookkeeping",
         "Integrate (Path B only)",
         "Merge Gate + Merge PR",
-        "Verify PR (Worktree Setup + Regression Guard)",
+        "Verify PR",
       ].sort(),
     );
   });
@@ -538,39 +537,39 @@ describe("bkit-ship.md — push-timing invariant (feature-branch pushes before m
 
 describe("bkit-ship.md — bookkeeping and status writes", () => {
   it("Step 1 resolves the status log through bkit status path, inside the worktree", () => {
-    // `bkit status path` books ship in the tree it runs in (commands/lib.test.ts
-    // statusLocation), so it must run after the `cd` into {WORKTREE_PATH}.
-    const ship = readShip();
-    const step1 = section(ship, /^## .*Step 1 —/, /^### .*Gate 1/);
-    const block = fences(step1).find((f) => /"\{BKIT\}" status path\b/.test(f));
-    expect(block, "Step 1 bkit status path block not found").toBeDefined();
-    expect(block!.indexOf('cd "{WORKTREE_PATH}"')).toBeGreaterThanOrEqual(0);
-    expect(block!.indexOf('cd "{WORKTREE_PATH}"')).toBeLessThan(block!.indexOf("status path"));
-    expect(block!).not.toMatch(/--dev-pushes/);
-    expect(step1).toContain("hold `path` as `STATUS`");
+    // `workflows start` resolves it and prints `file`; every status write runs after the
+    // `cd` into {WORKTREE_PATH}.
+    const step1 = section(readShip(), /^## .*Step 1 —/, /^### .*Gate 1/);
+    expect(step1).toContain("`file` as `STATUS`");
+    expect(step1.indexOf('cd "{WORKTREE_PATH}"')).toBeGreaterThanOrEqual(0);
+    expect(step1.indexOf('cd "{WORKTREE_PATH}"')).toBeLessThan(
+      step1.indexOf('"{BKIT}" steps done'),
+    );
+    expect(step1).not.toMatch(/--dev-pushes/);
   });
 
   it("Step 1 opens the run in the worktree straight after the lock, before any tracker write", () => {
-    // A failure after the lock then always has a book to keep its record in.
+    // A failure after the lock then always has a book to keep its record in. `workflows start`
+    // holds that order; Step 1 runs no lock, setup or label command of its own.
     const step1 = section(readShip(), /^## .*Step 1 —/, /^### .*Gate 1/);
-    const at = (re: RegExp) => step1.search(re);
-    const lock = at(/"\{BKIT\}" locks acquire --kind=workflow/);
-    const setup = at(/"\{BKIT\}" worktrees setup --workflow=ship/);
-    const start = at(/"\{BKIT\}" workflows start --workflow=ship/);
-    const labels = at(/"\{BKIT\}" issues labels --write --phase=ship/);
-    const preflight = at(/"\{BKIT\}" repo preflight/);
-    expect(lock).toBeGreaterThan(-1);
-    expect(setup).toBeGreaterThan(lock);
-    expect(start).toBeGreaterThan(setup);
-    expect(labels).toBeGreaterThan(start);
-    expect(preflight).toBeGreaterThan(start);
+    expect(step1).toContain('"{BKIT}" workflows start --workflow=ship');
+    expect(step1).not.toMatch(/locks acquire|worktrees setup|issues labels|repo preflight/);
+    const engine = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/engine/commands/workflow/workflows.ts"),
+      "utf-8",
+    );
+    const start = engine.slice(engine.indexOf("async function startFromPrompt"));
+    const at = (call: string) => start.indexOf(call);
+    expect(at("tryAcquireWorkflowLock(")).toBeGreaterThan(-1);
+    expect(at("openRun(")).toBeGreaterThan(at("tryAcquireWorkflowLock("));
+    expect(at("writeStartLabels(")).toBeGreaterThan(at("openRun("));
   });
 
   it("no fence reassigns STATUS — every status write takes the resolved {STATUS}", () => {
     const lines = fencedLinesByStep(readShip()).map((l) => l.line);
     expect(lines.filter((l) => /^STATUS=/.test(l))).toEqual([]);
     const writers = lines.filter((l) =>
-      /"\{BKIT\}" (status (row|meta)|steps (done|finish)|runs revalidate|workflows (start|close))\b/.test(
+      /"\{BKIT\}" (status (row|meta)|steps (done|finish)|runs revalidate|workflows close)\b/.test(
         l,
       ),
     );
@@ -690,11 +689,11 @@ describe("bkit-ship.md — Step 6 SHIPPED row comes from bkit roadmap feature --
 });
 
 // ---------------------------------------------------------------------------
-// POSITIVE — canonical 11 ship-* step-key set
+// POSITIVE — canonical 10 ship-* step-key set
 // ---------------------------------------------------------------------------
 
-describe("bkit-ship.md — canonical 11 ship-* step-key set", () => {
-  it("bkit-ship.md — canonical 11 ship-* step-key set publishes the canonical 11 ship-* step-key set (no invented names)", () => {
+describe("bkit-ship.md — canonical 10 ship-* step-key set", () => {
+  it("bkit-ship.md — canonical 10 ship-* step-key set publishes the canonical 10 ship-* step-key set (no invented names)", () => {
     // Finding 7: agents invent step names. Every canonical key is written, and
     // nothing else is. `ship-close-workflow` is written by `workflows close --flush`
     // (commands/workflow/workflows-close.test.ts); every other key by a
@@ -981,12 +980,8 @@ describe("bkit-ship.md — issue-less runs and the main guard", () => {
   });
 
   it("naming warning comes from worktrees setup, which reads the issue only when there is one", () => {
+    // `workflows start` runs the setup and prints its warning as `branchWarning`.
     const step1 = section(readShip(), /^## .*Step 1 — /, /^### /);
-    const setup = step1.split("\n").find((l) => l.includes('"{BKIT}" worktrees setup'));
-    expect(setup, "no worktrees setup line").toBeDefined();
-    // An empty ISSUE_ID is contained in every branch name, so it is dropped, never passed.
-    expect(setup).toMatch(/<!-- bkit:tracker true start --> --issue="\{ISSUE_ID\}"/);
-    expect(step1).toContain("**If** `ISSUE_ID` empty → drop `--issue`");
     expect(step1).toContain("**If** `branchWarning` non-null → emit it → continue.");
   });
 
@@ -1014,13 +1009,11 @@ describe("bkit-ship.md — issue-less runs and the main guard", () => {
   });
 
   it("a ship on dev or main prints the engine refusal and stops", () => {
-    const ship = readShip();
-    const at = ship.indexOf('"{BKIT}" worktrees setup --workflow=ship');
-    expect(at).toBeGreaterThan(-1);
-    const route = ship.slice(at, ship.indexOf("8. Enter the worktree", at));
-    expect(route).toContain("**If** exit 7");
-    expect(route).toContain("**STOP**");
-    expect(route).toContain('"{BKIT}" locks release --kind=workflow --workflow=ship');
+    // `workflows start` refuses the branch, releases its lock and prints `route` = `stop`.
+    const step1 = section(readShip(), /^## .*Step 1 — /, /^### /);
+    const stop = step1.split("\n").find((l) => l.includes("**If** `route` = `stop` → tell"));
+    expect(stop, "no stop route line").toBeDefined();
+    expect(stop).toContain("`message` → **STOP**");
   });
 });
 
@@ -1248,10 +1241,7 @@ describe("ship conflict sentinel coverage", () => {
     const calls = fencedLinesByStep(readShip()).filter(({ line }) =>
       /"\{BKIT\}" branches sync --reconcile-feature\b/.test(line),
     );
-    expect(calls.map((c) => c.step)).toEqual([
-      "Verify PR (Worktree Setup + Regression Guard)",
-      "Base Check",
-    ]);
+    expect(calls.map((c) => c.step)).toEqual(["Verify PR", "Base Check"]);
     for (const { line } of calls) {
       expect(line).toContain('--fid="{FID}"');
       expect(line).toContain('--file="{STATUS}"');

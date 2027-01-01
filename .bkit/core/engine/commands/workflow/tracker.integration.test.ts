@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { tierTimeouts } from "../../../../../vitest.timeout-budget";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { actionHash, fold, lastRun, type StatusEvent } from "../../ledgers/status";
+import { openRun } from "./workflows";
 
 const CLI = path.resolve(".bkit/core/engine/cli.ts");
 const DISPATCHER = path.resolve("tests/fixtures/gh/bin/gh");
@@ -167,14 +168,14 @@ function session(at = cwd): string {
 }
 
 function start(at: string, sessionDir: string, workflow = "build") {
-  return ok(at, [
-    "workflows",
-    "start",
-    `--workflow=${workflow}`,
-    `--fid=${FID}`,
-    `--month=${MONTH}`,
-    `--session-dir=${sessionDir}`,
-  ]);
+  return openRun({
+    cwd: at,
+    workflow,
+    fid: FID,
+    month: MONTH,
+    sessionDir,
+    log: () => undefined,
+  });
 }
 
 function report(
@@ -608,10 +609,10 @@ describe("workflow comment lifecycle across real CLI processes", () => {
     const dir = session();
     report(cwd, "Start Workflow", { sessionDir: dir, number: 1 });
     const started = start(cwd, dir);
-    report(cwd, "Worktree Setup", { file: String(started.file), number: 2 });
+    report(cwd, "Prepare Input", { file: String(started.file), number: 2 });
     expect(remote().comments).toHaveLength(1);
     expect(remote().comments[0]?.body).toContain("Start Workflow");
-    expect(remote().comments[0]?.body).toContain("Worktree Setup");
+    expect(remote().comments[0]?.body).toContain("Prepare Input");
     fs.rmSync(dir, { recursive: true, force: true });
     report(cwd, "After missing session", { sessionDir: dir, number: 4 });
     expect(remote().comments).toHaveLength(2);
@@ -736,7 +737,7 @@ describe("workflow comment lifecycle across real CLI processes", () => {
     report(cwd, "Start Workflow", { sessionDir: dir, number: 1 });
     start(cwd, dir);
     for (const [number, title] of [
-      [2, "Worktree Setup"],
+      [2, "Prepare Input"],
       [7, "Plan Execute"],
       [8, "Plan Verify"],
       [12, "Run Tests"],
@@ -748,7 +749,7 @@ describe("workflow comment lifecycle across real CLI processes", () => {
     const [progress, completion] = remote().comments;
     for (const title of [
       "Start Workflow",
-      "Worktree Setup",
+      "Prepare Input",
       "Plan Execute",
       "Plan Verify",
       "Run Tests",
@@ -837,11 +838,11 @@ describe("workflow comment lifecycle across real CLI processes", () => {
     const linked = path.join(root, "moved-worktree");
     git(cwd, "worktree", "add", "-q", "-b", "feat/moved", linked);
     start(linked, dir);
-    report(linked, "Worktree Setup", { file: REL, number: 2 });
+    report(linked, "Prepare Input", { file: REL, number: 2 });
     write(path.join(cwd, REL), fs.readFileSync(path.join(linked, REL), "utf8"));
     report(cwd, "Plan Execute", { file: REL, number: 7 });
     expect(remote().comments).toHaveLength(1);
-    expect(remote().comments[0]?.body).toContain("Worktree Setup");
+    expect(remote().comments[0]?.body).toContain("Prepare Input");
     expect(remote().comments[0]?.body).toContain("Plan Execute");
     const events = rows(cwd).filter((row) => row.type !== "engine-action") as StatusEvent[];
     expect(lastRun(fold(events), "build")?.status).toBe("IN_PROGRESS");
@@ -850,12 +851,12 @@ describe("workflow comment lifecycle across real CLI processes", () => {
   it("keeps one progress comment across checkouts for a run started with no session", () => {
     const linked = path.join(root, "nosession-worktree");
     git(cwd, "worktree", "add", "-q", "-b", "feat/nosession", linked);
-    ok(cwd, ["workflows", "start", "--workflow=build", `--fid=${FID}`, `--month=${MONTH}`]);
-    report(cwd, "Worktree Setup", { file: REL, number: 2 });
+    openRun({ cwd, workflow: "build", fid: FID, month: MONTH, log: () => undefined });
+    report(cwd, "Prepare Input", { file: REL, number: 2 });
     write(path.join(linked, REL), fs.readFileSync(path.join(cwd, REL), "utf8"));
     report(linked, "Plan Execute", { file: REL, number: 7 });
     expect(remote().comments).toHaveLength(1);
-    expect(remote().comments[0]?.body).toContain("Worktree Setup");
+    expect(remote().comments[0]?.body).toContain("Prepare Input");
     expect(remote().comments[0]?.body).toContain("Plan Execute");
   });
 

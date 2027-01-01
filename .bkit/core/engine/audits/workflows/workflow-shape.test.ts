@@ -16,6 +16,7 @@ import { DECISION_ROUTES, WORKFLOW_STEPS } from "../../commands/workflow/step-ta
 import { applyCodexSkill } from "../../install/modules/codex";
 import { applyAntigravitySkill, applyOpencodeCommand, applyT1, applyT2 } from "../../render/hosts";
 import * as trackersMod from "../../render/trackers";
+import { compileText, parseClauses } from "../../tools/instructions";
 
 const { substituteWorkflow } = trackersMod;
 
@@ -785,12 +786,19 @@ describe("gate logs", () => {
   );
 });
 
+const engine = () =>
+  fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/engine/commands/workflow/workflows.ts"),
+    "utf-8",
+  );
+
 describe("debug Step 1 start decisions", () => {
   const step1 = () => section(workflow("debug"), /Step 1 — Start Workflow/);
 
   it("decides attempt, mode, repro and gates with one `status route --prompt-file`", () => {
-    const [line, ...more] = commandLines(step1(), "status route");
-    expect(more).toEqual([]);
+    // `workflows start` runs that route on the prompt file; Step 1 holds what it prints.
+    expect(commandLines(step1(), "status route")).toEqual([]);
+    const [line] = commandLines(step1(), "workflows start");
     expect(line).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
     for (const held of [
       "`debugAttempt` as `DEBUG_ATTEMPT`",
@@ -799,6 +807,7 @@ describe("debug Step 1 start decisions", () => {
       "`gates` as `GATES`",
     ])
       expect(step1()).toContain(held);
+    expect(engine()).toContain("resolveDebugStartRoute(ctx.cwd, { fid, month, promptText })");
   });
 
   it("reconstructs nothing in shell or prose", () => {
@@ -819,20 +828,19 @@ describe("Step 1 FID check", () => {
   it.each(PHASES)(
     "%s resolves the FID at Step 1 with `fids resolve`, outside every tracker block",
     (name) => {
+      // `workflows start` resolves it, as `fids resolve` does.
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
-      const at = step1.indexOf(`"{BKIT}" fids resolve --prompt-file="{SESSION_DIR}/prompt.md"`);
-      expect(at, `${name}: no fids resolve in Step 1`).toBeGreaterThanOrEqual(0);
+      const at = step1.indexOf(`"{BKIT}" workflows start --workflow=${name}`);
+      expect(at, `${name}: no workflows start in Step 1`).toBeGreaterThanOrEqual(0);
       // Not inside a tracker block: the last block marker before it closes one (or there is none).
       expect(
         unclosedTrackerMarker(step1.slice(0, at)),
-        `${name}: fids resolve sits inside a tracker block`,
+        `${name}: workflows start sits inside a tracker block`,
       ).toBeUndefined();
-      const [line] = commandLines(step1, "fids resolve");
-      expect(line).toContain(`--workflow=${name}`);
-      expect(step1).toContain("**If** exit 0 → hold `fid` as `FID`");
-      expect(step1).toContain("**If** exit 4 → **Failure Path** listing `fids`");
+      expect(step1).toContain("`fid` as `FID`");
+      expect(step1).toContain("naming `fids` on exit 4");
       // The chain, the suffixing and the format check all live in the engine.
-      for (const gone of ["fids find", "fids free", '"{BKIT}" fids check']) {
+      for (const gone of ["fids resolve", "fids find", "fids free", '"{BKIT}" fids check']) {
         expect(step1, `${name}: ${gone}`).not.toContain(gone);
       }
       // Gate 1 re-checks the FID shape and the lock mechanically.
@@ -849,9 +857,9 @@ describe("Step 1 FID check", () => {
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
       expect(step1).toContain("`sessionDir` as `SESSION_DIR`");
       expect(step1).toContain("Write the session prompt verbatim to `{SESSION_DIR}/prompt.md`");
-      expect(step1).toContain('"{BKIT}" fids parse --prompt-file="{SESSION_DIR}/prompt.md"');
-      expect(step1).toContain("Hold `fidNamed` as `FID_NAMED`");
+      expect(step1).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
       expect(step1).not.toContain("tr '[:upper:]' '[:lower:]'");
+      expect(engine()).toContain("parsePromptIssues(ctx.cwd, promptText, tracker)");
     },
   );
 });
@@ -859,9 +867,7 @@ describe("Step 1 FID check", () => {
 describe("resume facts", () => {
   it("build resumes an open decision from `openDecision`, not a file scan", () => {
     const text = workflow("build");
-    expect(text).toContain(
-      '**If** Step 2\'s `workflows start --session-dir="{SESSION_DIR}"` printed `openDecision` != null',
-    );
+    expect(text).toContain("**If** Step 1's `workflows start` printed `openDecision` != null");
     expect(text).not.toContain("holds `Status: OPEN` → resume");
     for (const field of [
       "decision",
@@ -1053,7 +1059,8 @@ describe("resume facts", () => {
 
   it("the Resume rule reads gateRerun and rerunFrom from status resume", () => {
     const line = bulletBlock(workflow("build"), "Resume");
-    expect(line).toContain('"{BKIT}" status resume --workflow=build --file="{STATUS}"');
+    // `workflows start` prints the `status resume` object as `resume`.
+    expect(line).toContain("Step 1's `workflows start` prints `resume`");
     expect(line).toContain("`gateRerun`");
     expect(line).toContain("`verificationRecovery`");
     // The Gate rerun steps ask the engine for the target and share the pause's jumps.
@@ -1064,11 +1071,12 @@ describe("resume facts", () => {
 
 describe("pre-worktree commit", () => {
   it.each(["design", "plan", "build"])("%s passes the repo root explicitly", (name) => {
+    // `workflows start` commits the dirty core ledgers at the repo root.
     const lines = commandLines(workflow(name), "ledgers commit").filter((l) =>
       l.includes("pre-worktree"),
     );
-    expect(lines.length, name).toBe(1);
-    expect(lines[0]).toContain('--root="{REPO_ROOT}"');
+    expect(lines, name).toEqual([]);
+    expect(engine()).toContain("commitDirtyCoreLedgers({ root, month, fid }, log)");
   });
 });
 
@@ -1656,7 +1664,7 @@ describe("build", () => {
   it("issue comments newer than a valid plan send the build through convert once", () => {
     // `workflows input` counts the comments posted after the plan's last commit; convert
     // writes them into the plan before any code, so every later agent works from it.
-    expect(section(build, /Step 2 — Worktree Setup/)).toContain(
+    expect(section(build, /Step 2 — Prepare Input/)).toContain(
       "Hold `newerThanPlan` as `NEWER_COMMENTS`.",
     );
     const step4 = section(build, /Step 4 — Plan Convert/);
@@ -2065,7 +2073,7 @@ describe("build", () => {
   });
 
   it("build writes one input file with every input in Step 2, before any plan check", () => {
-    const step2 = section(build, /Step 2 — Worktree Setup/);
+    const step2 = section(build, /Step 2 — Prepare Input/);
     const input = commandLines(step2, "workflows input").find((l) =>
       l.includes("--workflow=build"),
     );
@@ -2120,10 +2128,12 @@ describe("live docs", () => {
 
 describe("resume", () => {
   it.each(PHASES)("%s: the Resume line calls `status resume`", (name) => {
+    // `workflows start` makes that call and prints its result as `resume`.
     const line = workflow(name)
       .split("\n")
       .find((l) => l.startsWith("- **Resume:**"));
-    expect(line, name).toContain(`"{BKIT}" status resume --workflow=${name} --file="{STATUS}"`);
+    expect(line, name).toContain("Step 1's `workflows start` prints `resume`");
+    expect(line, name).toContain("continue at Step `resume.number`");
   });
 
   it.each(PHASES)(
@@ -2905,14 +2915,6 @@ function guardedPost(lines: string[], blocks: TrackerBlock[], i: number): boolea
 const blocksWithin = (lines: string[], from: number, to: number): TrackerBlock[] =>
   trackerBlocks(lines).filter((b) => b.start >= from && b.end <= to);
 
-/** The wired-tracker blocks of Step 1 that read blockers. */
-const blockerBlocks = (step1: string[]): TrackerBlock[] =>
-  trackerBlocks(step1).filter(
-    (b) =>
-      ["github", "linear", "jira", "true"].includes(b.kind) &&
-      /blocked|blockers/.test(step1.slice(b.start, b.end + 1).join("\n")),
-  );
-
 /** Line indexes of `branches push` fences. */
 const pushFences = (lines: string[]): number[] =>
   lines.flatMap((l, i) =>
@@ -2938,7 +2940,7 @@ describe("issue-less runs", () => {
       const blocks = trackerBlocks(lines);
       const fences = boardFences(lines);
       expect(fences.length, `${name}: no issues labels --board fence found`).toBeGreaterThanOrEqual(
-        2,
+        1,
       );
       for (const i of fences) {
         const block = innermostBlock(blocks, i);
@@ -2973,9 +2975,9 @@ describe("issue-less runs", () => {
     // The flag sits in a tracker block (a `none` run has no issue), so read the wired render.
     const text = substituteWorkflow(workflow(name), "github").output;
     const step1 = section(text, /Step 1 — Start Workflow/);
-    expect(commandLines(step1, "fids resolve"), name).toEqual([
-      expect.stringContaining('--issue="{ISSUE_ID}" --title-file="{SESSION_DIR}/issue-facts.json"'),
-    ]);
+    // `workflows start` resolves the FID from the issue it read.
+    expect(commandLines(step1, "workflows start"), name).toHaveLength(1);
+    expect(engine()).toContain('title: facts?.title ?? ""');
     const gate = commandLines(step1, "steps gate");
     expect(gate, name).toHaveLength(1);
     expect(gate[0]).toContain('--issue="{ISSUE_ID}"');
@@ -3034,25 +3036,15 @@ describe("issue-less runs", () => {
   it.each(PHASES)(
     "%s: Step 1 recovers ISSUE_ID from the branch in the true block, with a Route for every exit",
     (name) => {
-      const step1 = section(workflow(name), /Step 1 — Start Workflow/).split("\n");
-      const recover = trackerBlocks(step1)
-        .filter((b) => b.kind === "true")
-        .map((b) => step1.slice(b.start, b.end + 1).join("\n"))
-        .filter((t) => t.includes("fids parse --branch"));
-      expect(recover, name).toHaveLength(1);
-      const t = recover[0]!;
-      expect(t).toContain('"{BKIT}" fids parse --branch="feat/{FID}"');
-      expect(t).toContain("**If** exit 0 and `issueId` non-null → hold `issueId` as `ISSUE_ID`");
-      expect(t).toContain('**If** exit 0 and `issueId` null → set `ISSUE_ID=""`');
-      expect(t).toContain("→ as exit 0 with `issueId` null");
-      expect(t).toContain("- **Issue-less:** ");
-      expect(t.indexOf("fids parse")).toBeLessThan(t.indexOf("no-issue warning"));
-      // A branch suffix that is not a slug asks the owner to rename it before anything starts.
-      const stop = t.split("\n").find((l) => l.includes("**If** exit 3"));
-      expect(stop, name).toContain("**Action needed — Branch name:**");
-      expect(stop).toContain("rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue");
-      // The route ends in a Failure Path for any other exit.
-      expect(t).toContain("**Else** → **Failure Path**");
+      // `workflows start` recovers it; a suffix that is not a slug asks for a rename.
+      const step1 = section(workflow(name), /Step 1 — Start Workflow/);
+      expect(step1).not.toContain("fids parse");
+      expect(step1).toContain("`issueId` as `ISSUE_ID`");
+      for (const route of ["go", "ask", "stop"])
+        expect(step1).toContain(`**If** \`route\` = \`${route}\``);
+      expect(step1).toContain("**Else** (non-zero exit)");
+      expect(engine()).toContain("recoverBranchFid(");
+      expect(engine()).toContain("to feat/{lowercase-slug}, or name an issue");
     },
   );
 
@@ -3068,15 +3060,15 @@ describe("issue-less runs", () => {
   it("plan reads the parent design and audit reports from `fids design`", () => {
     const plan = workflow("plan");
     const step1 = section(plan, /Step 1 — Start Workflow/);
-    const step2 = section(plan, /Step 2 — Worktree Setup/);
+    const step2 = section(plan, /Step 2 — Prepare Input/);
     expect(step1).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
-    expect(step1).toContain('--description-file="{SESSION_DIR}/issue-description.md"');
-    expect(step1).toContain("Hold `auditPaths` as `AUDIT_PATHS`");
+    expect(step1).toContain("`auditPaths` as `AUDIT_PATHS`");
     expect(step1).toContain(
-      "hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`, `parentPath` as `PARENT_PATH`, `parentPromoted` as `PARENT_PROMOTED`",
+      "Hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`, `parentPath` as `PARENT_PATH`, `parentPromoted` as `PARENT_PROMOTED`",
     );
-    expect(step1).toContain("blob/dev/{PARENT_PATH}");
-    expect(step1).toContain("(unpromoted draft)");
+    // The Step 1 comment links the parent design and marks a draft.
+    expect(engine()).toContain("/blob/${DEV}/");
+    expect(engine()).toContain("(unpromoted draft)");
     expect(step2).toContain('--design="{PARENT_PATH}"');
   });
 
@@ -3211,13 +3203,11 @@ describe("issue-less runs", () => {
   });
 
   it("build Step 1 blocker check skips when ISSUE_ID is empty", () => {
-    const step1 = section(workflow("build"), /Step 1 — Start Workflow/).split("\n");
-    const blockers = blockerBlocks(step1);
-    expect(blockers).toHaveLength(1);
-    expect(step1.join("\n")).toContain('"{BKIT}" issues blocked-by --issue="{ISSUE_ID}"');
-    for (const b of blockers) {
-      expect(step1.slice(b.start, b.end + 1).join("\n")).toContain(SKIP_NO_ISSUE);
-    }
+    // `workflows start` checks blockers, only for a named issue.
+    const step1 = section(workflow("build"), /Step 1 — Start Workflow/);
+    expect(step1).not.toContain("issues blocked-by");
+    expect(step1).toContain("`mcpStep` = `blocked-by`");
+    expect(engine()).toContain('if (issue !== "" && workflow === "build") {');
   });
 
   it("design Step 11 requires an issue", () => {
@@ -3239,12 +3229,9 @@ describe("issue-less runs", () => {
   });
 
   it("debug Step 1 never probes for a PR on dev or main", () => {
-    const step1 = section(workflow("debug"), /Step 1 — Start Workflow/).split("\n");
-    const at = step1.findIndex((l) => l.includes('"{BKIT}" prs probe'));
-    expect(at, "no prs probe fence in Step 1").toBeGreaterThan(0);
-    const intro = step1.slice(Math.max(0, at - 3), at).join("\n");
-    expect(intro).toContain("`BRANCH` = `dev` **or** `main`");
-    expect(intro).toContain("`PUSH_MODE` = LOCAL → step 7. **Else** → find the open PR");
+    const step1 = section(workflow("debug"), /Step 1 — Start Workflow/);
+    expect(step1).not.toContain('"{BKIT}" prs probe');
+    expect(engine()).toContain("if (branch !== DEV && branch !== MAIN) {");
   });
 });
 
@@ -3309,9 +3296,9 @@ describe("debug on dev", () => {
       (l) => !l.includes('--marker="[DEBUG-OBSERVE]"'),
     ))
       expect(line).toContain("{BASE_FLAG}");
-    const step2 = section(debug, /Step 2 — Worktree Setup/);
-    expect(step2).toContain("`{BASE_FLAG}` = `--base={startSha}` when `startSha` is present");
-    expect(step2).not.toContain("`origin/dev` when null");
+    const step1 = section(debug, /Step 1 — Start Workflow/);
+    expect(step1).toContain("`{BASE_FLAG}` = `--base={startSha}` when `startSha` is present");
+    expect(step1).not.toContain("`origin/dev` when null");
   });
 
   it("build migration scan and debug off-dev no-leak scan pass --base=origin/dev", () => {
@@ -3479,7 +3466,7 @@ describe("fix loops ask only when the last round made no progress", () => {
 
 describe("build publish ending", () => {
   const build = workflow("build");
-  const step2 = () => section(build, /Step 2 — Worktree Setup/);
+  const step1 = () => section(build, /Step 1 — Start Workflow/);
   const step15 = () => section(build, /Step 15 — Summary/);
   const step16 = () => section(build, /Step 16 — Close Workflow/);
   /** The held fence and the publish path of Step 16, split at the two path labels. */
@@ -3500,37 +3487,32 @@ describe("build publish ending", () => {
   };
 
   it("resolves publish through status route", () => {
-    const text = step2();
-    const route = commandLines(text, "status route");
-    expect(route).toHaveLength(1);
-    expect(route[0]).toContain("--workflow=build");
-    expect(route[0]).toContain('--file="{STATUS}"');
-    expect(route[0]).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
+    // `workflows start` asserts the runtime, then resolves publish from the run and the prompt.
+    const text = step1();
+    expect(commandLines(text, "status route")).toEqual([]);
     expect(text).toContain("`publish` as `PUBLISH`");
     expect(text).toContain("`publishSource` as `PUBLISH_SOURCE`");
-    const assert = commandLines(text, "runtime assert");
-    expect(assert).toHaveLength(1);
-    expect(assert[0]).not.toContain("/dev/null");
+    expect(engine()).toContain("resolvePublish(worktree, file, promptText)");
   });
 
   it("re-derives publish on resume", () => {
-    // Steps 1-2 run again on every resume, so the only place `PUBLISH` is set is Step 2,
-    // after `runtime row`, and nothing reads it before except the Failure Path and Decision
-    // Pause, which treat an unset value as publish true.
+    // Steps 1-2 run again on every resume, so the only place `PUBLISH` is set is Step 1, and
+    // nothing reads it before except the Failure Path and Decision Pause, which treat an unset
+    // value as publish true.
     const reads = build
       .replace(section(build, /Failure Path/), "")
       .replace(section(build, /Decision Pause/), "");
     const first = reads.search(/`\{?PUBLISH\}?`|=\{PUBLISH\}/);
-    expect(first).toBeGreaterThan(reads.indexOf("## 🤖 Step 2 — Worktree Setup"));
-    const text = step2();
-    expect(text.indexOf("status route --workflow=build")).toBeGreaterThan(
-      text.indexOf("runtime row"),
+    expect(first).toBeGreaterThan(reads.indexOf("## 🤖 Step 1 — Start Workflow"));
+    const source = engine();
+    expect(source.indexOf("resolvePublish(worktree")).toBeGreaterThan(
+      source.indexOf("writeRuntimeRow("),
     );
     expect(build).toMatch(/Steps 1-2 run again on every resume/);
   });
 
   it("warns when a non-LOCAL run resolves publish false", () => {
-    const text = step2();
+    const text = step1();
     expect(text).toContain("`PUBLISH_SOURCE` = coerced");
     expect(text).toMatch(/Warning: publish=false[^\n]*publishes/);
   });
@@ -4787,7 +4769,7 @@ describe("owner Stop writes full handover", () => {
     expect(loop).toContain("--no-comment");
     expect(handoverLines.some(hasQuestionNoComment)).toBe(true);
 
-    const step2 = stepBody(workflow("debug"), /Step 2 — Worktree Setup/);
+    const step2 = stepBody(workflow("debug"), /Step 2 — Prepare Input/);
     const exit8Start = step2.indexOf("exit 8 or 82");
     expect(exit8Start).toBeGreaterThan(-1);
     const locateAsk = sliceUntil(step2, exit8Start, "\n   - **Else**");
@@ -5431,16 +5413,14 @@ describe("plan and design shared findings prompts and workflows", () => {
     }
   });
 
-  it("bkit-plan.md binds RUNTIME_HEADLESS in Step 2, carries round-1 open findings into round 2, bypasses checks on round-2 FAIL, and runs resume-safe validation in Step 6", () => {
+  it("bkit-plan.md binds RUNTIME_HEADLESS in Step 1, carries round-1 open findings into round 2, bypasses checks on round-2 FAIL, and runs resume-safe validation in Step 6", () => {
     const source = workflow("plan");
 
-    const step2 = stepBody(source, /Step 2 — Worktree Setup/);
-    const runtimeAssertLines = commandLines(step2, "runtime assert");
-    expect(runtimeAssertLines, "Step 2 needs runtime assert").toHaveLength(1);
-    expect(runtimeAssertLines[0], "Step 2 runtime assert must not silence stdout").not.toContain(
-      ">/dev/null",
-    );
-    expect(step2, "Step 2 must hold runtimeHeadless as RUNTIME_HEADLESS").toMatch(
+    // Step 1's `workflows start` asserts the runtime and prints the flag.
+    const step1 = stepBody(source, /Step 1 — Start Workflow/);
+    const [start] = commandLines(step1, "workflows start");
+    expect(start, "Step 1 start must not silence stdout").not.toContain(">/dev/null");
+    expect(step1, "Step 1 must hold runtimeHeadless as RUNTIME_HEADLESS").toMatch(
       /`runtimeHeadless` as `RUNTIME_HEADLESS`/,
     );
 
@@ -5510,16 +5490,14 @@ describe("plan and design shared findings prompts and workflows", () => {
     expect(commandLines(step7, "status route").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("bkit-design.md binds RUNTIME_HEADLESS in Step 2 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings", () => {
+  it("bkit-design.md binds RUNTIME_HEADLESS in Step 1 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings", () => {
     const source = workflow("design");
 
-    const step2 = stepBody(source, /Step 2 — Worktree Setup/);
-    const runtimeAssertLines = commandLines(step2, "runtime assert");
-    expect(runtimeAssertLines, "Step 2 needs runtime assert").toHaveLength(1);
-    expect(runtimeAssertLines[0], "Step 2 runtime assert must not silence stdout").not.toContain(
-      ">/dev/null",
-    );
-    expect(step2, "Step 2 must hold runtimeHeadless as RUNTIME_HEADLESS").toMatch(
+    // Step 1's `workflows start` asserts the runtime and prints the flag.
+    const step1 = stepBody(source, /Step 1 — Start Workflow/);
+    const [start] = commandLines(step1, "workflows start");
+    expect(start, "Step 1 start must not silence stdout").not.toContain(">/dev/null");
+    expect(step1, "Step 1 must hold runtimeHeadless as RUNTIME_HEADLESS").toMatch(
       /`runtimeHeadless` as `RUNTIME_HEADLESS`/,
     );
 
@@ -6081,7 +6059,7 @@ describe("accepted conditions at Plan Convert", () => {
 
   it("Step 4 compares an earlier conversion with its input on a resume", () => {
     const build = workflow("build");
-    const step2 = section(build, /Step 2 — Worktree Setup/);
+    const step2 = section(build, /Step 2 — Prepare Input/);
     const input = step2.indexOf("workflows input");
     expect(input, "Step 2 builds no input").toBeGreaterThan(-1);
     // A later session holds `CONVERTED` only from what `workflows input` prints.
@@ -6092,5 +6070,147 @@ describe("accepted conditions at Plan Convert", () => {
         .filter((line) => line.includes("`converted`"))
         .filter((line) => line.includes("`CONVERTED`")),
     ).toHaveLength(1);
+  });
+});
+
+describe("Step 1 runs one workflows start", () => {
+  const STEP_2 = {
+    design: "Prepare Input",
+    plan: "Prepare Input",
+    build: "Prepare Input",
+    debug: "Prepare Input",
+    ship: "Verify PR",
+  } as const;
+  /** Step 2 condition lines at `99c66d2ae`; ship has no baseline. */
+  const STEP_2_CONDITIONS = { design: 5, plan: 7, build: 6, debug: 16 } as const;
+  /** The commands `workflows start` runs itself. */
+  const REPLACED = [
+    "locks acquire",
+    "worktrees setup",
+    "worktrees serena-check",
+    "branches rebase",
+    "runtime row",
+    "runtime assert",
+    "status resume",
+  ];
+  const REPLACED_IN_STEP_1 = [
+    "fids parse",
+    "fids resolve",
+    "fids design",
+    "branches parse",
+    "repo preflight",
+    "runtime detect",
+    "status path",
+    "prs probe",
+    "status route",
+    "issues labels",
+  ];
+
+  const step1 = (text: string) => section(text, /Step 1 — Start Workflow/);
+  const calls = (text: string, verbs: readonly string[]) =>
+    verbs.flatMap((verb) => commandLines(text, verb).map((line) => line.trim()));
+  const conditions = (text: string) =>
+    text.split("\n").filter((line) => /\*\*(?:If|Else if|Else)\*\*/.test(line)).length;
+  const flagValues = (text: string, flag: string) =>
+    [...text.matchAll(new RegExp(`--${flag}=(?:"([^"]*)"|([^\\s\`"]+))`, "g"))].map(
+      (m) => m[1] ?? m[2],
+    );
+
+  it("every phase workflow starts with bare repo info and one workflows start and keeps no replaced command in Steps 1 and 2", () => {
+    for (const phase of PHASES) {
+      const title = STEP_2[phase];
+      const step = `${phase}-${title.toLowerCase().replace(" ", "-")}`;
+      expect(
+        WORKFLOW_STEPS[phase].filter((s) => s.number === 2).map((s) => [s.step, s.title]),
+        `${phase}: WORKFLOW_STEPS number 2`,
+      ).toEqual([[step, title]]);
+
+      const text = workflow(phase);
+      const one = step1(text);
+      const info = one.split("\n").filter((line) => /\.bin\/bkit" repo info/.test(line));
+      expect(
+        info.map((line) => line.trim().replace(/^.*\.bin\/bkit" /, "")),
+        `${phase}: Step 1 repo info`,
+      ).toEqual(["repo info"]);
+      const starts = commandLines(
+        substituteWorkflow(text, "github").output,
+        "workflows start",
+      ).filter((line) => line.includes(`--workflow=${phase}`));
+      expect(starts, `${phase}: workflows start lines`).toHaveLength(1);
+      expect(starts[0], phase).toContain('--session-dir="{SESSION_DIR}"');
+      expect(starts[0], phase).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
+      expect(commandLines(one, "workflows start").length, `${phase}: Step 1`).toBeGreaterThan(0);
+      expect(conditions(one), `${phase}: Step 1 condition lines`).toBeLessThanOrEqual(10);
+
+      const two = section(text, /Step 2 — /);
+      expect(two.split("\n")[0], `${phase}: Step 2 heading`).toMatch(
+        new RegExp(`Step 2 — ${title}$`),
+      );
+      expect(two, `${phase}: Gate 2 heading`).toMatch(new RegExp(`^### .*Gate 2 — ${title}$`, "m"));
+      expect([...new Set(flagValues(two, "step"))], `${phase}: Step 2 --step`).toEqual([step]);
+      expect(
+        flagValues(two, "title").filter((value) => value !== title),
+        `${phase}: Step 2 --title`,
+      ).toEqual([]);
+
+      expect(calls(`${one}\n${two}`, REPLACED), `${phase}: Steps 1 and 2`).toEqual([]);
+      expect(calls(one, REPLACED_IN_STEP_1), `${phase}: Step 1`).toEqual([]);
+      expect(calls(two, ["workflows start"]), `${phase}: Step 2`).toEqual([]);
+    }
+    for (const [phase, baseline] of Object.entries(STEP_2_CONDITIONS)) {
+      expect(
+        conditions(section(workflow(phase), /Step 2 — /)),
+        `${phase}: Step 2 condition lines`,
+      ).toBeLessThan(baseline);
+    }
+  });
+
+  const startClauses = (store: string) =>
+    parseClauses(store).filter(
+      (clause) => clause.name.startsWith("workflow-start-") && clause.texts.length > 0,
+    );
+
+  it("Step 1 shared clauses in instructions.md cover all five phase workflows without five copies", () => {
+    const store = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
+    const shared = startClauses(store);
+    expect(shared.map((clause) => clause.name)).not.toEqual([]);
+    for (const clause of shared) {
+      const forms = clause.texts.map(compileText);
+      const missing = PHASES.filter((phase) => {
+        const one = step1(workflow(phase));
+        return !forms.some((form) => one.search(form.re) >= 0);
+      });
+      expect(missing, `${clause.name} is not in Step 1 of`).toEqual([]);
+    }
+    const wording = shared.flatMap((clause) => clause.texts).join("\n");
+    expect(wording).toContain("route");
+    for (const phase of PHASES) {
+      expect(step1(workflow(phase)), phase).toContain(
+        "end turn → wait for the answer; no status file yet",
+      );
+    }
+  });
+
+  it("every phase workflow enters the worktree after workflows start and none-tracker rendering strips wired Step 1 blocks", () => {
+    const enter = /^[ \t]*cd "\{WORKTREE_PATH\}"(?: \|\| exit \d+)?[ \t]*$/m;
+    for (const phase of PHASES) {
+      const text = workflow(phase);
+      const start = text.indexOf('"{BKIT}" workflows start');
+      const entered = text.search(enter);
+      const done = text.indexOf('"{BKIT}" steps done');
+      expect(start, `${phase}: no workflows start`).toBeGreaterThan(-1);
+      expect(entered, `${phase}: cd is not after workflows start`).toBeGreaterThan(start);
+      expect(done, `${phase}: cd is not before the first steps done`).toBeGreaterThan(entered);
+
+      const none = step1(substituteWorkflow(text, "none").output);
+      expect(commandLines(none, "workflows start"), `${phase}/none`).not.toEqual([]);
+      expect(none, `${phase}/none keeps a wired or replaced block`).not.toMatch(
+        /fids parse|Tracker not wired|No tracker wired|--post\b|"\{BKIT\}" issues |mcp__(?:linear|atlassian|jira)__/,
+      );
+      const wired = step1(substituteWorkflow(text, "github").output);
+      expect(commandLines(wired, "workflows start").join("\n"), `${phase}/github`).toContain(
+        "--post",
+      );
+    }
   });
 });

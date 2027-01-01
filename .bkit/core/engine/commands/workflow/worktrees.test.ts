@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCommand, utcMonth } from "../lib";
 import { COMMANDS } from "../registry";
 import { newRecord, writeParkedCommits, writeRecord } from "./ledgers";
+import { openRun } from "./workflows";
 import {
   addAllButCopied,
   assertShipEligible,
@@ -134,9 +135,8 @@ it("serena-check refuses local overrides and ambiguous eligibility while allowin
     'excluded_tools: []\ndefault_modes:\n# Defaults\n\nadded_modes: ["no-memories"]\n',
   );
   expect(serenaWorktreeCheck(cwd).canSwitch).toBe(true);
-  const result = await run(cwd, ["serena-check", `--target=${cwd}`]);
-  expect(result.code).toBe(0);
-  expect(result.json).toMatchObject({ canSwitch: true, searchRoot: cwd });
+  const result = serenaWorktreeCheck(cwd, cwd);
+  expect(result).toMatchObject({ canSwitch: true, searchRoot: cwd });
   fs.writeFileSync(local, "excluded_tools: [activate_project]\n");
   expect(serenaWorktreeCheck(cwd).canSwitch).toBe(false);
   fs.unlinkSync(local);
@@ -209,9 +209,8 @@ it("serena-check refuses targets outside the repository and project.yml with non
   fs.mkdirSync(path.dirname(config), { recursive: true });
   fs.writeFileSync(config, 'excluded_tools: []\ninitial_prompt: ""\n');
 
-  const ok = await run(cwd, ["serena-check", `--target=${target}`]);
-  expect(ok.code).toBe(0);
-  expect(ok.json).toMatchObject({ canSwitch: true, searchRoot: target });
+  const ok = serenaWorktreeCheck(target, cwd);
+  expect(ok).toMatchObject({ canSwitch: true, searchRoot: target });
 
   const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-outside-")));
   dirs.push(outside);
@@ -220,18 +219,16 @@ it("serena-check refuses targets outside the repository and project.yml with non
     path.join(outside, ".serena", "project.yml"),
     'excluded_tools: []\ninitial_prompt: ""\n',
   );
-  const outsideRun = await run(cwd, ["serena-check", `--target=${outside}`]);
-  expect(outsideRun.code).toBe(0);
-  expect(outsideRun.json.canSwitch).toBe(false);
-  expect(outsideRun.json.reason).toMatch(/text search/i);
+  const outsideRun = serenaWorktreeCheck(outside, cwd);
+  expect(outsideRun.canSwitch).toBe(false);
+  expect(outsideRun.reason).toMatch(/text search/i);
 
   const subdir = path.join(cwd, "nested-dir");
   fs.mkdirSync(path.join(subdir, ".serena"), { recursive: true });
   fs.writeFileSync(path.join(subdir, ".serena", "project.yml"), "excluded_tools: []\n");
-  const subdirRun = await run(cwd, ["serena-check", `--target=${subdir}`]);
-  expect(subdirRun.code).toBe(0);
-  expect(subdirRun.json.canSwitch).toBe(false);
-  expect(subdirRun.json.reason).toMatch(/text search/i);
+  const subdirRun = serenaWorktreeCheck(subdir, cwd);
+  expect(subdirRun.canSwitch).toBe(false);
+  expect(subdirRun.reason).toMatch(/text search/i);
 
   for (const [label, yaml] of [
     [
@@ -244,11 +241,10 @@ it("serena-check refuses targets outside the repository and project.yml with non
     ],
   ] as const) {
     fs.writeFileSync(config, yaml);
-    const promptRun = await run(cwd, ["serena-check", `--target=${target}`]);
-    expect(promptRun.code, label).toBe(0);
-    expect(promptRun.json.canSwitch, label).toBe(false);
-    expect(promptRun.json.reason, label).toMatch(/initial_prompt/i);
-    expect(promptRun.json.reason, label).toMatch(/text search/i);
+    const promptRun = serenaWorktreeCheck(target, cwd);
+    expect(promptRun.canSwitch, label).toBe(false);
+    expect(promptRun.reason, label).toMatch(/initial_prompt/i);
+    expect(promptRun.reason, label).toMatch(/text search/i);
   }
 });
 
@@ -632,17 +628,7 @@ describe("bkit worktrees setup — debug in place on dev shares the checkout", (
       `--month=${MONTH}`,
     );
     expect(lock.code).toBe(0);
-    const start = await bkit(
-      cwd,
-      "workflows",
-      "start",
-      "--workflow=debug",
-      `--fid=${fid}`,
-      `--month=${MONTH}`,
-      "--lock-held",
-      `--token=${lock.json.token}`,
-    );
-    expect(start.code).toBe(0);
+    openRun({ cwd, workflow: "debug", fid, month: MONTH, log: () => undefined });
     // A run counts as live once it has stepped (locks.ts liveReason), as it has by Step 2's end.
     const stepped = await bkit(
       cwd,

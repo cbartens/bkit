@@ -727,15 +727,11 @@ export function applyAntigravityToolRewrites(
     '→ prefix worktree `run_command` calls with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls) → sub-step 2.',
   );
   result = result.replace(
-    /^([ \t]*)(mkdir -p "\{OUTBOX\}" \|\| exit [12]\r?\n[ \t]*"\{BKIT\}" workflows start)/gm,
-    '$1cd "{WORKTREE_PATH}" && $2',
-  );
-  result = result.replace(
     /^([ \t]*)cd "\{WORKTREE_PATH\}" \|\| exit 1\r?\n[ \t]*("\{BKIT\}")/gm,
     '$1cd "{WORKTREE_PATH}" && $2',
   );
   result = result.replace(
-    /^([ \t]*)("\{BKIT\}" workflows start --workflow=ship\b)/gm,
+    /^([ \t]*)("\{BKIT\}" steps done --workflow=\w+ --step=\w+-start-workflow\b)/gm,
     '$1cd "{WORKTREE_PATH}" && $2',
   );
   if (hasAgentTool && !result.includes("- **Subagent spawns:**")) {

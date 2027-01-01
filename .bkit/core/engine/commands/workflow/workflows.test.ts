@@ -11,12 +11,15 @@ import { isManagedRun, runCommand } from "../lib";
 import { countersCommand } from "./counters";
 import { tipsText } from "../tips";
 import { appendRecordCommit, newRecord, writeRecord } from "./ledgers";
-import { EXIT_LOCK_BUSY } from "./locks";
 import { chatFingerprint } from "./run-facts";
 import { stepsCommand } from "./steps";
 import { testsCommand } from "./tests";
 import { sessionPublication } from "./tracker";
-import { artifactLinks } from "./workflows";
+import { artifactLinks, workflowsCommand } from "./workflows";
+import { acquireWorkflowLock } from "./locks";
+import { statusCommand } from "./status";
+import { parseText } from "../../shared/text";
+import { blockedBy, startRepo, thisMonth } from "../../../../../vitest.workflows-start-fixture";
 import {
   dirs,
   FID,
@@ -27,6 +30,7 @@ import {
   write,
   jsonl,
   rows,
+  rebaseInProgress,
   statusOf,
   restoreEnvironment,
   outsideCopy,
@@ -40,6 +44,7 @@ import {
   DEV_ONLY_HOOK,
   withGhOnPath,
   ghScript,
+  openStart,
 } from "../../../../../vitest.workflows-fixture";
 
 useGateRunner();
@@ -92,7 +97,7 @@ describe("bkit workflows start", () => {
   it("warns when the previous run for this fid was holey", async () => {
     const cwd = repo();
     write(cwd, `${REL}/status.jsonl`, jsonl(holeyBuild));
-    const r = await run(cwd, wf("start", "design"));
+    const r = openStart(cwd, "design");
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: false, run: 1 });
     const lines = warnings(r.err);
@@ -107,10 +112,10 @@ describe("bkit workflows start", () => {
     // Positive control: the same fixture warns while the checker works.
     const control = repo();
     write(control, `${REL}/status.jsonl`, jsonl(holeyBuild));
-    expect(warnings((await run(control, wf("start", "design"))).err)).toHaveLength(1);
+    expect(warnings(openStart(control, "design").err)).toHaveLength(1);
 
     // Absent: the first run of a feature has no previous run.
-    const first = await run(repo(), wf("start", "design"));
+    const first = openStart(repo(), "design");
     expect(first.code).toBe(0);
     expect(warnings(first.err)).toHaveLength(0);
 
@@ -125,7 +130,7 @@ describe("bkit workflows start", () => {
         holeyBuild[2]!,
       ]),
     );
-    const c = await run(clean, wf("start", "design"));
+    const c = openStart(clean, "design");
     expect(c.code).toBe(0);
     expect(warnings(c.err)).toHaveLength(0);
 
@@ -133,7 +138,7 @@ describe("bkit workflows start", () => {
     holes.throwRead = true;
     const broken = repo();
     write(broken, `${REL}/status.jsonl`, jsonl(holeyBuild));
-    const b = await run(broken, wf("start", "design"));
+    const b = openStart(broken, "design");
     expect(b.code).toBe(0);
     expect(b.err).not.toMatch(/forced checker failure|error/i);
     expect(warnings(b.err)).toHaveLength(0);
@@ -142,7 +147,7 @@ describe("bkit workflows start", () => {
 
   it("takes the lock and opens run 1 with a workflow-started row carrying HEAD", async () => {
     const cwd = repo();
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: false, run: 1 });
     expect(r.json.lock.month).toBe(M);
@@ -166,14 +171,14 @@ describe("bkit workflows start", () => {
   });
 
   it("workflow-started freezes ask false defaults for build and debug runs", async () => {
-    expect((await run(repo(), wf("start", "build"))).json.row.limits).toEqual({
+    expect(openStart(repo(), "build").json.row.limits).toEqual({
       "build.verify": { ask: false, max: 3 },
       "build.holistic": { ask: false, max: 3 },
       "build.challenge": { ask: false, max: 3 },
       "build.tests": { ask: false, max: 3 },
       "build.plan": { ask: true },
     });
-    expect((await run(repo(), wf("start", "debug"))).json.row.limits).toEqual({
+    expect(openStart(repo(), "debug").json.row.limits).toEqual({
       "debug.fix": { ask: false, max: 3 },
       "debug.soak": { ask: false, max: 3 },
     });
@@ -186,7 +191,7 @@ describe("bkit workflows start", () => {
       "package.json",
       JSON.stringify({ bkit: { workflows: { debug: { fix: { ask: true, maxAttempts: 4 } } } } }),
     );
-    expect((await run(cwd, wf("start", "debug"))).json.row.limits).toEqual({
+    expect(openStart(cwd, "debug").json.row.limits).toEqual({
       "debug.fix": { ask: true, max: 4 },
       "debug.soak": { ask: false, max: 3 },
     });
@@ -194,7 +199,7 @@ describe("bkit workflows start", () => {
 
   it("writes no limits for a workflow with no ask point", async () => {
     const cwd = repo();
-    expect((await run(cwd, wf("start", "plan"))).json.row).not.toHaveProperty("limits");
+    expect(openStart(cwd, "plan").json.row).not.toHaveProperty("limits");
   });
 
   it("does not open a new run when resuming the same workflow's IN_PROGRESS run", async () => {
@@ -204,14 +209,7 @@ describe("bkit workflows start", () => {
       `${REL}/status.jsonl`,
       jsonl([{ type: "workflow-started", workflow: "build", at: "2026-07-01T00:00:00Z" }]),
     );
-    const lock = await run(cwd, [
-      "locks",
-      "acquire",
-      "--kind=workflow",
-      "--workflow=build",
-      `--fid=${FID}`,
-    ]);
-    const r = await run(cwd, wf("start", "build", "--lock-held", `--token=${lock.json.token}`));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: true, row: null, run: 1 });
     expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toHaveLength(1);
@@ -228,14 +226,7 @@ describe("bkit workflows start", () => {
         { type: "workflow-done", workflow: "debug", at: "2026-07-02T01:00:00Z" },
       ]),
     );
-    const lock = await run(cwd, [
-      "locks",
-      "acquire",
-      "--kind=workflow",
-      "--workflow=build",
-      `--fid=${FID}`,
-    ]);
-    const r = await run(cwd, wf("start", "build", "--lock-held", `--token=${lock.json.token}`));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: true, row: null, run: 1 });
     expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toHaveLength(3);
@@ -254,13 +245,13 @@ describe("bkit workflows start", () => {
       const cwd = repo();
       launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
-      const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
-      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      openStart(cwd, "build");
+      expect(openStart(cwd, "build").json.resumed).toBe(true);
       expect(sessions(cwd)).toEqual([
         expect.objectContaining({ workflow: "build", platform: "claude-code", session: fp(A) }),
       ]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", B);
-      expect((await run(cwd, wf("start", "build", "--lock-held", token))).code).toBe(0);
+      expect(openStart(cwd, "build").code).toBe(0);
       expect(sessions(cwd).map((x) => x.session)).toEqual([fp(A), fp(B)]);
       expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(A);
     });
@@ -278,14 +269,14 @@ describe("bkit workflows start", () => {
       );
       launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
-      await run(cwd, wf("start", "build"));
+      openStart(cwd, "build");
       expect(sessions(cwd)).toHaveLength(2);
     });
 
     it("names the host with no session field when the host sets no chat-id variable", async () => {
       const cwd = repo();
       launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
-      await run(cwd, wf("start", "build"));
+      openStart(cwd, "build");
       const written = sessions(cwd);
       expect(written).toEqual([
         expect.objectContaining({ workflow: "build", platform: "claude-code" }),
@@ -297,8 +288,8 @@ describe("bkit workflows start", () => {
       const cwd = repo();
       launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", A);
-      const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
-      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      openStart(cwd, "build");
+      expect(openStart(cwd, "build").json.resumed).toBe(true);
       expect(sessions(cwd)).toEqual([
         expect.objectContaining({
           workflow: "build",
@@ -312,7 +303,7 @@ describe("bkit workflows start", () => {
     it("workflows start writes a session row with platform unknown when no host is found", async () => {
       const cwd = repo();
       launchedBy(["/bin/sh", "/bin/zsh", "/usr/sbin/sshd"]);
-      const start = await run(cwd, wf("start", "build"));
+      const start = openStart(cwd, "build");
       expect(start.code).toBe(0);
       const written = sessions(cwd);
       expect(written).toEqual([
@@ -320,8 +311,7 @@ describe("bkit workflows start", () => {
       ]);
       expect(written[0]).not.toHaveProperty("session");
       // A resume that still finds no host adds no second row.
-      const token = `--token=${start.json.lock.token}`;
-      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(openStart(cwd, "build").json.resumed).toBe(true);
       expect(sessions(cwd)).toHaveLength(1);
     });
 
@@ -330,7 +320,7 @@ describe("bkit workflows start", () => {
       const CX = "019a0b0c-1111-7222-8333-444455556666";
       launchedBy(["/bin/zsh", "/Applications/Claude.app/Contents/MacOS/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
-      const start = await run(cwd, wf("start", "build"));
+      const start = openStart(cwd, "build");
       expect(start.code).toBe(0);
       // Codex opened from a shell of that Claude Code chat: it inherits CLAUDE_CODE_SESSION_ID.
       launchedBy([
@@ -341,8 +331,7 @@ describe("bkit workflows start", () => {
       ]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
       vi.stubEnv("CODEX_THREAD_ID", CX);
-      const token = `--token=${start.json.lock.token}`;
-      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(openStart(cwd, "build").json.resumed).toBe(true);
       expect(sessions(cwd)).toEqual([
         expect.objectContaining({ workflow: "build", platform: "claude-code", session: fp(A) }),
         expect.objectContaining({
@@ -366,7 +355,7 @@ describe("bkit workflows start", () => {
         { type: "workflow-started", workflow: "debug", at: "2026-07-02T00:00:00Z" },
       ]),
     );
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.json).toMatchObject({ resumed: false, run: 2 });
   });
 
@@ -374,7 +363,7 @@ describe("bkit workflows start", () => {
     const cwd = repo();
     const wt = path.join(cwd, ".worktrees", FID);
     git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
-    const r = await run(wt, wf("start", "ship"));
+    const r = openStart(wt, "ship");
     expect(r.code).toBe(0);
     expect(r.json.file).toBe(statusOf(wt));
     expect(r.json.lock.path).toBe(path.join(cwd, REL, ".lock"));
@@ -393,58 +382,76 @@ describe("bkit workflows start", () => {
     const cwd = repo();
     const wt = path.join(cwd, ".worktrees", FID);
     git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
-    const r = await run(wt, wf("start", "design"));
+    const r = openStart(wt, "design");
     expect(r.json.file).toBe(statusOf(wt));
     expect(r.json.lock.path).toBe(path.join(cwd, REL, ".lock"));
   });
 
+  /** A finished step on `file`, which makes the run's lock a live holder's. */
+  const stepped = (file: string) =>
+    fs.appendFileSync(
+      file,
+      jsonl([
+        {
+          type: "step-done",
+          workflow: "design",
+          step: "design-context",
+          status: "DONE",
+          // Whole seconds, as the engine writes them, so the row sorts after the run's start row.
+          at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+        },
+      ]),
+    );
+
   it("refuses when the lock is live, writing no row", async () => {
-    const cwd = repo();
-    const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    const log = jsonl([
-      { type: "workflow-started", workflow: "design", at },
-      { type: "step-done", workflow: "design", step: "design-context", status: "DONE", at },
-    ]);
-    write(cwd, `${REL}/status.jsonl`, log);
-    write(cwd, `${REL}/.lock`, "2026-07-01T00:00:00Z design\n");
-    const r = await run(cwd, wf("start", "build"));
-    expect(r.code).toBe(EXIT_LOCK_BUSY);
-    expect(fs.readFileSync(statusOf(cwd), "utf-8")).toBe(log);
+    const t = startRepo();
+    const held = await t.session("design", "/bkit-design #101").start();
+    expect(held.code, held.err).toBe(0);
+    stepped(held.json.file);
+    const log = fs.readFileSync(held.json.file, "utf-8");
+    const r = await t.session("build", "/bkit-build #101").start();
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ route: "stop", lockToken: null });
+    expect(r.json.heldBy).toBeTruthy();
+    expect(fs.readFileSync(held.json.file, "utf-8")).toBe(log);
   });
 
   it("--lock-held checks the lock is ours", async () => {
-    const cwd = repo();
-    expect((await run(cwd, wf("start", "build", "--lock-held"))).code).toBe(6);
-    write(cwd, `${REL}/.lock`, "2026-07-01T00:00:00Z design x abc\n");
-    expect((await run(cwd, wf("start", "build", "--lock-held"))).code).toBe(6);
-    expect((await run(cwd, wf("start", "design", "--lock-held", "--token=zzz"))).code).toBe(6);
-    expect((await run(cwd, wf("start", "design", "--lock-held", "--token=abc"))).code).toBe(0);
-    expect((await run(cwd, wf("start", "design", "--token=abc"))).code).toBe(2);
+    const t = startRepo();
+    const own = t.session("design", "/bkit-design #101");
+    const first = await own.start();
+    expect(first.code, first.err).toBe(0);
+    stepped(first.json.file);
+    const other = await t.session("design", "/bkit-design #101").start();
+    expect(other.json).toMatchObject({ route: "stop", lockToken: null });
+    const again = await own.start();
+    expect(again.json).toMatchObject({ route: "go", lockToken: first.json.lockToken });
+    expect((await own.start("--lock-held")).code).toBe(2);
+    expect((await own.start(`--token=${first.json.lockToken}`)).code).toBe(2);
   });
 
   it("rejects an unknown workflow", async () => {
-    expect((await run(repo(), wf("start", "deploy"))).code).toBe(2);
+    expect((await startRepo().session("deploy", "/bkit-deploy #101").start()).code).toBe(2);
   });
 
   it("--branch refuses a checkout on another branch (exit 15), writing no row and taking no lock", async () => {
-    const cwd = repo();
-    const r = await run(cwd, wf("start", "ship", "--branch=feat/other"));
-    expect(r.code).toBe(15);
-    expect(r.err).toContain("not on feat/other");
-    expect(fs.existsSync(statusOf(cwd))).toBe(false);
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
-    expect((await run(cwd, wf("start", "ship", "--branch=dev"))).code).toBe(0);
+    const t = startRepo();
+    const r = await t.session("ship", "/bkit-ship #101").start("--branch=feat/other");
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--branch");
+    expect(t.locks()).toEqual([]);
+    expect(git(t.cwd, "worktree", "list", "--porcelain")).not.toContain(".worktrees");
   });
 
   it("ship clears stale sentinels beside status.jsonl; other workflows leave them", async () => {
     const cwd = repo();
     write(cwd, `${REL}/.rebase-failed`, "");
     write(cwd, `${REL}/.deferred-blocked`, "");
-    const build = await run(cwd, wf("start", "build"));
+    const build = openStart(cwd, "build");
     expect(build.code).toBe(0);
     expect(fs.existsSync(path.join(cwd, REL, ".rebase-failed"))).toBe(true);
     await run(cwd, ["locks", "release", "--kind=workflow", "--workflow=build", `--fid=${FID}`]);
-    const ship = await run(cwd, wf("start", "ship"));
+    const ship = openStart(cwd, "ship");
     expect(ship.code).toBe(0);
     expect(fs.existsSync(path.join(cwd, REL, ".rebase-failed"))).toBe(false);
     expect(fs.existsSync(path.join(cwd, REL, ".deferred-blocked"))).toBe(false);
@@ -467,7 +474,7 @@ describe("bkit workflows start — resume facts", () => {
     write(cwd, `${REL}/build-decision-${run}-${n}.md`, `${header.join("\n")}\n\n**Q1 — x:** y\n`);
 
   it("a new run has no last step and no open decision", async () => {
-    const r = await run(repo(), wf("start", "build"));
+    const r = openStart(repo(), "build");
     expect(r.json).toMatchObject({ lastDoneStep: null, openDecision: null });
   });
 
@@ -479,7 +486,7 @@ describe("bkit workflows start — resume facts", () => {
       jsonl([
         started("2026-07-01T00:00:00Z"),
         done("build-start-workflow", "2026-07-01T00:01:00Z"),
-        done("build-worktree-setup", "2026-07-01T00:02:00Z"),
+        done("build-prepare-input", "2026-07-01T00:02:00Z"),
         { ...done("build-plan-tasks", "2026-07-01T00:03:00Z"), status: "FAILED" },
         done("build-decision", "2026-07-01T00:04:00Z", {
           route: "verify",
@@ -488,7 +495,7 @@ describe("bkit workflows start — resume facts", () => {
       ]),
     );
     writeDecision(cwd, 1, 1, ["Status: DECIDED", "Question: CHALLENGE", "From: challenge"]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.json).toMatchObject({
       resumed: true,
       lastDoneStep: "build-decision",
@@ -509,7 +516,7 @@ describe("bkit workflows start — resume facts", () => {
       ]),
     );
     writeDecision(cwd, 1, 1, ["Status: OPEN", "Question: CHALLENGE", "From: challenge"]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.json).toMatchObject({ resumed: true, run: 2, openDecision: null });
   });
 
@@ -534,7 +541,7 @@ describe("bkit workflows start — resume facts", () => {
       "Verify attempt: 3",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.lastDoneStep).toBe("build-plan-verify");
     expect(r.json.openDecision).toEqual({
@@ -568,7 +575,7 @@ describe("bkit workflows start — resume facts", () => {
       "Gate: FAIL",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.openDecision).toMatchObject({ decision: 1, gate: "FAIL" });
   });
@@ -584,7 +591,7 @@ describe("bkit workflows start — resume facts", () => {
       "Source changed: false",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.openDecision).toMatchObject({ decision: 1, sourceChanged: "false" });
   });
@@ -603,7 +610,7 @@ describe("bkit workflows start — resume facts", () => {
       "Pause step: 11",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.openDecision).toMatchObject({
       file: `${REL}/build-decision-1-1.md`,
@@ -630,7 +637,7 @@ describe("bkit workflows start — resume facts", () => {
       "Gate: FAIL",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const decided = await run(cwd, wf("start", "build"));
+    const decided = openStart(cwd, "build");
     expect(decided.code).toBe(0);
     expect(decided.json.openDecision).toMatchObject({ decision: 1, status: "DECIDED" });
 
@@ -645,7 +652,7 @@ describe("bkit workflows start — resume facts", () => {
       "Gate: FAIL",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(open, wf("start", "build"));
+    const r = openStart(open, "build");
     expect(r.json.openDecision).toMatchObject({ decision: 1, status: "OPEN" });
   });
 
@@ -670,7 +677,7 @@ describe("bkit workflows start — resume facts", () => {
       "Pause step: 11",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.openDecision).toBeNull();
   });
@@ -686,7 +693,7 @@ describe("bkit workflows start — resume facts", () => {
       "Group: 1",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.openDecision).not.toBeNull();
     expect(r.json.openDecision.gate).toBeNull();
@@ -708,7 +715,7 @@ describe("bkit workflows start — resume facts", () => {
         "",
       ].join("\n"),
     );
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.code).toBe(0);
     expect(r.json.openDecision).not.toBeNull();
     expect(r.json.openDecision.gate).toBeNull();
@@ -725,7 +732,7 @@ describe("bkit workflows start — resume facts", () => {
       "Test attempt: 4",
       `Plan: docs/plans/${M}/${FID}-plan.md`,
     ]);
-    const r = await run(cwd, wf("start", "build"));
+    const r = openStart(cwd, "build");
     expect(r.json.openDecision).toMatchObject({
       decision: 1,
       from: "tests",
@@ -808,7 +815,7 @@ function waitingTracker(initial = ["customer", "bkit:build"]) {
 async function questionHandoverFixture() {
   const cwd = repo();
   write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
-  const started = await run(cwd, wf("start", "build", `--month=${M}`));
+  const started = openStart(cwd, "build", { month: M });
   expect(started.code, started.err).toBe(0);
   write(
     cwd,
@@ -929,13 +936,7 @@ describe("waiting question handovers", () => {
     git(cwd, "checkout", "-q", "-b", `feat/${linearFid}`);
     git(cwd, "push", "-q", "origin", `feat/${linearFid}`);
 
-    const started = await run(cwd, [
-      "workflows",
-      "start",
-      "--workflow=debug",
-      `--fid=${linearFid}`,
-      `--month=${M}`,
-    ]);
+    const started = openStart(cwd, "debug", { fid: linearFid, month: M });
     expect(started.code, started.err).toBe(0);
     write(
       cwd,
@@ -1003,13 +1004,7 @@ describe("waiting question handovers", () => {
     const linearRel = `docs/plans/${M}/logs/${linearFid}`;
     const cwd = repo();
     write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
-    const started = await run(cwd, [
-      "workflows",
-      "start",
-      "--workflow=debug",
-      `--fid=${linearFid}`,
-      `--month=${M}`,
-    ]);
+    const started = openStart(cwd, "debug", { fid: linearFid, month: M });
     expect(started.code, started.err).toBe(0);
     write(
       cwd,
@@ -1098,13 +1093,7 @@ describe("waiting question handovers", () => {
     git(cwd, "commit", "-qm", "linear tracker");
     git(cwd, "push", "-q", "origin", "dev");
 
-    const started = await run(cwd, [
-      "workflows",
-      "start",
-      "--workflow=debug",
-      `--fid=${linearFid}`,
-      `--month=${M}`,
-    ]);
+    const started = openStart(cwd, "debug", { fid: linearFid, month: M });
     expect(started.code, started.err).toBe(0);
     write(
       cwd,
@@ -1189,13 +1178,7 @@ describe("waiting question handovers", () => {
       { mode: 0o755 },
     );
 
-    const started = await run(cwd, [
-      "workflows",
-      "start",
-      "--workflow=debug",
-      `--fid=${linearFid}`,
-      `--month=${M}`,
-    ]);
+    const started = openStart(cwd, "debug", { fid: linearFid, month: M });
     expect(started.code, started.err).toBe(0);
     write(
       cwd,
@@ -4402,7 +4385,7 @@ describe("bkit workflows handover", () => {
   it("workflows handover carries the failed outcome row from a shared checkout", async () => {
     // --push from shared dev checkout carries the failed debug outcome row.
     const pushCase = withDevRemote();
-    const debugStarted = await run(pushCase.cwd, wf("start", "debug", `--month=${M}`));
+    const debugStarted = openStart(pushCase.cwd, "debug", { month: M });
     const debugFailed = await run(
       pushCase.cwd,
       wf(
@@ -4436,7 +4419,7 @@ describe("bkit workflows handover", () => {
 
     // --flush for ship carries the failed ship outcome row onto dev.
     const flushCase = withDevRemote();
-    const shipStarted = await run(flushCase.wt, wf("start", "ship", `--month=${M}`));
+    const shipStarted = openStart(flushCase.wt, "ship", { month: M });
     const shipFailed = await run(
       flushCase.wt,
       wf(
@@ -4796,13 +4779,7 @@ describe("--post on fail / links", () => {
     write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
     git(cwd, "commit", "-qam", "linear");
     const fid = "eng-4-x";
-    const started = await run(cwd, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${fid}`,
-      `--month=${M}`,
-    ]);
+    const started = openStart(cwd, "build", { fid: fid, month: M });
     const posted = linearCommentServer();
     const args = [
       "workflows",
@@ -5255,7 +5232,7 @@ describe("bkit workflows input", () => {
       git(cwd, "checkout", "-qb", `feat/${FID}`);
       write(cwd, plan, ORIGINAL);
       commitAt(cwd, plan, at);
-      const started = await run(cwd, wf("start", "build"));
+      const started = openStart(cwd, "build");
       expect(started.code, started.err).toBe(0);
       const step = async (verb: "done" | "finish", name: string, ...extra: string[]) => {
         const err: string[] = [];
@@ -5293,9 +5270,9 @@ describe("bkit workflows input", () => {
         await step("done", "build-start-workflow", "--commit=none");
         await step(
           "finish",
-          "build-worktree-setup",
+          "build-prepare-input",
           `--required-derived-artifact=${rel(n)}`,
-          "--message=chore: worktree-setup",
+          "--message=chore: prepare-input",
         );
       };
       const first = await build(1);
@@ -5314,7 +5291,7 @@ describe("bkit workflows input", () => {
     }
 
     // A resume of the same run reads what the conversion read; the rest is today's.
-    const { cwd, step, build, setup, first, token } = await converted();
+    const { cwd, step, build, setup, first } = await converted();
     write(cwd, "s/prompt.md", "/bkit-build #12\n\nagain\n");
     const prompt = (text: string) =>
       text.replace("/bkit-design #12\n\nplease", "/bkit-build #12\n\nagain");
@@ -5336,7 +5313,7 @@ describe("bkit workflows input", () => {
       statusOf(cwd),
       jsonl([{ type: "workflow-failed", workflow: "build", at: ended }]),
     );
-    const next = await run(cwd, wf("start", "build", "--lock-held", `--token=${token}`));
+    const next = openStart(cwd, "build");
     expect(next.json, next.err).toMatchObject({ resumed: false, run: 2 });
     expect(fs.existsSync(path.join(cwd, REL, "build-run-1", "build-input-1.md"))).toBe(true);
     const newRun = await build(2);
@@ -6502,7 +6479,7 @@ describe("bkit workflows start — the run's progress link", () => {
   it("start with --session-dir writes the session's link as progress on the workflow-started row", async () => {
     const cwd = repo();
     const dir = sessionWith(cwd, "20261024T010203Z-0a1b2c3d", "feedfacecafe0001");
-    const r = await run(cwd, wf("start", "plan", `--session-dir=${dir}`));
+    const r = openStart(cwd, "plan", { sessionDir: dir });
     expect(r.code, r.err).toBe(0);
     const started = rows(statusOf(cwd)).filter((row) => row.type === "workflow-started");
     expect(started).toHaveLength(1);
@@ -6514,8 +6491,8 @@ describe("bkit workflows start — the run's progress link", () => {
     const cwd = repo();
     const first = sessionWith(cwd, "20261024T010203Z-0a1b2c3d", "feedfacecafe0001");
     const second = sessionWith(cwd, "20261024T010204Z-0a1b2c3e", "feedfacecafe0002");
-    await run(cwd, wf("start", "plan", `--session-dir=${first}`));
-    const r = await run(cwd, wf("start", "plan", `--session-dir=${second}`));
+    openStart(cwd, "plan", { sessionDir: first });
+    const r = openStart(cwd, "plan", { sessionDir: second });
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ resumed: true });
     const started = rows(statusOf(cwd)).filter((row) => row.type === "workflow-started");
@@ -6527,7 +6504,7 @@ describe("bkit workflows start — the run's progress link", () => {
   it("start with a session folder that holds no progress id writes the row without progress and records association friction", async () => {
     const cwd = repo();
     const dir = sessionWith(cwd, "20261024T010203Z-0a1b2c3d");
-    const r = await run(cwd, wf("start", "plan", `--session-dir=${dir}`));
+    const r = openStart(cwd, "plan", { sessionDir: dir });
     expect(r.code, r.err).toBe(0);
     const started = rows(statusOf(cwd)).filter((row) => row.type === "workflow-started");
     expect(started).toHaveLength(1);
@@ -6686,7 +6663,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
   it("workflows start freezes valid bkit.workflows.<workflow>.escalate into workflow-started.limits and omits it when absent", async () => {
     const cwd = repo();
     setEscalate(cwd, "build", { ask: true, maxEscalate: 3 });
-    const withSetting = await run(cwd, wf("start", "build", `--month=${M}`));
+    const withSetting = openStart(cwd, "build", { month: M });
     expect(withSetting.code, withSetting.err).toBe(0);
     const buildStarted = startedRow(cwd, "build");
     const frozen = (buildStarted?.limits as Record<string, Record<string, unknown>> | undefined)?.[
@@ -6698,7 +6675,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
 
     const cwdAbsent = repo();
     setEscalate(cwdAbsent, "plan", undefined);
-    const withoutSetting = await run(cwdAbsent, wf("start", "plan", `--month=${M}`));
+    const withoutSetting = openStart(cwdAbsent, "plan", { month: M });
     expect(withoutSetting.code, withoutSetting.err).toBe(0);
     const planStarted = startedRow(cwdAbsent, "plan");
     const planLimits = planStarted?.limits as Record<string, unknown> | undefined;
@@ -6709,7 +6686,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     // 1. Managed active run with remaining episodes -> exit 8, handoff: "manager", lock + status intact.
     const cwd = repo();
     setEscalate(cwd, "build", { ask: true, maxEscalate: 2 });
-    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    const started = openStart(cwd, "build", { month: M });
     expect(started.code, started.err).toBe(0);
     const lock = started.json.lock as { token: string; path: string };
     markManaged(cwd);
@@ -6739,7 +6716,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     // 3. Unmanaged active run -> unchanged normal Failure Path (exit 0, lock removed, workflow-failed written).
     const unmanagedCwd = repo();
     setEscalate(unmanagedCwd, "build", { ask: true, maxEscalate: 2 });
-    const uStart = await run(unmanagedCwd, wf("start", "build", `--month=${M}`));
+    const uStart = openStart(unmanagedCwd, "build", { month: M });
     expect(uStart.code, uStart.err).toBe(0);
     const uLock = uStart.json.lock as { token: string; path: string };
     const uFail = await run(
@@ -6754,7 +6731,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
   it("workflows fail stops with handoff owner and question at cap when ask is true", async () => {
     const cwd = repo();
     setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
-    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    const started = openStart(cwd, "build", { month: M });
     expect(started.code, started.err).toBe(0);
     const lock = started.json.lock as { token: string; path: string };
     appendManagerFix(cwd, "build", "ep-1");
@@ -6785,7 +6762,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     // 1. Manager declined (--escalate-declined) enters normal Failure Path even when episodes remain.
     const cwdDeclined = repo();
     setEscalate(cwdDeclined, "build", { ask: true, maxEscalate: 2 });
-    const start1 = await run(cwdDeclined, wf("start", "build", `--month=${M}`));
+    const start1 = openStart(cwdDeclined, "build", { month: M });
     expect(start1.code, start1.err).toBe(0);
     const lock1 = start1.json.lock as { token: string; path: string };
     markManaged(cwdDeclined);
@@ -6808,7 +6785,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     // 2. Cap used up with ask: false enters normal Failure Path.
     const cwdAskFalse = repo();
     setEscalate(cwdAskFalse, "build", { ask: false, maxEscalate: 1 });
-    const start2 = await run(cwdAskFalse, wf("start", "build", `--month=${M}`));
+    const start2 = openStart(cwdAskFalse, "build", { month: M });
     expect(start2.code, start2.err).toBe(0);
     const lock2 = start2.json.lock as { token: string; path: string };
     appendManagerFix(cwdAskFalse, "build", "ep-1");
@@ -6826,7 +6803,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
   it("workflows fail exits 17 loudly in managed run when escalate setting is missing", async () => {
     const cwd = repo();
     setEscalate(cwd, "build", undefined);
-    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    const started = openStart(cwd, "build", { month: M });
     expect(started.code, started.err).toBe(0);
     const lock = started.json.lock as { token: string; path: string };
     markManaged(cwd);
@@ -6844,7 +6821,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
   it("workflows fail rejects path-traversal --fid before resolving worktree or escalate settings", async () => {
     const cwd = repo();
     setEscalate(cwd, "build", undefined);
-    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    const started = openStart(cwd, "build", { month: M });
     expect(started.code, started.err).toBe(0);
     const lock = started.json.lock as { token: string; path: string };
     markManaged(cwd);
@@ -6942,7 +6919,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     setEscalate(cwd, "ship", { ask: true, maxEscalate: 2 });
     setEscalate(wt, "ship", { ask: true, maxEscalate: 2 });
 
-    const started = await run(wt, wf("start", "ship", `--month=${M}`));
+    const started = openStart(wt, "ship", { month: M });
     expect(started.code, started.err).toBe(0);
     expect(started.json.file).toBe(statusOf(wt));
     expect(fs.existsSync(statusOf(cwd))).toBe(false);
@@ -6974,7 +6951,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
     setEscalate(wt, "build", { ask: true, maxEscalate: 1 });
 
-    const started = await run(wt, wf("start", "build", `--month=${M}`));
+    const started = openStart(wt, "build", { month: M });
     expect(started.code, started.err).toBe(0);
     const lock = started.json.lock as { token: string; path: string };
     appendManagerFix(wt, "build", "ep-1");
@@ -7035,7 +7012,7 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     setEscalate(wt, "build", { ask: true, maxEscalate: 1 });
 
     // Start the workflow in the main checkout so status.jsonl lives in cwd even though .worktrees/{FID} exists.
-    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    const started = openStart(cwd, "build", { month: M });
     expect(started.code, started.err).toBe(0);
     expect(started.json.file).toBe(statusOf(cwd));
     const lock = started.json.lock as { token: string; path: string };
@@ -7094,5 +7071,784 @@ describe("artifactLinks", () => {
     const links = artifactLinks(cwd, "HEAD", M, FID, "build", "cbartens/bkit");
     expect(links.map((l) => l.path)).toEqual([`${REL}/build-summary.md`]);
     expect(links.some((l) => l.url.includes("build-run-"))).toBe(false);
+  });
+});
+
+/** The one lock a run of `workflow` on `fid` holds before the session under test starts. */
+const otherRunHolds = (cwd: string, workflow: string, fid: string) =>
+  acquireWorkflowLock({ cwd, workflow, fid, log: () => undefined });
+
+const posts = (calls: string[], what: "comments" | "labels") =>
+  calls.filter((c) => new RegExp(`issues/\\d+/${what}.*--method POST`).test(c));
+
+/** The comment bodies posted on issue `n`, oldest first. */
+const commentsOn = (t: ReturnType<typeof startRepo>, n: string): string[] =>
+  t.gh().comments[n] ?? [];
+
+const CSV_FID = "101-export-csv-report";
+const outboxOf = (cwd: string, fid: string) => path.join(cwd, ".git", "bkit-outbox", fid);
+
+describe("bkit workflows start from the session prompt: design, plan and build", () => {
+  it("workflows start routes design across go ask and stop with held values and start comment", async () => {
+    const t = startRepo();
+    const asking = t.session("design", "/bkit-design #101 #102");
+
+    const ask = await asking.start("--post");
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "issue-ambiguous", message: null });
+    for (const part of [
+      "**Q1 — Issue:**",
+      "A) Use #101",
+      "B) Use #102",
+      "C) Stop",
+      "Recommended: none",
+      "Default if unanswered:",
+    ]) {
+      expect(ask.json.question).toContain(part);
+    }
+    const stopped = await asking.answer("stop", "--post");
+    expect(stopped.code, stopped.err).toBe(0);
+    expect(stopped.json.route).toBe("stop");
+    expect(t.locks()).toEqual([]);
+    expect(posts(t.ghCalls(), "labels")).toEqual([]);
+    expect(posts(t.ghCalls(), "comments")).toEqual([]);
+
+    const picking = t.session("design", "/bkit-design #101 #102");
+    expect((await picking.start("--post")).json.route).toBe("ask");
+    const go = await picking.answer("A", "--post");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      question: null,
+      message: null,
+      issueId: "101",
+      ref: "#101",
+      title: "Export CSV report",
+      trackerKind: "github",
+      ownerRepo: "o/r",
+      owner: "o",
+      repo: "r",
+      repoRoot: t.cwd,
+      fid: CSV_FID,
+    });
+    expect(go.json.month).toMatch(/^\d{6}$/);
+    expect(go.json.sessionDir).toBe(picking.dir);
+    expect(go.json.outbox).toBe(outboxOf(t.cwd, CSV_FID));
+    expect(fs.existsSync(go.json.outbox)).toBe(true);
+    expect(t.locks()).toHaveLength(1);
+    expect(go.json.lockToken).toEqual(expect.any(String));
+    expect(fs.readFileSync(t.locks()[0]!, "utf-8")).toContain(go.json.lockToken);
+    expect(go.json.add).toContain("bkit:design");
+    expect(posts(t.ghCalls(), "labels")).not.toEqual([]);
+    const comments = commentsOn(t, "101");
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toContain("Design Workflow");
+    expect(comments[0]).toContain("Start Workflow");
+
+    const busy = startRepo();
+    const holder = otherRunHolds(busy.cwd, "build", CSV_FID);
+    const before = fs.readFileSync(holder.path, "utf-8");
+    const refused = await busy.session("design", "/bkit-design #101").start("--post");
+    expect(refused.code, refused.err).toBe(0);
+    expect(refused.json.route).toBe("stop");
+    expect(refused.json.message).toBeTruthy();
+    expect(refused.json.heldBy).toBeTruthy();
+    expect(fs.readFileSync(holder.path, "utf-8")).toBe(before);
+    expect(posts(busy.ghCalls(), "labels")).toEqual([]);
+    expect(posts(busy.ghCalls(), "comments")).toEqual([]);
+  });
+
+  it("workflows start routes plan across go ask and stop with parent design audits and workstreams", async () => {
+    const t = startRepo({
+      issues: {
+        "101": {
+          title: "Export CSV report",
+          body: "See docs/audits/202607/export.md\n\n**Workstreams:** WS-1, WS-2\n",
+        },
+      },
+      files: {
+        [`docs/plans/202607/${CSV_FID}-design.md`]: "# Design\n",
+        "docs/audits/202607/export.md": "# Audit\n",
+      },
+    });
+    const asking = t.session("plan", "/bkit-plan 101");
+    const ask = await asking.start();
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+    expect(ask.json.question).toContain("**Action needed — Issue reference:**");
+    expect(t.locks()).toEqual([]);
+
+    const go = await asking.answer("#101");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      issueId: "101",
+      fid: CSV_FID,
+      parentFid: CSV_FID,
+      parentMonth: "202607",
+      auditPaths: ["docs/audits/202607/export.md"],
+      workstreams: ["WS-1", "WS-2"],
+    });
+    expect(go.json.tasks).toEqual({
+      maxPerGroup: expect.any(Number),
+      maxTestsPerGroup: expect.any(Number),
+      maxTestsPerTask: expect.any(Number),
+      maxTestFilesPerTask: expect.any(Number),
+    });
+
+    const busy = startRepo();
+    otherRunHolds(busy.cwd, "design", CSV_FID);
+    const refused = await busy.session("plan", "/bkit-plan #101").start();
+    expect(refused.code, refused.err).toBe(0);
+    expect(refused.json.route).toBe("stop");
+    expect(refused.json.message).toBeTruthy();
+  });
+
+  it("workflows start routes build across go ask and stop and exits 14 on open blockers", async () => {
+    const t = startRepo();
+    t.advanceDev({ "b.txt": "moved\n" });
+    const go = await t.session("build", "/bkit-build #101").start();
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", issueId: "101", fid: CSV_FID, blockers: [] });
+    expect(go.json.advisories.join("\n")).toMatch(/1 commits behind dev/);
+    expect(go.json.tasks.maxPerGroup).toEqual(expect.any(Number));
+    expect(go.json.publish).toEqual(expect.any(Boolean));
+    expect(go.json.publishSource).toEqual(expect.any(String));
+
+    const slug = startRepo();
+    git(slug.cwd, "checkout", "-q", "-b", "feat/Bad_Slug");
+    const renaming = slug.session("build", "/bkit-build");
+    const ask = await renaming.start();
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "branch-rename" });
+    expect(ask.json.question).toContain("**Action needed — Branch name:**");
+    expect(slug.locks()).toEqual([]);
+    const named = await renaming.answer("#101");
+    expect(named.code, named.err).toBe(0);
+    expect(named.json).toMatchObject({ route: "go", issueId: "101", fid: CSV_FID });
+
+    const busy = startRepo();
+    otherRunHolds(busy.cwd, "plan", CSV_FID);
+    const refused = await busy.session("build", "/bkit-build #101").start();
+    expect(refused.code, refused.err).toBe(0);
+    expect(refused.json.route).toBe("stop");
+    expect(refused.json.message).toBeTruthy();
+
+    const nobody = startRepo({ runtime: "GITHUB_ACTION" });
+    const headless = await nobody.session("build", "/bkit-build #101 #102").start();
+    expect(headless.code, headless.err).toBe(0);
+    expect(headless.json.route).toBe("stop");
+    expect(headless.json.message).toBeTruthy();
+    expect(nobody.locks()).toEqual([]);
+
+    const blocked = startRepo({
+      issues: {
+        "101": { title: "Export CSV report", body: blockedBy(7) },
+        "7": { title: "Fix the schema", state: "open" },
+      },
+    });
+    const b = await blocked.session("build", "/bkit-build #101").start("--post");
+    expect(b.code, b.err).toBe(14);
+    expect(b.json.blockers).toEqual([{ id: "#7", state: "open" }]);
+    expect(blocked.locks()).toEqual([]);
+    expect(posts(blocked.ghCalls(), "labels")).toEqual([]);
+  });
+
+  it("workflows start emits noIssueWarning on issue-less wired runs and skips tracker work under none", async () => {
+    const wired = startRepo();
+    const a = await wired.session("design", "/bkit-design add csv export").start("--post");
+    expect(a.code, a.err).toBe(0);
+    expect(a.json).toMatchObject({ route: "go", issueId: "", fid: "add-csv-export" });
+    expect(a.json.noIssueWarning).toEqual(expect.any(String));
+    expect(a.json.noIssueWarning).not.toBe("");
+    expect(a.json.advisories).toContain(a.json.noIssueWarning);
+    expect(wired.ghCalls().filter((c) => c.includes("issues/"))).toEqual([]);
+
+    const none = startRepo({ tracker: "none" });
+    const b = await none.session("design", "/bkit-design #101 add csv export").start("--post");
+    expect(b.code, b.err).toBe(0);
+    expect(b.json).toMatchObject({
+      route: "go",
+      trackerKind: "none",
+      issueId: "",
+      noIssueWarning: null,
+    });
+    expect(b.err).toContain("[bkit-workflows] Tracker not wired — proceeding without issue ID.");
+    expect(none.ghCalls().filter((c) => c.includes("issues/"))).toEqual([]);
+  });
+
+  it("workflows start exits 4 exclusively with logged fids on EXIT_SEVERAL maps detached errors to 3 and reuses freeFid", async () => {
+    const several = startRepo({
+      files: {
+        "docs/plans/202607/logs/101-first/note.md": "one\n",
+        "docs/plans/202607/logs/101-second/note.md": "two\n",
+      },
+    });
+    const many = await several.session("design", "/bkit-design #101").start();
+    expect(many.code, many.err).toBe(4);
+    expect(many.json.fids).toEqual(["101-first", "101-second"]);
+    expect(several.locks()).toEqual([]);
+
+    const detached = startRepo();
+    git(detached.cwd, "checkout", "-q", "--detach");
+    const d = await detached.session("design", "/bkit-design #101").start();
+    expect(d.code, d.err).toBe(3);
+    expect(d.json.reason).toBeTruthy();
+    expect([[], null, undefined]).toContainEqual(d.json.fids);
+    expect(detached.locks()).toEqual([]);
+
+    const used = startRepo({
+      files: {
+        "docs/plans/202607/logs/add-csv-export/status.jsonl": jsonl([
+          { type: "workflow-started", workflow: "design", at: "2026-07-01T00:00:00Z" },
+          { type: "workflow-done", workflow: "design", at: "2026-07-01T01:00:00Z" },
+        ]),
+      },
+    });
+    const next = await used.session("design", "/bkit-design add csv export").start();
+    expect(next.code, next.err).toBe(0);
+    expect(next.json).toMatchObject({ route: "go", fid: "add-csv-export-b" });
+  });
+
+  it("workflows start exits 80 with mcpStep on unavailable tracker reads and resumes from session files with add labels", async () => {
+    const t = startRepo({ tracker: "linear" });
+    const s = t.session("build", "/bkit-build issue ENG-4");
+
+    const unread = await s.start("--post");
+    expect(unread.code, unread.err).toBe(80);
+    expect(unread.json).toMatchObject({ mcpStep: "issue-fetch", reason: "auth" });
+    expect(t.locks()).toEqual([]);
+
+    const url = "https://linear.app/o/issue/ENG-4/export-csv-report";
+    s.write("issue-description.md", "Export the report.\n");
+    s.write("issue-comments.json", "[]\n");
+    s.write(
+      "issue-facts.json",
+      JSON.stringify({
+        title: "Export CSV report",
+        url,
+        state: "Todo",
+        labels: ["customer"],
+        terminal: false,
+      }),
+    );
+    const noBlockers = await s.start("--post");
+    expect(noBlockers.code, noBlockers.err).toBe(80);
+    expect(noBlockers.json).toMatchObject({ mcpStep: "blocked-by", reason: "auth" });
+    expect(t.locks()).toEqual([]);
+
+    s.write("issue-blockers.json", JSON.stringify([{ id: "ENG-7", state: "Done" }]));
+    const go = await s.start("--post");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      issueId: "ENG-4",
+      fid: "eng-4-export-csv-report",
+      title: "Export CSV report",
+      labelsWrite: { done: false },
+      tracker: { done: false },
+    });
+    expect(go.json.add).toContain("bkit:build");
+    expect(go.json.commentFile).toEqual(expect.any(String));
+  });
+
+  it("workflows start logs bkit-workflows diagnostics omits null behindDev advisories and recovers from corrupt start-state", async () => {
+    const t = startRepo();
+    git(t.cwd, "update-ref", "-d", "refs/remotes/origin/dev");
+    const s = t.session("build", "/bkit-build #101");
+    s.write("start-state.json", "{ not json");
+    const go = await s.start("--no-fetch");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", behindDev: null, divergedAgo: null });
+    expect(go.json.advisories.join("\n")).not.toContain("null");
+    expect(go.err).toMatch(/\[bkit-workflows\][^\n]*start-state/);
+
+    const busy = startRepo();
+    otherRunHolds(busy.cwd, "plan", CSV_FID);
+    const refused = await busy.session("build", "/bkit-build #101").start();
+    expect(refused.json.route).toBe("stop");
+    expect(refused.err).toContain("[bkit-workflows]");
+  });
+});
+
+describe("bkit workflows start from the session prompt: debug and ship", () => {
+  const BRANCH = `feat/${CSV_FID}`;
+  /** Ship takes a pushed feature branch; the other workflows start without one. */
+  const prepared = (workflow: string) => {
+    const t = startRepo();
+    if (workflow === "ship") t.branch(BRANCH);
+    return t;
+  };
+
+  it("workflows start routes debug across go ask and stop for branch selection and start modes", async () => {
+    const t = startRepo();
+    const go = await t.session("debug", "/bkit-debug #101 [repro]").start("--post");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      issueId: "101",
+      namedBranch: null,
+      pushMode: "LOCAL",
+      prNumber: null,
+      debugAttempt: 1,
+      debugMode: "NORMAL",
+      repro: true,
+    });
+    expect(go.json.gates.length).toBeGreaterThan(0);
+    expect(t.gh().comments["101"]?.[0]).toContain("Debug Workflow");
+    expect(t.gh().comments["101"]?.[0]).toMatch(/Mode[\s\S]*Push/);
+
+    const two = startRepo();
+    two.branch("feat/101-one");
+    two.branch("feat/101-two");
+    const prompt = "/bkit-debug #101 feat/101-one feat/101-two";
+    const asking = two.session("debug", prompt);
+    const ask = await asking.start();
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    for (const part of [
+      "**Q1 — Branch:**",
+      "A) Use branch feat/101-one",
+      "B) Use branch feat/101-two",
+      "Recommended: none",
+    ]) {
+      expect(ask.json.question).toContain(part);
+    }
+    expect(two.locks()).toEqual([]);
+    const picked = await asking.answer("B");
+    expect(picked.code, picked.err).toBe(0);
+    expect(picked.json).toMatchObject({ route: "go", namedBranch: "feat/101-two" });
+
+    const missing = startRepo();
+    missing.branch(BRANCH);
+    const gone = missing.session("debug", "/bkit-debug #101 branch=gone");
+    expect((await gone.start()).json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    const replied = await gone.answer(BRANCH);
+    expect(replied.code, replied.err).toBe(0);
+    expect(replied.json).toMatchObject({ route: "go", namedBranch: BRANCH });
+    const ended = missing.session("debug", "/bkit-debug #101 branch=gone");
+    await ended.start();
+    expect((await ended.answer("stop")).json.route).toBe("stop");
+
+    const busy = startRepo();
+    otherRunHolds(busy.cwd, "build", CSV_FID);
+    const refused = await busy.session("debug", "/bkit-debug #101").start();
+    expect(refused.code, refused.err).toBe(0);
+    expect(refused.json.route).toBe("stop");
+    expect(refused.json.message).toBeTruthy();
+  });
+
+  it("workflows start skips PR probe for debug on dev or main emits lockToken on exit 80 and reuses lockToken on open-pr", async () => {
+    const shared = startRepo();
+    shared.setGh({ prExit: 4 });
+    const local = await shared.session("debug", "/bkit-debug #101").start();
+    expect(local.code, local.err).toBe(0);
+    expect(local.json).toMatchObject({ route: "go", pushMode: "LOCAL", prNumber: null });
+    expect(shared.ghCalls().filter((c) => c.startsWith("pr list"))).toEqual([]);
+
+    const t = startRepo();
+    t.setGh({ prExit: 4 });
+    git(t.cwd, "checkout", "-q", "-b", BRANCH);
+    const s = t.session("debug", "/bkit-debug #101");
+    const unprobed = await s.start();
+    expect(unprobed.code, unprobed.err).toBe(80);
+    expect(unprobed.json).toMatchObject({ mcpStep: "prs-probe", fid: CSV_FID });
+    expect(unprobed.json.month).toMatch(/^\d{6}$/);
+    const { lockToken } = unprobed.json;
+    expect(lockToken).toEqual(expect.any(String));
+    expect(t.locks()).toHaveLength(1);
+
+    const probes = t.ghCalls().filter((c) => c.startsWith("pr list")).length;
+    const go = await s.start("--open-pr=450");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", pushMode: "PR", prNumber: 450, lockToken });
+    expect(t.ghCalls().filter((c) => c.startsWith("pr list"))).toHaveLength(probes);
+
+    const without = startRepo();
+    without.setGh({ prExit: 4 });
+    git(without.cwd, "checkout", "-q", "-b", BRANCH);
+    const none = await without.session("debug", "/bkit-debug #101").start("--open-pr=none");
+    expect(none.code, none.err).toBe(0);
+    expect(none.json).toMatchObject({ route: "go", pushMode: "LOCAL", prNumber: null });
+  });
+
+  it("workflows start routes ship across go ask and stop creates outbox sets branch to shipBranch and releases lock on dev", async () => {
+    const t = startRepo();
+    t.branch(BRANCH);
+    const s = t.session("ship", "/bkit-ship #101");
+    const go = await s.start("--post");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      question: null,
+      fid: CSV_FID,
+      shipBranch: BRANCH,
+      branch: BRANCH,
+      outbox: outboxOf(t.cwd, CSV_FID),
+    });
+    expect(fs.existsSync(go.json.outbox)).toBe(true);
+    expect(git(path.join(t.cwd, ".worktrees", CSV_FID), "branch", "--show-current")).toBe(BRANCH);
+    expect(t.gh().comments["101"]).toHaveLength(1);
+    expect(t.gh().comments["101"]![0]).toContain(BRANCH);
+    const again = await s.start("--post");
+    expect(again.code, again.err).toBe(0);
+    expect(t.gh().comments["101"]).toHaveLength(1);
+
+    for (const shared of ["dev", "main"]) {
+      const refusedRepo = startRepo();
+      refusedRepo.branch("main");
+      const r = await refusedRepo.session("ship", `/bkit-ship #101 branch=${shared}`).start();
+      expect(r.code, r.err).toBe(0);
+      expect(r.json.route, shared).toBe("stop");
+      expect(r.json.message, shared).toBeTruthy();
+      expect(refusedRepo.locks(), shared).toEqual([]);
+    }
+
+    const two = startRepo();
+    two.branch(BRANCH);
+    two.branch("feat/101-other");
+    const both = await two.session("ship", `/bkit-ship #101 ${BRANCH} feat/101-other`).start();
+    expect(both.code, both.err).toBe(0);
+    expect(both.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(two.locks()).toEqual([]);
+    const issues = await two.session("ship", "/bkit-ship #101 #102").start();
+    expect(issues.json).toMatchObject({ route: "ask", askKind: "issue-ambiguous" });
+
+    const missing = startRepo();
+    const m = await missing.session("ship", "/bkit-ship #101 branch=gone").start();
+    expect(m.code, m.err).toBe(3);
+    expect(missing.locks()).toEqual([]);
+
+    const busy = startRepo();
+    busy.branch(BRANCH);
+    otherRunHolds(busy.cwd, "build", CSV_FID);
+    const held = await busy.session("ship", "/bkit-ship #101").start();
+    expect(held.code, held.err).toBe(0);
+    expect(held.json.route).toBe("stop");
+    expect(held.json.message).toBeTruthy();
+  });
+
+  it("workflows start chains two sequential ask turns in start-state and releases lockToken on post-lock fatal errors", async () => {
+    const t = startRepo();
+    t.branch("feat/101-two");
+    const prompt = "/bkit-debug #101 #102 branch=gone [soak]";
+    const s = t.session("debug", prompt);
+    expect((await s.start()).json).toMatchObject({ route: "ask", askKind: "issue-ambiguous" });
+    const second = await s.answer("A");
+    expect(second.code, second.err).toBe(0);
+    expect(second.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(t.locks()).toEqual([]);
+    const go = await s.answer("feat/101-two");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      issueId: "101",
+      namedBranch: "feat/101-two",
+      debugMode: "SOAK",
+    });
+    expect(fs.readFileSync(s.promptFile, "utf-8")).toBe(`${prompt}\n`);
+
+    // A worktree setup that fails after the lock: the folder is not a registered worktree.
+    const broken = startRepo();
+    broken.branch(BRANCH);
+    write(broken.cwd, `.worktrees/${CSV_FID}/stray.txt`, "x\n");
+    const setup = await broken.session("ship", "/bkit-ship #101").start();
+    expect(setup.code, setup.err).toBe(3);
+    expect(setup.json.reason).toBeTruthy();
+    expect(broken.locks()).toEqual([]);
+
+    // A parent design the prompt names and no file holds, read after the lock.
+    const plan = startRepo();
+    const named = `/bkit-plan #101 **Parent design:** docs/plans/202607/${CSV_FID}-design.md`;
+    const design = await plan.session("plan", named).start();
+    expect(design.code, design.err).toBe(7);
+    expect(plan.locks()).toEqual([]);
+  });
+
+  it("workflows start emits uniform held-value keys in text and json across all five workflows", async () => {
+    const own = [
+      "parentFid",
+      "parentMonth",
+      "auditPaths",
+      "workstreams",
+      "blockers",
+      "publish",
+      "publishSource",
+      "namedBranch",
+      "pushMode",
+      "prNumber",
+      "debugAttempt",
+      "debugMode",
+      "repro",
+      "gates",
+      "shipBranch",
+    ];
+    const keys = new Map<string, string[]>();
+    for (const workflow of ["design", "plan", "build", "debug", "ship"]) {
+      const asJson = prepared(workflow);
+      const json = await asJson.session(workflow, `/bkit-${workflow} #101`).start();
+      expect(json.code, json.err).toBe(0);
+      expect(json.json.route, workflow).toBe("go");
+
+      const asText = prepared(workflow);
+      const out: string[] = [];
+      const code = await runCommand(
+        asText.session(workflow, `/bkit-${workflow} #101`).argv(),
+        [workflowsCommand],
+        {
+          classicVerbs: new Set(),
+          cwd: asText.cwd,
+          io: { stdout: (x) => out.push(x), stderr: () => undefined },
+        },
+      );
+      expect(code, workflow).toBe(0);
+      const text = parseText(out.join(""));
+      expect(Object.keys(Object(text)).sort(), workflow).toEqual(Object.keys(json.json).sort());
+      expect(Object.keys(json.json), workflow).toEqual(expect.arrayContaining(own));
+      keys.set(workflow, Object.keys(json.json).sort());
+    }
+    for (const workflow of ["plan", "build", "debug", "ship"]) {
+      expect(keys.get(workflow), workflow).toEqual(keys.get("design"));
+    }
+    expect([undefined, []]).toContainEqual(workflowsCommand.verbs.start!.textOmit);
+  });
+});
+
+describe("bkit workflows start prepares the worktree and opens the run", () => {
+  const typesIn = (file: string) => rows(file).map((r) => r.type);
+  const ledger = '{"key":"A","ts":1}\n';
+  const typesOrNone = (file: string) => (fs.existsSync(file) ? typesIn(file) : []);
+  /**
+   * A checkout ready for `workflow`: debug runs in place on its feature branch, ship takes a
+   * pushed one into a worktree, and design, plan and build make theirs.
+   */
+  const readyFor = (workflow: string) => {
+    const t = startRepo();
+    const branch = `feat/${CSV_FID}`;
+    if (workflow === "ship") t.branch(branch);
+    if (workflow === "debug") {
+      git(t.cwd, "checkout", "-q", "-b", branch);
+      return { t, wt: t.cwd, mode: "adopted" };
+    }
+    return { t, wt: path.join(t.cwd, ".worktrees", CSV_FID), mode: "created" };
+  };
+
+  it("workflows start prepares the worktree and opens the run for every phase workflow", async () => {
+    const BRANCH = `feat/${CSV_FID}`;
+    for (const workflow of ["design", "plan", "build", "debug", "ship"]) {
+      const { t, wt, mode } = readyFor(workflow);
+      const r = await t.session(workflow, `/bkit-${workflow} #101`).start();
+      expect(r.code, `${workflow}: ${r.err}`).toBe(0);
+      expect(r.json, workflow).toMatchObject({
+        route: "go",
+        worktreePath: wt,
+        mode,
+        branch: BRANCH,
+        resumed: false,
+        run: 1,
+        runtime: "LOCAL",
+        runtimeWorktrees: true,
+        runtimeHeadless: false,
+      });
+      const logDir = path.join(wt, "docs", "plans", r.json.month, "logs", CSV_FID);
+      expect(r.json.logDir, workflow).toBe(logDir);
+      expect(r.json.file, workflow).toBe(path.join(logDir, "status.jsonl"));
+      expect(typesIn(r.json.file), workflow).toEqual(
+        expect.arrayContaining(["workflow-started", "runtime-resolved"]),
+      );
+      expect(r.json.languageServer, workflow).toMatchObject({
+        canSwitch: expect.any(Boolean),
+        reason: expect.any(String),
+        searchRoot: expect.any(String),
+      });
+      expect(r.json.outbox, workflow).toBe(outboxOf(t.cwd, CSV_FID));
+      expect(fs.existsSync(r.json.outbox), workflow).toBe(true);
+      expect(r.json.bookRoot, workflow).toEqual(expect.any(String));
+      expect(r.json.baseSha, workflow).toMatch(/^[0-9a-f]{40}$/);
+      expect(r.json.resume.number, workflow).toBe(3);
+    }
+  });
+
+  it("workflows start resolves a rebase conflict itself and exits 3 when the resolver refuses", async () => {
+    const BRANCH = `feat/${CSV_FID}`;
+    /** A feature worktree and `origin`'s `dev` that changed the same line of `file`. */
+    const conflicting = (file: string, mine: string, theirs: string) => {
+      const t = startRepo({ files: { "docs/knowledge.jsonl": ledger } });
+      const wt = path.join(t.cwd, ".worktrees", CSV_FID);
+      git(t.cwd, "worktree", "add", "-q", wt, "-b", BRANCH);
+      write(wt, file, mine);
+      git(wt, "commit", "-qam", "feature edit");
+      t.advanceDev({ [file]: theirs });
+      return { t, wt, gitDir: git(wt, "rev-parse", "--path-format=absolute", "--git-dir") };
+    };
+
+    const ledgers = conflicting(
+      "docs/knowledge.jsonl",
+      `${ledger}{"key":"B","ts":2}\n`,
+      `${ledger}{"key":"C","ts":3}\n`,
+    );
+    const ok = await ledgers.t.session("build", "/bkit-build #101").start();
+    expect(ok.code, ok.err).toBe(0);
+    expect(ok.json).toMatchObject({ route: "go", mode: "resumed" });
+    expect(rebaseInProgress(ledgers.gitDir)).toBe(false);
+    const merged = fs.readFileSync(path.join(ledgers.wt, "docs/knowledge.jsonl"), "utf-8");
+    for (const key of ['"A"', '"B"', '"C"']) expect(merged).toContain(key);
+    expect(git(ledgers.wt, "rev-list", "--count", "HEAD..origin/dev")).toBe("0");
+
+    const code = conflicting("a.txt", "mine\n", "theirs\n");
+    const refused = await code.t.session("build", "/bkit-build #101").start();
+    expect(refused.code, refused.err).toBe(3);
+    expect(refused.json.reason).toBeTruthy();
+    expect(rebaseInProgress(code.gitDir)).toBe(false);
+    expect(code.t.locks()).toEqual([]);
+  });
+
+  it("workflows start releases the lock before the run opens and keeps it with its token after", async () => {
+    const before = startRepo();
+    write(before.cwd, `.worktrees/${CSV_FID}/stray.txt`, "x\n");
+    const setup = await before.session("design", "/bkit-design #101").start();
+    expect(setup.code, setup.err).toBe(3);
+    expect(before.locks()).toEqual([]);
+
+    // The outbox folder is made after the run opened: a file in its place fails that part.
+    const after = startRepo();
+    write(after.cwd, `.git/bkit-outbox/${CSV_FID}`, "not a folder\n");
+    const opened = await after.session("design", "/bkit-design #101").start();
+    expect(opened.code, opened.err).toBe(3);
+    const wt = path.join(after.cwd, ".worktrees", CSV_FID);
+    expect(opened.json).toMatchObject({ fid: CSV_FID, worktreePath: wt });
+    expect(typesIn(opened.json.file)).toContain("workflow-started");
+    expect(after.locks()).toHaveLength(1);
+    expect(fs.readFileSync(after.locks()[0]!, "utf-8")).toContain(opened.json.lockToken);
+
+    // Another run takes the lock while `git worktree add` runs its hook.
+    const taken = startRepo();
+    const foreign = "2099-01-01T00:00:00Z plan other foreigntoken";
+    const lockFile = path.join(taken.cwd, "docs", "plans", thisMonth(), "logs", CSV_FID, ".lock");
+    write(taken.cwd, ".git/hooks/post-checkout", `#!/bin/sh\necho "${foreign}" > "${lockFile}"\n`);
+    fs.chmodSync(path.join(taken.cwd, ".git/hooks/post-checkout"), 0o755);
+    const lost = await taken.session("design", "/bkit-design #101").start("--post");
+    expect(lost.code, lost.err).toBe(0);
+    expect(lost.json.route).toBe("stop");
+    expect(lost.json.heldBy).toBeTruthy();
+    expect(fs.readFileSync(lockFile, "utf-8").trim()).toBe(foreign);
+    const log = path.join(
+      taken.cwd,
+      ".worktrees",
+      CSV_FID,
+      path.relative(taken.cwd, path.dirname(lockFile)),
+      "status.jsonl",
+    );
+    expect(typesOrNone(log)).not.toContain("workflow-started");
+  });
+
+  it("workflows start resumes the open run and prints the step to continue at", async () => {
+    const t = startRepo();
+    const s = t.session("design", "/bkit-design #101");
+    const first = await s.start();
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.resume.number).toBe(3);
+
+    const second = await s.start();
+    expect(second.code, second.err).toBe(0);
+    expect(second.json).toMatchObject({
+      route: "go",
+      resumed: true,
+      run: 1,
+      openDecision: null,
+      lockToken: first.json.lockToken,
+    });
+    expect(second.json.resume.number).toBe(3);
+    const opened = () => rows(first.json.file).filter((r) => r.type === "workflow-started");
+    expect(opened()).toHaveLength(1);
+
+    fs.appendFileSync(
+      first.json.file,
+      jsonl([
+        {
+          type: "step-done",
+          workflow: "design",
+          step: "design-grill",
+          status: "DONE",
+          at: new Date().toISOString(),
+          parentSha: git(first.json.worktreePath, "rev-parse", "HEAD"),
+          artifacts: [],
+        },
+      ]),
+    );
+    const third = await s.start();
+    expect(third.code, third.err).toBe(0);
+    expect(third.json.resume.number).toBe(4);
+    const out: string[] = [];
+    await runCommand(
+      ["status", "resume", `--file=${first.json.file}`, "--workflow=design", "--json"],
+      [statusCommand],
+      {
+        classicVerbs: new Set(),
+        cwd: first.json.worktreePath,
+        io: { stdout: (x) => out.push(x), stderr: () => undefined },
+      },
+    );
+    expect(third.json.resume).toEqual(JSON.parse(out.join("")));
+    expect(opened()).toHaveLength(1);
+  });
+
+  it("workflows start commits dirty core ledgers before the worktree and pushes nothing", async () => {
+    const file = ".bkit/issues.jsonl";
+    for (const workflow of ["design", "plan", "build"]) {
+      const t = startRepo({ files: { [file]: ledger } });
+      const remoteDev = git(t.remote, "rev-parse", "dev");
+      const localDev = git(t.cwd, "rev-parse", "dev");
+      fs.appendFileSync(path.join(t.cwd, file), '{"key":"B","ts":2}\n');
+      const r = await t.session(workflow, `/bkit-${workflow} #101`).start();
+      expect(r.code, `${workflow}: ${r.err}`).toBe(0);
+      expect(git(t.cwd, "status", "--porcelain", "--", file), workflow).toBe("");
+      expect(git(t.cwd, "rev-parse", "dev"), workflow).not.toBe(localDev);
+      expect(git(t.cwd, "show", `dev:${file}`), workflow).toContain('"B"');
+      expect(git(t.remote, "rev-parse", "dev"), workflow).toBe(remoteDev);
+    }
+  });
+});
+
+describe("bkit workflows start — the ship Step 1 comment", () => {
+  it("is posted once per run, also when a new session resumes it", async () => {
+    const t = startRepo();
+    t.branch(`feat/${CSV_FID}`);
+    const prompt = `/bkit-ship #101 branch=feat/${CSV_FID}`;
+    const first = await t.session("ship", prompt).start("--post");
+    expect(first.code, first.err).toBe(0);
+    expect(commentsOn(t, "101")).toHaveLength(1);
+
+    const again = await t.session("ship", prompt).start("--post");
+    expect(again.code, again.err).toBe(0);
+    expect(again.json).toMatchObject({ resumed: true, tracker: { done: true, deduped: true } });
+    expect(commentsOn(t, "101")).toHaveLength(1);
+  });
+});
+
+describe("bkit workflows start — the labels after a failed read", () => {
+  it("prints the fetched labels with the phase transition applied", async () => {
+    const t = startRepo({ tracker: "linear" });
+    const s = t.session("design", "/bkit-design issue ENG-4");
+    s.write("issue-description.md", "Export the report.\n");
+    s.write("issue-comments.json", "[]\n");
+    s.write(
+      "issue-facts.json",
+      JSON.stringify({
+        title: "Export CSV report",
+        url: "https://linear.app/o/issue/ENG-4/export-csv-report",
+        state: "Todo",
+        labels: ["customer"],
+        terminal: false,
+      }),
+    );
+
+    const go = await s.start("--post");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      labels: ["customer", "bkit:design"],
+      add: ["bkit:design"],
+      labelsWrite: { done: false },
+    });
   });
 });

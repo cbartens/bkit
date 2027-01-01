@@ -45,6 +45,8 @@ import {
   runGit,
   sessionCheckout,
   type CommandSpec,
+  type FlagValue,
+  type RunContext,
 } from "../lib.js";
 import { ensureDiskSpace } from "./disk.js";
 import {
@@ -2232,24 +2234,8 @@ export const worktreesCommand: CommandSpec = {
   noun: "worktrees",
   summary: "Set up and remove the per-feature worktrees under .worktrees/.",
   verbs: {
-    "serena-check": {
-      summary: "Check target project switching restrictions without activating Serena.",
-      use: "workflow",
-      flags: [
-        { name: "target", type: "string", required: true, help: "absolute target checkout path" },
-      ],
-      output: {
-        canSwitch: "whether the target permits a return switch; host isolation still required",
-        reason: "eligibility or scoped-search fallback explanation",
-        searchRoot: "absolute text search root",
-      },
-      run(ctx) {
-        ctx.emit(serenaWorktreeCheck(String(ctx.flags.target), ctx.cwd));
-        return EXIT.OK;
-      },
-    },
     setup: {
-      summary: "Create, resume or adopt the feature's worktree (Step 2 — Worktree Setup).",
+      summary: "Create, resume or adopt the feature's worktree.",
       use: "workflow",
       flags: [
         WORKFLOW_FLAG,
@@ -2802,3 +2788,22 @@ export const worktreesCommand: CommandSpec = {
     },
   },
 };
+
+/**
+ * `worktrees setup` for an in-process caller: its exit code and printed output (null when it
+ * refused before printing). A refusal throws as the verb does.
+ */
+export async function setupWorktreeForWorkflow(
+  ctx: RunContext,
+  flags: Record<string, FlagValue>,
+): Promise<{ code: number; out: Record<string, unknown> | null }> {
+  let out: Record<string, unknown> | null = null;
+  const code = await worktreesCommand.verbs.setup!.run({
+    ...ctx,
+    flags,
+    emit: (value) => {
+      out = value as Record<string, unknown>;
+    },
+  });
+  return { code, out };
+}
