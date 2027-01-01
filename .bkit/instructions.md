@@ -3826,6 +3826,10 @@ Fill in every field of the block:
 - carriers: prompt `bkit-build-challenge-*`
 
 ```text
+The title: the failure and its trigger in one line.
+```
+
+```retired
 The title: the failure in one line, as an exploit scenario.
 ```
 
@@ -11517,6 +11521,8 @@ Hold `value` as `CHALLENGE_MAX` → sub-step 2. Sub-step 5's `challenge merge --
 Size the change. A change under 300 lines and 10 files, not counting `docs/plans/**`, is small:
 **If** `CHALLENGE_ROUND` = 1 → write the diff:
 **Else** → write round 2+ diff and open findings:
+Launch every required reviewer, even one you expect to refuse.
+**If** a launched reviewer refuses → clear `NEXT_STEP` → **Failure Path**, quoting its refusal word for word.
 Merge the findings into the plan. `CRITICAL` / `HIGH` / `MEDIUM` findings become task blocks in new groups of at most `MAX_TASKS_PER_GROUP` tasks, and `LOW` findings become deferral rows.
 **If** `CHALLENGE_SIZE` = small → drop the `--report` for `build-challenge-1.md`:
 **If** `CHALLENGE_REFORMAT` is not held **and** either exit 22 **or** 23 → set `CHALLENGE_REFORMAT` = true, then re-run sub-steps 3-5 once with one line added to each Context:
@@ -12264,7 +12270,7 @@ Open rows = whole winners from `bkit ledgers query --ledger=failures` (follow `n
 - source: `.bkit/core/prompts/bkit-build-challenge-1.md`
 
 ```text
-**Role:** Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
+**Role:** Veteran reviewer checking the project's own diffs for bugs, edge-case failures and broken error paths before they ship.
 Explore each bug and edge-case vector below, favouring depth over breadth:
 Null and undefined values: missing guards, optional-chaining gaps and drifting defaults.
 Off-by-one errors and boundaries: range queries, pagination, and `slice` / `splice` limits.
@@ -12286,8 +12292,8 @@ Limit the findings to the content the diff shows.
 - source: `.bkit/core/prompts/bkit-build-challenge-2.md`
 
 ```text
-**Role:** Veteran security researcher probing diffs for auth holes, exploits and data exposure.
-Explore each security vector below on every modified surface, as an attacker would:
+**Role:** Veteran reviewer checking the project's own diffs for auth holes, unsafe input and data exposure before they ship.
+Explore each security vector below on every modified surface, assuming untrusted input and callers:
 Authentication and authorisation: missing checks, role or permission gaps, session and token handling, and privilege escalation.
 [data-access] Data-access control and tenancy: bypasses of row or tenant policies (e.g. Postgres RLS), missing soft-delete filters (e.g. `deleted_at`), leaked tenant ids, cross-tenant exposure, and policies left stale by a new schema.
 Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, deserialisation, prototype pollution, and missing schema validation.

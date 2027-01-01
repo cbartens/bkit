@@ -4206,6 +4206,31 @@ describe("challenge reviewer prompts", () => {
     const line = step6!.split("\n").find((l) => l.includes("Input validation:"));
     expect(line, "step 6 has an Input validation line").toBeDefined();
   });
+
+  it("neither challenge prompt describes the review as an attack", () => {
+    for (const name of ["bkit-build-challenge-1", "bkit-build-challenge-2"]) {
+      const text = prompt(name);
+      expect(text, name).not.toMatch(/as an attacker|exploit scenario|security researcher/i);
+      for (const line of [/^description: (.*)$/m, /^\*\*Role:\*\* (.*)$/m]) {
+        expect(line.exec(text)?.[1], `${name} ${line}`).toMatch(
+          /checking the project's own diffs .* before they ship\.$/,
+        );
+      }
+    }
+  });
+
+  it("Step 11 launches every required reviewer and fails the run on a launched reviewer's refusal", () => {
+    const step = stepBody(workflow("build"), /Step 11 — Build Challenge/);
+    const launch = step.indexOf("Launch these subagents in parallel");
+    const start = step.indexOf("Launch every required reviewer, even one you expect to refuse.");
+    const refusal = /\*\*If\*\* a launched reviewer refuses → .*$/m.exec(step);
+    expect(launch).toBeGreaterThanOrEqual(0);
+    expect(start).toBeGreaterThan(launch);
+    expect(refusal?.[0]).toContain("clear `NEXT_STEP`");
+    expect(refusal?.[0]).toContain("**Failure Path**");
+    expect(refusal?.[0]).toContain("word for word");
+    expect(refusal!.index).toBeLessThan(step.indexOf("Apply **Interrupted review** recovery"));
+  });
 });
 
 describe("challenge trend pause recommendation", () => {
