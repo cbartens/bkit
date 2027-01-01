@@ -138,3 +138,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T12:09:53Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/1/1/comment","hash":"b8020ba67ac83d17ffd0e2a559aea96f454408c9db698f5ba25d731ca0e86874","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8280698494","at":"2027-01-01T12:11:25Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-01T12:11:25Z","parentSha":"3ac9b9cecfa646b9ed568f6468f07aee39cba63f","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-tasks-1-log.md"],"verdict":"PASS","attempt":1,"group":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:11:35Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:13:57Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:13:57Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:13:58Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T12:14:00Z","startedAt":"2027-01-01T12:13:58.120Z","endedAt":"2027-01-01T12:14:00.173Z","testMs":2053,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T12:14:03Z","startedAt":"2027-01-01T12:14:00.180Z","endedAt":"2027-01-01T12:14:03.759Z","testMs":3579,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T12:14:08Z","startedAt":"2027-01-01T12:14:03.765Z","endedAt":"2027-01-01T12:14:08.428Z","testMs":4663,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T12:14:11Z","startedAt":"2027-01-01T12:14:08.435Z","endedAt":"2027-01-01T12:14:11.092Z","testMs":2657,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:11Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:14:11Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:16:29Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T12:16:52Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/1/comment","hash":"88ec6b45ffea71b88dd99d784991738cbd9ac22ec77eff48169731015425acfb","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8280792317","at":"2027-01-01T12:16:52Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-01T12:16:52Z","parentSha":"83febf502c65fb3a47650a7821673e598702a6b0","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-verify-1-1.md"],"verdict":"PASS","attempt":1,"group":1,"failures":0,"loosened":"none"}
