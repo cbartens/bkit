@@ -9050,3 +9050,149 @@ describe("bkit workflows start — words that only name the merge target", () =>
     },
   );
 });
+
+describe("bkit workflows start — key-named branches and the edges of an issue reply", () => {
+  const savedIssue = (dir: string) =>
+    (
+      JSON.parse(fs.readFileSync(path.join(dir, "start-state.json"), "utf-8")) as {
+        issue?: string;
+      }
+    ).issue;
+
+  it.each(["linear", "jira"] as const)(
+    "workflows start keeps the %s issue of the prompt when a branch has its key as its name",
+    async (tracker) => {
+      const config = {
+        tracker: { default: tracker, linear: { team: "ENG" }, jira: { project: "ENG" } },
+        workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+      };
+      const results: object[] = [];
+      const others = ["feat/eng-101-export", "release-2"];
+      for (const other of others) {
+        const t = startRepo({
+          tracker,
+          files: { "package.json": JSON.stringify({ ...gatePackage, bkit: config }) },
+        });
+        t.branch("ENG-101");
+        t.branch(other);
+        const s = t.session("ship", `/bkit-ship ENG-101 ${other}`);
+        s.write("issue-description.md", "");
+        s.write("issue-comments.json", "[]");
+        s.write(
+          "issue-facts.json",
+          JSON.stringify({
+            title: "Title",
+            url: "https://linear.app/o/issue/ENG-101/title",
+            state: "Todo",
+            labels: [],
+            terminal: false,
+          }),
+        );
+        expect((await s.start()).json).toMatchObject({ askKind: "branch-select" });
+        const r = await s.answer("B");
+        const { route, shipBranch, issueId } = r.json;
+        results.push({ other, code: r.code, route, shipBranch, issueId });
+      }
+      expect(results).toEqual(
+        others.map((other) => ({
+          other,
+          code: 0,
+          route: "go",
+          shipBranch: other,
+          issueId: "ENG-101",
+        })),
+      );
+    },
+  );
+
+  it("workflows start reads a reference followed only by `continue`", async () => {
+    const replies = ["#101 continue", "#101. Continue", 'use #101, "continue".'];
+    const results: object[] = [];
+    for (const reply of replies) {
+      const t = startRepo();
+      const s = t.session("plan", "/bkit-plan 101");
+      expect((await s.start()).json).toMatchObject({ askKind: "issue-reference" });
+      const r = await s.answer(reply);
+      const { route, issueId } = r.json;
+      results.push({ reply, code: r.code, route, issueId });
+    }
+    expect(results).toEqual(
+      replies.map((reply) => ({ reply, code: 0, route: "go", issueId: "101" })),
+    );
+
+    const renaming = startRepo();
+    git(renaming.cwd, "checkout", "-q", "-b", "feat/Bad_Slug");
+    const s = renaming.session("build", "/bkit-build");
+    expect((await s.start()).json).toMatchObject({ askKind: "branch-rename" });
+    const renamed = await s.answer("#101 continue");
+    expect(savedIssue(s.dir), renamed.err).toBe("101");
+
+    const ruled = startRepo().session("plan", "/bkit-plan 101");
+    await ruled.start();
+    const again = await ruled.answer("not #101 continue");
+    expect(again.json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+    expect(savedIssue(ruled.dir)).toBeUndefined();
+  });
+
+  it.each([
+    { tracker: "github", reply: "#101/#102" },
+    { tracker: "github", reply: "not:#101" },
+    { tracker: "github", reply: "!#101" },
+    { tracker: "linear", reply: "!ENG-101" },
+  ] as const)(
+    "workflows start does not take a reference from inside the word `$reply`",
+    async ({ tracker, reply }) => {
+      const t = startRepo({ tracker });
+      const s = t.session("plan", "/bkit-plan 1004");
+      expect((await s.start("--post")).json).toMatchObject({ askKind: "issue-reference" });
+      const r = await s.answer(reply, "--post");
+      const { route, askKind, issueId } = r.json;
+      expect({
+        code: r.code,
+        route,
+        askKind,
+        issueId,
+        saved: savedIssue(s.dir),
+        locks: t.locks(),
+        writes: posts(t.ghCalls(), "labels"),
+      }).toEqual({
+        code: 0,
+        route: "ask",
+        askKind: "issue-reference",
+        issueId: null,
+        saved: undefined,
+        locks: [],
+        writes: [],
+      });
+    },
+  );
+
+  it("workflows start takes one whole reference in its wrapping and end punctuation", async () => {
+    const replies = [
+      "#101!",
+      "*#101*",
+      "{#101},",
+      "“#101”?",
+      "101.",
+      "ISSUE-101",
+      "issue#101",
+      "{slug}#101",
+      "use <https://github.com/{slug}/issues/101>.",
+      "https://github.com/{slug}/issues/101#issuecomment-5",
+    ];
+    const results: object[] = [];
+    for (const reply of replies) {
+      const t = startRepo();
+      const s = t.session("plan", "/bkit-plan 101");
+      await s.start();
+      // A URL names this repo's issue only under the slug of its `origin` remote.
+      const slug = t.remote.split(path.sep).slice(-2).join("/");
+      const r = await s.answer(reply.replace("{slug}", slug));
+      const { route, issueId } = r.json;
+      results.push({ reply, code: r.code, route, issueId });
+    }
+    expect(results).toEqual(
+      replies.map((reply) => ({ reply, code: 0, route: "go", issueId: "101" })),
+    );
+  });
+});

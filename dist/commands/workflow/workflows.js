@@ -349,11 +349,14 @@ function answeredBranch(cwd, reply) {
 }
 /** An issue option's line without its letter: `Use #N — the run works on #N`. */
 const ISSUE_OPTION_TEXT = /^(use\s+(\S+))\s+[—–-]\s+the run works on \2\.?$/i;
-/** The issue a reply is: one reference standing alone or after `use`. Null for any other reply. */
+/** A word that is one issue reference from end to end: `#N`, `owner/repo#N`, a key or a URL. */
+const WHOLE_REF = /^(?:(?:issue:?)?#[0-9]+|[\w.-]+\/[\w.-]+#[0-9]+|(?:issue[:-])?[a-z][a-z0-9]*-[0-9]+|(?:https?:\/\/|[\w.-]+\.[a-z]+(?::[0-9]+)?\/)(?!.*[,;|](?:#|https?:))\S+|[0-9]+)$/i;
+/** The issue a reply is: one reference alone or after `use`, which `continue` may follow. Null for any other reply. */
 function answeredIssue(cwd, reply, tracker) {
-    const unwrapped = (text) => text.replace(/^[`"'(<[]+|[`"')>\].]+$/g, "");
-    const ref = unwrapped(unwrapped(reply.replace(ISSUE_OPTION_TEXT, "$1")).replace(/^use\s+/i, ""));
-    if (/\s/.test(ref))
+    const unwrapped = (text) => text.replace(/^[\p{Ps}\p{Pi}"'`<*]+|[\p{Pe}\p{Pf}"'`>*.,;:!?…]+$/gu, "");
+    const said = reply.replace(/\s+["'`]*continue["'`.!]*$/i, "");
+    const ref = unwrapped(unwrapped(said.replace(ISSUE_OPTION_TEXT, "$1")).replace(/^use\s+/i, ""));
+    if (!WHOLE_REF.test(ref))
         return null;
     const kind = tracker === "none" ? "github" : tracker;
     const { explicit, bare, skipped } = parsePromptIssues(cwd, ref, kind).refs;
@@ -545,7 +548,7 @@ async function startFromPrompt(run) {
         ? run.promptText
         : run.promptText
             .split(/\s+/)
-            .filter((w) => !bare.has(w))
+            .filter((w) => !bare.has(w) || parsePromptIssues(ctx.cwd, w, tracker).candidates.length > 0)
             .join(" ");
     const namingText = featureText(ctx.cwd, promptText, state.branch);
     /** Drops the branch answer, so that the corrected name replies to the same question. */
