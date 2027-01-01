@@ -568,7 +568,7 @@ function scriptsWithStartCheck(dir: string): string[] {
     if (!file.endsWith(".mjs") || file.endsWith(".test.mjs")) continue;
     if (ALREADY_RESOLVED.includes(file)) continue;
     const source = fs.readFileSync(path.join(dir, file), "utf-8");
-    if (/^\s*if \(.*process\.argv\[1\]/m.test(source)) found.push(`${dir}/${file}`);
+    if (/^\s*if \((?:.*|[^{]*)process\.argv\[1\]/m.test(source)) found.push(`${dir}/${file}`);
   }
   return found.sort();
 }
