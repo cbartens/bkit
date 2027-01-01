@@ -8852,3 +8852,185 @@ describe("bkit workflows start — answered branches and issue replies", () => {
     expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/eng-101-export" });
   });
 });
+
+describe("bkit workflows start — branch words and ruled-out issue replies", () => {
+  const BRANCH = `feat/${CSV_FID}`;
+  const savedIssue = (dir: string) =>
+    (
+      JSON.parse(fs.readFileSync(path.join(dir, "start-state.json"), "utf-8")) as {
+        issue?: string;
+      }
+    ).issue;
+
+  it("workflows start stops ship when the prompt names dev or main without branch=", async () => {
+    const results: object[] = [];
+    for (const shared of ["main", "dev"]) {
+      const t = startRepo();
+      t.branch("main");
+      t.branch(BRANCH);
+      const r = await t.session("ship", `/bkit-ship #101 ${shared}`).start();
+      const { route, message, shipBranch } = r.json;
+      results.push({ shared, code: r.code, route, message, shipBranch, locks: t.locks() });
+    }
+    expect(results).toEqual(
+      ["main", "dev"].map((shared) => ({
+        shared,
+        code: 0,
+        route: "stop",
+        message: expect.stringContaining(`refusing to ship ${shared}`),
+        shipBranch: null,
+        locks: [],
+      })),
+    );
+
+    const into = startRepo();
+    into.branch(BRANCH);
+    const merged = await into.session("ship", "/bkit-ship #101 to dev").start();
+    expect(merged.code, merged.err).toBe(0);
+    expect(merged.json).toMatchObject({ route: "go", shipBranch: BRANCH });
+
+    const debugging = startRepo();
+    debugging.branch("main");
+    const debug = await debugging.session("debug", "/bkit-debug #101 main").start();
+    expect(debug.code, debug.err).toBe(0);
+    expect(debug.json).toMatchObject({ route: "go", namedBranch: null, branch: "dev" });
+  });
+
+  it("workflows start ships an existing branch the prompt names without a slash", async () => {
+    type Repo = ReturnType<typeof startRepo>;
+    const held: Array<[where: string, make: (t: Repo) => void]> = [
+      ["local and origin", (t) => t.branch("hotfix-login")],
+      [
+        "origin only",
+        (t) => {
+          t.branch("hotfix-login");
+          git(t.cwd, "branch", "-q", "-D", "hotfix-login");
+        },
+      ],
+      ["local only", (t) => git(t.cwd, "branch", "hotfix-login", "dev")],
+    ];
+    const results: object[] = [];
+    for (const [where, make] of held) {
+      const t = startRepo();
+      t.branch(BRANCH);
+      make(t);
+      const r = await t.session("ship", "/bkit-ship #101 hotfix-login").start();
+      const { route, issueId, shipBranch } = r.json;
+      results.push({ where, code: r.code, route, issueId, shipBranch });
+    }
+    expect(results).toEqual(
+      held.map(([where]) => ({
+        where,
+        code: 0,
+        route: "go",
+        issueId: "101",
+        shipBranch: "hotfix-login",
+      })),
+    );
+
+    const two = startRepo();
+    two.branch("hotfix-login");
+    two.branch("release-2");
+    const ask = await two.session("ship", "/bkit-ship #101 hotfix-login release-2").start();
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(ask.json.question).toContain("A) Use branch hotfix-login");
+    expect(ask.json.question).toContain("B) Use branch release-2");
+    expect(two.locks()).toEqual([]);
+
+    const debugging = startRepo();
+    debugging.branch("hotfix-login");
+    const debug = await debugging.session("debug", "/bkit-debug #101 hotfix-login").start();
+    expect(debug.code, debug.err).toBe(0);
+    expect(debug.json).toMatchObject({ route: "go", namedBranch: null, branch: "dev" });
+  });
+
+  it("workflows start asks again when the answer names more than one issue", async () => {
+    const t = startRepo();
+    const s = t.session("plan", "/bkit-plan #101 #102");
+    const ask = await s.start();
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "issue-ambiguous" });
+    for (const reply of ["not #101, use #102", "continue"]) {
+      const again = await s.answer(reply);
+      expect(again.code, again.err).toBe(0);
+      expect(again.json, reply).toMatchObject({
+        route: "ask",
+        askKind: "issue-ambiguous",
+        question: ask.json.question,
+        issueId: null,
+      });
+      expect(savedIssue(s.dir), reply).toBeUndefined();
+      expect(t.locks(), reply).toEqual([]);
+    }
+    const stopped = await s.answer("stop");
+    expect(stopped.code, stopped.err).toBe(0);
+    expect(stopped.json).toMatchObject({ route: "stop", message: "" });
+
+    const picks = [
+      "B",
+      "B) Use #102 — the run works on #102",
+      "#102",
+      "use #102",
+      "https://github.com/{slug}/issues/102",
+    ];
+    const results: object[] = [];
+    for (const reply of picks) {
+      const repo = startRepo();
+      const session = repo.session("plan", "/bkit-plan #101 #102");
+      await session.start();
+      // A URL names this repo's issue only under the slug of its `origin` remote.
+      const slug = repo.remote.split(path.sep).slice(-2).join("/");
+      const r = await session.answer(reply.replace("{slug}", slug));
+      const { route, issueId } = r.json;
+      results.push({ reply, code: r.code, route, issueId });
+    }
+    expect(results).toEqual(
+      picks.map((reply) => ({ reply, code: 0, route: "go", issueId: "102" })),
+    );
+  });
+
+  it("workflows start does not take the issue an answer rules out", async () => {
+    const cases = [
+      { prompt: "/bkit-plan #101 #102", askKind: "issue-ambiguous", reply: "B, not #101" },
+      { prompt: "/bkit-plan #101 #102", askKind: "issue-ambiguous", reply: "not #101" },
+      { prompt: "/bkit-plan 101", askKind: "issue-reference", reply: "not #101" },
+    ];
+    const results: object[] = [];
+    const expected: object[] = [];
+    for (const { prompt, askKind, reply } of cases) {
+      const t = startRepo();
+      const s = t.session("plan", prompt);
+      const ask = await s.start("--post");
+      expect(ask.json).toMatchObject({ route: "ask", askKind });
+      const r = await s.answer(reply, "--post");
+      const { route, question, issueId } = r.json;
+      const saved = savedIssue(s.dir);
+      const writes = posts(t.ghCalls(), "labels");
+      results.push({
+        prompt,
+        reply,
+        code: r.code,
+        route,
+        askKind: r.json.askKind,
+        question,
+        issueId,
+        saved,
+        locks: t.locks(),
+        writes,
+      });
+      expected.push({
+        prompt,
+        reply,
+        code: 0,
+        route: "ask",
+        askKind,
+        question: ask.json.question,
+        issueId: null,
+        saved: undefined,
+        locks: [],
+        writes: [],
+      });
+    }
+    expect(results).toEqual(expected);
+  });
+});

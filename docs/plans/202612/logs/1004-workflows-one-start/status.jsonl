@@ -698,3 +698,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T16:40:18Z","noun":"steps","verb":"finish","flags":["workflow","step","file","verdict","scope","attempt-of","group","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-group-gate/2/4/comment","hash":"840a52aae887692074f295cac71095a21c7a653b58ff7ef880cbe4175bb87f08","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8285797212","at":"2027-01-01T16:40:19Z"}
 {"type":"step-done","workflow":"build","step":"build-group-gate","status":"DONE","at":"2027-01-01T16:40:19Z","parentSha":"17ada0dadc158de7980abe51bee9186c5b23aa59","artifacts":[],"verdict":"PASS","attempt":4,"group":2,"scope":"pnpm bkit:gate:changed (0 changed files)"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:40:23Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:42:50Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:42:50Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:42:50Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-01T16:42:50Z","parentSha":"b8a177136fe57ffc1fe5ba953c9f76a47d79d639","artifacts":[],"group":3,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:42:50Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:42:51Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:49:50Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/3/1/comment","hash":"98b4b52679e01a78521987750b5a92e0ebae2f8d598cf551c36aba43b978cac1","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8285997658","at":"2027-01-01T16:50:42Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-01T16:50:42Z","parentSha":"b8a177136fe57ffc1fe5ba953c9f76a47d79d639","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tests-3-log.md"],"verdict":"PASS","attempt":1,"group":3,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
