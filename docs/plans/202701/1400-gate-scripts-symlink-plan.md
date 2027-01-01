@@ -52,6 +52,8 @@ Three faults in the check scripts and settings bkit ships as templates.
 | the template gate keeps the reporters the project configures | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 5 |
 | both gates run a file again that one of its projects has not run | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 6 |
 | both gates leave a file out only when every project passed it | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 6 |
+| the template gate leaves out only what a passing related run reported | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 7 |
+| both gates leave a file out only when every project passed it | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 7 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -285,9 +287,9 @@ Found while planning:
 
 - [ ] **TASK 5:** A project's own Vitest reporter refuses a run, and the copied changed-files gate now passes it, because `related` drops that reporter and `named` then leaves the file out
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs:579` · **Round:** 1
-  - **DONE WHEN:** without `BKIT_TEST_REPORT_DIR`, the template's `related` run also runs the reporters the project's Vitest config sets, so a reporter that fails the run fails the gate; the JSON report is still written, and a file it shows as passed still runs once; `related` names each configured reporter beside `json`, read through `resolveConfig` of `vitest/node` in a child process, so config code cannot change the gate's own environment; when a reporter cannot be named without losing it or its options (an object, a relative path with options, the project's own `json`), or the config cannot be read, `related` runs without any `--reporter` argument, `named` leaves nothing out, and one line says so; one comment line at the reporter list for `BKIT_TEST_REPORT_DIR` says that a repo whose own Vitest config names other reporters must name them there too, because `--reporter` replaces them
+  - **DONE WHEN:** without `BKIT_TEST_REPORT_DIR`, the template's `related` run also runs the reporters the project's Vitest config sets, so a reporter that fails the run fails the gate; one comment line at the reporter list for `BKIT_TEST_REPORT_DIR` says that a repo whose own Vitest config names other reporters must name them there too, because `--reporter` replaces them; the way to do it is TASK 7, as the owner decided (`docs/decisions.jsonl`, key `1400-shipped-gate-skips-nothing-without-a-report-folder`)
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: the `related` reporters, and the comment line
-  - **UPDATE:** `scripts/gate/bkit-gate-changed.test.mjs`: the test below, as a new `test()` block; the fake tools of `reportingGate` also answer the config read, with no existing assertion changed
+  - **UPDATE:** `scripts/gate/bkit-gate-changed.test.mjs`: the test below, as a new `test()` block
   - **READ:** `reportingGate` in `scripts/gate/bkit-gate-changed.test.mjs`: its scratch repository holds no `vitest` package today
   - **TEST FIRST:**
     - `scripts/gate/bkit-gate-changed.test.mjs` `the template gate keeps the reporters the project configures` fails on the template gate exiting 0, with the installed Vitest in a scratch repository whose configured reporter sets exit code 1 for a file that ran no test
@@ -308,4 +310,20 @@ Found while planning:
     - `scripts/gate/bkit-gate-changed.test.mjs` `both gates leave a file out only when every project passed it` fails on a file left out with fewer passed entries than the list prints, with an entry that is not passed, or after a list that failed, was unreadable or was empty; it also holds that a file with a passed entry for every project is left out, and that no list is called without a file to leave out
 
 <!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** Without a report folder, the shipped changed-files gate names no reporter and leaves no test file out
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: without `BKIT_TEST_REPORT_DIR`, `related` runs without any `--reporter` and without the JSON report, and `named` runs every file; `READ_REPORTERS`, `configuredReporterArgs` and everything only they need go
+  - **UPDATE:** `scripts/gate/bkit-gate-changed.mjs`: only the spacing of the `lint` line in its header; its several-projects check stays as it is
+  - **UPDATE:** `scripts/gate/bkit-gate-changed.test.mjs`: the two tests below; the cases that expect the template gate to leave a file out get a report folder, and one new assertion in each shows that the template gate without one runs every file and calls no list; no other assertion gets looser, and `the template gate keeps the reporters the project configures` stays as it is
+  - **UPDATE:** `docs/testing.md`: where it describes the shipped gate
+  - **UPDATE:** `docs/knowledge.jsonl`: the row `vitest-reporter-flag-replaces-config-and-list-json-takes-an-output-path`, where it describes the shipped gate
+  - **READ:** `docs/decisions.jsonl`: key `1400-shipped-gate-skips-nothing-without-a-report-folder`, the owner's decision, and the reason the expectation of the two tests changes
+  - **DEPENDS ON:** 5, 6
+  - **DONE WHEN:** without `BKIT_TEST_REPORT_DIR`, the template gate calls `vitest related` with no `--reporter` and no `--outputFile` argument, calls no `vitest list`, and `named` runs every file it finds; with it, the JUnit reporters, the JSON report and the check that every project passed the file stay as TASK 6 made them; the template holds no code that reads the Vitest config; the comments and the header say what the code does
+  - **TEST FIRST:**
+    - `scripts/gate/bkit-gate-changed.test.mjs` `the template gate leaves out only what a passing related run reported` fails on the template gate leaving a file out, or naming a reporter, without a report folder; its other cases run with a report folder
+    - `scripts/gate/bkit-gate-changed.test.mjs` `both gates leave a file out only when every project passed it` fails on the template gate calling the list, or leaving a file out, without a report folder; the cases of its template half run with a report folder
+
+<!-- bkit:task 7 end -->
 <!-- bkit:group 2 end -->

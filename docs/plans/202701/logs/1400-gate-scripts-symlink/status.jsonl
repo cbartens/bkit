@@ -310,3 +310,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T05:33:29Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T05:26:53Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-01T05:26:53Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:36Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:53Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
