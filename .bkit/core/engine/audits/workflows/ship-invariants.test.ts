@@ -386,10 +386,10 @@ describe("ship reconciliation and retry contracts", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FROZEN — canonical 10 ship-* step-key set
+// Canonical 10 ship-* step-key set
 // ---------------------------------------------------------------------------
 //
-// Step NUMBERS may move; KEYS may not.
+// A key follows its Step heading, not its number.
 //
 // 10 keys total (the canonical ship step set), in run order. `status-holes.ts` SHIP_STEP_ORDER
 // holds the same set.

@@ -88,7 +88,7 @@ export function ruleNoMirrorEdit(diffPaths) {
  * carry `[skip ci]` (which would leave the PR's statusCheckRollup empty and admit
  * a vacuously green PR).  Fires only for the `ship` phase.
  *
- * Advisory: a `[skip ci]` HEAD is legitimate for worktree-setup / create-pr commits
+ * Advisory: a `[skip ci]` HEAD is legitimate for prepare-input / create-pr commits
  * (DE-21 D2); the ship close step's CI-Dispatch Gate is the deterministic guard. This
  * rule adds a grader-level record.
  */

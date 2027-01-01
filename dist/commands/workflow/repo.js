@@ -1,11 +1,11 @@
-// bkit repo info|preflight — the repo facts every phase workflow's Step 1 derives,
-// and the advisory dispatch-permission preflight ship's Step 1 runs.
+// bkit repo info|preflight — the repo facts and the advisory dispatch-permission
+// preflight. `workflows start` reuses both in Step 1.
 //
 // `owner/repo` comes from `gh repo view`; when gh is missing, unauthed, or
 // answers nothing, from the `origin` remote URL instead (the MCP fallback the
 // workflows already describe: "parse git remote"). The current branch, how far it
 // trails `origin/dev`, the main checkout, the bkit binary every later block calls,
-// and whether that bkit is behind the newest release ride along so Step 1 is one call.
+// and whether that bkit is behind the newest release ride along so one call answers them.
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";

@@ -31,9 +31,9 @@ import { getWorkflowsRoot } from "../shared/package-roots.js";
 import { ciRoundMatches } from "../ledgers/status.js";
 // ---------------------------------------------------------------------------
 // Canonical ship step order (mirrors audits/workflows/ship-invariants.test.ts
-// CANONICAL_SHIP_STEP_KEYS — the frozen schema). The detector cross-checks its
-// source-derived set against this. Renaming a key resets attempt counters across
-// three repos and orphans the detector corpus.
+// CANONICAL_SHIP_STEP_KEYS). The detector cross-checks its source-derived set
+// against this. Renaming a key resets attempt counters across three repos and
+// orphans the detector corpus.
 // ---------------------------------------------------------------------------
 export const SHIP_STEP_ORDER = [
     "ship-start-workflow",
@@ -969,7 +969,7 @@ export function computeMandatoryForPath(path, sourceUniverse) {
  * For ABORTED runs, the expected set is every step at or before the last
  * observed step in canonical order (minus path-conditional skips). This catches
  * holes BEFORE the abort point (e.g. a run that aborted at merge-pr but skipped
- * regression-guard earlier).
+ * verify-pr earlier).
  */
 export function detectHoles(observed, sourceUniverse, path) {
     const universeSet = new Set(sourceUniverse);

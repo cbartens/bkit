@@ -1,7 +1,7 @@
-// audits/workflows/workflow-lock-snippet.integration.test.ts — the Resolve FID line in the
-// phase workflows' Step 1 (`bkit fids resolve`), plus the guard that every phase
-// takes its lock through `bkit locks acquire`. Spawns real bash to execute the extracted
-// resolve line against the repo's built dist/.
+// audits/workflows/workflow-lock-snippet.integration.test.ts — the FID lookup
+// `workflows start` runs (the `bkit fids resolve` form), the guard that no phase workflow
+// takes its lock itself, and each phase's Step 1 `workflows start` line. Spawns real bash
+// to execute the lines against the repo's built dist/.
 //
 // The month-bucket derivation and the refusal of a feature split across two
 // buckets live in `bkit locks acquire --kind=workflow`; their cases live in

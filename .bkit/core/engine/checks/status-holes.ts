@@ -35,9 +35,9 @@ import { ciRoundMatches } from "../ledgers/status.js";
 
 // ---------------------------------------------------------------------------
 // Canonical ship step order (mirrors audits/workflows/ship-invariants.test.ts
-// CANONICAL_SHIP_STEP_KEYS — the frozen schema). The detector cross-checks its
-// source-derived set against this. Renaming a key resets attempt counters across
-// three repos and orphans the detector corpus.
+// CANONICAL_SHIP_STEP_KEYS). The detector cross-checks its source-derived set
+// against this. Renaming a key resets attempt counters across three repos and
+// orphans the detector corpus.
 // ---------------------------------------------------------------------------
 
 export const SHIP_STEP_ORDER: readonly string[] = [
@@ -618,7 +618,7 @@ const callKey = (c: CallRef): string => `${c.noun} ${c.verb}`;
  * One row-owning unit of a contract. A key belongs to the first section that writes it
  * (else the last that names it); a later writer lists it as `shared`. A section owning
  * no key folds its calls into the section owning its first key, so a step whose row
- * another section writes is still checked as one unit (design Step 1 folds into Step 2).
+ * another section writes is still checked as one unit.
  */
 export interface Unit {
   number: number;
@@ -1214,7 +1214,7 @@ export function computeMandatoryForPath(path: RunPath, sourceUniverse: string[])
  * For ABORTED runs, the expected set is every step at or before the last
  * observed step in canonical order (minus path-conditional skips). This catches
  * holes BEFORE the abort point (e.g. a run that aborted at merge-pr but skipped
- * regression-guard earlier).
+ * verify-pr earlier).
  */
 export function detectHoles(
   observed: Set<string>,

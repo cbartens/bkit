@@ -594,8 +594,8 @@ const ANTIGRAVITY_SUBAGENT_PROTOCOL = '- **Subagent spawns:** Spawn every subage
  *   `<agentsDir>/<name>.md` using the same **Subagent spawns** rule. Does NOT rewrite body prose
  *   or gate-checklist `@agent` refs.
  * - Rewrites stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines,
- *   `bkit-debug` Step 2, and `bkit-ship` Step 1 sub-step 8 to fresh-shell `run_command`
- *   guidance.
+ *   blocks that open with `cd "{WORKTREE_PATH}" || exit 1` and the start-workflow
+ *   `steps done` row to fresh-shell `run_command` guidance.
  * - Injects `ANTIGRAVITY_SUBAGENT_PROTOCOL` into workflows that spawn subagents.
  */
 export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AGENTS_DIR) {

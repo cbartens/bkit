@@ -3461,7 +3461,7 @@ describe("fix loops ask only when the last round made no progress", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Build's ending: `publish` resolved once in Step 2, the held close in Step 16.
+// Build's ending: `publish` resolved once in Step 1, the held close in Step 16.
 // ---------------------------------------------------------------------------
 
 describe("build publish ending", () => {

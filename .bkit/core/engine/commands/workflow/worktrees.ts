@@ -1,6 +1,6 @@
 // bkit worktrees setup|remove — the feature worktree's lifecycle.
 //
-// `setup` is Step 2 of every phase workflow: mint or resume `.worktrees/{fid}`,
+// `setup` runs in Step 1 of every phase workflow, inside `workflows start`: mint or resume `.worktrees/{fid}`,
 // or adopt the current branch in place when the runtime cannot mint (no
 // `--worktrees`). A command cannot change its caller's directory, so it reports
 // `worktreePath` for the workflow to `cd` into. A resume rebase that stops on a

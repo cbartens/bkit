@@ -1,9 +1,10 @@
 // bkit workflows start|fail|handover|close|promote|links|summary — a phase workflow's
 // lifecycle state.
 //
-// start     takes the feature lock (or checks the one Step 1 took) and opens a run
-//           with a `workflow-started` row, unless this is a resume of the same
-//           workflow's IN_PROGRESS run.
+// start     Step 1 in one call: resolves the issue and FID from the session prompt,
+//           takes the feature lock, prepares the worktree and opens a run with a
+//           `workflow-started` row, unless this is a resume of the same workflow's
+//           IN_PROGRESS run. Answers route go, ask or stop.
 // fail      the Failure Path's state and payloads: `workflow-failed` row, abort an
 //           in-progress rebase, release the lock, clear the sentinels, say whether
 //           a handover is due, and print the `bkit:failed` label set and the
@@ -3404,7 +3405,7 @@ function promoteVerb(ctx) {
         ctx.emit({ final, canonical: null, archived: [], baseSha: null });
         return EXIT.OK;
     }
-    // The base commit Step 2 recorded on the runtime-resolved row.
+    // The base commit Step 1 recorded on the runtime-resolved row.
     const statusRel = str(ctx.flags.file) ?? path.join(logs, "status.jsonl");
     const statusAbs = path.resolve(ctx.cwd, statusRel);
     const runtime = fs.existsSync(statusAbs)

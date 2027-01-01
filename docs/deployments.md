@@ -667,7 +667,7 @@ GitHub Actions suppresses `pull_request` + `push` when HEAD has `[skip ci]` or `
 | Tag | Suppressor? | Effect |
 | --- | --- | --- |
 | `[skip ci]` / `[ci skip]` / `[no ci]` / `[skip actions]` / `[actions skip]` | Yes — CI suppressor | GitHub Actions skips the workflow; `statusCheckRollup` empty. |
-| `bkit [skip ci]` | Yes (substring match on `[skip ci]`) | bkit bookkeeping commits — build `worktree-setup`, `summary` (design / plan), ship bookkeeping, status pushes to `dev`. Intentionally silent; never on CI-triggering HEAD. |
+| `bkit [skip ci]` | Yes (substring match on `[skip ci]`) | bkit bookkeeping commits — build `prepare-input`, `summary` (design / plan), ship bookkeeping, status pushes to `dev`. Intentionally silent; never on CI-triggering HEAD. |
 | `bkit [force build]` | No (not a suppressor) | Forces full CI and Vercel build even on docs-only paths. Escape hatch for migrations / etc. No `bkit [skip build]` build-cancel tag exists — docs-only commits self-cancel via the host's affected-detection build-cancel; `bkit branches push --require-ci` does not check it (stack-agnostic — it enforces only platform-native CI suppressors). |
 | `bkit [auto route]` | No (not a suppressor) | Loud routing marker on close-workflow and debug re-trigger commits. Free-tier gate for `bkit-cloud.yml` CI auto-route. Present on opted-in close-workflow HEAD; `bkit branches push --require-ci` passes it. |
 | `bkit [verbose ci]` | No (not a suppressor) | Escalates CI log detail for one run (debug path). |
@@ -676,7 +676,7 @@ GitHub Actions suppresses `pull_request` + `push` when HEAD has `[skip ci]` or `
 | Surface | Mechanic |
 | --- | --- |
 | build / debug PR push (final close-workflow) | `chore({FID}): close-workflow` — no skip tags; loud. Opted-in builds additionally append `bkit [auto route]` (conditional on issue `bkit:auto` at close time). Pushed with `bkit branches push --require-ci`, which on an unshared feature branch first merges `origin/dev`'s `docs/` and ledger commits. Debug PR-mode: the push fires `pull_request` synchronize. Build: the push lands before the PR exists; `bkit prs open` then creates the PR, which fires `pull_request`. |
-| build `worktree-setup` commit | `chore({FID}): worktree-setup bkit [skip ci]` — bookkeeping; no CI trigger. |
+| build `prepare-input` commit | `chore({FID}): prepare-input bkit [skip ci]` — bookkeeping; no CI trigger. |
 | debug LOCAL-mode `create-pr` commit | `chore({FID}): create-pr` — loud; the CI-triggering HEAD in LOCAL mode, pushed with `bkit branches push --require-ci`. Build has no `create-pr` commit. |
 | ship squash merge | `gh pr merge --squash --body ""` — empty body strips PR-body `bkit [skip ci]` from the squash subject so `dev`'s merge HEAD is clean. Step 11 then waits for that commit's CI run to finish (`bkit runs wait --head=<SQUASH_SHA> --branch=dev --until=completed`), runs `bkit runs gate --squash-of=<PR> --capstone-only` (the capstone job's result alone; deploy and other jobs never fail the close) and records its run in the `ship-merge-ci` row, which is written only once the run has a final verdict. |
 
