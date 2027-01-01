@@ -572,7 +572,7 @@ export function publishRoute(
   if (row === undefined)
     throw new CommandError(
       EXIT_ROUTE_MISSING,
-      "no runtime-resolved row for build: Step 2 never recorded the runtime",
+      "no runtime-resolved row for build: Step 1 never recorded the runtime",
     );
   const local = row.runtime === "LOCAL";
   const token = PUBLISH_TOKEN.exec(promptText)?.[1];

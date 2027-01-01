@@ -411,7 +411,7 @@ const PUBLISH_TOKEN = /(?<![\w-])publish=(true|false)(?![\w-])/;
 export function publishRoute(rows, promptText, config) {
     const row = rows.filter((r) => r.type === "runtime-resolved" && r.workflow === "build").at(-1);
     if (row === undefined)
-        throw new CommandError(EXIT_ROUTE_MISSING, "no runtime-resolved row for build: Step 2 never recorded the runtime");
+        throw new CommandError(EXIT_ROUTE_MISSING, "no runtime-resolved row for build: Step 1 never recorded the runtime");
     const local = row.runtime === "LOCAL";
     const token = PUBLISH_TOKEN.exec(promptText)?.[1];
     const wanted = token !== undefined ? token === "true" : local ? config.local : config.remote;

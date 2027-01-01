@@ -723,10 +723,6 @@ export function applyAntigravityToolRewrites(
     'Your working directory is `$1`: resolve every file path against `$1`, and prefix every `run_command` call with `cd "$1" && ...` (`run_command` does not persist `cd` across calls).',
   );
   result = result.replace(
-    /→ `cd "\{WORKTREE_PATH\}"` → verify with `pwd` → sub-step 2\./g,
-    '→ prefix worktree `run_command` calls with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls) → sub-step 2.',
-  );
-  result = result.replace(
     /^([ \t]*)cd "\{WORKTREE_PATH\}" \|\| exit 1\r?\n[ \t]*("\{BKIT\}")/gm,
     '$1cd "{WORKTREE_PATH}" && $2',
   );

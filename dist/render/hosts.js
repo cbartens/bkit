@@ -615,7 +615,6 @@ export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AG
     result = result.replace(/Invoke using `@name`/g, `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`);
     result = result.replace(/cwd persists across subsequent Bash calls\. \*\*If\*\* steps ever find `pwd` != `\{WORKTREE_PATH\}` → \*\*Failure Path\*\*/g, '`run_command` runs each command in a fresh shell (no persistent `cd`); prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**');
     result = result.replace(/Switch into the working directory with `cd "(\{[A-Z_]+\})"`, check it with `pwd`, and use it for every file operation that follows\./g, 'Your working directory is `$1`: resolve every file path against `$1`, and prefix every `run_command` call with `cd "$1" && ...` (`run_command` does not persist `cd` across calls).');
-    result = result.replace(/→ `cd "\{WORKTREE_PATH\}"` → verify with `pwd` → sub-step 2\./g, '→ prefix worktree `run_command` calls with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls) → sub-step 2.');
     result = result.replace(/^([ \t]*)cd "\{WORKTREE_PATH\}" \|\| exit 1\r?\n[ \t]*("\{BKIT\}")/gm, '$1cd "{WORKTREE_PATH}" && $2');
     result = result.replace(/^([ \t]*)("\{BKIT\}" steps done --workflow=\w+ --step=\w+-start-workflow\b)/gm, '$1cd "{WORKTREE_PATH}" && $2');
     if (hasAgentTool && !result.includes("- **Subagent spawns:**")) {

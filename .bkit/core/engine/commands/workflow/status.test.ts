@@ -1983,7 +1983,7 @@ describe("bkit status route --workflow=build publish", () => {
   it("refuses publish without a runtime-resolved row", async () => {
     const r = await route(setup([started("build", "2026-10-01T00:00:00Z")], "/bkit-build 7"));
     expect(r.code).toBe(4);
-    expect(r.err).toContain("Step 2");
+    expect(r.err).toContain("Step 1");
   });
 
   it("prints publishSource for token, local, remote and coerced", async () => {
