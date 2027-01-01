@@ -4260,8 +4260,8 @@ Action: `.github/workflows/bkit-cloud.yml`'s claude job needs one claude credent
 Then verify: `gh secret list` / `gh variable list`. The workflow itself does not need redeploying — both are read at run time.
 
 --- 10/13 [advisory] host-user-approval-policy-Users-christian-codex-config-toml ---
-Detect: /Users/christian/.codex/config.toml: approval_policy = "on-request" makes Codex prompt for commands the guard refuses once.
-Action: Set approval_policy to "never" or "on-failure" in /Users/christian/.codex/config.toml, or run Codex with that setting per project. bkit does not write this file.
+Detect: ~/.codex/config.toml: approval_policy = "on-request" makes Codex prompt for commands the guard refuses once.
+Action: Set approval_policy to "never" or "on-failure" in ~/.codex/config.toml, or run Codex with that setting per project. bkit does not write this file.
 
 --- 11/13 [advisory] actions-write-permissions-missing ---
 Detect: GitHub Actions default workflow permissions on this repo are read-only and/or PR creation by Actions is disabled. `.github/workflows/bkit-cloud.yml` cannot push status commits or open/merge PRs — `actions/checkout` and `gh pr create` will 403.
