@@ -81,3 +81,11 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:24:04Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:44:57Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:44:57Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:57:44Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:58:12Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:58:16Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T01:58:16Z","by":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:58:16Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:58:29Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"6a92a33a47f421f691fd2461df03779a60201f2aad12e4e399aa3057cd5f69f2","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8270630651","at":"2027-01-01T01:58:30Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T01:58:30Z","parentSha":"2adedbb9d0c6ec6ad98f75681d6ea58629560cf2","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-1.md"],"attempt":1,"route":"plan"}
