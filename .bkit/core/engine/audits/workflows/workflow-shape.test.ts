@@ -2480,7 +2480,7 @@ describe("plan caps", () => {
     );
   });
 
-  it("plan and build hold the caps `repo info` prints", () => {
+  it("plan and build hold the caps `workflows start` prints", () => {
     for (const name of ["plan", "build"]) {
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
       for (const key of [
@@ -6169,6 +6169,37 @@ describe("Step 1 runs one workflows start", () => {
         `${phase}: Step 2 condition lines`,
       ).toBeLessThan(baseline);
     }
+  });
+
+  /** More commands `workflows start` runs itself, checked in Steps 1 and 2 of every workflow. */
+  const ALSO_REPLACED = [
+    "issues fetch",
+    "issues blocked-by",
+    "issues comment",
+    "issues labels",
+    "ledgers commit",
+    "locks release",
+    "fids parse",
+    "fids resolve",
+    "fids design",
+    "branches parse",
+    "repo preflight",
+    "runtime detect",
+    "status path",
+  ];
+
+  it("no phase workflow runs a command workflows start replaces in Step 2, and each names its Step 2 title", () => {
+    for (const phase of PHASES) {
+      const text = workflow(phase);
+      const two = section(text, /Step 2 — /);
+      expect(calls(`${step1(text)}\n${two}`, ALSO_REPLACED), `${phase}: Steps 1 and 2`).toEqual([]);
+      expect(flagValues(two, "title"), `${phase}: Step 2 --title`).toContain(STEP_2[phase]);
+    }
+    // Debug's Step 2 routes with `status route`; build's Step 2 leaves the routing to `start`.
+    expect(
+      calls(section(workflow("build"), /Step 2 — /), ["status route"]),
+      "build: Step 2",
+    ).toEqual([]);
   });
 
   const startClauses = (store: string) =>

@@ -149,6 +149,7 @@ After this change the owner sees no difference in a run that starts cleanly. The
 | End-to-end `workflows start` in a temporary git repository drives `ask` → `--answer-file` → `go`, creates the worktree, opens the run, holds the lock and resumes on a second call | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 5 |
 | End-to-end `workflows start` exits `0` with `route: "stop"` without mutating git or leaving `.lock` behind when `ship` targets `dev` or another run holds the lock | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 5 |
 | Extracted Step 1 `workflows start` snippets from all five workflow files resolve only the target issue's FID, list `EXIT_SEVERAL` `fids` (exit `4`), take `.lock`, and stop cleanly on a live lock holder | Integration | `.bkit/core/engine/audits/workflows/workflow-lock-snippet.integration.test.ts` | 5 |
+| Take over every phase workflow starts with bare repo info and one workflows start and keeps no replaced command in Steps 1 and 2 from TASK 4 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -676,6 +677,21 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Planned tests the build took over
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** Take over `every phase workflow starts with bare repo info and one workflows start and keeps no replaced command in Steps 1 and 2` from TASK 4
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every phase workflow starts with bare repo info and one workflows start and keeps no replaced command in Steps 1 and 2` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every phase workflow starts with bare repo info and one workflows start and keeps no replaced command in Steps 1 and 2` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 1 changed the recorded planned test from TASK 4 at blob 02c5d79dca4d9b5cfd80e45a09c200d0c28a4d43
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
