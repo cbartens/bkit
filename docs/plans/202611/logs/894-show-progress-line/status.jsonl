@@ -258,3 +258,14 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T23:04:12Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
 {"workflow":"build","at":"2027-01-01T23:04:13Z","file":"docs/plans/202611/logs/894-show-progress-line/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-01)","by":"owner"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T23:04:14Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:10:58Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:12:12Z","noun":"decisions","verb":"apply","flags":["file","fix-task"]}
+{"workflow":"build","at":"2027-01-01T23:12:12Z","file":"docs/plans/202611/logs/894-show-progress-line/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-01)","by":"owner","fixTask":4}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:12:12Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"invocation","workflow":"build","at":"2027-01-01T23:12:12Z","id":"inv-5bbc05351c2912095e5b029df8b9c115","step":"build-challenge","number":11,"title":"Build Challenge","run":1,"statusPath":"docs/plans/202611/logs/894-show-progress-line/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:12:17Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","operation"]}
+{"type":"decision-ledger-append","workflow":"build","at":"2027-01-01T23:12:17Z","invocation":"inv-5bbc05351c2912095e5b029df8b9c115","step":"build-challenge","ledger":"decisions","key":"894-group-start-line-and-manager-progress-read","ts":1798845137344}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:12:17Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:12:24Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/3/comment","hash":"59c6b4da855f4a1d04632b16623e435a9ef9fda6e0d740d5e0fd4d25433965fd","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8293281444","at":"2027-01-01T23:12:25Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T23:12:25Z","parentSha":"72a91e04db03d05cd0650034324619f339de39a1","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-decision-1-3.md"],"attempt":3,"route":"fix"}

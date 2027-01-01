@@ -76,7 +76,7 @@ When a build starts a task group, its chat shows the progress line for that grou
 | A build continues inside a group that already started | No second group start line in its chat. The manager's read still shows the group. |
 | Resumed run | The repeated Steps 1 and 2 are passed over. The line from before the stop shows. |
 | New run | The command prints nothing and exits 0 until a step finishes, or while there is no run log. Then it prints that step's line, Steps 1 and 2 included. |
-| A run log with several workflows, such as plan and then build | The line of the run that started last. |
+| A run log with several workflows, such as plan and then build | The line of the run that did something last: the run with the newest start or finished step. A paused build that goes on after another workflow ran shows its own line again. |
 | Finished, failed or paused run | The line of the last step that finished; 100% for a finished run. |
 | Retry loop | The newest finished step with its `Attempt {a}`. The percentage can go down when a run goes back a step. |
 | Ship Steps 3 and 9, which write no row | The line of the step before them, until the next step finishes. |
@@ -243,7 +243,7 @@ None
 - It holds `latestProgress` apart from `steps.ts`, because `pnpm bkit:graph:check` and its clean-checkout form disagreed on the register while `status.ts` and `steps.ts` imported each other.
 - It imports `stepProgress` from `steps.ts`. `steps.ts` never imports it.
 - New export `latestProgress(file)` returns `string | null`:
-  - Take the last run in `file` whose workflow is in `WORKFLOW_STEPS`, whatever its status. **If** there is none, or no file → `null`.
+  - Take the run in `file` that did something last, among those whose workflow is in `WORKFLOW_STEPS`, whatever its status: the run with the newest start or finished step. **If** there is none, or no file → `null`.
   - Pick the newest `DONE` row found in `WORKFLOW_STEPS` that is not a setup step. **If** there is none → the newest `DONE` setup row. **If** there is none → `null`.
   - Call `stepProgress` with the rows before it, and with the checkout that holds `file` as the working folder. From any other checkout, `containedPlanInput` refuses the plan and the line says `Group 1 of 1`.
   - Build a real `StepRow`; use no type cast.
@@ -375,7 +375,11 @@ Code-only — `git revert` sufficient.
 
 - [ ] **TASK 4:** A paused build resumes after a plan or debug run of the same feature, and every manager report shows that other run's `100% · Step 8/8 Close Workflow` while the build is still working
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/latest-progress.ts:31` · **Round:** 1
-  - **DONE WHEN:** The owner has chosen which run the line comes from, and the code, the plan's Edge Cases row and `.bkit/core/.bkit/workflows.md` § Progress Lines agree. No agent can settle it: decision `894-group-start-line-and-manager-progress-read` and that row say "the run that started last", while the third Success Criterion says a restarted run shows its percentage from before the stop. Option A: take the run whose start or step row is newest, which still prints nothing for a build that just started after a plan. Option B: keep the rule and accept the wrong line for this order.
+  - **UPDATE:** `latestProgress` in `.bkit/core/engine/commands/workflow/latest-progress.ts`: take the run with the newest start or step row, instead of the run that started last; its doc comment says so
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/step-table.test.ts`: one more case, for a newer run that is still working. Its own line shows once it has a finished step, and nothing shows before that. The existing cases with a single run stay as they are
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Progress Lines says which run the line comes from
+  - **UPDATE:** `docs/testing.md`: the row of `step-table.test.ts`
+  - **DONE WHEN:** the planned test passes; the existing `status progress` tests pass unchanged; in every other order of events the line stays as it was; the code, the Edge Cases row and `.bkit/core/.bkit/workflows.md` § Progress Lines agree; and `pnpm build` and `pnpm tsx .bkit/core/engine/cli.ts upgrade` refreshed `dist/` and the installed copies
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/step-table.test.ts` `status progress follows a resumed build after another workflow ran in between` fails on the finished plan run's 100% line in place of the build's Step 7 line
 

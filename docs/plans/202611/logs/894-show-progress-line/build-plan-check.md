@@ -13,6 +13,7 @@ Plan: `docs/plans/202611/894-show-progress-line-plan.md`. Caps: 5 tasks and 25 T
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | Newest progress line | 3 | 6 | 4.0 |
+| 2 | Challenge round 1 findings | 1 | 1 | 1.7 |
 
 ## Tasks
 
@@ -22,6 +23,7 @@ Plan: `docs/plans/202611/894-show-progress-line-plan.md`. Caps: 5 tasks and 25 T
 | 1 | 1 | 4 | 3 |
 | 2 | 1 | 1 | 1 |
 | 3 | 1 | 1 | 1 |
+| 4 | 2 | 1 | 1 |
 
 ## Problems
 
