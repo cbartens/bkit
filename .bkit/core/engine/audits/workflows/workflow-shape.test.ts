@@ -6094,3 +6094,52 @@ describe("accepted conditions at Plan Convert", () => {
     ).toHaveLength(1);
   });
 });
+
+describe("test steps leave the result to the engine", () => {
+  const TEST_FINISHES = [
+    ["build", "build-group-gate"],
+    ["build", "build-holistic-gate"],
+    ["build", "build-run-tests"],
+    ["debug", "debug-run-tests"],
+  ] as const;
+
+  it("bkit-build.md and bkit-debug.md omit --verdict, --scope, and --failures on test-step finishes and bkit-build.md omits Decide TEST_VERDICT", () => {
+    for (const [name, step] of TEST_FINISHES) {
+      const lines = commandLines(workflow(name), "steps finish").filter((line) =>
+        new RegExp(`--step=${step}(?![\\w-])`).test(line),
+      );
+      expect(lines.length, step).toBeGreaterThan(0);
+      for (const line of lines)
+        expect(line, step).not.toMatch(
+          /--verdict\b|--scope\b|--failures\b|\{FAILURES_FLAG\}|--field="?scope=/,
+        );
+    }
+    expect(workflow("build")).not.toMatch(/Decide `TEST_VERDICT`/);
+  });
+
+  it("build test blocks preserve result and command-error exit routing without deciding a verdict", () => {
+    const build = workflow("build");
+    expect(build).not.toMatch(/\bTEST_VERDICT\b/);
+    // The header retries a confirmed lock wait (exit 81) before a block's own route.
+    expect(bulletBlock(build, "Commands")).toContain("exit 81 → end turn, re-run block");
+
+    for (const [number, runStep, finishStep] of [
+      [8, "build-group-gate-{GROUP}", "build-group-gate"],
+      [10, "build-holistic-gate", "build-holistic-gate"],
+      [12, "build-run-tests", "build-run-tests"],
+    ] as const) {
+      const body = stepBody(build, new RegExp(`Step ${number} —`));
+      const ran = body.indexOf(`--step=${runStep} --attempt=`);
+      expect(ran, runStep).toBeGreaterThan(-1);
+      const finish = body.indexOf(`steps finish --workflow=build --step=${finishStep} `);
+      expect(finish, runStep).toBeGreaterThan(ran);
+      const route = body.slice(ran, finish);
+      // Only a result (0 or 1) reaches the finish; every other exit is a command error.
+      expect(
+        route.split("\n").filter((line) => /\*\*If\*\* exit/.test(line)),
+        runStep,
+      ).toEqual([expect.stringMatching(/\*\*If\*\* exit 0 \*\*or\*\* 1 →.*sub-step \d/)]);
+      expect(route, runStep).toMatch(/\*\*Else\*\* → \*\*Failure Path\*\*/);
+    }
+  });
+});

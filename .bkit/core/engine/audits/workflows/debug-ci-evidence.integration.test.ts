@@ -738,3 +738,72 @@ describe("Debug workflow without Strategy flags or row fields", () => {
     expect(remediateArtifact).not.toMatch(/^Strategy:/m);
   });
 });
+
+describe("Debug test rounds finished from the test-run row", () => {
+  /** Run the shipped Step 3 finish line with no result flag. */
+  const finishWithoutResult = (f: ReturnType<typeof consumer>) => {
+    const line = command(3, "steps finish").replace(
+      /\s--(?:verdict|scope|failures)=(?:"[^"]*"|\S+)|\s\{FAILURES_FLAG\}/g,
+      "",
+    );
+    // The clamp log belongs to the test round, not to the workflow run.
+    if (f.vars.TEST_SOURCE === "local")
+      f.vars.CLAMP_FLAG = `--clamp-log=debug-run-tests:${f.vars.NORMAL_ATTEMPT}`;
+    return f.runLine(line);
+  };
+  /** The `failures` values a row holds: none when the key is absent. */
+  const failuresOn = (row: Record<string, unknown>) =>
+    Object.entries(row)
+      .filter(([key]) => key === "failures")
+      .map(([, value]) => value);
+  const counted = (failures: number | null) => (failures === null ? [] : [failures]);
+
+  it("multi-round debug simulation finishes local and CI test rounds without --verdict or --scope", () => {
+    const f = consumer();
+    f.control.secondFailedJob = true;
+    f.save();
+    expect(f.select().state).toMatchObject({ ciRun: "123", ciGeneration: 1 });
+
+    const expectFinished = (
+      round: ReturnType<typeof f.round>,
+      expected: { source: string; verdict: string; failures: number | null },
+    ) => {
+      expect(round.json).toMatchObject(expected);
+      const finished = finishWithoutResult(f);
+      expect(finished, finished.err).toMatchObject({ code: 0, json: { pass: true } });
+      expect(finished.json.row).toMatchObject({
+        step: "debug-run-tests",
+        attempt: round.json.row.attempt,
+        source: expected.source,
+        verdict: expected.verdict,
+        scope: round.json.scope,
+      });
+      expect(failuresOn(finished.json.row)).toEqual(counted(expected.failures));
+    };
+
+    expectFinished(f.round(), { source: "ci", verdict: "FAIL", failures: 2 });
+    expect(f.context().json.outcome).toBe("checked");
+    expect(f.agent("diagnose").code).toBe(0);
+    expect(f.agent("remediate").code).toBe(0);
+
+    f.vars.DEBUG_ATTEMPT = "2";
+    f.control.local = true;
+    f.control.failLocal = true;
+    f.save();
+    expectFinished(f.round(), { source: "local", verdict: "FAIL", failures: null });
+
+    f.vars.DEBUG_ATTEMPT = "3";
+    f.control.failLocal = false;
+    f.save();
+    expectFinished(f.round(), { source: "local", verdict: "PASS", failures: 0 });
+
+    const finishes = f
+      .finishCommands()
+      .filter((event) => event.argv.includes("--step=debug-run-tests"));
+    expect(finishes).toHaveLength(3);
+    for (const event of finishes)
+      expect(
+        event.argv.filter((arg: string) => /^--(verdict|scope|failures)(=|$)/.test(arg)),
+      ).toEqual([]);
+  });
+});

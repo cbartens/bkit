@@ -2061,12 +2061,20 @@ describe("status row field names", () => {
   });
 });
 
-/** The row fields each workflow's `steps done|finish` call writes, read from the workflow files. */
-function workflowRowFields(): Record<string, string[]> {
+/** The text of every shipped workflow file. */
+function shippedWorkflows(): string[] {
   const dir = path.join(REPO_ROOT, ".bkit", "core", "workflows");
+  return fs
+    .readdirSync(dir)
+    .filter((n) => /^bkit-.*\.md$/.test(n))
+    .map((n) => fs.readFileSync(path.join(dir, n), "utf-8"));
+}
+
+/** The row fields each workflow's `steps done|finish` call writes, read from the workflow texts. */
+function workflowRowFields(texts: string[] = shippedWorkflows()): Record<string, string[]> {
   const written: Record<string, string[]> = {};
-  for (const name of fs.readdirSync(dir).filter((n) => /^bkit-.*\.md$/.test(n))) {
-    const text = fs.readFileSync(path.join(dir, name), "utf-8").replace(/\\\n\s*/g, " ");
+  for (const source of texts) {
+    const text = source.replace(/\\\n\s*/g, " ");
     for (const line of text.split("\n")) {
       // `context finalise --record` writes the context-fetch row with this run's attempt.
       if (/"\{BKIT\}" context finalise\b.*--record\b/.test(line)) {
@@ -9361,5 +9369,437 @@ describe("steps finish build-challenge shared findings", () => {
       "--commit=none",
     ]);
     expect(resExhaustedPending.code, resExhaustedPending.err).toBe(0);
+  });
+});
+
+describe("bkit steps finish reads a test step's result from its test-run row", () => {
+  const LOG = "docs/plans/202610/logs/eng-4-x";
+  const savedKey = process.env.BKIT_LINEAR_API_KEY;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (savedKey === undefined) delete process.env.BKIT_LINEAR_API_KEY;
+    else process.env.BKIT_LINEAR_API_KEY = savedKey;
+  });
+
+  const TEST_STEPS = [
+    {
+      workflow: "build",
+      step: "build-group-gate",
+      evidence: "build-group-gate-1",
+      extra: ["--group=1"],
+      other: "debug",
+    },
+    {
+      workflow: "build",
+      step: "build-holistic-gate",
+      evidence: "build-holistic-gate",
+      extra: [],
+      other: "debug",
+    },
+    {
+      workflow: "build",
+      step: "build-run-tests",
+      evidence: "build-run-tests",
+      extra: [],
+      other: "debug",
+    },
+    {
+      workflow: "debug",
+      step: "debug-run-tests",
+      evidence: "debug-run-tests",
+      extra: [],
+      other: "build",
+    },
+  ];
+
+  const started = (workflow: string) => ({
+    type: "workflow-started",
+    workflow,
+    at: "2026-10-01T00:00:00Z",
+  });
+
+  /** One executed local gate run, as `tests run` records it. */
+  const testRun = (workflow: string, step: string, over: Record<string, unknown> = {}) => ({
+    type: "test-run",
+    workflow,
+    step,
+    at: "2026-10-01T00:00:01Z",
+    attempt: 1,
+    run: 1,
+    source: "local",
+    verdict: "FAIL",
+    exitCode: 1,
+    failures: 1,
+    scope: "pnpm bkit:gate:static-unit",
+    log: "logs/local.log",
+    ...over,
+  });
+
+  /** The `failures` values a row holds: none when the key is absent. */
+  const failuresOn = (row: Record<string, unknown>) =>
+    Object.entries(row)
+      .filter(([key]) => key === "failures")
+      .map(([, value]) => value);
+
+  /** What `failuresOn` gives for a round's count, `null` meaning unknown. */
+  const counted = (failures: number | null) => (failures === null ? [] : [failures]);
+
+  /** A repo with a Linear tracker, a committed status log of `rows` and a stubbed tracker. */
+  function testStepRepo(rows: object[]) {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = repo();
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    write(cwd, `${LOG}/status.jsonl`, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "seed");
+    const post = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: { commentCreate: { success: true, comment: { url: "https://l/c/1" } } },
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", post);
+    return { cwd, post, head: git(cwd, "rev-parse", "HEAD") };
+  }
+
+  /** A `steps finish` call that would post and commit, with no result flag. */
+  const finishArgs = (workflow: string, step: string, ...extra: string[]) => [
+    "steps",
+    "finish",
+    `--file=${LOG}/status.jsonl`,
+    `--workflow=${workflow}`,
+    `--step=${step}`,
+    "--number=8",
+    "--title=Tests",
+    "--post",
+    "--message=chore(eng-4-x): tests",
+    ...extra,
+  ];
+
+  const statusRows = (cwd: string) =>
+    fs
+      .readFileSync(path.join(cwd, LOG, "status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+  function assertNothingWritten(f: ReturnType<typeof testStepRepo>, label: string) {
+    expect(
+      statusRows(f.cwd).filter((row) => row.type === "step-done"),
+      label,
+    ).toEqual([]);
+    expect(f.post, label).not.toHaveBeenCalled();
+    expect(git(f.cwd, "rev-parse", "HEAD"), label).toBe(f.head);
+  }
+
+  it("steps finish derives verdict, scope, and failures from the matching test-run row across build-group-gate, build-holistic-gate, and build-run-tests", async () => {
+    const cwd = repo();
+    const groupScope = "pnpm bkit:gate:changed (2 changed files)";
+    const emptyScope = "pnpm bkit:gate:changed (0 changed files)";
+    const fullScope = "pnpm bkit:gate:static-unit-integration";
+    const runArtifact = "logs/run-tests-1.md";
+    write(cwd, runArtifact, "consumer checks ran\n");
+    const groupArtifact = "logs/group-gate-1.md";
+    write(cwd, groupArtifact, "consumer checks ran\n");
+    const rows = [
+      started("build"),
+      testRun("build", "build-run-tests", { scope: "earlier run", failures: 9 }),
+      { type: "workflow-done", workflow: "build", at: "2026-10-01T00:00:02Z" },
+      started("build"),
+      testRun("build", "build-group-gate-1", {
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: "first gate run",
+        artifact: groupArtifact,
+      }),
+      testRun("build", "build-group-gate-1", {
+        run: 2,
+        failures: 3,
+        scope: groupScope,
+        artifact: groupArtifact,
+      }),
+      testRun("build", "build-holistic-gate", {
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: emptyScope,
+      }),
+      testRun("build", "build-run-tests", { failures: 2, scope: fullScope, artifact: runArtifact }),
+      testRun("build", "build-run-tests", { attempt: 2, scope: "a later attempt", failures: 7 }),
+    ];
+    write(cwd, "logs/status.jsonl", rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    const finish = (step: string, ...extra: string[]) =>
+      run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=build",
+        `--step=${step}`,
+        "--attempt=1",
+        "--commit=none",
+        ...extra,
+      ]);
+
+    const group = await finish(
+      "build-group-gate",
+      "--group=1",
+      `--derived-artifact=${groupArtifact}`,
+      "--clamp-log=build-group-gate-1:<attempt>",
+    );
+    expect(group.code, group.err).toBe(0);
+    expect(group.json).toMatchObject({ verdict: "FAIL", failures: 3 });
+    expect(group.json.row).toMatchObject({
+      step: "build-group-gate",
+      group: 1,
+      attempt: 1,
+      verdict: "FAIL",
+      failures: 3,
+      scope: groupScope,
+    });
+
+    const holistic = await finish("build-holistic-gate");
+    expect(holistic.code, holistic.err).toBe(0);
+    expect(holistic.json.row).toMatchObject({
+      step: "build-holistic-gate",
+      verdict: "PASS",
+      failures: 0,
+      scope: emptyScope,
+      artifacts: [],
+    });
+
+    const full = await finish(
+      "build-run-tests",
+      `--derived-artifact=${runArtifact}`,
+      "--clamp-log=build-run-tests:<attempt>",
+    );
+    expect(full.code, full.err).toBe(0);
+    expect(full.json.row).toMatchObject({
+      step: "build-run-tests",
+      verdict: "FAIL",
+      failures: 2,
+      scope: fullScope,
+      artifacts: [runArtifact],
+    });
+  });
+
+  it("steps finish derives verdict, scope, and failures from local and CI test-run rows on debug-run-tests including null failure counts", async () => {
+    const localRounds = [
+      { attempt: 1, verdict: "FAIL", exitCode: 1, failures: null, scope: "unit gate" },
+      { attempt: 2, verdict: "FAIL", exitCode: 1, failures: 2, scope: "integration gate" },
+      { attempt: 3, verdict: "PASS", exitCode: 0, failures: 0, scope: "e2e gate" },
+    ];
+    const cwd = repo();
+    const captured = localRounds.map((round) => {
+      const artifact = `logs/local-round-${round.attempt}.md`;
+      write(cwd, artifact, "consumer checks ran\n");
+      const record = clampFile(path.join(cwd, artifact), "debug-evidence", artifact, {
+        rawDir: null,
+        source: round.scope,
+        original: "logs/local.log",
+      });
+      const clampLog = clampLogPath(cwd, "logs", "debug-run-tests", round.attempt);
+      fs.mkdirSync(path.dirname(clampLog), { recursive: true });
+      appendRecord(clampLog, record);
+      return { ...round, artifact };
+    });
+    const rows = [
+      started("debug"),
+      ...captured.map((round) => testRun("debug", "debug-run-tests", round)),
+    ];
+    write(cwd, "logs/status.jsonl", rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    for (const round of captured) {
+      const result = await run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=debug",
+        "--step=debug-run-tests",
+        `--attempt=${round.attempt}`,
+        `--derived-artifact=${round.artifact}`,
+        "--field=source=local",
+        `--clamp-log=debug-run-tests:${round.attempt}`,
+        "--commit=none",
+      ]);
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.row).toMatchObject({ verdict: round.verdict, scope: round.scope });
+      expect(failuresOn(result.json.row)).toEqual(counted(round.failures));
+    }
+
+    for (const failures of [null, 2]) {
+      const ci = ciFinishFixture();
+      ci.row.failures = failures;
+      ci.save();
+      const result = await run(
+        ci.cwd,
+        ci.args.filter((arg) => !/^--(verdict|scope|failures)=/.test(arg)),
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.row).toMatchObject({ source: "ci", verdict: "FAIL", scope: "ci:123" });
+      expect(failuresOn(result.json.row)).toEqual(counted(failures));
+    }
+  });
+
+  it("steps finish refuses build and debug test steps with exit 2 when no test-run row matches the active run, step, and attempt", async () => {
+    for (const { workflow, step, evidence, extra, other } of TEST_STEPS) {
+      const cases: Record<string, object[]> = {
+        "no row": [started(workflow)],
+        "a row of an earlier run": [
+          started(workflow),
+          testRun(workflow, evidence),
+          { type: "workflow-done", workflow, at: "2026-10-01T00:00:02Z" },
+          started(workflow),
+        ],
+        "a row of another attempt": [
+          started(workflow),
+          testRun(workflow, evidence, { attempt: 2 }),
+        ],
+        "a row of another step": [started(workflow), testRun(workflow, `${evidence}-fix`)],
+        "a row of another workflow": [started(workflow), testRun(other, evidence)],
+      };
+      for (const [name, rows] of Object.entries(cases)) {
+        const label = `${step}: ${name}`;
+        const f = testStepRepo(rows);
+        const result = await run(f.cwd, finishArgs(workflow, step, "--attempt=1", ...extra));
+        expect(result.code, `${label}: ${result.err}`).toBe(2);
+        expect(result.err, label).toContain("test-run");
+        assertNothingWritten(f, label);
+      }
+    }
+
+    const f = testStepRepo([
+      started("build"),
+      testRun("build", "build-group-gate-2", { scope: "group 2 first" }),
+      testRun("build", "build-group-gate-1", {
+        attempt: 2,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: "group 1",
+      }),
+      testRun("build", "build-group-gate-2", { attempt: 2, failures: 4, scope: "group 2" }),
+    ]);
+    const group2 = (clampLog: string) =>
+      run(
+        f.cwd,
+        finishArgs(
+          "build",
+          "build-group-gate",
+          "--group=2",
+          "--attempt=2",
+          `--clamp-log=${clampLog}`,
+        ),
+      );
+    for (const clampLog of ["build-group-gate-1:2", "build-group-gate-2:1"]) {
+      const refused = await group2(clampLog);
+      expect(refused.code, `${clampLog}: ${refused.err}`).toBe(2);
+      assertNothingWritten(f, clampLog);
+    }
+    const done = await group2("build-group-gate-2:<attempt>");
+    expect(done.code, done.err).toBe(0);
+    expect(done.json.row).toMatchObject({
+      group: 2,
+      attempt: 2,
+      verdict: "FAIL",
+      failures: 4,
+      scope: "group 2",
+    });
+    expect(f.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps finish refuses --verdict, --scope, and --failures on build and debug test steps with exit 2", async () => {
+    const overrides = [
+      ["--verdict=FAIL", "--verdict"],
+      ["--verdict=", "--verdict"],
+      ["--scope=unit", "--scope"],
+      ["--scope=", "--scope"],
+      ["--field=scope=unit", "scope"],
+      ["--field=scope=", "scope"],
+      ["--failures=1", "--failures"],
+      ["--failures=", "--failures"],
+    ] as const;
+    for (const { workflow, step, evidence, extra } of TEST_STEPS) {
+      // The row agrees with every override, so the flag itself is the only reason to refuse.
+      const f = testStepRepo([started(workflow), testRun(workflow, evidence, { scope: "unit" })]);
+      const finish = (...flags: string[]) =>
+        run(f.cwd, finishArgs(workflow, step, "--attempt=1", ...extra, ...flags));
+      for (const [override, named] of overrides) {
+        const label = `${step} ${override}`;
+        const result = await finish(override);
+        expect(result.code, `${label}: ${result.err}`).toBe(2);
+        expect(result.err, label).toContain(named);
+        assertNothingWritten(f, label);
+      }
+      const noValue = await finish("--verdict");
+      expect(noValue.code, step).toBe(2);
+      expect(noValue.err, step).toContain("--verdict needs a value");
+      const unsubstituted = await finish("--scope={TEST_SCOPE}");
+      expect(unsubstituted.code, step).toBe(2);
+      expect(unsubstituted.err, step).toContain("unsubstituted placeholder {TEST_SCOPE}");
+      assertNothingWritten(f, step);
+    }
+  });
+
+  it("steps finish refuses missing group and malformed or non-result test-run rows before completing test steps", async () => {
+    const groupless = testStepRepo([
+      started("build"),
+      testRun("build", "build-group-gate"),
+      testRun("build", "build-group-gate-1"),
+    ]);
+    const noGroup = await run(
+      groupless.cwd,
+      finishArgs("build", "build-group-gate", "--attempt=1"),
+    );
+    expect(noGroup.code, noGroup.err).toBe(2);
+    expect(noGroup.err).toContain("--group");
+    assertNothingWritten(groupless, "no --group");
+
+    const malformed: Record<string, Record<string, unknown>> = {
+      CONCERNS: { verdict: "CONCERNS" },
+      "unknown verdict": { verdict: "MAYBE" },
+      "null verdict": { verdict: null },
+      "no scope": { scope: undefined },
+      "empty scope": { scope: "" },
+      "scope that is not a string": { scope: 5 },
+    };
+    for (const { workflow, step, evidence, extra } of TEST_STEPS) {
+      for (const [name, over] of Object.entries(malformed)) {
+        const f = testStepRepo([started(workflow), testRun(workflow, evidence, over)]);
+        for (const allowed of [[], ["--allowed=PASS,CONCERNS,FAIL,MAYBE"]]) {
+          const label = `${step}: ${name} ${allowed.join(" ")}`;
+          const result = await run(
+            f.cwd,
+            finishArgs(workflow, step, "--attempt=1", ...extra, ...allowed),
+          );
+          expect(result.code, `${label}: ${result.err}`).toBe(2);
+          expect(result.err, label).toContain("test-run");
+          assertNothingWritten(f, label);
+        }
+      }
+    }
+  });
+
+  it("workflowRowFields recognizes engine-derived scope on build and debug test steps without --scope flags", () => {
+    const finish = (workflow: string, step: string) =>
+      `   "{BKIT}" steps finish --workflow=${workflow} --step=${step} --file="{STATUS}" --attempt=next --number=1`;
+    const workflows = [
+      [
+        finish("build", "build-group-gate"),
+        finish("build", "build-holistic-gate"),
+        finish("build", "build-run-tests"),
+        finish("build", "build-plan-verify"),
+      ].join("\n"),
+      finish("debug", "debug-run-tests"),
+    ];
+
+    expect(workflowRowFields(workflows)).toEqual({
+      "build/build-group-gate": ["attempt", "scope"],
+      "build/build-holistic-gate": ["attempt", "scope"],
+      "build/build-run-tests": ["attempt", "scope"],
+      "build/build-plan-verify": ["attempt"],
+      "debug/debug-run-tests": ["attempt", "scope"],
+    });
   });
 });

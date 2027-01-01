@@ -4544,3 +4544,226 @@ describe("routeShipMergeAttempt", () => {
     });
   });
 });
+
+describe("loopProgress compares the failing tests of the previous comparable round", () => {
+  const [verifyLoop, holisticLoop, testsLoop] = tierLoops;
+  type Fixture = ReturnType<typeof tierFixture>;
+
+  const progressOf = (f: Fixture, item: (typeof tierLoops)[number] = testsLoop) =>
+    loopProgress(
+      f.file,
+      f.cwd,
+      item.workflow,
+      item.check,
+      item.roundStep,
+      "group" in item ? item.group : undefined,
+      item.loop === "holistic",
+      "gate" in item ? item.gate : undefined,
+    );
+
+  /** The latest round's `test-run` row and `step-done` row. */
+  const latest = (f: Fixture) => ({
+    gate: f.rows.at(-2) as Record<string, unknown>,
+    step: f.rows.at(-1) as Record<string, unknown>,
+  });
+
+  /** A round of a tests loop that failed outside any named test, so with no count either. */
+  const unnamed = (f: Fixture) => {
+    f.check(undefined, []);
+    delete latest(f).gate.failedTests;
+    f.save();
+  };
+
+  /** Put the latest round on the commit of the round before it: no source changed. */
+  const sameSource = (f: Fixture) => {
+    const rounds = (f.rows as Record<string, unknown>[]).filter(
+      (row) => row.type === "step-done" && row.step === testsLoop.check,
+    );
+    rounds.at(-1)!.parentSha = rounds.at(-2)!.parentSha;
+    f.save();
+  };
+
+  /** A tests loop with one round per list of failing names. */
+  const testRounds = (...names: string[][]) => {
+    const f = tierFixture(testsLoop);
+    for (const failing of names) f.check(failing.length, failing);
+    return f;
+  };
+
+  /** Make the latest round's gate green when it failed no test: a PASS row names none. */
+  const greenWhenNoneFailed = (f: Fixture, failing: string[]) => {
+    if (failing.length > 0) return;
+    delete latest(f).gate.failedTests;
+    Object.assign(latest(f).gate, { verdict: "PASS", exitCode: 0 });
+  };
+
+  it("loopProgress marks A fixed and B exposed as closing when at least one prior failing test now passes and code changed", () => {
+    expect(progressOf(testRounds(["A"], ["B", "C"]))).toMatchObject({
+      counts: "1 → 2",
+      codeChanged: true,
+      trend: "closing",
+      recommend: "try-again",
+    });
+  });
+
+  it("loopProgress compares against the immediately preceding comparable round rather than round 1", () => {
+    expect(progressOf(testRounds(["A", "B"], ["B"], ["B"]))).toMatchObject({
+      counts: "2 → 1 → 1",
+      trend: "stuck",
+      recommend: "stop",
+    });
+
+    const round = (attempt: number, failures: number) =>
+      done("build", "build-plan-verify", `2026-10-01T00:${attempt}0:00Z`, {
+        attempt,
+        failures,
+        group: 1,
+        parentSha: `sha${attempt}`,
+      });
+    const file = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      round(1, 5),
+      round(2, 2),
+      round(3, 3),
+    ]);
+    expect(
+      loopProgress(
+        file,
+        path.dirname(file),
+        "build",
+        "build-plan-verify",
+        "build-plan-gaps-remediate",
+        1,
+      ),
+    ).toMatchObject({ counts: "5 → 2 → 3", trend: "worse", recommend: "stop" });
+  });
+
+  it("loopProgress marks unnamed-to-named compile recovery as closing on code change, and named-to-unnamed failures and truncated sets as unknown", () => {
+    const compiled = tierFixture(testsLoop);
+    unnamed(compiled);
+    compiled.check(3, ["A", "B", "C"]);
+    expect(progressOf(compiled)).toMatchObject({
+      counts: "? → 3",
+      trend: "closing",
+      recommend: "try-again",
+    });
+
+    const passed = tierFixture(testsLoop);
+    unnamed(passed);
+    passed.check(0, []);
+    delete latest(passed).gate.failedTests;
+    Object.assign(latest(passed).gate, { verdict: "PASS", exitCode: 0 });
+    Object.assign(latest(passed).step, { verdict: "PASS" });
+    passed.save();
+    expect(progressOf(passed)).toMatchObject({ trend: "closing", recommend: "try-again" });
+
+    const broke = testRounds(["A"]);
+    unnamed(broke);
+    expect(progressOf(broke)).toMatchObject({ trend: "unknown", recommend: null });
+
+    // The 100 listed names sort before "zz-late", so the cut may hide it.
+    const cut = testRounds(["zz-late"]);
+    cut.check(
+      150,
+      Array.from({ length: 100 }, (_, i) => `t${String(i).padStart(3, "0")}`),
+    );
+    latest(cut).gate.failedTestsTruncated = true;
+    cut.save();
+    const truncated = progressOf(cut);
+    expect(truncated).toMatchObject({ trend: "unknown", recommend: null });
+    expect(truncated.trendLine).toMatch(/\b100 names\b/);
+    expect(truncated.trendLine).not.toContain("recorded no count");
+  });
+
+  it("loopProgress marks unchanged failing sets and zero-diff passes as stuck and superset failing sets as worse", () => {
+    const untouched = testRounds(["A"], ["B", "C"]);
+    sameSource(untouched);
+    expect(progressOf(untouched)).toMatchObject({
+      codeChanged: false,
+      trend: "stuck",
+      recommend: "stop",
+    });
+
+    const fell = testRounds(["A", "B"], ["B"]);
+    sameSource(fell);
+    expect(progressOf(fell)).toMatchObject({ codeChanged: false, trend: "stuck" });
+
+    expect(progressOf(testRounds(["A", "B"], ["A", "B"]))).toMatchObject({
+      codeChanged: true,
+      trend: "stuck",
+    });
+    expect(progressOf(testRounds(["A"], ["A", "B"]))).toMatchObject({
+      codeChanged: true,
+      trend: "worse",
+    });
+  });
+
+  it("counters progress keeps the normal fixer when a prior failing test now passes and raises it when none does", async () => {
+    for (const item of tierLoops) {
+      const fixedOne = tierFixture(item);
+      fixedOne.check(1, ["A"]);
+      fixedOne.fixed("normal");
+      fixedOne.check(2, ["B", "C"]);
+      const kept = await fixedOne.progress();
+      expect(kept.code, kept.err).toBe(0);
+      expect(kept.json, item.loop).toMatchObject({
+        trend: "closing",
+        rowTrend: "closing",
+        repeatTests: [],
+        tier: "normal",
+        agent: item.agent,
+      });
+
+      for (const { failing, trend } of [
+        { failing: ["A"], trend: "stuck" },
+        { failing: ["A", "B"], trend: "worse" },
+      ]) {
+        const fixedNone = tierFixture(item);
+        fixedNone.check(1, ["A"]);
+        fixedNone.fixed("normal");
+        fixedNone.check(failing.length, failing);
+        const raised = await fixedNone.progress();
+        expect(raised.code, raised.err).toBe(0);
+        expect(raised.json, `${item.loop} ${trend}`).toMatchObject({
+          rowTrend: trend,
+          tier: "raised",
+          agent: `${item.agent}-raised`,
+        });
+      }
+    }
+  });
+
+  it("loopProgress judges gated verify and holistic rounds by the gate's failing tests before the verify-gap count", () => {
+    for (const item of [verifyLoop, holisticLoop]) {
+      /** One round per `[open verify gaps, failing gate tests]`; no failing test is a green gate. */
+      const rounds = (...list: [number, string[]][]) => {
+        const f = tierFixture(item);
+        for (const [gaps, failing] of list) {
+          f.check(failing.length, failing);
+          Object.assign(latest(f).step, { failures: gaps });
+          greenWhenNoneFailed(f, failing);
+        }
+        f.save();
+        return progressOf(f, item);
+      };
+
+      expect(rounds([1, ["g"]], [3, []]), `${item.loop} gate turns green`).toMatchObject({
+        counts: "2 → 3",
+        gateCounts: "1 → 0",
+        trend: "closing",
+        recommend: "try-again",
+      });
+      expect(rounds([3, []], [1, ["g"]]), `${item.loop} gate turns red`).toMatchObject({
+        counts: "3 → 2",
+        gateCounts: "0 → 1",
+        trend: "worse",
+        recommend: "stop",
+      });
+      expect(rounds([3, ["g"]], [1, ["g"]]), `${item.loop} gate stays red`).toMatchObject({
+        counts: "4 → 2",
+        trend: "closing",
+        recommend: "try-again",
+      });
+    }
+  });
+});
