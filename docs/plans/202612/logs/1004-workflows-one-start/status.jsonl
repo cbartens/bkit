@@ -279,3 +279,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T06:43:43Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/4/comment","hash":"3ba984223fd143b78cf808ffdec5a8bb9fcc2bda2ba91be053c16a81f178b3da","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8275121053","at":"2027-01-01T06:43:44Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-01T06:43:44Z","parentSha":"16ba8b388c9641bb505bd2f0e4c2925e363c1ef3","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-verify-1-4.md"],"verdict":"CONCERNS","attempt":4,"group":1,"failures":2,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:43:46Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:43:46Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:43:51Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:43:51Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:43:51Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:44:15Z","noun":"decisions","verb":"counts","flags":["decision","file","loop","attempt","max","group"]}
+{"workflow":"build","at":"2027-01-01T06:44:15Z","file":"docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-2.md","type":"decision-counts","sourceChanged":false,"loop":{"title":"Verify","question":"decide the items below instead of another round? The count fell between the first and the last round (19 → 2), and the code changed.","options":["Try again","Decide"],"recommended":"Decide","reason":"the last round made progress","step":3,"attempt":"3","max":"3","progress":{"problems":"19 → 7 → 1 → 2","gateFailures":"? → ? → ? → ?","codeChanged":true,"minutesPerRound":40,"trend":"closing"}},"provenance":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:44:15Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:44:21Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T06:44:21Z","reason":"decision"}
