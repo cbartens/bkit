@@ -698,7 +698,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** The owner picks branch B in the branch question, and the start still resolves the feature and issue from the branch named first in the prompt, so ship lands branch B under another feature's record or ships the branch that was not picked
+- [x] **TASK 6:** The owner picks branch B in the branch question, and the start still resolves the feature and issue from the branch named first in the prompt, so ship lands branch B under another feature's record or ships the branch that was not picked
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:776` · **Round:** 1
   - **DONE WHEN:** Once `state.branch` is set from an answer, it replaces every branch name of the prompt when the issue, the feature id and the month are resolved, while `prompt.md` and its modifiers stay as they are. The run, its worktree, its labels and its comment belong to the picked branch's feature.
   - **TEST FIRST:**
