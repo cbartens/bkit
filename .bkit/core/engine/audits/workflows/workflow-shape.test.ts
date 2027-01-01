@@ -3642,6 +3642,87 @@ describe("build publish ending", () => {
     expect(build).toMatch(/Steps 1-2 run again on every resume/);
   });
 
+  /** The section a compacted chat follows in place of Steps 1-2, with its command lines joined. */
+  const compacted = () => {
+    const text = section(build, /After a compaction/);
+    const next = build
+      .slice(build.indexOf(text) + text.length)
+      .split("\n")
+      .find((l) => l.startsWith("## "));
+    expect(next, "not directly above Pending takeovers").toBe("## Pending takeovers");
+    return text.replace(/\\\n\s*/g, " ");
+  };
+
+  /** Where `text` first sends a chat that does not hold `PUBLISH` to the compaction section. */
+  const publishPointer = (text: string) => {
+    const line = text
+      .split("\n")
+      .find(
+        (l) =>
+          l.includes("After a compaction") && l.includes("PUBLISH") && /not hold|not held/.test(l),
+      );
+    expect(line, "no line for a chat that does not hold `PUBLISH`").toBeDefined();
+    return text.indexOf(line!);
+  };
+
+  it("a compacted build chat gets publish back without Steps 1-2", () => {
+    const text = compacted();
+    const route = commandLines(text, "status route");
+    expect(route).toHaveLength(1);
+    expect(route[0]).toContain("--workflow=build");
+    expect(route[0]).toContain('--file="{STATUS}"');
+    expect(route[0]).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
+    const routeAt = text.indexOf(route[0]!);
+    const notHeldAt = text.search(/`PUBLISH`[^\n]{0,20}not held|not hold(?:ing)? `PUBLISH`/);
+    expect(notHeldAt, "no not-held condition").toBeGreaterThanOrEqual(0);
+    expect(notHeldAt).toBeLessThan(routeAt);
+    expect(text).toMatch(/NEVER[^\n]*new[^\n]*prompt/i);
+    // Unknown after the command: a missing `SESSION_DIR`, saved file or result stays local.
+    expect(text.slice(routeAt + route[0]!.length)).toMatch(/`PUBLISH` = false/);
+    expect(text).toContain("SESSION_DIR");
+    expect(commandLines(text, "locks acquire")).toEqual([]);
+    expect(commandLines(text, "repo info")).toEqual([]);
+  });
+
+  it("a compacted build chat reaches the open decision without Steps 1-2", () => {
+    const text = compacted();
+    const start = commandLines(text, "workflows start");
+    expect(start).toHaveLength(1);
+    expect(start[0]).toContain("--workflow=build");
+    expect(start[0]).toContain("--lock-held");
+    const after = text.slice(text.indexOf(start[0]!) + start[0]!.length);
+    expect(after).toContain("openDecision");
+    expect(after).toContain("**Open decision**");
+    expect(commandLines(text, "locks acquire")).toEqual([]);
+    expect(commandLines(text, "repo info")).toEqual([]);
+  });
+
+  it("bkit-build.md: Step 15 resolves a publish value the chat no longer holds before any push", () => {
+    const summary = step15();
+    const first = publishPointer(summary);
+    expect(first, "before sub-step 2").toBeGreaterThan(summary.indexOf("\n2. "));
+    for (const use of ['"{BKIT}" workflows summary', "`PUBLISH` = false →", "branches push"])
+      expect(first, use).toBeLessThan(summary.indexOf(use));
+    const close = step16();
+    const choice = close.indexOf("**If** `PUBLISH` = false → **Held close**.");
+    expect(choice).toBeGreaterThanOrEqual(0);
+    expect(publishPointer(close)).toBeLessThan(choice);
+  });
+
+  it("bkit-build.md: a Decision Pause with no held publish value never pushes the record", () => {
+    const pause = section(build, /Decision Pause/);
+    const from = pause.search(/^7\. /m);
+    const to = pause.search(/^8\. /m);
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(to).toBeGreaterThan(from);
+    const record = pause.slice(from, to);
+    const first = publishPointer(record);
+    for (const use of ["`PUBLISH` = false", '"{BKIT}" workflows handover']) {
+      expect(record, use).toContain(use);
+      expect(first, use).toBeLessThan(record.indexOf(use));
+    }
+  });
+
   it("warns when a non-LOCAL run resolves publish false", () => {
     const text = step2();
     expect(text).toContain("`PUBLISH_SOURCE` = coerced");

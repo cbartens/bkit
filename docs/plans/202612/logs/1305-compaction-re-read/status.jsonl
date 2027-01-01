@@ -338,3 +338,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:46Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"3912fda019dfa750042a1386b7da20962b15a0dc89f229e6dd3325e8b7adbb53","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8291974012","at":"2027-01-01T22:01:47Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T22:01:47Z","parentSha":"3fe4507e836b63ca1a6324d705a8341434b316b5","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-decision-1-2.md"],"attempt":2,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:56Z","noun":"context","verb":"brief","flags":["plan","next","dir","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:56Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:56Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-01T22:01:56Z","parentSha":"1273a12750015607a874f30e1d9a704c0e1bac65","artifacts":[],"group":2,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:56Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:56Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:03:05Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/2/1/comment","hash":"f90346d7f8fae56f78022d052a8d5c2890923bd830c3967f62c39391a9b1db8c","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8292003549","at":"2027-01-01T22:03:19Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-01T22:03:19Z","parentSha":"1273a12750015607a874f30e1d9a704c0e1bac65","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-plan-tests-2-log.md"],"verdict":"PASS","attempt":1,"group":2,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
