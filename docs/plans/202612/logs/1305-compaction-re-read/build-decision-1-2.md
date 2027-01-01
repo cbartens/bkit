@@ -9,3 +9,7 @@ B) Fix now — one more fix round runs before the build moves on; say which fix:
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — every fix goes beyond the recorded scope decision, so the owner decides
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2027-01-01):
+
+> Q126 B.1

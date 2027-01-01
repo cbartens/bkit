@@ -327,3 +327,14 @@
 {"workflow":"build","at":"2027-01-01T21:58:54Z","file":"docs/plans/202612/logs/1305-compaction-re-read/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-01)","by":"owner","guardFiles":["[.bkit/core/hooks/session-rules-advisory.js:13]",".bkit/core/hooks/session-rules-advisory.js"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:58:57Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:59:48Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:00:35Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:04Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:29Z","noun":"decisions","verb":"apply","flags":["file","fix-task"]}
+{"workflow":"build","at":"2027-01-01T22:01:29Z","file":"docs/plans/202612/logs/1305-compaction-re-read/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-01)","by":"owner","guardFiles":["[.bkit/core/hooks/session-rules-advisory.js:13]",".bkit/core/hooks/session-rules-advisory.js"],"fixTask":19}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:29Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:29Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:39Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:46Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:01:46Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"3912fda019dfa750042a1386b7da20962b15a0dc89f229e6dd3325e8b7adbb53","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8291974012","at":"2027-01-01T22:01:47Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T22:01:47Z","parentSha":"3fe4507e836b63ca1a6324d705a8341434b316b5","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-decision-1-2.md"],"attempt":2,"route":"fix"}
