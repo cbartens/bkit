@@ -44,14 +44,15 @@ When a build starts a task group, its chat shows the progress line for that grou
 ### Success Criteria
 
 - A build shows the engine's line when a task group starts, for example `Progress: ████░░░░░░ 37% · Step 7/16 Plan Execute · Group 1 of 2`.
-- `bkit status resume` prints `progressLine`: the line of the newest finished step, word for word as that step printed it. It is the same from the main checkout and from the worker's worktree.
-- After a stop and restart, `progressLine` shows the percentage from before the stop, not the low percentage of the repeated Steps 1 and 2.
-- The manager reads that line for every worker just before each owner report and each update of the status comment, and the read writes nothing to the worker's run log.
+- A new command, `bkit status progress --file={STATUS}`, prints `progressLine`: the line of the newest finished step, word for word as that step printed it. It is the same from the main checkout and from the worker's worktree.
+- After a stop and restart, the command prints the percentage from before the stop, not the low percentage of the repeated Steps 1 and 2.
+- The command writes nothing, so reading a worker's run log leaves it unchanged.
+- The manager runs the command for every worker just before each owner report and each update of the status comment.
 
 ### Process Sketch
 
 - **WHEN** a build starts a task group **→ THEN** its chat shows the line with `Group {g} of {G}`
-- **WHEN** the manager is about to report **→ THEN** it reads every worker's `progressLine` and copies it word for word
+- **WHEN** the manager is about to report **→ THEN** it runs `bkit status progress` for every worker and copies the line word for word
 - **IF** the command prints no line **→ THEN** the manager shows the worker's last reported line, or `no progress line`
 
 ### Concrete Example
@@ -74,23 +75,26 @@ When a build starts a task group, its chat shows the progress line for that grou
 | Group start | The percentage counts Step 7 of that group as done, although its work is only starting. The engine counts every step this way, and that stays. |
 | A build continues inside a group that already started | No second group start line in its chat. The manager's read still shows the group. |
 | Resumed run | The repeated Steps 1 and 2 are passed over. The line from before the stop shows. |
-| New run | `progressLine: null` and exit 0 until a step finishes, or while there is no run log. Then that step's line, Steps 1 and 2 included. |
+| New run | The command prints nothing and exits 0 until a step finishes, or while there is no run log. Then it prints that step's line, Steps 1 and 2 included. |
+| A run log with several workflows, such as plan and then build | The line of the run that started last. |
 | Finished, failed or paused run | The line of the last step that finished; 100% for a finished run. |
 | Retry loop | The newest finished step with its `Attempt {a}`. The percentage can go down when a run goes back a step. |
 | Ship Steps 3 and 9, which write no row | The line of the step before them, until the next step finishes. |
 | Cloud worker | The position as of the last push that the manager brought into `.worktrees/{FID}`. |
-| The plan file is broken | `progressLine: null`, the reason on stderr, and every other field and the exit code as today. |
+| The plan file is broken | No line, the reason on stderr and exit 2. |
+| The run log is not valid | No line, the reason on stderr and exit 3. |
 
 ### Derived Test Matrix
 
 <!-- prettier-ignore -->
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
-| After a restart, `status resume` prints the line from before the stop, not that of the repeated setup steps | Unit | `.bkit/core/engine/commands/workflow/step-table.test.ts` | 1 |
-| From the main checkout, `status resume` prints the line the step itself printed in its worktree, with `Group 2 of 2` | Integration | `.bkit/core/engine/commands/workflow/progress.integration.test.ts` | 1 |
-| A broken plan gives `progressLine: null` and leaves the rest of `status resume` working | Integration | `.bkit/core/engine/commands/workflow/progress.integration.test.ts` | 1 |
+| After a restart, `status progress` prints the line from before the stop, not that of the repeated setup steps | Unit | `.bkit/core/engine/commands/workflow/step-table.test.ts` | 1 |
+| From the main checkout, `status progress` prints the line the step itself printed in its worktree, with `Group 2 of 2`, and leaves the run log unchanged | Integration | `.bkit/core/engine/commands/workflow/progress.integration.test.ts` | 1 |
+| A broken plan makes `status progress` exit 2 with the reason and no line | Integration | `.bkit/core/engine/commands/workflow/progress.integration.test.ts` | 1 |
+| With no finished step or no run log, `status progress` prints nothing and exits 0 | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 1 |
 | Build does not discard the group start line, and says to show it | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
-| All five `manage` prompts hold the read command, with the log switch off | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
+| All five `manage` prompts hold the read command | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -103,9 +107,14 @@ When a build starts a task group, its chat shows the progress line for that grou
 > [!CAUTION]
 > 🛑 The owner reads and confirms this section.
 
-- **New output field:** `progressLine` on `bkit status resume`. The name is the one every other command uses for this line. No field is renamed or removed, and no row in `status.jsonl` changes.
+- **New command:** `bkit status progress --file={STATUS}`, with the usual `--json`. It only reads. Its one output field is `progressLine`, the name every other command uses for this line.
+- **Nothing else changes its name or shape:** `bkit status resume` stays as it is, and no row in `status.jsonl` changes.
 
-**Sensitive-file changes:** None
+**Sensitive-file changes:**
+
+- `.bkit/core/workflows/bkit-build.md`: Step 7 sub-step 2 shows the group start line instead of discarding it. Nothing else in the file changes.
+- The five `manage` files that Task 3 lists: § Reports and finish, item 2 and **Output format** item 3. Nothing else in them changes.
+- The entry in `.bkit/instructions.md` and the installed copies of the build workflow, written by the sync and upgrade commands.
 
 ### 👤 ✅ Human Confirmation
 
@@ -121,11 +130,7 @@ When a build starts a task group, its chat shows the progress line for that grou
 
 - **Assumption:** #1073 has not landed when this is built, so the manager's text is in five `manage` files. → **If** it has landed, Task 3 changes `.bkit/core/workflows/bkit-manage.md` instead. Neither issue waits for the other.
 - **Assumption:** The manager can read each worker's run log on this machine. → For a cloud worker the line is as old as the last push.
-- **Q1 — Where the current line is printed:** #948 records your decision of 10 December 2026 to add a command for this, `bkit status progress`. This plan uses a new field on the existing `bkit status resume` instead. Is that all right? → The owner decides.
-  - A) A field on `bkit status resume` — no new command. #948 then drops its Task 3, which builds that command.
-  - B) Build `bkit status progress` here — a clearer name, but one more command to keep, test and document.
-  - Recommended: A) — `Decision order` step 6: it gives the same line with fewer parts to maintain. It changes an earlier answer of yours, so you decide.
-  - Default if unanswered: the plan assumes A
+- **Decided (owner, 2027-01-01) — Q1, where the current line is printed:** in a new command, `bkit status progress`, as the owner first decided on #948 on 10 December 2026. → #948 drops its Task 3, which would build the same command.
 
 ### 👤 ✅ Human Confirmation
 
@@ -136,9 +141,9 @@ When a build starts a task group, its chat shows the progress line for that grou
 ## Alternative Approaches & Recommendations
 
 - **Smallest approach, taken:** show the group start line and have the manager read the newest line. It leaves out a line at the start of every other step. It gives up seeing which step a worker is starting: a report names the last step that finished. `Decision order` step 1: the owner's scope decision of 1 January 2027, `894-group-start-line-and-manager-progress-read`.
+- **A `progressLine` field on `bkit status resume`, with no new command:** rejected. Step 7: the owner chose the command (Q1). `status resume` also adds a row to the run log it reads, so the manager's read would need `BKIT_ENGINE_JOURNAL=off`.
 - **Only change the `manage` prompts, and have the manager work the line out from the log:** rejected. Step 4, goal `Engine over agents`: the line has one right answer, and the prompts forbid rebuilding it.
 - **Ask each worker for its line:** rejected. Step 3: a worker cannot answer while one of its agents runs.
-- **Stop `status resume` from logging itself:** rejected. Step 6: the workers' own calls are evidence for `bkit completeness check`. The existing switch `BKIT_ENGINE_JOURNAL=off` keeps only the manager's read out of the log.
 
 ## Out of Scope
 
@@ -146,7 +151,7 @@ When a build starts a task group, its chat shows the progress line for that grou
 | Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
 | --- | --- | --- |
 | The real percentage in the worker's own chat right after a restart, and no lines for its repeated Steps 1 and 2 | `Exempt`: the owner reads the manager's chat, and the manager's read gives the right percentage after a restart (third Success Criterion) | None planned |
-| A start line before every numbered step or retry, and a command that prints it | `Exempt`: the manager's read shows the position without it | None planned |
+| A start line before every numbered step or retry, and the command `bkit steps start` that would print it | `Exempt`: the manager's read shows the position without it | None planned |
 | A `done` mark on a task group's last line | `Exempt`: the next group's start line shows the boundary | None planned |
 | A percentage that does not count Step 7 as done at a group's start | `Exempt`: the engine counts every step this way | None planned |
 
@@ -165,14 +170,14 @@ None — no new routes, DB writes, secrets, or user input. The plan path check (
 - [ ] **Package Management:** no dependency is added.
 - [ ] **Dependency Versions:** not affected.
 - [ ] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`.
-- [ ] **User Context:** Q1 is the only open point, and it has a default.
+- [ ] **User Context:** the owner answered Q1 on 1 January 2027. No question is open.
 - [ ] **Project Context:** the ACTIVE decision `894-group-start-line-and-manager-progress-read` is read.
 - [ ] **Project Documents:** assessed in `Documentation Consultation`.
 - [ ] **Prerequisite Plans:** None. #1004 changes how Steps 1 and 2 start, which this plan does not touch.
 
 ### Conditional
 
-- [ ] **Observability:** the one new log line follows `docs/observability.md`.
+- [ ] **Observability:** the command's missing log row is described in `docs/observability.md`.
 
 ### 🔒 Gate 1: Prerequisites Check
 
@@ -192,9 +197,9 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
 | architecture, technology, security | `docs/architecture.md`, `docs/technology.md`, `docs/security.md` | no — no new file, library, input or permission | none | none | None. |
-| testing | `docs/testing.md` | yes — five tests | the test file table | covered | Task 3 extends two rows. |
-| observability | `docs/observability.md` | yes — the log switch and one log line | the `BKIT_ENGINE_JOURNAL` paragraph, the `[bkit-status]` lines | covered | Task 1 adds the line. |
-| workflows | `.bkit/workflows.md` | yes | § Progress Lines, and the `bkit status resume` bullet | covered | Tasks 1 and 2 extend both. |
+| testing | `docs/testing.md` | yes — six tests | the test file table | covered | Task 3 extends three rows. |
+| observability | `docs/observability.md` | yes — a command that writes no log row | the `[bkit-telemetry] journal write failed` bullet, which names `status invocation` | covered | Task 1 adds `status progress` to it. |
+| workflows | `.bkit/workflows.md` | yes | § Progress Lines | covered | Tasks 1 and 2 extend it. |
 
 ## Data Schema Integration
 
@@ -213,8 +218,9 @@ None
 <!-- prettier-ignore -->
 | Capability | File | Search performed | Existing candidates | Decision | Justification |
 | --- | --- | --- | --- | --- | --- |
-| Print the current progress line without writing a step row | `.bkit/core/engine/commands/workflow/status.ts` | `git grep -n progressLine -- .bkit/core/engine`, `docs/capabilities.md` | `status resume` reads the same run but prints no line; `steps done` and `steps finish` print the line but write a row | EXTEND | Add the field to `status resume` |
+| Print the current progress line without writing anything | `.bkit/core/engine/commands/workflow/status.ts` | `git grep -n progressLine -- .bkit/core/engine`, `docs/capabilities.md` | `status resume` reads the same run but prints no line; `steps done` and `steps finish` print the line but write a row | EXTEND | Add the verb `progress` to `bkit status`, by the owner's answer to Q1 |
 | Work out the line of a step already in the log | `.bkit/core/engine/commands/workflow/steps.ts` | the callers of `stepProgress` and `runProgress` | `stepProgress` covers a step being recorded now, and counts attempts from every row in the log | EXTEND | Let it count only the rows before the step |
+| Keep one command out of the run log | `.bkit/core/engine/commands/lib.ts` | `git grep -n selfRecorded -- .bkit/core/engine` | the rule that keeps `status invocation` from adding a row | EXTEND | Let the rule cover `status progress` too |
 
 ## Architecture & Component Changes
 
@@ -226,19 +232,24 @@ None
 
 - **Existence Check:** the file exists, and `stepProgress` is in it.
 - `stepProgress` takes an optional list of the rows before the step. Without it, it behaves as today.
-- New export `latestProgress(file, workflow)` returns `string | null`:
-  - Take the last run of `workflow` in `file`, whatever its status.
+- New export `latestProgress(file)` returns `string | null`:
+  - Take the last run in `file` whose workflow is in `WORKFLOW_STEPS`, whatever its status. **If** there is none, or no file → `null`.
   - Pick the newest `DONE` row found in `WORKFLOW_STEPS` that is not a setup step. **If** there is none → the newest `DONE` setup row. **If** there is none → `null`.
   - Call `stepProgress` with the rows before it, and with the checkout that holds `file` as the working folder. From any other checkout, `containedPlanInput` refuses the plan and the line says `Group 1 of 1`.
   - Build a real `StepRow`; use no type cast.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/status.ts`
 
-- **Existence Check:** the file exists, and holds the `resume` verb.
-- `resume` prints `progressLine` in its existing `ctx.emit` call, which runs before debug's exit 4.
+- **Existence Check:** the file exists, and holds the `status` verbs. None is called `progress`.
+- New verb `progress`, `use: "by-hand"`, with the flag `--file` and the exit code `EXIT_NO_STATUS`. It prints `progressLine` from `latestProgress`. **If** that is `null` → print nothing and exit 0.
 - Never take the line from `resumePoint`: that names the next step, not the last finished one.
 - Load `latestProgress` with `await import("./steps.js")`, because `steps.ts` already imports `status.ts`.
-- **If** `latestProgress` throws a `CommandError` → print `progressLine: null` and log `[bkit-status] progress line not read: {reason}`.
+- Let a `CommandError` through: the command then prints the reason on stderr and exits 2 for a broken plan, or 3 for a run log that is not valid.
+
+#### [MODIFY] `.bkit/core/engine/commands/lib.ts`
+
+- **Existence Check:** the file exists, and `selfRecorded` is in it.
+- `selfRecorded` also covers `status progress`, so the command adds no `engine-call` row to the run log it reads.
 
 ### Workflow and manager text
 
@@ -255,7 +266,7 @@ None
 - § Reports and finish, **Output format** item 3 holds the read, run from the main checkout just before the report:
 
   ```bash
-  BKIT_ENGINE_JOURNAL=off bkit status resume --workflow={WORKFLOW} --file={STATUS} | grep -o 'Progress: .*'
+  bkit status progress --file={STATUS} | grep -o 'Progress: .*'
   ```
 
 - `grep -o` prints only the line, and still finds it once #945 moves it to the end of the output.
@@ -276,10 +287,10 @@ None
 <!-- prettier-ignore -->
 | Doc | Change required |
 | --- | --- |
-| `.bkit/core/.bkit/workflows.md` | § Progress Lines: the group start line, and what `status resume` prints as `progressLine`. The bullet that lists the fields of `bkit status resume`: the new field |
-| `.bkit/core/.bkit/cli.md` | "Progress output": `status resume` prints the newest line; the verb row through `pnpm cli:sync` |
-| `docs/observability.md` | The new `[bkit-status]` line |
-| `docs/testing.md` | The rows of `step-table.test.ts` and `workflow-shape.test.ts` |
+| `.bkit/core/.bkit/workflows.md` | § Progress Lines: the group start line, and what `bkit status progress` prints |
+| `.bkit/core/.bkit/cli.md` | "Progress output": `status progress` prints the newest line and writes nothing; the verb row through `pnpm cli:sync` |
+| `docs/observability.md` | The `[bkit-telemetry] journal write failed` bullet: `status progress` writes no row |
+| `docs/testing.md` | The rows of `step-table.test.ts`, `status.test.ts` and `workflow-shape.test.ts` |
 | `CHANGELOG.md` | One entry under `[Unreleased]` |
 
 ## Rollback Strategy
@@ -296,18 +307,20 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Print the newest progress line from `bkit status resume`
+- [ ] **TASK 1:** Add `bkit status progress`, which prints the newest progress line
   - **UPDATE:** `stepProgress` in `.bkit/core/engine/commands/workflow/steps.ts`: optional rows before the step, and the new export `latestProgress` beside it
-  - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: `resume` prints `progressLine`
+  - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: the new verb `progress`
+  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: `selfRecorded` covers `status progress`
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: "Progress output", then `pnpm cli:sync`
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Progress Lines and the `bkit status resume` bullet name the field and which step it shows
-  - **UPDATE:** `docs/observability.md`: the new `[bkit-status]` line
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Progress Lines names the command and which step it shows
+  - **UPDATE:** `docs/observability.md`: `status progress` writes no row
   - **READ:** `WORKFLOW_STEPS` in `.bkit/core/engine/commands/workflow/step-table.ts`: which steps are setup steps
-  - **DONE WHEN:** the three tests pass, the existing progress tests pass unchanged, and `status resume` run from the main checkout on a worktree's log prints that run's group
+  - **DONE WHEN:** the four tests pass, the existing progress tests pass unchanged, and `status progress` run from the main checkout on a worktree's log prints that run's group and leaves the log unchanged
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/step-table.test.ts` `status resume prints the line from before the stop, not the repeated setup steps` fails on `progressLine` being absent, or showing Step 2
-    - `.bkit/core/engine/commands/workflow/progress.integration.test.ts` `status resume prints the step's own line from another checkout` fails on a line that says `Group 1 of 1`
-    - `.bkit/core/engine/commands/workflow/progress.integration.test.ts` `status resume prints a null progressLine when the plan is broken` fails on the field being absent, or the command failing
+    - `.bkit/core/engine/commands/workflow/step-table.test.ts` `status progress prints the line from before the stop, not the repeated setup steps` fails on a missing verb
+    - `.bkit/core/engine/commands/workflow/progress.integration.test.ts` `status progress prints the step's own line from another checkout and writes nothing` fails on a missing verb
+    - `.bkit/core/engine/commands/workflow/progress.integration.test.ts` `status progress exits 2 with the reason when the plan is broken` fails on the reason being about a missing verb
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `status progress prints nothing without a finished step` fails on a missing verb
 
 <!-- bkit:task 1 end -->
 
@@ -332,12 +345,12 @@ Code-only — `git revert` sufficient.
   - **UPDATE:** `.agents/plugins/bkit/skills/manage/SKILL.md`: the same text
   - **UPDATE:** `.opencode/commands/manage.md`: the same text
   - **UPDATE:** `.cursor/commands/manage.md`: the same text
-  - **UPDATE:** `docs/testing.md`: the two test rows
+  - **UPDATE:** `docs/testing.md`: the three test rows
   - **UPDATE:** `CHANGELOG.md`: one entry under `[Unreleased]`
   - **DEPENDS ON:** 1, 2
   - **DONE WHEN:** the test passes; `pnpm build` and `pnpm tsx .bkit/core/engine/cli.ts upgrade` refreshed `dist/` and the installed copies; `node dist/cli.js check` passes; and the prompt's command, run on a real worktree's log, prints one line and leaves that log unchanged
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `manage prompts read each worker's newest progress line without logging` fails on a `manage` file without the command, or without `BKIT_ENGINE_JOURNAL=off`
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `manage prompts read each worker's newest progress line` fails on a `manage` file without the command
 
 <!-- bkit:task 3 end -->
 
