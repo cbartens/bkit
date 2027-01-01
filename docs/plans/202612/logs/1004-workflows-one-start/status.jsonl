@@ -856,3 +856,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:05:03Z","noun":"decisions","verb":"apply","flags":["by","file","point"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:05:10Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T21:05:10Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:04:15Z","noun":"context","verb":"provision","flags":[]}
