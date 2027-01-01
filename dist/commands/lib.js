@@ -887,8 +887,9 @@ export async function runCommand(argv, commands, options) {
         // An invocation-bound call writes its engine-call row into the issuing run's own status
         // log (never another worktree's); a runless call has no run to write to.
         // `status invocation` records itself as the run's `invocation` event, so it adds no second row.
+        // `status progress` leaves the run log it reads unchanged, so it adds none.
         const bound = ctx.invocation;
-        const selfRecorded = cmd.noun === "status" && verb === "invocation";
+        const selfRecorded = cmd.noun === "status" && (verb === "invocation" || verb === "progress");
         if (bound === undefined && !selfRecorded)
             guarded(() => journal.call(entered));
         else if (bound?.scope === "run" && bound.statusPath !== null) {

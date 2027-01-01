@@ -733,13 +733,13 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `artifact` as `BRIEF`, `group` as `GROUP` and `tasks` as `GROUP_TASKS`. **If** `GROUP` = null → Step 10.
    **If** `GROUP` is a `Challenge round R findings` group → set `{CHALLENGE_FLAGS}` = `--tier=normal` plus `--trend={CHALLENGE_TREND}` when `CHALLENGE_TREND` is `closing|stuck|worse|unknown`; **Else** → clear `CHALLENGE_TREND` and leave `{CHALLENGE_FLAGS}` empty.
-2. Record the group's start commit, once per group:
+2. Record the group's start commit once; show the `progressLine`:
    ```bash
    "{BKIT}" status route --step=build-group-start --group={GROUP} --file="{STATUS}" --workflow=build
    ```
    **If** `parentSha` = null → record the start:
    ```bash
-   "{BKIT}" steps done --workflow=build --step=build-group-start --file="{STATUS}" --group={GROUP} --commit=none >/dev/null || exit 1
+   "{BKIT}" steps done --workflow=build --step=build-group-start --file="{STATUS}" --group={GROUP} --commit=none || exit 1
    ```
 3. Brief the group's planned tests, and drop `--note-file` when `{SESSION_DIR}/brief-note.md` does not exist:
    ```bash

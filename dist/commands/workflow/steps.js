@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actionKey, activeDoneSteps, allRunsDoneSteps, appendLine, ciRoundMatches, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
+import { actionKey, activeDoneSteps, allRunsDoneSteps, appendLine, ciRoundMatches, lastRun, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { clampLogPath, readRecords } from "../../ledgers/clamp-log.js";
 import { appendFrictionRow, frictionRow, journalEnabled } from "../../ledgers/journal.js";
 import { resolveRepoSlug } from "../../ledgers/telemetry.js";
@@ -27,7 +27,7 @@ import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
 import { finalizeCompactionAdvice, prepareCompactionAdvice, } from "./compaction-advice.js";
 import { decisionHeader, openTakeoverGroups, readRunPlan, skipProblem, sourceChangedSinceVerify, } from "./open-decision.js";
-import { activeRunRows, assignFindingIds, countedItems, findingGoal, matchRoundFindings, mergeFindings, mergeSectionFindings, orderReportPaths, parseFindings, parseSectionFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
+import { activeRunRows, assignFindingIds, checkoutRoot, countedItems, findingGoal, matchRoundFindings, mergeFindings, mergeSectionFindings, orderReportPaths, parseFindings, parseSectionFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 import { buildComment } from "./issues.js";
@@ -645,8 +645,11 @@ function progressPoint(workflow, step, soak) {
         return "ship.merge";
     return undefined;
 }
-/** Prepare output before a completion mutates the log; progress is never persisted. */
-function stepProgress(cwd, r, number) {
+/**
+ * The progress line of `r`; progress is never persisted. `before` is the run's rows ahead of
+ * a step already in the log, and stands in for the run's rows when counting attempts.
+ */
+function stepProgress(cwd, r, number, before) {
     if (r.status === "FAILED" || !isResumable(r.workflow))
         return undefined;
     const entry = WORKFLOW_STEPS[r.workflow].find((s) => number === undefined ? s.step === r.step : s.number === number);
@@ -657,8 +660,10 @@ function stepProgress(cwd, r, number) {
     }
     if (fs.existsSync(r.file) && !readTextFile(r.file).ok)
         throw new CommandError(EXIT_NO_STATUS, `${r.file} is unreadable`);
-    const runs = fs.existsSync(r.file) ? readRuns(r.file) : [];
-    const run = runs.filter((item) => item.workflow === r.workflow).at(-1);
+    const logged = fs.existsSync(r.file) ? readRuns(r.file) : [];
+    const latest = lastRun(logged, r.workflow);
+    const runs = before === undefined || latest === undefined ? logged : [{ ...latest, steps: before }];
+    const run = lastRun(runs, r.workflow);
     const abs = path.resolve(cwd, r.file);
     const canonical = /^(.*)\/docs\/plans\/([0-9]{6})\/logs\/([^/]+)\/status\.jsonl$/.exec(abs.split(path.sep).join("/"));
     let groups = [];
@@ -707,6 +712,36 @@ function stepProgress(cwd, r, number) {
         attempt,
         max: point === undefined ? undefined : savedPointLimit(r.file, r.workflow, point, r.group, false),
     }).progressLine;
+}
+/**
+ * The progress line of the newest finished step of the latest run in `file`, or null without one.
+ * A setup step's line stands only when no other step is done, because a resume runs setup again.
+ */
+export function latestProgress(file) {
+    if (!fs.existsSync(file))
+        return null;
+    const run = readRuns(file)
+        .filter((item) => isResumable(item.workflow))
+        .at(-1);
+    if (run === undefined || !isResumable(run.workflow))
+        return null;
+    const table = WORKFLOW_STEPS[run.workflow];
+    const done = run.steps.filter((s) => s.status === "DONE" && table.some((t) => t.step === s.step));
+    const row = done.filter((s) => table.find((t) => t.step === s.step)?.setup !== true).at(-1) ?? done.at(-1);
+    if (row === undefined)
+        return null;
+    // The plan is read from the checkout that holds the log, wherever the caller stands.
+    const line = stepProgress(checkoutRoot(path.dirname(file)), {
+        file,
+        workflow: run.workflow,
+        step: row.step,
+        attempt: row.attempt,
+        group: row.group,
+        artifacts: row.artifacts,
+        extras: { ...row },
+        commit: "none",
+    }, undefined, run.steps.slice(0, run.steps.indexOf(row)));
+    return line ?? null;
 }
 /** Exit code: a debug run on a shared branch has no shared-checkout record, so nothing was written or committed. */
 export const EXIT_NO_RECORD = 14;

@@ -645,7 +645,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
 ## Reports and finish
 
 1. In every owner message, add one plain line on what each mentioned issue covers, even when mentioned earlier.
-2. Update the live parent status comment at every start, stop and landing: landed and unpushed SHAs, active workers with their `Progress:` lines, open question links, manager decisions with deciding step and goal, open assumed acceptances (unreviewed plans included), out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings. Routine progress goes only here.
+2. Update the live parent status comment at every start, stop and landing: landed and unpushed SHAs, active workers with their `Progress:` lines (read just before each update, as in **Output format** item 3), open question links, manager decisions with deciding step and goal, open assumed acceptances (unreviewed plans included), out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings. Routine progress goes only here.
 3. At wave end:
    - Run `bkit-utility-update-documentation` on the docs in `.agents/docs.md` that the wave's landed commits affect.
    - Run `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`.
@@ -666,7 +666,13 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
 
 1. **Open for you:** One line per open question or owner action: `Q7 — {title} → {comment link}`, plus what it holds up.
 2. **Landed:** Each issue and commit, marked `unpushed` until `origin/dev` contains it.
-3. **Workers:** One entry per worker with its verbatim `Progress:` line between blank lines (`no progress line` if missing, never rebuilt). The note names any raised effort:
+3. **Workers:** One entry per worker with its verbatim `Progress:` line between blank lines. Just before the report, read each line from the main checkout, where `{STATUS}` is `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` in that worker's own worktree:
+
+   ```bash
+   bkit status progress --file={STATUS} | grep -o 'Progress: .*'
+   ```
+
+   Copy the printed line word for word and never rebuild it. **If** the command prints nothing → the worker's last reported line, or `no progress line`. The note names any raised effort:
 
    ```markdown
    - `{worker}` ({issue link and title}, `/bkit-{workflow}`)

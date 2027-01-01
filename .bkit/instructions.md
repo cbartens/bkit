@@ -11446,7 +11446,7 @@ Installed skills listed: `build-install-skills.md`
 Every plan task group mapped to its skills (or `None`): `build-install-skills.md`
 Run Steps 7-9 for each open group: brief, red tests, code, verification, then fixes. Budgets use `--group`, files `{step}-{GROUP}-{ATTEMPT}.md`. No open group → Step 10.
 Hold `artifact` as `BRIEF`, `group` as `GROUP` and `tasks` as `GROUP_TASKS`. **If** `GROUP` = null → Step 10.
-Record the group's start commit, once per group:
+Record the group's start commit once; show the `progressLine`:
 **If** `parentSha` = null → record the start:
 **If** exit 15 → the diff changes a file no `TEST FIRST` line of the group names (`source`): invoke `@bkit-build-plan-tests` again with `"<problem> Undo your edits to each file in <source>: restore it to its committed content, or delete it when you created it. Write no source code."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** `WRITE_RESUMED` is not held for `GROUP` **and** `WRITE_VERDICT` = HANDOVER → `WRITE_RESUMED` = `GROUP`, then re-run from step 3; its brief leaves out the tests the log records `WROTE`.

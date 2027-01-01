@@ -20,6 +20,7 @@ import {
   allRunsDoneSteps,
   appendLine,
   ciRoundMatches,
+  lastRun,
   runNumber,
   runOrStepField,
   statusTimestamp,
@@ -64,6 +65,7 @@ import {
 import {
   activeRunRows,
   assignFindingIds,
+  checkoutRoot,
   countedItems,
   findingGoal,
   matchRoundFindings,
@@ -836,8 +838,16 @@ function progressPoint(workflow: string, step: string, soak: boolean): AskPoint 
   return undefined;
 }
 
-/** Prepare output before a completion mutates the log; progress is never persisted. */
-function stepProgress(cwd: string, r: StepRow, number?: number): string | undefined {
+/**
+ * The progress line of `r`; progress is never persisted. `before` is the run's rows ahead of
+ * a step already in the log, and stands in for the run's rows when counting attempts.
+ */
+function stepProgress(
+  cwd: string,
+  r: StepRow,
+  number?: number,
+  before?: Step[],
+): string | undefined {
   if (r.status === "FAILED" || !isResumable(r.workflow)) return undefined;
   const entry = WORKFLOW_STEPS[r.workflow].find((s) =>
     number === undefined ? s.step === r.step : s.number === number,
@@ -849,8 +859,11 @@ function stepProgress(cwd: string, r: StepRow, number?: number): string | undefi
   }
   if (fs.existsSync(r.file) && !readTextFile(r.file).ok)
     throw new CommandError(EXIT_NO_STATUS, `${r.file} is unreadable`);
-  const runs = fs.existsSync(r.file) ? readRuns(r.file) : [];
-  const run = runs.filter((item) => item.workflow === r.workflow).at(-1);
+  const logged = fs.existsSync(r.file) ? readRuns(r.file) : [];
+  const latest = lastRun(logged, r.workflow);
+  const runs =
+    before === undefined || latest === undefined ? logged : [{ ...latest, steps: before }];
+  const run = lastRun(runs, r.workflow);
   const abs = path.resolve(cwd, r.file);
   const canonical = /^(.*)\/docs\/plans\/([0-9]{6})\/logs\/([^/]+)\/status\.jsonl$/.exec(
     abs.split(path.sep).join("/"),
@@ -907,6 +920,40 @@ function stepProgress(cwd: string, r: StepRow, number?: number): string | undefi
     max:
       point === undefined ? undefined : savedPointLimit(r.file, r.workflow, point, r.group, false),
   }).progressLine;
+}
+
+/**
+ * The progress line of the newest finished step of the latest run in `file`, or null without one.
+ * A setup step's line stands only when no other step is done, because a resume runs setup again.
+ */
+export function latestProgress(file: string): string | null {
+  if (!fs.existsSync(file)) return null;
+  const run = readRuns(file)
+    .filter((item) => isResumable(item.workflow))
+    .at(-1);
+  if (run === undefined || !isResumable(run.workflow)) return null;
+  const table = WORKFLOW_STEPS[run.workflow];
+  const done = run.steps.filter((s) => s.status === "DONE" && table.some((t) => t.step === s.step));
+  const row =
+    done.filter((s) => table.find((t) => t.step === s.step)?.setup !== true).at(-1) ?? done.at(-1);
+  if (row === undefined) return null;
+  // The plan is read from the checkout that holds the log, wherever the caller stands.
+  const line = stepProgress(
+    checkoutRoot(path.dirname(file)),
+    {
+      file,
+      workflow: run.workflow,
+      step: row.step,
+      attempt: row.attempt,
+      group: row.group,
+      artifacts: row.artifacts,
+      extras: { ...row },
+      commit: "none",
+    },
+    undefined,
+    run.steps.slice(0, run.steps.indexOf(row)),
+  );
+  return line ?? null;
 }
 
 export interface StepRow {

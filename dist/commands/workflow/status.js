@@ -996,6 +996,20 @@ export const statusCommand = {
                 return EXIT.OK;
             },
         },
+        progress: {
+            summary: "The progressLine of the newest finished step in the latest run, setup steps only when no other step is done; prints nothing without one, and writes nothing.",
+            use: "by-hand",
+            flags: [{ ...FILE_FLAG, help: "path to status.jsonl; a missing file prints nothing" }],
+            output: { progressLine: "the progress line of that step" },
+            exitCodes: { [EXIT_NO_STATUS]: "status.jsonl unreadable or not valid NDJSON" },
+            run: async (ctx) => {
+                const { latestProgress } = await import("./steps.js");
+                const progressLine = latestProgress(statusFile(ctx));
+                if (progressLine !== null)
+                    ctx.emit({ progressLine });
+                return EXIT.OK;
+            },
+        },
         meta: {
             summary: "Append a workflow-meta row (run-level routing state).",
             use: "workflow",

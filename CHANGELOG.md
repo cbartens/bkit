@@ -10,6 +10,10 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 
 ## [Unreleased]
 
+### Added
+
+- **`bkit status progress --file={STATUS}` prints a run's newest progress line.** It reads the run log and writes nothing, so the manager can read each worker's line just before it reports. A build also shows the line when a task group starts.
+
 ### Fixed
 
 - **The next run gets the failed run's handover.** When the newest finished run of a feature failed, `bkit workflows input` adds that run's handover to the input file, so `/bkit-debug` starts with what was already tried. A rerun's input file holds it too. An out-of-date handover is left out.
