@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCommand, utcMonth } from "../lib";
 import { COMMANDS } from "../registry";
 import { newRecord, writeParkedCommits, writeRecord } from "./ledgers";
+import { openRun } from "./workflows";
 import {
   addAllButCopied,
   assertShipEligible,
@@ -632,17 +633,7 @@ describe("bkit worktrees setup — debug in place on dev shares the checkout", (
       `--month=${MONTH}`,
     );
     expect(lock.code).toBe(0);
-    const start = await bkit(
-      cwd,
-      "workflows",
-      "start",
-      "--workflow=debug",
-      `--fid=${fid}`,
-      `--month=${MONTH}`,
-      "--lock-held",
-      `--token=${lock.json.token}`,
-    );
-    expect(start.code).toBe(0);
+    openRun({ cwd, workflow: "debug", fid, month: MONTH, log: () => undefined });
     // A run counts as live once it has stepped (locks.ts liveReason), as it has by Step 2's end.
     const stepped = await bkit(
       cwd,

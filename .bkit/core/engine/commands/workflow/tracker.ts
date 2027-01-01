@@ -900,6 +900,13 @@ function isTerminal(tracker: "github" | "linear" | "jira", state: string, catego
   return category === "done";
 }
 
+/** `isTerminal` for a state known only by its name, as an MCP-read blocker carries it. */
+export function isTerminalStateName(tracker: IssueTracker, state: string): boolean {
+  if (tracker === "none") return false;
+  const name = state.trim().toLowerCase();
+  return ["closed", "done", "completed", "canceled", "cancelled"].includes(name);
+}
+
 /**
  * Whether the issue is finished, from its state alone. Throws `TrackerError` when the
  * state cannot be read, so a caller never takes a failed read for an answer.

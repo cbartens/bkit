@@ -226,24 +226,8 @@ export const runtimeCommand = {
                 file: "where it was appended (null without --file)",
             },
             run: (ctx) => {
-                const workflow = String(ctx.flags.workflow);
-                const at = statusTimestamp();
-                if (workflow === "")
-                    throw new CommandError(EXIT.USAGE, "--workflow must be non-empty");
-                const root = repoRoot(ctx.cwd);
-                const row = runtimeRow(detect(ctx.cwd, root, ctx.log), {
-                    workflow,
-                    at,
-                    baseSha: str(ctx.flags.baseSha) ?? "",
-                });
-                let file = null;
-                if (ctx.flags.file !== undefined) {
-                    file = statusFile(ctx);
-                    if (!fs.existsSync(path.dirname(file))) {
-                        throw new CommandError(EXIT.USAGE, `log directory ${path.dirname(file)} does not exist`);
-                    }
-                    fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
-                }
+                const file = ctx.flags.file === undefined ? null : statusFile(ctx);
+                const row = writeRuntimeRow(ctx.cwd, { workflow: String(ctx.flags.workflow), baseSha: str(ctx.flags.baseSha) ?? "", file }, ctx.log);
                 ctx.emit({ row, file });
                 return EXIT.OK;
             },
@@ -267,33 +251,10 @@ export const runtimeCommand = {
                 [EXIT_UNRESOLVED]: "the latest row has a field that is not a valid literal",
             },
             run: (ctx) => {
-                const workflow = str(ctx.flags.workflow);
-                const events = readStatusEvents(statusFile(ctx));
-                const row = latestRuntimeRow(events, workflow);
-                if (!row) {
-                    ctx.log(`no runtime-resolved row${workflow ? ` for ${workflow}` : ""} — Step 1 never recorded the runtime`);
-                    return EXIT_NO_RUNTIME_ROW;
-                }
-                const bad = unresolvedFields(row);
-                if (bad.length > 0) {
-                    for (const key of bad) {
-                        ctx.log(`${key} is UNRESOLVED (got ${JSON.stringify(row[key] ?? "")}) — never default it`);
-                    }
-                    return EXIT_UNRESOLVED;
-                }
-                ctx.emit({
-                    runtime: row.runtime,
-                    runtimeWorktrees: row.runtimeWorktrees,
-                    runtimeDevPushes: row.runtimeDevPushes,
-                    runtimeHeadless: headless(row.runtime),
-                    runtimeGithubCli: row.runtimeGithubCli,
-                    runtimeGithubCliExit: typeof row.runtimeGithubCliExit === "number" ? row.runtimeGithubCliExit : null,
-                    runtimeGithubCliErr: typeof row.runtimeGithubCliErr === "string" ? row.runtimeGithubCliErr : "",
-                    baseSha: typeof row.baseSha === "string" ? row.baseSha : "",
-                    workflow: row.workflow ?? null,
-                    at: row.at ?? null,
-                });
-                return EXIT.OK;
+                const { code, out } = assertRuntime(statusFile(ctx), str(ctx.flags.workflow), ctx.log);
+                if (out !== null)
+                    ctx.emit(out);
+                return code;
             },
         },
     },
@@ -304,4 +265,52 @@ export function latestRuntimeRow(events, workflow) {
         .filter((r) => r.type === "runtime-resolved")
         .filter((r) => workflow === undefined || r.workflow === workflow);
     return rows[rows.length - 1];
+}
+/** Detect and build the runtime-resolved row, appended to `file` when given. */
+export function writeRuntimeRow(cwd, input, log) {
+    const at = statusTimestamp();
+    if (input.workflow === "")
+        throw new CommandError(EXIT.USAGE, "--workflow must be non-empty");
+    const row = runtimeRow(detect(cwd, repoRoot(cwd), log), {
+        workflow: input.workflow,
+        at,
+        baseSha: input.baseSha,
+    });
+    if (input.file !== null) {
+        if (!fs.existsSync(path.dirname(input.file))) {
+            throw new CommandError(EXIT.USAGE, `log directory ${path.dirname(input.file)} does not exist`);
+        }
+        fs.appendFileSync(input.file, `${JSON.stringify(row)}\n`);
+    }
+    return row;
+}
+/** Read back the latest runtime-resolved row; `out` is null when it is missing or unresolved. */
+export function assertRuntime(file, workflow, log) {
+    const row = latestRuntimeRow(readStatusEvents(file), workflow);
+    if (!row) {
+        log(`no runtime-resolved row${workflow ? ` for ${workflow}` : ""} — Step 1 never recorded the runtime`);
+        return { code: EXIT_NO_RUNTIME_ROW, out: null };
+    }
+    const bad = unresolvedFields(row);
+    if (bad.length > 0) {
+        for (const key of bad) {
+            log(`${key} is UNRESOLVED (got ${JSON.stringify(row[key] ?? "")}) — never default it`);
+        }
+        return { code: EXIT_UNRESOLVED, out: null };
+    }
+    return {
+        code: EXIT.OK,
+        out: {
+            runtime: row.runtime,
+            runtimeWorktrees: row.runtimeWorktrees,
+            runtimeDevPushes: row.runtimeDevPushes,
+            runtimeHeadless: headless(row.runtime),
+            runtimeGithubCli: row.runtimeGithubCli,
+            runtimeGithubCliExit: typeof row.runtimeGithubCliExit === "number" ? row.runtimeGithubCliExit : null,
+            runtimeGithubCliErr: typeof row.runtimeGithubCliErr === "string" ? row.runtimeGithubCliErr : "",
+            baseSha: typeof row.baseSha === "string" ? row.baseSha : "",
+            workflow: row.workflow ?? null,
+            at: row.at ?? null,
+        },
+    };
 }

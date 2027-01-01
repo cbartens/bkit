@@ -74,7 +74,6 @@ describe("textOmit audit", () => {
     expect(Object.fromEntries(omittedKeys())).toEqual({
       "steps finish": ["row", "checks"],
       "steps done": ["row"],
-      "workflows start": ["row"],
       "workflows fail": ["row"],
       "workflows close": ["row", "counterRow", "outcomeRow"],
       "tests run": ["clamp", "row"],

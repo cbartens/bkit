@@ -894,15 +894,58 @@ function appendLog(ctx: RunContext, top: string, file: string | undefined, lines
   if (noteFile !== null) fs.rmSync(noteFile, { force: true });
 }
 
-function rebaseVerb(ctx: RunContext): number {
+export type PromptBranches =
+  | { status: "ok"; branch: string; via: string; where: string }
+  | { status: "none" }
+  | { status: "missing"; branch: string; candidates: string[] }
+  | { status: "ambiguous"; candidates: string[] };
+
+/**
+ * The existing branch a session prompt names: `branch=X`, or a token with a `/` that is a
+ * local or `origin` branch. An explicit `branch=` that does not exist is `missing`.
+ */
+export function parsePromptBranches(cwd: string, promptText: string): PromptBranches {
+  const candidates = new Map<string, { via: string; where: string }>();
+  for (const token of promptText.split(/\s+/)) {
+    const explicit = token.startsWith("branch=");
+    const branch = explicit ? token.slice("branch=".length) : token;
+    if (!explicit && (!branch.includes("/") || /^[a-z][a-z0-9+.-]*:\/\//i.test(branch))) continue;
+    const valid = runGit(cwd, ["check-ref-format", "--branch", branch]).ok;
+    const local =
+      valid && runGit(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
+    const remote =
+      valid && runGit(cwd, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`]).ok;
+    if (!local && !remote) {
+      if (explicit) return { status: "missing", branch, candidates: [] };
+      continue;
+    }
+    candidates.set(branch, {
+      via: explicit ? "explicit" : "token",
+      where: local && remote ? "both" : local ? "local" : "remote",
+    });
+  }
+  if (candidates.size > 1) return { status: "ambiguous", candidates: [...candidates.keys()] };
+  const selected = [...candidates.entries()][0];
+  return selected ? { status: "ok", branch: selected[0], ...selected[1] } : { status: "none" };
+}
+
+/**
+ * Resolve the rebase in progress in the checkout at `ctx.cwd` and record the result, as
+ * `branches rebase` does. A refused rebase is aborted and leaves the sentinel. `out` is
+ * null when no rebase is in progress.
+ */
+export function finishRebase(
+  ctx: RunContext,
+  o: { sentinel?: string; logFile?: string; statusFile?: string },
+): { code: number; out: Record<string, unknown> | null } {
   const top = topLevel(ctx.cwd);
-  const sentinel = str(ctx.flags.sentinel);
+  const sentinel = o.sentinel;
   const sentinelPath = sentinel === undefined ? undefined : path.resolve(ctx.cwd, sentinel);
   if (sentinelPath) fs.rmSync(sentinelPath, { force: true });
 
   if (!rebaseInProgress(top)) {
     ctx.log("no rebase in progress");
-    return EXIT_NO_REBASE;
+    return { code: EXIT_NO_REBASE, out: null };
   }
   const origHead = rebaseOrigHead(top);
   const result = resolveRebase(top, (line) => ctx.log(line));
@@ -930,12 +973,12 @@ function rebaseVerb(ctx: RunContext): number {
       },
     );
   }
-  appendLog(ctx, top, str(ctx.flags.logFile), result.log);
+  appendLog(ctx, top, o.logFile, result.log);
   if (!result.ok && sentinelPath) {
     fs.mkdirSync(path.dirname(sentinelPath), { recursive: true });
     fs.writeFileSync(sentinelPath, "");
   }
-  ctx.emit({
+  const out = {
     outcome: result.ok ? "resolved" : "refused",
     resolved: result.resolved,
     skippedCommits: result.skippedCommits,
@@ -945,11 +988,20 @@ function rebaseVerb(ctx: RunContext): number {
     aborted,
     sentinel: !result.ok && sentinel !== undefined ? sentinel : null,
     rebuilt,
+  };
+  if (result.ok && o.statusFile !== undefined)
+    recordRebase(path.resolve(ctx.cwd, o.statusFile), origHead, git(top, ["rev-parse", "HEAD"]));
+  return { code: result.ok ? EXIT.OK : EXIT_REFUSED, out };
+}
+
+function rebaseVerb(ctx: RunContext): number {
+  const { code, out } = finishRebase(ctx, {
+    sentinel: str(ctx.flags.sentinel),
+    logFile: str(ctx.flags.logFile),
+    statusFile: str(ctx.flags.file),
   });
-  const statusFile = str(ctx.flags.file);
-  if (result.ok && statusFile !== undefined)
-    recordRebase(path.resolve(ctx.cwd, statusFile), origHead, git(top, ["rev-parse", "HEAD"]));
-  return result.ok ? EXIT.OK : EXIT_REFUSED;
+  if (out !== null) ctx.emit(out);
+  return code;
 }
 
 /** The branch tip the in-progress rebase started from. */
@@ -3867,39 +3919,14 @@ export const branchesCommand: CommandSpec = {
         if (ctx.flags.workflow !== undefined && ctx.flags.workflow !== "debug")
           throw new CommandError(EXIT.USAGE, "--workflow must be debug");
         const prompt = fs.readFileSync(path.resolve(ctx.cwd, String(ctx.flags.promptFile)), "utf8");
-        const candidates = new Map<string, { via: string; where: string }>();
-        for (const token of prompt.split(/\s+/)) {
-          const explicit = token.startsWith("branch=");
-          const branch = explicit ? token.slice("branch=".length) : token;
-          if (!explicit && (!branch.includes("/") || /^[a-z][a-z0-9+.-]*:\/\//i.test(branch)))
-            continue;
-          const valid = runGit(ctx.cwd, ["check-ref-format", "--branch", branch]).ok;
-          const local =
-            valid &&
-            runGit(ctx.cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
-          const remote =
-            valid &&
-            runGit(ctx.cwd, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`])
-              .ok;
-          if (!local && !remote) {
-            if (explicit)
-              throw new CommandError(3, `branch ${branch} is invalid or does not exist`);
-            continue;
-          }
-          candidates.set(branch, {
-            via: explicit ? "explicit" : "token",
-            where: local && remote ? "both" : local ? "local" : "remote",
-          });
-        }
-        if (candidates.size > 1)
-          throw new CommandError(
-            8,
-            `multiple branch selections: ${[...candidates.keys()].join(", ")}`,
-          );
-        const selected = [...candidates.entries()][0];
+        const parsed = parsePromptBranches(ctx.cwd, prompt);
+        if (parsed.status === "missing")
+          throw new CommandError(3, `branch ${parsed.branch} is invalid or does not exist`);
+        if (parsed.status === "ambiguous")
+          throw new CommandError(8, `multiple branch selections: ${parsed.candidates.join(", ")}`);
         ctx.emit(
-          selected
-            ? { branch: selected[0], ...selected[1] }
+          parsed.status === "ok"
+            ? { branch: parsed.branch, via: parsed.via, where: parsed.where }
             : { branch: null, via: null, where: null },
         );
         return EXIT.OK;

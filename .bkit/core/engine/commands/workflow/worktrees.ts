@@ -45,6 +45,8 @@ import {
   runGit,
   sessionCheckout,
   type CommandSpec,
+  type FlagValue,
+  type RunContext,
 } from "../lib.js";
 import { ensureDiskSpace } from "./disk.js";
 import {
@@ -2802,3 +2804,22 @@ export const worktreesCommand: CommandSpec = {
     },
   },
 };
+
+/**
+ * `worktrees setup` for an in-process caller: its exit code and printed output (null when it
+ * refused before printing). A refusal throws as the verb does.
+ */
+export async function setupWorktreeForWorkflow(
+  ctx: RunContext,
+  flags: Record<string, FlagValue>,
+): Promise<{ code: number; out: Record<string, unknown> | null }> {
+  let out: Record<string, unknown> | null = null;
+  const code = await worktreesCommand.verbs.setup!.run({
+    ...ctx,
+    flags,
+    emit: (value) => {
+      out = value as Record<string, unknown>;
+    },
+  });
+  return { code, out };
+}

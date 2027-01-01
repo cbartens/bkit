@@ -597,6 +597,97 @@ export function fromBranch(branch, tracker, known) {
     }
     return { ok: true, parsed: { fid, issueId, source: "branch" } };
 }
+/** The issues a session prompt names for the wired tracker, with what the caller's hints need. */
+export function parsePromptIssues(cwd, text, tracker) {
+    const scope = issueScope(cwd, tracker);
+    const refs = issueRefs(text, tracker, scope);
+    return { refs, candidates: issueCandidates(refs), key: scope.key ?? null };
+}
+/** The FID and issue a `feat/{fid}` branch name carries, checked against the repo's feature rows. */
+export function recoverBranchFid(cwd, branch, tracker) {
+    const top = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
+    return fromBranch(branch, tracker, featureIssueIds(top, tracker));
+}
+/**
+ * The run's FID, first hit wins: a FID the prompt names, the `feat/{FID}` branch, a FID
+ * logged for the issue, a mint from the title (or prompt), a free suffix of the mint.
+ */
+export function resolveWorkflowFid(o) {
+    const { cwd, tracker, issue, prompt, title, workflow } = o;
+    const roots = fidRoots(cwd);
+    const branch = git(cwd, ["branch", "--show-current"]) || null;
+    const prefix = KEYED.has(tracker) ? `${issue.toLowerCase()}-` : `${issue}-`;
+    let fids = [];
+    let pick = null;
+    const named = namedFid(prompt, roots);
+    if (named !== null)
+        pick = { fid: named, source: "prompt" };
+    const onBranch = branch?.startsWith("feat/") ? branch.slice("feat/".length) : null;
+    if (pick === null && onBranch !== null && SLUG.test(onBranch)) {
+        if (issue === "" || onBranch.startsWith(prefix))
+            pick = { fid: onBranch, source: "branch" };
+    }
+    if (pick === null && issue !== "") {
+        fids = [
+            ...new Set([...roots.flatMap((r) => logged(r, issue)), ...loggedOnDev(cwd, issue)]),
+        ].sort();
+        if (fids.length > 1)
+            return { kind: "several", fids };
+        if (fids.length === 1)
+            pick = { fid: fids[0], source: "logged" };
+    }
+    const bareNumber = bareNumbers(prompt)[0];
+    if (pick === null &&
+        issue === "" &&
+        tracker !== "none" &&
+        bareNumber !== undefined &&
+        slugWords(title).length === 0 &&
+        slugWords(prompt).length === 0) {
+        const hint = bareNumberHint(bareNumber, tracker, issueScope(cwd, tracker).key ?? null);
+        return { kind: "bare-number", hint };
+    }
+    if (pick === null) {
+        const minted = normaliseFid(mintFid({ issue, title, prompt, branch, workflow }), tracker);
+        const free = freeFid(roots, minted, workflow);
+        if (free === null)
+            return { kind: "no-free", minted };
+        pick = { fid: free, source: free === minted ? "minted" : "suffixed" };
+    }
+    const fid = normaliseFid(pick.fid, tracker);
+    const problem = fidProblem(fid, tracker, issue);
+    if (problem !== undefined)
+        return { kind: "invalid", problem: `${pick.source} FID: ${problem}` };
+    const month = roots
+        .flatMap((r) => monthBuckets(r, fid))
+        .sort()
+        .at(-1) ?? null;
+    return { kind: "ok", fid, source: pick.source, month, fids };
+}
+/**
+ * The plan's parent design, audit reports and workstreams that `texts` name (description,
+ * then prompt). A linked design or named audit that is not a file exits EXIT_NO_FILE.
+ */
+export function resolvePlanInputs(root, fid, month, texts) {
+    const own = designDoc(root, fid, month);
+    const link = texts.map(parentDesignLink).find((l) => l !== null) ?? null;
+    const parent = link
+        ? {
+            fid: link.fid,
+            month: link.month,
+            path: link.path,
+            promoted: link.promoted,
+            source: "link",
+        }
+        : own
+            ? { fid, month: own.month, path: own.path, promoted: own.promoted, source: "fid" }
+            : null;
+    const audits = auditPaths(...texts);
+    for (const rel of [...(link && parent ? [parent.path] : []), ...audits]) {
+        if (!fs.statSync(path.join(root, rel), { throwIfNoEntry: false })?.isFile())
+            throw new CommandError(EXIT_NO_FILE, `${rel} is named but is not a file`);
+    }
+    return { own, parent, auditPaths: audits, workstreams: workstreamIds(...texts) };
+}
 const TRACKER_FLAG = {
     name: "tracker",
     type: "string",
@@ -685,10 +776,7 @@ export const fidsCommand = {
                         throw new CommandError(EXIT.USAGE, "--prompt-file goes alone, without --marker / --branch");
                     const text = readNamed(path.resolve(ctx.cwd, promptFile), "prompt-file");
                     const tracker = trackerFlag(str(ctx.flags.tracker), ctx.cwd, false);
-                    const scope = issueScope(ctx.cwd, tracker);
-                    const key = scope.key ?? null;
-                    const refs = issueRefs(text, tracker, scope);
-                    const candidates = issueCandidates(refs);
+                    const { refs, candidates, key } = parsePromptIssues(ctx.cwd, text, tracker);
                     if (candidates.length > 1) {
                         const named = candidates.map((c) => issueRef(c, tracker));
                         ctx.log(`the prompt names more than one issue (${named.join(", ")}); ${NAME_THE_ISSUE}`);
@@ -727,8 +815,7 @@ export const fidsCommand = {
                     ctx.log(`no well-formed ${tracker} bkit:fid marker — trying the branch`);
                 if (branch === undefined)
                     return EXIT_NO_FID;
-                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-                const viaBranch = fromBranch(branch, tracker, featureIssueIds(top, tracker));
+                const viaBranch = recoverBranchFid(ctx.cwd, branch, tracker);
                 if (!viaBranch.ok) {
                     ctx.log(viaBranch.why);
                     return EXIT_NO_FID;
@@ -785,61 +872,26 @@ export const fidsCommand = {
                     ? ""
                     : titleOf(readNamed(path.resolve(ctx.cwd, titleFile), "title-file"));
                 const workflow = String(ctx.flags.workflow);
-                const roots = fidRoots(ctx.cwd);
-                const branch = git(ctx.cwd, ["branch", "--show-current"]) || null;
-                const prefix = KEYED.has(tracker) ? `${issue.toLowerCase()}-` : `${issue}-`;
-                let fids = [];
-                let pick = null;
-                const named = namedFid(prompt, roots);
-                if (named !== null)
-                    pick = { fid: named, source: "prompt" };
-                const onBranch = branch?.startsWith("feat/") ? branch.slice("feat/".length) : null;
-                if (pick === null && onBranch !== null && SLUG.test(onBranch)) {
-                    if (issue === "" || onBranch.startsWith(prefix))
-                        pick = { fid: onBranch, source: "branch" };
+                const r = resolveWorkflowFid({ cwd: ctx.cwd, tracker, issue, prompt, title, workflow });
+                if (r.kind === "several") {
+                    ctx.log(`several features logged for ${issue}: ${r.fids.join(", ")}`);
+                    ctx.emit({ fid: null, source: null, month: null, existing: false, fids: r.fids });
+                    return EXIT_SEVERAL;
                 }
-                if (pick === null && issue !== "") {
-                    fids = [
-                        ...new Set([...roots.flatMap((r) => logged(r, issue)), ...loggedOnDev(ctx.cwd, issue)]),
-                    ].sort();
-                    if (fids.length > 1) {
-                        ctx.log(`several features logged for ${issue}: ${fids.join(", ")}`);
-                        ctx.emit({ fid: null, source: null, month: null, existing: false, fids });
-                        return EXIT_SEVERAL;
-                    }
-                    if (fids.length === 1)
-                        pick = { fid: fids[0], source: "logged" };
-                }
-                const bareNumber = bareNumbers(prompt)[0];
-                if (pick === null &&
-                    issue === "" &&
-                    tracker !== "none" &&
-                    bareNumber !== undefined &&
-                    slugWords(title).length === 0 &&
-                    slugWords(prompt).length === 0) {
-                    ctx.log(`${bareNumberHint(bareNumber, tracker, issueScope(ctx.cwd, tracker).key ?? null)} — refusing to mint a FID from the workflow name alone`);
+                if (r.kind === "bare-number") {
+                    ctx.log(`${r.hint} — refusing to mint a FID from the workflow name alone`);
                     return EXIT_BARE_NUMBER;
                 }
-                if (pick === null) {
-                    const minted = normaliseFid(mintFid({ issue, title, prompt, branch, workflow }), tracker);
-                    const free = freeFid(roots, minted, workflow);
-                    if (free === null) {
-                        ctx.log(`"${minted}" and every -b … -z suffix of it are used by finished runs`);
-                        return EXIT_NO_FREE;
-                    }
-                    pick = { fid: free, source: free === minted ? "minted" : "suffixed" };
+                if (r.kind === "no-free") {
+                    ctx.log(`"${r.minted}" and every -b … -z suffix of it are used by finished runs`);
+                    return EXIT_NO_FREE;
                 }
-                const fid = normaliseFid(pick.fid, tracker);
-                const problem = fidProblem(fid, tracker, issue);
-                if (problem !== undefined) {
-                    ctx.log(`${pick.source} FID: ${problem}`);
+                if (r.kind === "invalid") {
+                    ctx.log(r.problem);
                     return EXIT.NO;
                 }
-                const month = roots
-                    .flatMap((r) => monthBuckets(r, fid))
-                    .sort()
-                    .at(-1) ?? null;
-                ctx.emit({ fid, source: pick.source, month, existing: month !== null, fids });
+                const { fid, source, month, fids } = r;
+                ctx.emit({ fid, source, month, existing: month !== null, fids });
                 return EXIT.OK;
             },
         },
@@ -908,24 +960,8 @@ export const fidsCommand = {
                             readNamed(path.resolve(ctx.cwd, file), k === "promptFile" ? "prompt-file" : "description-file"),
                         ];
                 });
-                const own = designDoc(root, fid, str(ctx.flags.month));
-                const link = texts.map(parentDesignLink).find((l) => l !== null) ?? null;
-                const parent = link
-                    ? {
-                        fid: link.fid,
-                        month: link.month,
-                        path: link.path,
-                        promoted: link.promoted,
-                        source: "link",
-                    }
-                    : own
-                        ? { fid, month: own.month, path: own.path, promoted: own.promoted, source: "fid" }
-                        : null;
-                const audits = auditPaths(...texts);
-                for (const rel of [...(link && parent ? [parent.path] : []), ...audits]) {
-                    if (!fs.statSync(path.join(root, rel), { throwIfNoEntry: false })?.isFile())
-                        throw new CommandError(EXIT_NO_FILE, `${rel} is named but is not a file`);
-                }
+                const inputs = resolvePlanInputs(root, fid, str(ctx.flags.month), texts);
+                const { own, parent } = inputs;
                 ctx.emit({
                     ...(own
                         ? { fid, month: own.month, path: own.path, promoted: own.promoted }
@@ -935,8 +971,8 @@ export const fidsCommand = {
                     parentPath: parent?.path ?? null,
                     parentPromoted: parent?.promoted ?? null,
                     parentSource: parent?.source ?? null,
-                    auditPaths: audits,
-                    workstreams: workstreamIds(...texts),
+                    auditPaths: inputs.auditPaths,
+                    workstreams: inputs.workstreams,
                 });
                 return parent ? EXIT.OK : EXIT.NO;
             },

@@ -2426,3 +2426,18 @@ export const worktreesCommand = {
         },
     },
 };
+/**
+ * `worktrees setup` for an in-process caller: its exit code and printed output (null when it
+ * refused before printing). A refusal throws as the verb does.
+ */
+export async function setupWorktreeForWorkflow(ctx, flags) {
+    let out = null;
+    const code = await worktreesCommand.verbs.setup.run({
+        ...ctx,
+        flags,
+        emit: (value) => {
+            out = value;
+        },
+    });
+    return { code, out };
+}

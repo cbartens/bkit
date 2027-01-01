@@ -26,6 +26,7 @@ import * as path from "node:path";
 
 import {
   activeRunStatusRows,
+  actionHash,
   appendLine,
   DECISION_LEDGER_APPEND_ROW,
   fold,
@@ -67,8 +68,10 @@ import {
   ESCALATE_WORKFLOWS,
   readBkitConfig,
   readEscalateSetting,
+  trackerScope,
   type EscalateWorkflow,
 } from "../../shared/settings.js";
+import { bkitVersionStatus } from "../../shared/bkit-latest.js";
 import { gradeCompliance } from "../comply.js";
 import { minPushOutside, minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runPushGate } from "../ci/push-gate.js";
@@ -81,7 +84,9 @@ import {
   git,
   isManagedRun,
   isSharedBranch,
+  MAIN,
   managedRunFor,
+  outboxRoot,
   parseJson,
   repoRoot,
   runGh,
@@ -94,10 +99,20 @@ import {
   type RunContext,
 } from "../lib.js";
 import { syncLocalDev, type LocalDevSync } from "./local-dev.js";
-import { classifyAt } from "./runtime.js";
+import { assertRuntime, classifyAt, detect, writeRuntimeRow } from "./runtime.js";
+import {
+  actionsPermissionsReadable,
+  behindDev,
+  newSessionDir,
+  resolveBkitBinary,
+  resolveOwnerRepo,
+  splitSlug,
+} from "./repo.js";
 import {
   anchorBkitStatus,
+  finishRebase,
   maybePruneDisk,
+  parsePromptBranches,
   pushBranch,
   readAnchor,
   restoreBranchRows,
@@ -107,8 +122,13 @@ import {
   AUTO_LABEL,
   AUTO_ROUTE_SUFFIX,
   buildComment,
+  fetchIssueForSession,
   issueParts,
   parseComments,
+  postStartWorkflowComment,
+  readIssueBlockersForSession,
+  writeStartLabels,
+  type SessionIssue,
   sortOldestFirst,
   trackerState,
   transitionLabels,
@@ -123,6 +143,7 @@ import {
   changedOutside,
   appendRunCommits,
   commitBookkeeping,
+  commitDirtyCoreLedgers,
   gitRaw,
   nulList,
   ownPathCommit,
@@ -133,7 +154,17 @@ import {
   unionLedgers,
   writeParkedCommits,
 } from "./ledgers.js";
-import { fidProblem, issueIdOf, logged, namedFid, readIssueTracker } from "./fids.js";
+import {
+  fidProblem,
+  issueIdOf,
+  logged,
+  namedFid,
+  parsePromptIssues,
+  readIssueTracker,
+  recoverBranchFid,
+  resolvePlanInputs,
+  resolveWorkflowFid,
+} from "./fids.js";
 import {
   agentContextBlock,
   buildBlock,
@@ -157,12 +188,11 @@ import {
 import { buildSummary, refOf, SUMMARY_WORKFLOWS, type SummaryWorkflow } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
 import {
-  EXIT_LOCK_BUSY,
   EXIT_REMOVE_FAILED,
   EXIT_SPLIT_BUCKET,
-  acquireWorkflowLock,
+  busyMessage,
   monthBuckets,
-  owns,
+  tryAcquireWorkflowLock,
   readHolder,
   readRunsLenient,
   releaseLock,
@@ -189,14 +219,18 @@ import {
   readStatusEvents,
   readStatusRows,
   readStatusRowsAt,
+  readResumeState,
+  resolveDebugStartRoute,
+  resolvePublish,
   str,
 } from "./status.js";
-import { WORKFLOW_STEPS } from "./step-table.js";
+import { isResumable, WORKFLOW_STEPS } from "./step-table.js";
 import {
   COMMENT_FILE_OUTPUT,
   POST_FLAG,
   TRACKER_OUTPUT,
   attempt,
+  classifyFailure,
   commentFileOf,
   postForVerb,
   commentDiagnostic,
@@ -219,16 +253,26 @@ import {
 } from "./counters.js";
 import {
   addAllButCopied,
+  EXIT_REBASE_CONFLICT,
+  EXIT_REFUSED as EXIT_SETUP_REFUSED,
   removeWorktree,
   resolveFeatureWorktree,
+  serenaWorktreeCheck,
+  setupWorktreeForWorkflow,
   type RemoveResult,
 } from "./worktrees.js";
 
 /** Sentinels a workflow leaves in its logs folder; either one existing means a handover is due. */
 export const SENTINELS = [".rebase-failed", ".deferred-blocked"] as const;
 
-/** Exit code (start --lock-held): the lock is missing or belongs to another owner. */
-export const EXIT_LOCK_NOT_HELD = 6;
+/** Exit code (start): the repo, worktree, run or runtime setup failed. */
+export const EXIT_START_SETUP = 3;
+/** Exit code (start): more than one FID is logged for the issue. */
+export const EXIT_SEVERAL = 4;
+/** Exit code (start): no free FID is left for the run. */
+export const EXIT_NO_FREE = 5;
+/** Exit code (start): the issue has open blockers. */
+export const EXIT_BLOCKED_BY = 14;
 /** Exit code (fail): managed run hand-off to manager or owner; nothing written or released. */
 export const EXIT_ESCALATE_HANDOFF = 8;
 /** Exit code (handover --push): the branch has an open PR, so nothing was pushed. */
@@ -241,8 +285,6 @@ export const EXIT_FLUSH_FAILED = 11;
 export const EXIT_NO_VERSION = 12;
 /** Exit code (input): a named input file is missing or not in the expected shape. */
 export const EXIT_NO_INPUT = 13;
-/** Exit code (start --branch): the checkout is not on the named branch. */
-export const EXIT_WRONG_BRANCH = 15;
 /** Exit code (summary): the status file has no run of the workflow. */
 export const EXIT_NO_RUN = 16;
 /** Exit code (fail): managed run missing or invalid bkit.workflows.<workflow>.escalate setting. */
@@ -326,11 +368,760 @@ const list = (v: FlagValue) => (v as string[] | undefined) ?? [];
 // start
 // ---------------------------------------------------------------------------
 
-function checkHeldLock(file: string, who: { workflow: string; fid: string; token?: string }) {
-  const holder = readHolder(file);
-  if (holder === undefined) throw new CommandError(EXIT_LOCK_NOT_HELD, `no lock at ${file}`);
-  if (!owns(holder, who))
-    throw new CommandError(EXIT_LOCK_NOT_HELD, `${file} is held by another owner: ${holder.line}`);
+/**
+ * Open the run of `workflow` in the tree at `cwd`, or resume its latest one when that is
+ * still IN_PROGRESS. The caller holds the feature's lock.
+ */
+export function openRun(o: {
+  cwd: string;
+  workflow: string;
+  fid: string;
+  month?: string;
+  file?: string;
+  sessionDir?: string;
+  env?: NodeJS.ProcessEnv;
+  log: (m: string) => void;
+}) {
+  const { workflow } = o;
+  const where = whereInTree(o.cwd, o);
+  const file = where.status;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (!fs.existsSync(file)) fs.writeFileSync(file, "");
+  // A ship decides its handover afresh: a sentinel an earlier run left is stale.
+  if (workflow === "ship") {
+    for (const name of SENTINELS) {
+      const p = path.join(path.dirname(file), name);
+      if (!fs.existsSync(p)) continue;
+      fs.rmSync(p, { force: true });
+      o.log(`cleared stale ${name}`);
+    }
+  }
+
+  const resumed = lastRun(fold(readStatusEvents(file)), workflow)?.status === "IN_PROGRESS";
+  const holeyWarning = previousRunWarning(file, resumed);
+  if (holeyWarning !== null) o.log(holeyWarning);
+  let row: Record<string, unknown> | null = null;
+  if (!resumed) {
+    if (workflow === "build") {
+      const earlier = fold(readStatusEvents(file)).filter((r) => r.workflow === "build").length;
+      if (earlier > 0) archiveBuildRun(path.dirname(file), earlier, o.log);
+    }
+    // The run's limits, frozen here: `counters route` and `counters escalate` read them for the whole run.
+    const asks = readBkitConfig(where.tree).asks;
+    const limits: Record<string, unknown> = Object.fromEntries(
+      ASK_POINTS.filter((p) => p.startsWith(`${workflow}.`)).map((p) => [p, asks[p]]),
+    );
+    if ((ESCALATE_WORKFLOWS as readonly string[]).includes(workflow)) {
+      const esc = readEscalateSetting(where.tree, workflow as EscalateWorkflow);
+      if (esc.ok) {
+        limits[`${workflow}.escalate`] = { ask: esc.ask, maxEscalate: esc.maxEscalate };
+      }
+    }
+    let progress: string | undefined;
+    try {
+      progress = sessionPublication(o.cwd, o.sessionDir, workflow)?.invocation;
+    } catch {
+      commentDiagnostic(
+        { cwd: o.cwd, workflow, log: (line) => o.log(line) },
+        "[bkit-tracker] invocation association unavailable; progress may start fresh",
+        [],
+      );
+    }
+    row = {
+      type: "workflow-started",
+      workflow,
+      at: statusTimestamp(),
+      parentSha: headSha(path.dirname(file)),
+      // Marks a build run whose pause answers are rows: its decision files are never old.
+      ...(workflow === "build" ? { decisionLayout: DECISION_LAYOUT } : {}),
+      ...(progress === undefined ? {} : { progress }),
+      ...(Object.keys(limits).length === 0 ? {} : { limits }),
+    };
+    fs.appendFileSync(file, appendLine(row as StatusEvent));
+  }
+  recordChat(file, workflow, o.env ?? process.env, o.log);
+  const runs = fold(readStatusEvents(file));
+  const run = runNumber(runs, workflow);
+  const current = resumed ? lastRun(runs, workflow) : undefined;
+  return {
+    file,
+    resumed,
+    row,
+    run,
+    lastDoneStep: current?.steps.filter((s) => s.status === "DONE").at(-1)?.step ?? null,
+    openDecision: resumed
+      ? openDecision(
+          path.dirname(file),
+          where.tree,
+          workflow,
+          run,
+          (current?.steps ?? [])
+            .filter((s) => s.step === `${workflow}-decision`)
+            .flatMap((s) => s.artifacts),
+        )
+      : null,
+  };
+}
+
+/** What `start` keeps in `{session-dir}/start-state.json` between its calls in one session. */
+interface StartState {
+  fetched?: boolean;
+  pendingAsk?: { kind: string; options: string[] };
+  issue?: string;
+  branch?: string;
+  lockToken?: string;
+  lockFid?: string;
+  issueFiles?: string;
+  opened?: boolean;
+  /** The Step 1 comment this session delivered: its body hash and outcome. */
+  comment?: { hash: string; outcome: TrackerOutcome };
+}
+
+function readStartState(file: string, log: (m: string) => void): StartState {
+  if (!fs.existsSync(file)) return {};
+  const parsed = parseJson(fs.readFileSync(file, "utf-8"));
+  const value = parsed.ok ? parsed.value : null;
+  if (typeof value === "object" && value !== null && !Array.isArray(value))
+    return value as StartState;
+  log(`${file}: start-state is not a JSON object; starting over`);
+  return {};
+}
+
+/** Every key `start` prints, whatever the workflow and the route. */
+const startOutput = (): Record<string, unknown> => ({
+  route: "go",
+  askKind: null,
+  question: null,
+  message: null,
+  advisories: [],
+  bkit: null,
+  ownerRepo: null,
+  owner: null,
+  repo: null,
+  branch: null,
+  behindDev: null,
+  divergedAgo: null,
+  repoRoot: null,
+  outboxRoot: null,
+  outbox: null,
+  sessionDir: null,
+  bkitAdvisory: null,
+  fid: null,
+  month: null,
+  lockToken: null,
+  heldBy: null,
+  fids: [],
+  trackerKind: null,
+  trackerTeam: null,
+  trackerProject: null,
+  trackerSite: null,
+  issueId: null,
+  ref: null,
+  state: null,
+  labels: [],
+  add: [],
+  title: null,
+  url: null,
+  noIssueWarning: null,
+  trackerState: null,
+  board: null,
+  boardSkipped: null,
+  labelsWrite: null,
+  boardWrite: null,
+  commentFile: null,
+  tracker: null,
+  mcpStep: null,
+  reason: null,
+  tasks: null,
+  worktreePath: null,
+  mode: null,
+  branchWarning: null,
+  logDir: null,
+  bookRoot: null,
+  file: null,
+  run: null,
+  resumed: null,
+  openDecision: null,
+  baseSha: null,
+  startSha: null,
+  runtime: null,
+  runtimeHeadless: null,
+  runtimeWorktrees: null,
+  languageServer: null,
+  resume: null,
+  parentFid: null,
+  parentMonth: null,
+  parentPath: null,
+  parentPromoted: null,
+  auditPaths: [],
+  workstreams: [],
+  blockers: [],
+  publish: null,
+  publishSource: null,
+  namedBranch: null,
+  pushMode: null,
+  prNumber: null,
+  debugAttempt: null,
+  debugMode: null,
+  repro: null,
+  gates: null,
+  shipBranch: null,
+});
+
+/** One `Q1` question: lettered options with their effects, no recommendation. */
+function startQuestion(
+  title: string,
+  question: string,
+  options: Array<[option: string, effect: string]>,
+  meant: string,
+): string {
+  return [
+    `**Q1 — ${title}:** ${question}`,
+    ...[...options, ["Stop", "nothing changes; the run can be started again"]].map(
+      ([option, effect], i) => `${String.fromCharCode(65 + i)}) ${option} — ${effect}`,
+    ),
+    `Recommended: none — only you know which ${meant} you meant`,
+    "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+    'Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.',
+  ].join("\n");
+}
+
+/** The `ask` option that stands for "name another branch". */
+const ANOTHER_BRANCH = "another";
+
+interface StartRun {
+  ctx: RunContext;
+  workflow: string;
+  promptText: string;
+  out: Record<string, unknown>;
+  /** The lock this call holds, released on a failure before the run is open. */
+  lock?: { file: string; fid: string; token: string };
+  opened: boolean;
+  log: (m: string) => void;
+}
+
+function releaseStartLock(run: StartRun): void {
+  if (run.lock === undefined || run.opened) return;
+  releaseLock(run.lock.file, { workflow: run.workflow, ...run.lock });
+  run.out.lockToken = null;
+}
+
+/** `start` end to end: fills `run.out` and returns the exit code. */
+async function startFromPrompt(run: StartRun): Promise<number> {
+  const { ctx, workflow, promptText, out, log } = run;
+  if (git(ctx.cwd, ["rev-parse", "--git-dir"]) === null)
+    throw new CommandError(EXIT_START_SETUP, `${ctx.cwd} is not a git repository`);
+  const root = repoRoot(ctx.cwd);
+  const outboxDir = outboxRoot(ctx.cwd) ?? path.join(root, ".git", "bkit-outbox");
+  const given = str(ctx.flags.sessionDir);
+  const sessionDir = given === undefined ? newSessionDir(outboxDir) : path.resolve(ctx.cwd, given);
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const stateFile = path.join(sessionDir, "start-state.json");
+  const state = readStartState(stateFile, log);
+  const save = () => fs.writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
+  run.opened = state.opened === true;
+  const advisories: string[] = [];
+  const advise = (line: string) => {
+    advisories.push(line);
+    log(line);
+  };
+  Object.assign(out, {
+    advisories,
+    repoRoot: root,
+    outboxRoot: outboxDir,
+    sessionDir,
+    bkit: resolveBkitBinary(root),
+  });
+
+  if (ctx.flags.noFetch !== true && state.fetched !== true) {
+    const res = runGit(ctx.cwd, ["fetch", "origin", DEV]);
+    if (!res.ok) log(`git fetch origin ${DEV} failed: ${res.stderr}`);
+    state.fetched = true;
+    save();
+  }
+  const resolved = resolveOwnerRepo(ctx.cwd);
+  if (resolved === null)
+    throw new CommandError(
+      EXIT_START_SETUP,
+      "could not resolve owner/repo: gh repo view failed and the origin remote is missing or unparseable",
+    );
+  const branch = git(ctx.cwd, ["branch", "--show-current"]) || null;
+  const behind = behindDev(ctx.cwd);
+  Object.assign(out, resolved, splitSlug(resolved.ownerRepo), behind, { branch });
+  delete out.source;
+  if (branch === null)
+    throw new CommandError(EXIT_START_SETUP, "HEAD is detached: no current branch");
+  const latest = bkitVersionStatus(
+    root,
+    git(ctx.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+  );
+  out.bkitAdvisory = latest.advisory;
+  if (latest.advisory !== null) advise(`[bkit-${workflow}] ${latest.advisory}`);
+  const config = readBkitConfig(root);
+  const tracker = readIssueTracker(ctx.cwd);
+  const { trackerTeam, trackerProject, trackerSite } = trackerScope(config);
+  Object.assign(out, { trackerKind: tracker, trackerTeam, trackerProject, trackerSite });
+  if (workflow === "plan" || workflow === "build") out.tasks = config.tasks;
+  if (workflow === "build" && behind.behindDev !== null && behind.behindDev > 0) {
+    const ago = behind.divergedAgo === null ? "" : ` / ${behind.divergedAgo} since divergence`;
+    advise(`[bkit-build] feature branch is ${behind.behindDev} commits behind dev${ago}`);
+  }
+
+  const stop = (message: string): number => {
+    releaseStartLock(run);
+    delete state.pendingAsk;
+    save();
+    Object.assign(out, { route: "stop", message });
+    return EXIT.OK;
+  };
+  const ask = (kind: string, question: string, options: string[] = []): number => {
+    if (classifyAt(ctx.cwd) === "GITHUB_ACTION")
+      return stop(`nobody can be asked in this run, so it stops:\n${question}`);
+    state.pendingAsk = { kind, options };
+    save();
+    Object.assign(out, { route: "ask", askKind: kind, question });
+    return EXIT.OK;
+  };
+  const unread = (step: string, err: unknown): number => {
+    out.mcpStep = step;
+    out.reason = classifyFailure(err);
+    log(`${step}: the tracker read is unavailable (${String(out.reason)})`);
+    return EXIT.USE_MCP;
+  };
+  const askBranch = (problem: string, candidates: string[]): number =>
+    ask(
+      "branch-select",
+      startQuestion(
+        "Branch",
+        `${problem}. Which existing branch did you mean?`,
+        [
+          ...candidates.map((b): [string, string] => [
+            `Use branch ${b}`,
+            workflow === "ship" ? `ship ships ${b}` : `debug adopts ${b} and runs its tests there`,
+          ]),
+          ["Name another branch", "reply with its name"],
+        ],
+        "branch",
+      ),
+      [...candidates, ANOTHER_BRANCH, "stop"],
+    );
+
+  const answerFile = str(ctx.flags.answerFile);
+  if (answerFile !== undefined) {
+    const abs = path.resolve(ctx.cwd, answerFile);
+    if (!fs.existsSync(abs))
+      throw new CommandError(EXIT_NO_INPUT, `--answer-file ${abs} does not exist`);
+    const pending = state.pendingAsk;
+    if (pending !== undefined) {
+      const reply = fs.readFileSync(abs, "utf-8").trim();
+      const letter = /^([A-Za-z])(?:\)|$)/.exec(reply)?.[1]?.toUpperCase();
+      const picked = letter === undefined ? undefined : pending.options[letter.charCodeAt(0) - 65];
+      if (picked === "stop" || /^"?stop"?\.?$/i.test(reply)) return stop("");
+      if (pending.kind === "branch-select") {
+        const name = (picked ?? reply).replace(/^branch=/, "").trim();
+        if (name !== ANOTHER_BRANCH && name !== "") state.branch = name;
+      } else {
+        const id =
+          picked ??
+          parsePromptIssues(ctx.cwd, reply, tracker === "none" ? "github" : tracker)
+            .candidates[0] ??
+          /^#?([0-9]+)$/.exec(reply)?.[1];
+        if (id !== undefined) state.issue = id;
+      }
+      delete state.pendingAsk;
+      save();
+    }
+  }
+
+  let issue = "";
+  if (tracker === "none") {
+    log("Tracker not wired — proceeding without issue ID.");
+  } else {
+    issue = state.issue ?? "";
+    if (issue === "") {
+      const { candidates } = parsePromptIssues(ctx.cwd, promptText, tracker);
+      if (candidates.length > 1) {
+        const refs = candidates.map((id) => issueRef(id, tracker));
+        return ask(
+          "issue-ambiguous",
+          startQuestion(
+            "Issue",
+            "the prompt names more than one issue. Which one did you mean?",
+            refs.map((ref): [string, string] => [`Use ${ref}`, `the run works on ${ref}`]),
+            "issue",
+          ),
+          [...candidates, "stop"],
+        );
+      }
+      issue = candidates[0] ?? "";
+    }
+    if (issue === "") {
+      const named = namedFid(promptText, [
+        ...new Set([git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root, root]),
+      ]);
+      if (named !== null || branch.startsWith("feat/")) {
+        const recovered = recoverBranchFid(
+          ctx.cwd,
+          named === null ? branch : `feat/${named}`,
+          tracker,
+        );
+        if (recovered.ok) issue = recovered.parsed.issueId ?? "";
+        else if (named === null)
+          return ask(
+            "branch-rename",
+            `**Action needed — Branch name:** rename ${branch} to feat/{lowercase-slug}, or name an issue. Then say "continue".`,
+          );
+      }
+    }
+  }
+
+  let namedBranch: string | null = null;
+  if (workflow === "debug" || workflow === "ship") {
+    const parsed = parsePromptBranches(
+      ctx.cwd,
+      state.branch === undefined ? promptText : `branch=${state.branch}`,
+    );
+    if (parsed.status === "ambiguous")
+      return askBranch(
+        `the prompt names more than one branch (${parsed.candidates.join(", ")})`,
+        parsed.candidates,
+      );
+    if (parsed.status === "missing") {
+      if (workflow === "ship")
+        throw new CommandError(EXIT_START_SETUP, `branch ${parsed.branch} does not exist`);
+      return askBranch(`branch ${parsed.branch} does not exist`, []);
+    }
+    if (parsed.status === "ok") namedBranch = parsed.branch;
+    out.namedBranch = namedBranch;
+  }
+
+  let facts: SessionIssue | null = null;
+  const reuse = state.issueFiles === undefined || state.issueFiles === issue;
+  const unreadable = (err: unknown) => {
+    if (err instanceof CommandError && err.code !== EXIT.USE_MCP) throw err;
+    return err;
+  };
+  if (issue !== "") {
+    try {
+      facts = await fetchIssueForSession(ctx.cwd, sessionDir, issue, reuse);
+    } catch (err: unknown) {
+      return unread("issue-fetch", unreadable(err));
+    }
+    state.issueFiles = issue;
+    save();
+    Object.assign(out, {
+      title: facts.title,
+      url: facts.url,
+      state: facts.state,
+      labels: facts.labels,
+    });
+  }
+  Object.assign(out, { issueId: issue, ref: issueRef(issue, tracker) });
+  if (issue !== "" && workflow === "build") {
+    let blockers;
+    try {
+      blockers = await readIssueBlockersForSession(ctx.cwd, sessionDir, issue, reuse);
+    } catch (err: unknown) {
+      return unread("blocked-by", unreadable(err));
+    }
+    const open = blockers.filter((b) => b.open);
+    out.blockers = (open.length > 0 ? open : blockers).map(({ id, state: s }) => ({
+      id,
+      state: s,
+    }));
+    if (open.length > 0) {
+      log(`${issueRef(issue, tracker)} is blocked by ${open.map((b) => b.id).join(", ")}`);
+      return EXIT_BLOCKED_BY;
+    }
+  }
+
+  const found = resolveWorkflowFid({
+    cwd: ctx.cwd,
+    tracker,
+    issue,
+    prompt: promptText,
+    title: facts?.title ?? "",
+    workflow,
+  });
+  if (found.kind === "several") {
+    out.fids = found.fids;
+    log(`more than one FID is logged for ${issueRef(issue, tracker)}: ${found.fids.join(", ")}`);
+    return EXIT_SEVERAL;
+  }
+  if (found.kind === "bare-number") {
+    log(found.hint);
+    return ask(
+      "issue-reference",
+      '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".',
+    );
+  }
+  if (found.kind === "no-free") {
+    out.reason = `no free FID for ${found.minted}`;
+    log(String(out.reason));
+    return EXIT_NO_FREE;
+  }
+  if (found.kind === "invalid") throw new CommandError(EXIT_START_SETUP, found.problem);
+  const { fid } = found;
+  const month = resolveMonth(root, fid, undefined);
+  const noIssueWarning =
+    tracker !== "none" && issue === ""
+      ? `Warning: no issue named — running issue-less as ${fid}; no tracker reads, labels or comments. Name ${fid} in the next prompt to continue this run.`
+      : null;
+  if (noIssueWarning !== null) advise(noIssueWarning);
+  out.noIssueWarning = noIssueWarning;
+
+  const lockFile = workflowLockPath(root, month, fid);
+  let token = state.lockFid === fid ? state.lockToken : undefined;
+  if (token === undefined || readHolder(lockFile)?.token !== token) {
+    const lock = tryAcquireWorkflowLock({ cwd: ctx.cwd, workflow, fid, month, log });
+    if ("heldBy" in lock) {
+      Object.assign(out, { fid, month, heldBy: lock.heldBy });
+      const message = busyMessage(fid, lock.heldBy);
+      log(message);
+      return stop(message);
+    }
+    token = lock.token;
+  }
+  run.lock = { file: lockFile, fid, token };
+  state.lockToken = token;
+  state.lockFid = fid;
+  save();
+  Object.assign(out, { fid, month, lockToken: token });
+
+  if (workflow === "plan") {
+    const inputs = resolvePlanInputs(root, fid, found.month ?? undefined, [
+      facts?.description ?? "",
+      promptText,
+    ]);
+    Object.assign(out, {
+      parentFid: inputs.parent?.fid ?? "",
+      parentMonth: inputs.parent?.month ?? null,
+      parentPath: inputs.parent?.path ?? null,
+      parentPromoted: inputs.parent?.promoted ?? null,
+      auditPaths: inputs.auditPaths,
+      workstreams: inputs.workstreams,
+    });
+  }
+
+  let budget = "";
+  if (workflow === "debug") {
+    let prNumber: number | null = null;
+    if (branch !== DEV && branch !== MAIN) {
+      const openPr = str(ctx.flags.openPr);
+      if (openPr === undefined) {
+        const probe = probePr(ctx.cwd, { head: branch, state: "open" });
+        if (probe.kind === "unavailable") {
+          out.mcpStep = "prs-probe";
+          out.reason = probe.message;
+          log(`prs-probe: ${probe.message}`);
+          return EXIT.USE_MCP;
+        }
+        if (probe.kind === "failed") throw new CommandError(EXIT_START_SETUP, probe.message);
+        prNumber = probe.pr?.number ?? null;
+      } else if (openPr !== "none") {
+        prNumber = Number(openPr.replace(/^#/, ""));
+        if (!Number.isInteger(prNumber) || prNumber <= 0)
+          throw new CommandError(EXIT.USAGE, "--open-pr must be a PR number or none");
+      }
+    }
+    const route = resolveDebugStartRoute(ctx.cwd, { fid, month, promptText });
+    budget = route.budget;
+    Object.assign(out, {
+      pushMode: prNumber === null ? "LOCAL" : "PR",
+      prNumber,
+      debugAttempt: route.debugAttempt,
+      debugMode: route.debugMode,
+      repro: route.repro,
+      gates: route.gates,
+    });
+  }
+
+  if (workflow === "ship") {
+    out.runtimeWorktrees = detect(ctx.cwd, root, log).runtimeWorktrees;
+    const preflight = actionsPermissionsReadable(ctx.cwd, resolved.ownerRepo);
+    if (!preflight.readable)
+      advise(
+        `[bkit-ship] actions:write preflight: gh could not read repos/${resolved.ownerRepo}/actions/permissions (exit ${String(preflight.status)}); gh workflow run may 403`,
+      );
+  } else if (workflow !== "debug") {
+    commitDirtyCoreLedgers({ root, month, fid }, log);
+  }
+
+  const setupFlags: Record<string, FlagValue> = { workflow, fid, month, detect: true };
+  if (namedBranch !== null) setupFlags.branch = namedBranch;
+  if (workflow === "ship" && issue !== "") setupFlags.issue = issue;
+  let setup: Awaited<ReturnType<typeof setupWorktreeForWorkflow>>;
+  try {
+    setup = await setupWorktreeForWorkflow(ctx, setupFlags);
+    if (setup.code === EXIT_REBASE_CONFLICT && setup.out !== null) {
+      const dir = String(setup.out.logDir);
+      const rebased = finishRebase(
+        { ...ctx, cwd: String(setup.out.worktreePath) },
+        {
+          sentinel:
+            typeof setup.out.sentinel === "string"
+              ? setup.out.sentinel
+              : path.join(dir, ".rebase-failed"),
+          logFile: path.join(dir, "rebase-resolve-log.md"),
+          statusFile: path.join(dir, "status.jsonl"),
+        },
+      );
+      if (rebased.code !== EXIT.OK)
+        throw new CommandError(
+          EXIT_START_SETUP,
+          `the rebase was refused: ${String(rebased.out?.reason ?? "no rebase in progress")}`,
+        );
+      setup = await setupWorktreeForWorkflow(ctx, setupFlags);
+    }
+  } catch (err: unknown) {
+    if (
+      workflow === "ship" &&
+      err instanceof CommandError &&
+      err.code === EXIT_SETUP_REFUSED &&
+      /^refusing to ship (dev|main)\b/.test(err.message)
+    )
+      return stop(err.message);
+    throw err;
+  }
+  if (setup.code !== EXIT.OK || setup.out === null)
+    throw new CommandError(EXIT_START_SETUP, `worktree setup exited ${setup.code}`);
+  const worktree = String(setup.out.worktreePath);
+  Object.assign(out, {
+    worktreePath: worktree,
+    branch: setup.out.branch,
+    mode: setup.out.mode,
+    branchWarning: setup.out.branchWarning ?? null,
+    logDir: setup.out.logDir,
+    baseSha: setup.out.baseSha ?? null,
+    startSha: setup.out.startSha ?? null,
+  });
+  if (workflow === "ship") out.shipBranch = setup.out.branch;
+
+  const holder = readHolder(lockFile);
+  if (holder?.token !== token) {
+    out.heldBy = holder === undefined ? null : { workflow: holder.workflow, line: holder.line };
+    const message = `the workflow lock for ${fid} is no longer this run's: ${holder?.line ?? "removed"}`;
+    log(message);
+    return stop(message);
+  }
+  const opened = openRun({
+    cwd: worktree,
+    workflow,
+    fid,
+    month,
+    sessionDir,
+    env: process.env,
+    log: ctx.log,
+  });
+  run.opened = true;
+  state.opened = true;
+  save();
+  const { file } = opened;
+  Object.assign(out, {
+    file,
+    bookRoot: worktree,
+    run: opened.run,
+    resumed: opened.resumed,
+    openDecision: opened.openDecision,
+  });
+
+  const outbox = path.join(outboxDir, fid);
+  fs.mkdirSync(outbox, { recursive: true });
+  out.outbox = outbox;
+  writeRuntimeRow(
+    worktree,
+    {
+      workflow,
+      file,
+      baseSha: workflow === "design" || workflow === "plan" ? String(out.baseSha ?? "") : "",
+    },
+    log,
+  );
+  const runtime = assertRuntime(file, workflow, log);
+  if (runtime.out === null)
+    throw new CommandError(
+      EXIT_START_SETUP,
+      `the runtime record did not resolve (${runtime.code})`,
+    );
+  Object.assign(out, {
+    runtime: runtime.out.runtime,
+    runtimeHeadless: runtime.out.runtimeHeadless,
+    runtimeWorktrees: runtime.out.runtimeWorktrees,
+  });
+  if (workflow === "build") Object.assign(out, resolvePublish(worktree, file, promptText));
+
+  if (ctx.flags.post === true && facts !== null) {
+    const labels = await writeStartLabels(ctx, {
+      phase: workflow,
+      issue,
+      ownerRepo: resolved.ownerRepo,
+      labels: facts.labels,
+    });
+    Object.assign(out, {
+      add: labels.add ?? [],
+      labels: labels.labels ?? facts.labels,
+      trackerState: labels.trackerState ?? null,
+      board: labels.board ?? null,
+      boardSkipped: labels.boardSkipped ?? null,
+      labelsWrite: labels.tracker ?? null,
+      boardWrite: labels.boardWrite ?? null,
+    });
+    const link = (rel: string) =>
+      `[${path.posix.basename(rel)}](https://github.com/${resolved.ownerRepo}/blob/${DEV}/${rel})`;
+    const lines: string[] = [];
+    if (workflow === "plan") {
+      const draft = out.parentPromoted === false ? " (unpromoted draft)" : "";
+      const parent =
+        typeof out.parentPath === "string" ? `${link(out.parentPath)}${draft}` : "None";
+      const audits = (out.auditPaths as string[]).map(link).join(", ");
+      lines.push(`Parent design: ${parent}`, `Audit reports: ${audits || "None"}`);
+    }
+    const body = buildComment(root, {
+      workflow,
+      workflowHeading: true,
+      stepNumber: "1",
+      stepTitle: "Start Workflow",
+      ownerRepo: resolved.ownerRepo,
+      tree: workflow === "design" || workflow === "plan" ? DEV : String(out.branch),
+      ...(workflow === "debug"
+        ? {
+            fields: [
+              ["Mode", String(out.debugMode)],
+              ["Push", String(out.pushMode)],
+              ["Budget", budget],
+              ["Attempt", String(out.debugAttempt)],
+            ] as Array<[string, string]>,
+          }
+        : {}),
+      lines,
+    });
+    out.commentFile = commentFileOf(ctx.cwd, body);
+    const hash = actionHash(body);
+    if (state.comment?.hash === hash) {
+      out.tracker = { ...state.comment.outcome, deduped: true };
+    } else {
+      const outcome = await postStartWorkflowComment(ctx, body, { workflow, issue, sessionDir });
+      if ("done" in outcome && outcome.done) {
+        state.comment = { hash, outcome };
+        save();
+      }
+      out.tracker = outcome;
+    }
+  }
+
+  out.languageServer = serenaWorktreeCheck(worktree, ctx.cwd);
+  const resume = await readResumeState({ ...ctx, cwd: worktree }, workflow, file);
+  if (resume.code !== EXIT.OK || resume.out === null)
+    throw new CommandError(EXIT_START_SETUP, `the resume point is unreadable (${resume.code})`);
+  const first =
+    Number(resume.out.number) <= 2 && isResumable(workflow)
+      ? WORKFLOW_STEPS[workflow].find((s) => s.number === 3)
+      : undefined;
+  out.resume =
+    first === undefined
+      ? resume.out
+      : { ...resume.out, step: first.step, number: first.number, title: first.title };
+  return EXIT.OK;
 }
 
 // ---------------------------------------------------------------------------
@@ -3983,164 +4774,144 @@ export const workflowsCommand: CommandSpec = {
       run: waitingVerb,
     },
     start: {
-      summary: "Take the feature lock and open a run (workflow-started unless resuming).",
+      summary:
+        "Step 1 and the worktree setup in one call, from the session prompt: the issue, FID and lock, the worktree, the run and its runtime record. Answers route go, ask or stop.",
       use: "workflow",
       flags: [
         WORKFLOW_FLAG,
-        FID_FLAG,
-        MONTH_FLAG,
-        STATUS_FILE_FLAG,
+        { name: "prompt-file", type: "string", required: true, help: "the session prompt" },
         SESSION_DIR_FLAG,
         {
-          name: "lock-held",
-          type: "boolean",
-          help: "Step 1 already took the lock: check it is ours instead of acquiring",
-        },
-        TOKEN_FLAG,
-        {
-          name: "branch",
+          name: "answer-file",
           type: "string",
-          help: "the branch the checkout must be on; refuse (15) before anything is written when it is not",
+          help: "the owner's reply to the question the last call asked",
         },
+        {
+          name: "open-pr",
+          type: "string",
+          help: "debug: the open PR's number, or none, when the probe was unavailable",
+        },
+        { name: "post", type: "boolean", help: "write the phase labels and the Step 1 comment" },
+        { name: "no-fetch", type: "boolean", help: "do not fetch origin dev first" },
       ],
       output: {
-        lock: "{path, month, token, reclaimed} of the lock taken, or {path} with --lock-held",
-        file: "absolute path to status.jsonl",
-        resumed: "the latest run was this workflow, IN_PROGRESS: no new row",
-        row: "the appended workflow-started row, with `limits` (the workflow's ask points from bkit.workflows, frozen for the run) and, for build, `decisionLayout: rows` (its pause answers are rows, so no decision file of the run is read as an old file), or null when resuming",
+        route: "go | ask | stop",
+        askKind: "ask: issue-ambiguous | issue-reference | branch-rename | branch-select",
+        question: "ask: the question to show the owner intact",
+        message: "stop: what to tell the owner",
+        advisories: "lines to show the owner",
+        bkit: "the bkit binary to call",
+        ownerRepo: "owner/repo",
+        owner: "owner",
+        repo: "repo",
+        branch: "the branch checked out in worktreePath (before the setup: the current branch)",
+        behindDev: "commits the session branch trails origin/dev, or null",
+        divergedAgo: "when it diverged, or null",
+        repoRoot: "the main checkout",
+        outboxRoot: "<git common dir>/bkit-outbox",
+        outbox: "the run's scratch folder, <outboxRoot>/<fid>",
+        sessionDir: "the session folder holding prompt.md and start-state.json",
+        bkitAdvisory: "a newer bkit release, or null",
+        fid: "feature id",
+        month: "month bucket, YYYYMM",
+        lockToken: "the workflow lock's token",
+        heldBy: "stop: the run holding the lock, or null",
+        fids: "exit 4: the FIDs logged for the issue",
+        trackerKind: "github | linear | jira | none",
+        trackerTeam: "Linear team, or null",
+        trackerProject: "Linear project or Jira key, or null",
+        trackerSite: "Jira site, or null",
+        issueId: 'the run\'s issue id, or "" for none',
+        ref: 'the issue as written in commits and comments, or ""',
+        state: "the issue's state",
+        labels: "the issue's labels, after --post the written set",
+        add: "--post: the labels added",
+        title: "the issue's title",
+        url: "the issue's URL",
+        noIssueWarning: "the warning of a wired run with no issue, or null",
+        trackerState: "--post: the tracker state to set",
+        board: "--post: the board move",
+        boardSkipped: "--post: why no board move applies",
+        labelsWrite: "--post: the label write's outcome",
+        boardWrite: "--post: the board write's outcome",
+        commentFile: "--post: the Step 1 comment's body file",
+        tracker: "--post: the comment's outcome",
+        mcpStep: "exit 80: issue-fetch | blocked-by | prs-probe",
+        reason: "why a non-zero exit happened",
+        tasks: "plan, build: the plan caps",
+        worktreePath: "directory the workflow must cd into",
+        mode: "created | resumed | adopted",
+        branchWarning: "ship: the branch names neither the FID nor the issue, else null",
+        logDir: "the feature's log folder under worktreePath",
+        bookRoot: "the checkout the run books in",
+        file: "status.jsonl",
         run: "which run of the workflow this is (1-based)",
-        lastDoneStep: "the current run's last DONE step: resume after it (null on a new run)",
+        resumed: "the latest run was this workflow, IN_PROGRESS: no new row",
         openDecision:
           "{file, decision, question, from, pauseStep, group, verifyAttempt, holisticAttempt, testAttempt, plan, gate, sourceChanged, status, questions, counted} of the current run's highest {workflow}-decision-{run}-{N}.md holding Status: OPEN, or DECIDED / ASSUMED when no {workflow}-decision row names it, else null; a file with questions 0 that no decision-counts row names is skipped unless its Question is CHALLENGE, CHANGED_TESTS, UNPROVEN, UNSETTLED or CHECK_HARM, so the gate's step writes it again",
+        baseSha: "git merge-base of the base ref and HEAD at worktreePath",
+        startSha: "debug in place on dev: HEAD when the run started, else null",
+        runtime: "the runtime",
+        runtimeHeadless: "no human can reply into the session",
+        runtimeWorktrees: "the runtime may mint worktrees",
+        languageServer: "{canSwitch, reason, searchRoot} for the prepared worktree",
+        resume: "the step to continue at, as `status resume` prints it, never Step 1 or 2",
+        parentFid: 'plan: the parent design\'s FID, or ""',
+        parentMonth: "plan: its month",
+        parentPath: "plan: its path",
+        parentPromoted: "plan: false for an unpromoted draft",
+        auditPaths: "plan: the named audit reports",
+        workstreams: "plan: the named workstreams",
+        blockers: "build: the issue's blockers (exit 14: the open ones)",
+        publish: "build: whether the run opens a PR",
+        publishSource: "build: token | local | remote | coerced",
+        namedBranch: "debug, ship: the branch the prompt names, or null",
+        pushMode: "debug: PR | LOCAL",
+        prNumber: "debug: the open PR, or null",
+        debugAttempt: "debug: the attempt",
+        debugMode: "debug: NORMAL | SOAK",
+        repro: "debug: the prompt asks to reproduce",
+        gates: "debug: the gates to run",
+        shipBranch: "ship: the branch being shipped",
       },
-      textOmit: ["row"],
       exitCodes: {
-        [EXIT_NO_STATUS]: "status.jsonl is not valid",
-        [EXIT_SPLIT_BUCKET]: "the feature has logs in more than one month bucket",
-        [EXIT_LOCK_BUSY]:
-          "without --lock-held: another run of the feature holds the lock and is still stepping",
-        [EXIT_LOCK_NOT_HELD]: "--lock-held: the lock is missing or belongs to another owner",
-        [EXIT_WRONG_BRANCH]: "--branch: the checkout is on another branch",
+        [EXIT_START_SETUP]: "the repo, worktree, run or runtime setup failed (reason)",
+        [EXIT_SEVERAL]: "more than one FID is logged for the issue (fids)",
+        [EXIT_NO_FREE]: "no free FID is left for the run",
+        [EXIT_SPLIT_BUCKET]:
+          "the feature has logs in more than one month bucket, or a file the prompt names is missing",
+        [EXIT_NO_INPUT]: "--prompt-file or --answer-file is missing",
+        [EXIT_BLOCKED_BY]: "build: the issue has open blockers (blockers)",
       },
-      run: (ctx) => {
+      run: async (ctx) => {
         const workflow = workflowName(String(ctx.flags.workflow));
-        const fid = String(ctx.flags.fid);
-        const token = str(ctx.flags.token);
-        if (token !== undefined && ctx.flags.lockHeld !== true)
-          throw new CommandError(EXIT.USAGE, "--token applies with --lock-held only");
-        const branch = str(ctx.flags.branch);
-        if (branch !== undefined) {
-          const on = git(ctx.cwd, ["branch", "--show-current"]) ?? "";
-          if (on !== branch) {
-            ctx.log(`[bkit-${workflow}] not on ${branch} in ${ctx.cwd} (on '${on}')`);
-            return EXIT_WRONG_BRANCH;
-          }
-        }
-        const where = whereInTree(ctx.cwd, {
+        const prompt = path.resolve(ctx.cwd, String(ctx.flags.promptFile));
+        if (!fs.existsSync(prompt))
+          throw new CommandError(EXIT_NO_INPUT, `--prompt-file ${prompt} does not exist`);
+        const run: StartRun = {
+          ctx,
           workflow,
-          fid,
-          month: str(ctx.flags.month),
-          file: str(ctx.flags.file),
-        });
-
-        let lock: Record<string, unknown>;
-        if (ctx.flags.lockHeld === true) {
-          const file = workflowLockPath(where.root, where.month, fid);
-          checkHeldLock(file, { workflow, fid, token });
-          lock = { path: file };
-        } else {
-          lock = {
-            ...acquireWorkflowLock({
-              cwd: ctx.cwd,
-              workflow,
-              fid,
-              month: where.month,
-              log: ctx.log,
-            }),
-          };
+          promptText: fs.readFileSync(prompt, "utf-8"),
+          out: startOutput(),
+          opened: false,
+          log: (m) => ctx.log(m.startsWith("[bkit-") ? m : `[bkit-workflows] ${m}`),
+        };
+        let code: number;
+        try {
+          code = await startFromPrompt(run);
+        } catch (err: unknown) {
+          if (err instanceof CommandError && err.code === EXIT.USAGE) throw err;
+          code =
+            err instanceof CommandError &&
+            (err.code === EXIT_NO_INPUT || err.code === EXIT_SPLIT_BUCKET)
+              ? err.code
+              : EXIT_START_SETUP;
+          run.out.reason = err instanceof Error ? err.message : String(err);
+          run.log(String(run.out.reason));
+          releaseStartLock(run);
         }
-
-        const file = where.status;
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        if (!fs.existsSync(file)) fs.writeFileSync(file, "");
-        // A ship decides its handover afresh: a sentinel an earlier run left is stale.
-        if (workflow === "ship") {
-          for (const name of SENTINELS) {
-            const p = path.join(path.dirname(file), name);
-            if (!fs.existsSync(p)) continue;
-            fs.rmSync(p, { force: true });
-            ctx.log(`cleared stale ${name}`);
-          }
-        }
-
-        const resumed = lastRun(fold(readStatusEvents(file)), workflow)?.status === "IN_PROGRESS";
-        const holeyWarning = previousRunWarning(file, resumed);
-        if (holeyWarning !== null) ctx.log(holeyWarning);
-        let row: Record<string, unknown> | null = null;
-        if (!resumed) {
-          if (workflow === "build") {
-            const earlier = fold(readStatusEvents(file)).filter(
-              (r) => r.workflow === "build",
-            ).length;
-            if (earlier > 0) archiveBuildRun(path.dirname(file), earlier, ctx.log);
-          }
-          // The run's limits, frozen here: `counters route` and `counters escalate` read them for the whole run.
-          const asks = readBkitConfig(where.tree).asks;
-          const limits: Record<string, unknown> = Object.fromEntries(
-            ASK_POINTS.filter((p) => p.startsWith(`${workflow}.`)).map((p) => [p, asks[p]]),
-          );
-          if ((ESCALATE_WORKFLOWS as readonly string[]).includes(workflow)) {
-            const esc = readEscalateSetting(where.tree, workflow as EscalateWorkflow);
-            if (esc.ok) {
-              limits[`${workflow}.escalate`] = { ask: esc.ask, maxEscalate: esc.maxEscalate };
-            }
-          }
-          let progress: string | undefined;
-          try {
-            progress = sessionPublication(ctx.cwd, str(ctx.flags.sessionDir), workflow)?.invocation;
-          } catch {
-            commentDiagnostic(
-              { cwd: ctx.cwd, workflow, log: (line) => ctx.log(line) },
-              "[bkit-tracker] invocation association unavailable; progress may start fresh",
-              [],
-            );
-          }
-          row = {
-            type: "workflow-started",
-            workflow,
-            at: statusTimestamp(),
-            parentSha: headSha(path.dirname(file)),
-            // Marks a build run whose pause answers are rows: its decision files are never old.
-            ...(workflow === "build" ? { decisionLayout: DECISION_LAYOUT } : {}),
-            ...(progress === undefined ? {} : { progress }),
-            ...(Object.keys(limits).length === 0 ? {} : { limits }),
-          };
-          fs.appendFileSync(file, appendLine(row as StatusEvent));
-        }
-        recordChat(file, workflow, process.env, ctx.log);
-        const runs = fold(readStatusEvents(file));
-        const run = runNumber(runs, workflow);
-        const current = resumed ? lastRun(runs, workflow) : undefined;
-        ctx.emit({
-          lock,
-          file,
-          resumed,
-          row,
-          run,
-          lastDoneStep: current?.steps.filter((s) => s.status === "DONE").at(-1)?.step ?? null,
-          openDecision: resumed
-            ? openDecision(
-                path.dirname(file),
-                where.tree,
-                workflow,
-                run,
-                (current?.steps ?? [])
-                  .filter((s) => s.step === `${workflow}-decision`)
-                  .flatMap((s) => s.artifacts),
-              )
-            : null,
-        });
-        return EXIT.OK;
+        ctx.emit(run.out);
+        return code;
       },
     },
     fail: {
