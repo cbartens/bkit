@@ -153,3 +153,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T03:18:25Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/1/1/comment","hash":"9bb09b929baed231d203dd47bb705db88f8c3fcc514187acdf427771141ca188","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8271967636","at":"2027-01-01T03:20:04Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-01T03:20:04Z","parentSha":"e07ee275d0445c3ede7aa07fe6a350c945377e85","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-plan-tasks-1-log.md"],"verdict":"FAIL","attempt":1,"group":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:20:11Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
