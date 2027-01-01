@@ -3723,6 +3723,77 @@ describe("build publish ending", () => {
     }
   });
 
+  it("a compacted build chat asks status resume before workflows start and never reopens a closed run", () => {
+    const text = compacted();
+    const resume = commandLines(text, "status resume");
+    expect(resume).toHaveLength(1);
+    expect(resume[0]).toContain("--workflow=build");
+    expect(resume[0]).toContain('--file="{STATUS}"');
+    const start = commandLines(text, "workflows start");
+    expect(start).toHaveLength(1);
+    expect(start[0]).toContain('--file="{STATUS}"');
+
+    const resumeAt = text.indexOf(resume[0]!);
+    const startAt = text.indexOf(start[0]!);
+    expect(resumeAt).toBeLessThan(startAt);
+    const routes = ["`active` = false", "`verificationRecovery` != null", "`questions` != null"];
+    const at = routes.map((route) => text.indexOf(route, resumeAt));
+    for (const [i, route] of routes.entries()) {
+      expect(at[i], `no ${route} route after status resume`).toBeGreaterThan(resumeAt);
+      expect(at[i], `${route} before workflows start`).toBeLessThan(startAt);
+    }
+    expect(at, "routes out of order, first match wins").toEqual([...at].sort((a, b) => a - b));
+
+    const closed = text.slice(at[0], at[1]);
+    expect(closed).toMatch(/never[^\n]*workflows start/i);
+    expect(closed).toMatch(/never[^\n]*Failure Path/i);
+    expect(text.slice(startAt + start[0]!.length)).toMatch(/[Ee]xit 6[^\n]*STOP/);
+  });
+
+  it("a compacted build chat holds an unknown publish value back on a local run only", () => {
+    const text = compacted();
+    const assert = commandLines(text, "runtime assert");
+    expect(assert).toHaveLength(1);
+    expect(assert[0]).toContain("--workflow=build");
+    expect(assert[0]).toContain('--file="{STATUS}"');
+    const assertAt = text.indexOf(assert[0]!);
+    expect(assertAt).toBeGreaterThan(text.indexOf('"{BKIT}" status route'));
+
+    expect(text).toMatch(
+      /`PUBLISH` = false[^\n]*`runtime` = LOCAL|`runtime` = LOCAL[^\n]*`PUBLISH` = false/,
+    );
+    expect(text.slice(assertAt + assert[0]!.length)).toMatch(
+      /(?:otherwise|\*\*Else\*\*)[^\n]*\btrue\b/i,
+    );
+    // Every line that sets the value to false names the local run; none does so on its own.
+    const unconditional = text
+      .split("\n")
+      .filter((l) => l.includes("`PUBLISH` = false"))
+      .filter((l) => !l.includes("**If** `PUBLISH` = false"))
+      .filter((l) => !l.includes("LOCAL"));
+    expect(unconditional).toEqual([]);
+  });
+
+  it("the compaction section keeps its guard lines", () => {
+    const text = compacted();
+    expect(text).toMatch(/\*\*Run only if\*\*[^\n]*compacted/);
+    const routeAt = text.indexOf('"{BKIT}" status route');
+    expect(routeAt).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("Hold `publish` as `PUBLISH`")).toBeGreaterThan(routeAt);
+    expect(text.indexOf("still not held")).toBeGreaterThan(routeAt);
+
+    const pause = section(build, /Decision Pause/);
+    const record = pause.slice(pause.search(/^7\. /m), pause.search(/^8\. /m));
+    for (const [place, body] of [
+      ["Decision Pause step 7", record],
+      ["Step 15 sub-step 2", step15()],
+      ["Step 16", step16()],
+    ] as const) {
+      const line = body.slice(publishPointer(body)).split("\n")[0]!;
+      expect(line, place).toMatch(/After a compaction[^\n]*sub-steps 1-2/);
+    }
+  });
+
   it("warns when a non-LOCAL run resolves publish false", () => {
     const text = step2();
     expect(text).toContain("`PUBLISH_SOURCE` = coerced");
