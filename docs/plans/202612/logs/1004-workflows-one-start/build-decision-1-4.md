@@ -9,3 +9,7 @@ B) Fix now — one more fix round runs before the build moves on; ship ignores a
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — two decided sentences give opposite results, and only the person who wrote them can say which one wins
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2027-01-01):
+
+> Q127 B
