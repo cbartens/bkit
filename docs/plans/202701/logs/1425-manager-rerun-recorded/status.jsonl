@@ -46,3 +46,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:15:21Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"224b5265d97d93d35ca97c960feb06fbb0328ef0ac70a990866c4c3cd8fc94bb","ref":"https://github.com/cbartens/bkit/issues/1425#issuecomment-8279728917","at":"2027-01-01T11:15:22Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T11:15:22Z","parentSha":"653a6470fddfc29f6255833a1099274c36a54229","artifacts":["docs/plans/202701/logs/1425-manager-rerun-recorded/build-decision-1-1.md"],"attempt":1,"route":"plan"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:15:24Z","noun":"branches","verb":"anchor-read","flags":["file","field","against-dev-base"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:15:30Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","number","post","title","comment-field","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-current/-/1/comment","hash":"738f7d3d0f87cff6c4486c893308ed5b63cec34a65df3b5b41fc1100cdb8842c","ref":"https://github.com/cbartens/bkit/issues/1425#issuecomment-8279732312","at":"2027-01-01T11:15:31Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-current","status":"DONE","at":"2027-01-01T11:15:31Z","parentSha":"b2cfa46aeef6e1183ad541187c6bc5ebd1b4c2e3","artifacts":[],"attempt":1}
