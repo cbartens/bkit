@@ -3302,10 +3302,10 @@ function failedRunHandovers(ctx, status) {
             if (workflow === "build") {
                 const run = local.filter((r) => r.type === "workflow-started" && r.workflow === workflow && time(r) <= time(row)).length;
                 const moved = `build-run-${run}/${name}`;
-                if (fs.lstatSync(path.join(dir, moved), { throwIfNoEntry: false }))
+                if (lstatIfThere(path.join(dir, moved)))
                     name = moved;
             }
-            if (!fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false }))
+            if (!lstatIfThere(path.join(dir, name)))
                 return null;
             const read = inRepoFile(top, `${prefix}${name}`);
             if (read === null)

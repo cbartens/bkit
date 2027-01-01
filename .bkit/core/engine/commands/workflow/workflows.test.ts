@@ -6092,6 +6092,16 @@ describe("bkit workflows input", () => {
     expect((await inputOf(older, "build")).text).toBe(PROMPT);
   });
 
+  it("a moved handover path through a file counts as missing", async () => {
+    const cwd = withIssue();
+    write(cwd, STATUS, jsonl([started("build", 2), failed("build", 4), recorded("build", 4)]));
+    write(cwd, `${REL}/build-run-1`, "a file\n");
+    expect((await inputOf(cwd, "debug")).text).toBe(PROMPT);
+    // The handover beside the log is the one left.
+    writtenAt(cwd, "build", 3);
+    expect((await inputOf(cwd, "debug")).text).toBe(`${PROMPT}\n${section("build", 4)}`);
+  });
+
   it("the next input keeps the failed run's handover after a later stop that wrote none", async () => {
     // A build started again stops without a handover: the failed run's text was moved aside.
     const again = withIssue();

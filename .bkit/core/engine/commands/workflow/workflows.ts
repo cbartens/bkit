@@ -4017,9 +4017,9 @@ function failedRunHandovers(ctx: RunContext, status: string): Array<[string, str
           (r) => r.type === "workflow-started" && r.workflow === workflow && time(r) <= time(row),
         ).length;
         const moved = `build-run-${run}/${name}`;
-        if (fs.lstatSync(path.join(dir, moved), { throwIfNoEntry: false })) name = moved;
+        if (lstatIfThere(path.join(dir, moved))) name = moved;
       }
-      if (!fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })) return null;
+      if (!lstatIfThere(path.join(dir, name))) return null;
       const read = inRepoFile(top, `${prefix}${name}`);
       if (read === null)
         ctx.log(`${prefix}${name} is not a regular file inside the checkout — left out`);
