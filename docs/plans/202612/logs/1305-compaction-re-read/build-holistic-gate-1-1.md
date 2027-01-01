@@ -1,17 +1,17 @@
 
-> @cbartens/bkit@6.4.0 bkit:gate:changed /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:gate:changed {WORKTREE_PATH}
 > bash scripts/ci/bkit-machine-lock.sh run --lock tests -- node scripts/gate/bkit-gate-changed.mjs .agents/plugins/bkit/hooks/bkit-rules.cjs .bkit/core/.bkit/providers.md .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts .bkit/core/hooks/preflight-rules.sh .bkit/core/hooks/session-rules-advisory.js .bkit/providers.md .bkit/version .claude/hooks/bkit-preflight.sh .codex/hooks/bkit-rules.cjs .cursor/hooks/bkit-preflight.sh .opencode/plugin/bkit-rules.js docs/testing.md
 
-[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — /Users/christian/Documents/GitHub/bkit/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — /Users/christian/Documents/GitHub/bkit/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
-[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 1 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — /Users/christian/Documents/GitHub/bkit/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — /Users/christian/Documents/GitHub/bkit/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
-[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 2 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — /Users/christian/Documents/GitHub/bkit/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — /Users/christian/Documents/GitHub/bkit/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
-[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 3 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — /Users/christian/Documents/GitHub/bkit/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — /Users/christian/Documents/GitHub/bkit/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
-[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 4 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — /Users/christian/Documents/GitHub/bkit/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — /Users/christian/Documents/GitHub/bkit/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
-[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 5 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — /Users/christian/Documents/GitHub/bkit/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — /Users/christian/Documents/GitHub/bkit/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
+[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — {REPO_ROOT}/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — {REPO_ROOT}/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
+[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 1 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — {REPO_ROOT}/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — {REPO_ROOT}/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
+[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 2 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — {REPO_ROOT}/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — {REPO_ROOT}/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
+[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 3 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — {REPO_ROOT}/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — {REPO_ROOT}/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
+[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 4 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — {REPO_ROOT}/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — {REPO_ROOT}/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
+[machine-lock] ⏳ bkit tests run bkit:gate:changed 1305-compaction-re-read build-holistic-gate is waiting for tests (still, 5 min so far) (up to 1200s), 2nd in line: in use by bkit tests run bkit:gate:changed 1303-show-owner-answer build-holistic-gate — {REPO_ROOT}/.worktrees/1303-show-owner-answer (pid 73394, since 03:16:02), last run took 1m50s; bkit tests run bkit:gate:changed 1401-helpers-stall-recover build-run-tests — {REPO_ROOT}/.worktrees/1401-helpers-stall-recover (pid 956, since 03:20:58), last run took 19m57s
 
 [bkit:gate:changed] related: vitest related --run --passWithNoTests --reporter=default --reporter=junit --reporter=json --outputFile.json=/var/folders/td/lj74ml2d0jz3thjqszy13trh0000gn/T/bkit-related-lrKERT/related.json .agents/plugins/bkit/hooks/bkit-rules.cjs .bkit/core/.bkit/providers.md .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts .bkit/core/hooks/preflight-rules.sh .bkit/core/hooks/session-rules-advisory.js .bkit/providers.md .bkit/version .claude/hooks/bkit-preflight.sh .codex/hooks/bkit-rules.cjs .cursor/hooks/bkit-preflight.sh .opencode/plugin/bkit-rules.js docs/testing.md
 
- RUN  v5.1.2 /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+ RUN  v5.1.2 {WORKTREE_PATH}
 
  ✓ .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts (30 tests) 1982ms
    ✓ session-start host records (3)
@@ -41,7 +41,7 @@ JUNIT report written to /var/folders/td/lj74ml2d0jz3thjqszy13trh0000gn/T/bkit-ga
 
 [bkit:gate:changed] named: vitest run --passWithNoTests .bkit/core/engine/audits/hooks/antigravity-hook-commands.integration.test.ts .bkit/core/engine/audits/hooks/claude-hook-commands.integration.test.ts .bkit/core/engine/audits/hooks/codex-hook-commands.integration.test.ts .bkit/core/engine/audits/hooks/gateguard-cursor.integration.test.ts .bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts .bkit/core/engine/audits/hooks/gateguard-opencode.test.ts .bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts .bkit/core/engine/audits/hooks/guardrails-antigravity.integration.test.ts .bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts .bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts .bkit/core/engine/audits/hooks/readguard-parity.integration.test.ts .bkit/core/engine/audits/repo/dogfood-templates.test.ts .bkit/core/engine/audits/repo/lint-staged.integration.test.ts .bkit/core/engine/audits/repo/package-json.test.ts .bkit/core/engine/audits/repo/readme-models.test.ts .bkit/core/engine/audits/repo/release-workflow.integration.test.ts .bkit/core/engine/audits/repo/release-workflow.test.ts .bkit/core/engine/audits/repo/rules-sync.test.ts .bkit/core/engine/audits/repo/shipped-docs-refs.test.ts .bkit/core/engine/audits/repo/version-hashes.test.ts .bkit/core/engine/audits/templates/auto-route-marker.integration.test.ts .bkit/core/engine/audits/templates/ci-scripts.test.ts .bkit/core/engine/audits/templates/cloud-ctx-step.integration.test.ts .bkit/core/engine/audits/templates/compaction-parity.test.ts .bkit/core/engine/audits/templates/context-vercel-block.test.ts .bkit/core/engine/audits/templates/husky-pre-push.integration.test.ts .bkit/core/engine/audits/templates/mcp-toolsets.test.ts .bkit/core/engine/audits/templates/secrets-sync.integration.test.ts .bkit/core/engine/audits/templates/template-ci-yml.test.ts .bkit/core/engine/audits/templates/template-path-refs.test.ts .bkit/core/engine/audits/templates/template … [bkit] line shortened, 5298 bytes dropped
 
- RUN  v5.1.2 /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+ RUN  v5.1.2 {WORKTREE_PATH}
 
  ✓ .bkit/core/engine/commands/workflow/tests.test.ts (336 tests) 81917ms
    ✓ closed workflow runs do not supply a slop base to the full gate 892ms
@@ -4143,17 +4143,17 @@ files: 2
 
 [bkit:gate:changed] types: pnpm typecheck
 
-> @cbartens/bkit@6.4.0 typecheck /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 typecheck {WORKTREE_PATH}
 > tsc --noEmit && pnpm bkit:typecheck:tests
 
 
-> @cbartens/bkit@6.4.0 bkit:typecheck:tests /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:typecheck:tests {WORKTREE_PATH}
 > tsc -p tsconfig.test.json
 
 
 [bkit:gate:changed] slop: pnpm bkit:slop:delta
 
-> @cbartens/bkit@6.4.0 bkit:slop:delta /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:slop:delta {WORKTREE_PATH}
 > bkit ci slop
 
 [bkit-ci] base 5aca7c6ee418bc0fafb2a9b2453930ddc22aa249 (5aca7c6ee418bc0fafb2a9b2453930ddc22aa249) vs working tree
@@ -4332,7 +4332,7 @@ Things not set up yet, most useful first. For the person: each tip says what goe
 
 [bkit:gate:changed] graph: pnpm bkit:graph:check
 
-> @cbartens/bkit@6.4.0 bkit:graph:check /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:graph:check {WORKTREE_PATH}
 > bash scripts/graphify/bkit-graphify.sh check
 
 Updating code graph in . (no LLM needed)...

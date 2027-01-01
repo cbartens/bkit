@@ -26,7 +26,7 @@ None.
 
 ```
 
-> @cbartens/bkit@6.4.0 bkit:lint:file /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:lint:file {WORKTREE_PATH}
 > oxlint -c .oxlintrc.json --type-aware --tsconfig tsconfig.test.json --deny-warnings --no-error-on-unmatched-pattern .bkit/core/engine/audits/workflows/workflow-shape.test.ts
 
 ```
@@ -35,11 +35,11 @@ None.
 
 ```
 
-> @cbartens/bkit@6.4.0 bkit:test:file /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:test:file {WORKTREE_PATH}
 > node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs .bkit/core/engine/audits/workflows/workflow-shape.test.ts
 
 
- RUN  v5.1.2 /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+ RUN  v5.1.2 {WORKTREE_PATH}
 
  ❯ .bkit/core/engine/audits/workflows/workflow-shape.test.ts (463 tests | 4 failed) 477ms
    ✓ bkit-build-install-skills maps Skills by Group and build code-writing prompts read Skills to read and log SKILL — read: 1ms

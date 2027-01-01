@@ -24,7 +24,7 @@ None.
 
 ```
 
-> @cbartens/bkit@6.4.0 bkit:lint:file /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:lint:file {WORKTREE_PATH}
 > oxlint -c .oxlintrc.json --type-aware --tsconfig tsconfig.test.json --deny-warnings --no-error-on-unmatched-pattern .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts
 
 ```
@@ -33,11 +33,11 @@ None.
 
 ```
 
-> @cbartens/bkit@6.4.0 bkit:test:file /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:test:file {WORKTREE_PATH}
 > node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts
 
 
- RUN  v5.1.2 /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+ RUN  v5.1.2 {WORKTREE_PATH}
 
  ❯ .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts (30 tests | 1 failed) 2259ms
    ✓ opencode plugin — the rules-read advisory (9)
@@ -111,7 +111,7 @@ JUNIT report written to /var/folders/td/lj74ml2d0jz3thjqszy13trh0000gn/T/bkit-te
 
 ```
 
-> @cbartens/bkit@6.4.0 bkit:lint:file /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:lint:file {WORKTREE_PATH}
 > oxlint -c .oxlintrc.json --type-aware --tsconfig tsconfig.test.json --deny-warnings --no-error-on-unmatched-pattern .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts
 
 ```
@@ -120,11 +120,11 @@ JUNIT report written to /var/folders/td/lj74ml2d0jz3thjqszy13trh0000gn/T/bkit-te
 
 ```
 
-> @cbartens/bkit@6.4.0 bkit:test:file /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+> @cbartens/bkit@6.4.0 bkit:test:file {WORKTREE_PATH}
 > node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts
 
 
- RUN  v5.1.2 /Users/christian/Documents/GitHub/bkit/.worktrees/1305-compaction-re-read
+ RUN  v5.1.2 {WORKTREE_PATH}
 
  ❯ .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts (30 tests | 1 failed) 27807ms
    ✓ BAR-186 — Claude SessionStart preflight.sh runtime behaviour (4)
