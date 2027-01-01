@@ -307,3 +307,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:55:05Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T04:55:51Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T04:55:51Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:33:29Z","noun":"context","verb":"provision","flags":[]}
