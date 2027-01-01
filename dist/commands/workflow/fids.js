@@ -621,11 +621,12 @@ export function recoverBranchFid(cwd, branch, tracker) {
 /**
  * The run's FID, first hit wins: a FID the prompt names, the `feat/{FID}` branch, a FID
  * logged for the issue, a mint from the title (or prompt), a free suffix of the mint.
+ * `branch` is the branch the run works on; without it the checkout's branch counts.
  */
 export function resolveWorkflowFid(o) {
     const { cwd, tracker, issue, prompt, title, workflow } = o;
     const roots = fidRoots(cwd);
-    const branch = git(cwd, ["branch", "--show-current"]) || null;
+    const branch = o.branch ?? (git(cwd, ["branch", "--show-current"]) || null);
     const prefix = KEYED.has(tracker) ? `${issue.toLowerCase()}-` : `${issue}-`;
     let fids = [];
     let pick = null;

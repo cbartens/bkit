@@ -9755,3 +9755,17 @@ describe("bkit workflows start — one rule for the branch words of a prompt", (
     }
   });
 });
+
+describe("bkit workflows start — switch, change and set as nouns", () => {
+  it.each(["ship the change to dev", "merge this change to main", "ship the change set to dev"])(
+    "workflows start keeps the merge target in `#101 %s`",
+    async (words) => {
+      const branch = `feat/${CSV_FID}`;
+      const t = startRepo();
+      t.branch("main");
+      t.branch(branch);
+      const r = await t.session("ship", `/bkit-ship #101 ${words}`).start();
+      expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: branch });
+    },
+  );
+});

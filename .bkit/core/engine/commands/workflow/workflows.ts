@@ -729,30 +729,68 @@ function withoutBareBranches(
     const left = issues(rest.filter((w) => w !== word));
     return named.some((id) => !left.includes(id));
   };
-  return words.filter((w) => !bare.has(unwrapped(w)) || loses(w)).join(" ");
+  return words.filter((w) => !bare.has(cleaned(w)) || loses(w)).join(" ");
 }
 
-/** What precedes a word that names the merge target. */
+/** A prompt word without the wrapping, end punctuation and `origin/` around a branch name. */
+const cleaned = (word: string) => unwrapped(word).replace(/^origin\//, "");
+
+/** What precedes a name that is the merge target. */
 const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
+
+/**
+ * A `to` that follows the verb `switch`, `change` or `set` in one clause, so it names no merge
+ * target. After a determiner (`the change`, `this change set`) the word is a noun.
+ */
+const SWITCH_TO =
+  /(?<!\b(?:a|the|this|that|these|my|our|your)\s+(?:change\s+)?)\b(?:switch|change|set)\b(?:(?![.,;!?]\s|\b(?:to|into|onto)\b).)*\bto\b\S*(?:\s+\W*the\b\S*)?$/i;
 
 /** A prompt word that adds no meaning to a branch name: the command, `branch` or `key=value`. */
 const PLAIN_PROMPT_WORD = /^(?:[/$]?bkit-[a-z]+|branch|[\w-]+=.*)?$/i;
 
 /**
+ * The words of a ship prompt, read against the existing `branches`. `dev`, `main` and an
+ * existing name are a `target` after `to`, `into` or `onto`, else a `branch` to ship.
+ * `aside` marks a target and the words that lead to it.
+ */
+function promptWords(promptText: string, branches: string[]) {
+  const words = [...promptText.matchAll(/\S+/g)].map((m) => ({
+    raw: m[0],
+    at: m.index,
+    text: cleaned(m[0]),
+    branch: false,
+    target: false,
+    aside: false,
+    ruledOut: false,
+  }));
+  words.forEach((word, i) => {
+    if (!branches.includes(word.text) && !isSharedBranch(word.text)) return;
+    const before = words.slice(0, i);
+    word.target =
+      MERGE_TARGET.test(before.map((w) => w.text).join(" ")) &&
+      !SWITCH_TO.test(before.map((w) => w.raw).join(" "));
+    word.branch = !word.target && !words.some((w) => w.text === `branch=${word.text}`);
+    word.ruledOut = before.at(-1)?.text.toLowerCase() === "not";
+    if (!word.target) return;
+    const lead = before.at(-1)?.text.toLowerCase() === "the" ? 2 : 1;
+    for (const w of words.slice(i - lead, i + 1)) w.aside = true;
+  });
+  return words;
+}
+
+/**
  * The branches a ship prompt names, `dev` and `main` first because the setup refuses them.
- * A word without a `/` counts when it is an existing branch (`bare`) and not the merge target.
- * One that refers to an issue of the run (`issues`) counts only next to another branch.
- * `sure` is false when such a word stands in a sentence, where it can mean something else.
+ * A `branch` word that refers to an issue of the run (`issues`) counts only next to another.
+ * `sure` is false when a name is ruled out by `not`, or a name without a `/` stands in a
+ * sentence, where it can mean something else.
  */
 function shipPromptBranches(
   cwd: string,
   promptText: string,
-  bare: Set<string>,
+  prompt: ReturnType<typeof promptWords>,
   issues: string[],
   tracker: IssueTracker,
 ): { named: PromptBranches | { status: "ok"; branch: string }; sure: boolean } {
-  const matches = [...promptText.matchAll(/\S+/g)];
-  const raw = matches.map((m) => m[0]);
   const spans = explicitRefSpans(cwd, promptText, tracker === "none" ? "github" : tracker);
   /** The issue of the reference that holds the whole word, its surrounding punctuation aside. */
   const spanned = (word: string, at: number) => {
@@ -762,29 +800,32 @@ function shipPromptBranches(
       word.slice(0, Math.max(0, span.at - at)) + word.slice(Math.max(0, span.end - at));
     return unwrapped(outside) === "" ? span.value : null;
   };
-  const words = matches.map((m, i) => {
-    const w = m[0];
-    const text = unwrapped(w);
-    const branch =
-      (bare.has(text) || isSharedBranch(text)) &&
-      !raw.includes(`branch=${text}`) &&
-      !MERGE_TARGET.test(raw.slice(0, i).join(" "));
-    const ref = answeredIssue(cwd, text, tracker) ?? spanned(w, m.index);
-    return { raw: w, text, branch, ref, ofRun: ref !== null && issues.includes(ref) };
+  const words = prompt.map((w) => {
+    const ref = answeredIssue(cwd, w.text, tracker) ?? spanned(w.raw, w.at);
+    return { ...w, ref, ofRun: ref !== null && issues.includes(ref) };
   });
   const shared = words.find((w) => w.branch && isSharedBranch(w.text));
   if (shared !== undefined) return { named: { status: "ok", branch: shared.text }, sure: true };
   const read = (counts: (w: (typeof words)[number]) => boolean) =>
     parsePromptBranches(
       cwd,
-      words.map((w) => (w.branch && counts(w) ? `branch=${w.text}` : w.raw)).join(" "),
+      words
+        .flatMap((w) => {
+          if (w.text.startsWith("branch=")) return [w.text];
+          return w.branch && counts(w) ? [`branch=${w.text}`] : [];
+        })
+        .join(" "),
     );
   const others = read((w) => !w.ofRun);
+  const unclear = words.some((w) => w.branch && !w.ofRun && !w.text.includes("/"));
   return {
     named: others.status === "none" ? others : read(() => true),
     sure:
-      !words.some((w) => w.branch && !w.ofRun) ||
-      words.every((w) => w.branch || w.ref !== null || PLAIN_PROMPT_WORD.test(w.text)),
+      !words.some((w) => w.branch && w.ruledOut) &&
+      (!unclear ||
+        words.every(
+          (w) => w.branch || w.aside || w.ref !== null || PLAIN_PROMPT_WORD.test(w.text),
+        )),
   };
 }
 
@@ -948,14 +989,23 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       save();
     }
   }
-  // Only ship reads a word without a `/` as a branch.
+  // Only ship reads a prompt's words against the existing branches.
   const branches = workflow === "ship" ? branchNames(ctx.cwd) : [];
+  const words = workflow === "ship" ? promptWords(run.promptText, branches) : [];
   const bare = new Set(branches.filter((name) => !name.includes("/") && !isSharedBranch(name)));
-  // An answered branch also replaces those words in the text that names the feature.
+  // A merge target names neither the feature nor the issue.
+  const told = words.reduceRight(
+    (text, w) =>
+      w.target && answeredIssue(ctx.cwd, w.text, tracker) === null
+        ? text.slice(0, w.at) + text.slice(w.at + w.raw.length)
+        : text,
+    run.promptText,
+  );
+  // An answered branch also replaces the bare branch words in the text that names the feature.
   const promptText =
     state.branch === undefined || bare.size === 0
-      ? run.promptText
-      : withoutBareBranches(ctx.cwd, run.promptText, bare, tracker);
+      ? told
+      : withoutBareBranches(ctx.cwd, told, bare, tracker);
   const namingText = featureText(ctx.cwd, promptText, state.branch);
   /** Drops the branch answer, so that the corrected name replies to the same question. */
   const dropBranch = () => {
@@ -966,6 +1016,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
   };
 
   let issue = "";
+  /** What the checkout's branch gave, when nothing else names a feature. */
+  let checkout: "read" | "unnamed" | undefined;
   if (tracker === "none") {
     log("Tracker not wired — proceeding without issue ID.");
   } else {
@@ -998,11 +1050,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
           tracker,
         );
         if (recovered.ok) issue = recovered.parsed.issueId ?? "";
-        else if (named === null)
-          return ask(
-            "branch-rename",
-            `**Action needed — Branch name:** rename ${branch} to feat/{lowercase-slug}, or name an issue. Then say "continue".`,
-          );
+        if (named === null) checkout = recovered.ok ? "read" : "unnamed";
       }
     }
   }
@@ -1013,7 +1061,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     const issues = [issue, ...candidates].filter((id) => id !== "");
     const { named: parsed, sure } =
       workflow === "ship" && state.branch === undefined
-        ? shipPromptBranches(ctx.cwd, promptText, bare, issues, tracker)
+        ? shipPromptBranches(ctx.cwd, run.promptText, words, issues, tracker)
         : {
             named: parsePromptBranches(
               ctx.cwd,
@@ -1041,6 +1089,13 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     if (parsed.status === "ok") namedBranch = parsed.branch;
     out.namedBranch = namedBranch;
   }
+  // A named branch the checkout is not on takes the checkout's place for the issue and the FID.
+  if (checkout !== undefined && namedBranch !== null && namedBranch !== branch) issue = "";
+  else if (checkout === "unnamed")
+    return ask(
+      "branch-rename",
+      `**Action needed — Branch name:** rename ${branch} to feat/{lowercase-slug}, or name an issue. Then say "continue".`,
+    );
 
   let facts: SessionIssue | null = null;
   const reuse = state.issueFiles === undefined || state.issueFiles === issue;
@@ -1095,6 +1150,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       prompt: namingText,
       title: facts?.title ?? "",
       workflow,
+      branch: namedBranch,
     });
   if (found.kind === "several") {
     out.fids = found.fids;
