@@ -312,3 +312,13 @@
 {"type":"owner-answer","workflow":"build","at":"2027-01-01T05:26:53Z","by":"owner","via":"manager"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:36Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:53Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:58Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:59Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:34:59Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:36:25Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:37:02Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:37:25Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:37:27Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T05:38:18Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/2/3/comment","hash":"a06a0f14b0f258677fa423fe49ac7bc6fb4818ac3179780eb408f1f42e44f3f6","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8274118922","at":"2027-01-01T05:39:01Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-01T05:39:01Z","parentSha":"d1c886c5e450be3cf67adcb40fa94cd6b68855b3","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-plan-tests-2-log.md"],"verdict":"PASS","attempt":3,"group":2,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

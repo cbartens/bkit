@@ -1212,8 +1212,10 @@ function reportingGate(t, gateScript, copies, testFiles) {
 /**
  * The cases both gates share. `alpha` and `beta` are Vitest files that name the changed file.
  * `related` keeps the reporters it has without the JSON report, and the report is removed.
+ * `reportDir` says whether the runs that name no report folder of their own get one.
  */
-function assertOnlyReportedFilesAreLeftOut(run) {
+function assertOnlyReportedFilesAreLeftOut(gateRun, { reportDir = false } = {}) {
+  const run = (options) => gateRun({ reportDir, ...options });
   const both = ["alpha.test.ts", "beta.test.ts"];
   const reporters = (args) =>
     args.flatMap((arg, i) => {
@@ -1253,6 +1255,22 @@ const namingTests = {
   "beta.test.ts": "// subject.js\n",
 };
 
+/** The template gate without a report folder names no reporter and leaves no file out. */
+function assertRunsEveryFileWithoutReportFolder(run) {
+  const both = ["alpha.test.ts", "beta.test.ts"];
+  const res = run({ passed: both });
+  const message = `template gate without a report folder: ${res.out}`;
+  assert.equal(res.status, 0, message);
+  assert.equal(res.related[0], "related", message);
+  assert.deepEqual(
+    res.related.filter((arg) => /^--(?:reporter|outputFile)/.test(arg)),
+    [],
+    message,
+  );
+  assert.deepEqual(res.lists, [], message);
+  assert.deepEqual(res.vitest, [both], message);
+}
+
 test("the gate leaves out only what a passing related run reported", (t) => {
   const run = reportingGate(
     t,
@@ -1289,7 +1307,8 @@ test("the template gate leaves out only what a passing related run reported", (t
     [[`.bkit/templates/${script}`, script]],
     namingTests,
   );
-  assertOnlyReportedFilesAreLeftOut(run);
+  assertOnlyReportedFilesAreLeftOut(run, { reportDir: true });
+  assertRunsEveryFileWithoutReportFolder(run);
 });
 
 // ---------------------------------------------------------------------------
@@ -1410,7 +1429,9 @@ test("both gates leave a file out only when every project passed it", (t) => {
   const both = ["alpha.test.ts", "beta.test.ts"];
   const alpha = ["alpha.test.ts"];
   for (const gate of [REPO_GATE, TEMPLATE_GATE]) {
-    const run = reportingGate(t, gate.script, gate.copies, namingTests);
+    const gateRun = reportingGate(t, gate.script, gate.copies, namingTests);
+    // The template gate leaves a file out only with a report folder.
+    const run = (options) => gateRun({ ...options, reportDir: gate === TEMPLATE_GATE });
     const check = (label, options, ran) => {
       const res = run(options);
       const message = `${gate.label}, ${label}: ${res.out}`;
@@ -1449,5 +1470,7 @@ test("both gates leave a file out only when every project passed it", (t) => {
       assert.deepEqual(res.vitest, [both], `${gate.label}, ${label}: ${res.out}`);
       assert.deepEqual(res.lists, [], `${gate.label}, ${label}: no file can be left out`);
     }
+
+    if (gate === TEMPLATE_GATE) assertRunsEveryFileWithoutReportFolder(gateRun);
   }
 });
