@@ -326,6 +326,58 @@ function startQuestion(title, question, options, meant) {
 }
 /** The `ask` option that stands for "name another branch". */
 const ANOTHER_BRANCH = "another";
+/** An option letter alone or before its option's text: `B`, `B.`, `B) …`, `Q1: B`. */
+const ANSWER_LETTER = /^(?:q1\s*[:.)]?\s*)?([a-z])(?:[).:]|$)/i;
+/** `stop` alone, or the Stop option's line with its effect. */
+const ANSWER_STOP = /^["'`]*stop["'`]*(?:\.?$|\s+[—–-]\s)/i;
+/**
+ * The branch a reply names: its one existing branch, else its only word or only word with
+ * a `/`, which does not exist. Null when it names none or several.
+ */
+function answeredBranch(cwd, reply) {
+    const words = reply
+        .split(/\s+/)
+        .map((w) => w.replace(/^[`"'(<[]+|[`"')>\].,;:!?]+$/g, "").replace(/^branch=/, ""))
+        .filter((w) => w !== "");
+    const existing = [
+        ...new Set(words.filter((w) => parsePromptBranches(cwd, `branch=${w}`).status === "ok")),
+    ];
+    if (existing.length > 0)
+        return existing.length === 1 ? existing[0] : null;
+    const named = words.length === 1 ? words : words.filter((w) => w.includes("/"));
+    return named.length === 1 && named[0] !== ANOTHER_BRANCH ? named[0] : null;
+}
+/** The one issue a reply names, or null when it names none or several. */
+function answeredIssue(cwd, reply, tracker) {
+    const kind = tracker === "none" ? "github" : tracker;
+    const { explicit, bare, skipped } = parsePromptIssues(cwd, reply, kind).refs;
+    const ids = [...new Set([...explicit, ...bare, ...skipped].map((h) => h.value))];
+    if (ids.length > 0)
+        return ids.length === 1 ? ids[0] : null;
+    return kind === "github" ? (/^#?([0-9]+)\.?$/.exec(reply)?.[1] ?? null) : null;
+}
+/** What a reply to `asked` picks. An empty result picks nothing, so the question is asked again. */
+function readAnswer(cwd, reply, asked, tracker) {
+    const letter = ANSWER_LETTER.exec(reply)?.[1]?.toUpperCase();
+    const picked = letter === undefined ? undefined : asked.options[letter.charCodeAt(0) - 65];
+    if (picked === "stop" || ANSWER_STOP.test(reply))
+        return { stop: true };
+    if (asked.kind !== "branch-select") {
+        const issue = picked ?? answeredIssue(cwd, reply, tracker);
+        return issue === null ? {} : { issue };
+    }
+    if (picked === ANOTHER_BRANCH)
+        return {};
+    const branch = picked ?? answeredBranch(cwd, reply);
+    return branch === null ? {} : { branch };
+}
+/** The text that names the run's feature: an answered branch replaces the prompt's branch names. */
+function featureText(promptText, branch) {
+    if (branch === undefined)
+        return promptText;
+    const rest = promptText.replace(/\S*(?:\bbranch=|\bfeat\/)\S*/g, "");
+    return branch.startsWith("feat/") ? `${branch} ${rest}` : rest;
+}
 function releaseStartLock(run) {
     if (run.lock === undefined || run.opened)
         return;
@@ -417,34 +469,30 @@ async function startFromPrompt(run) {
         ["Name another branch", "reply with its name"],
     ], "branch"), [...candidates, ANOTHER_BRANCH, "stop"]);
     const answerFile = str(ctx.flags.answerFile);
+    let answered;
     if (answerFile !== undefined) {
         const abs = path.resolve(ctx.cwd, answerFile);
         if (!fs.existsSync(abs))
             throw new CommandError(EXIT_NO_INPUT, `--answer-file ${abs} does not exist`);
-        const pending = state.pendingAsk;
-        if (pending !== undefined) {
-            const reply = fs.readFileSync(abs, "utf-8").trim();
-            const letter = /^([A-Za-z])(?:\)|$)/.exec(reply)?.[1]?.toUpperCase();
-            const picked = letter === undefined ? undefined : pending.options[letter.charCodeAt(0) - 65];
-            if (picked === "stop" || /^"?stop"?\.?$/i.test(reply))
+        const reply = fs.readFileSync(abs, "utf-8").trim();
+        // With no question pending, a reply already read is not a correction.
+        answered = state.pendingAsk ?? (reply === state.reply ? undefined : state.unreadIssueAsk);
+        if (answered !== undefined) {
+            const answer = readAnswer(ctx.cwd, reply, answered, tracker);
+            if (answer.stop)
                 return stop("");
-            if (pending.kind === "branch-select") {
-                const name = (picked ?? reply).replace(/^branch=/, "").trim();
-                if (name !== ANOTHER_BRANCH && name !== "")
-                    state.branch = name;
+            if (answer.branch !== undefined)
+                state.branch = answer.branch;
+            if (answer.issue !== undefined) {
+                state.issue = answer.issue;
+                state.unreadIssueAsk = answered;
             }
-            else {
-                const id = picked ??
-                    parsePromptIssues(ctx.cwd, reply, tracker === "none" ? "github" : tracker)
-                        .candidates[0] ??
-                    /^#?([0-9]+)$/.exec(reply)?.[1];
-                if (id !== undefined)
-                    state.issue = id;
-            }
+            state.reply = reply;
             delete state.pendingAsk;
             save();
         }
     }
+    const namingText = featureText(promptText, state.branch);
     let issue = "";
     if (tracker === "none") {
         log("Tracker not wired — proceeding without issue ID.");
@@ -452,7 +500,7 @@ async function startFromPrompt(run) {
     else {
         issue = state.issue ?? "";
         if (issue === "") {
-            const { candidates } = parsePromptIssues(ctx.cwd, promptText, tracker);
+            const { candidates } = parsePromptIssues(ctx.cwd, namingText, tracker);
             if (candidates.length > 1) {
                 const refs = candidates.map((id) => issueRef(id, tracker));
                 return ask("issue-ambiguous", startQuestion("Issue", "the prompt names more than one issue. Which one did you mean?", refs.map((ref) => [`Use ${ref}`, `the run works on ${ref}`]), "issue"), [...candidates, "stop"]);
@@ -460,7 +508,7 @@ async function startFromPrompt(run) {
             issue = candidates[0] ?? "";
         }
         if (issue === "") {
-            const named = namedFid(promptText, [
+            const named = namedFid(namingText, [
                 ...new Set([git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root, root]),
             ]);
             if (named !== null || branch.startsWith("feat/")) {
@@ -478,8 +526,15 @@ async function startFromPrompt(run) {
         if (parsed.status === "ambiguous")
             return askBranch(`the prompt names more than one branch (${parsed.candidates.join(", ")})`, parsed.candidates);
         if (parsed.status === "missing") {
-            if (workflow === "ship")
+            // A branch that does not exist is not kept as the owner's answer.
+            delete state.branch;
+            if (workflow === "ship") {
+                // The corrected name replies to the same question.
+                if (answered?.kind === "branch-select")
+                    state.pendingAsk = answered;
+                save();
                 throw new CommandError(EXIT_START_SETUP, `branch ${parsed.branch} does not exist`);
+            }
             return askBranch(`branch ${parsed.branch} does not exist`, []);
         }
         if (parsed.status === "ok")
@@ -501,6 +556,7 @@ async function startFromPrompt(run) {
             return unread("issue-fetch", unreadable(err));
         }
         state.issueFiles = issue;
+        delete state.unreadIssueAsk;
         save();
         Object.assign(out, {
             title: facts.title,
@@ -536,7 +592,7 @@ async function startFromPrompt(run) {
             cwd: ctx.cwd,
             tracker,
             issue,
-            prompt: promptText,
+            prompt: namingText,
             title: facts?.title ?? "",
             workflow,
         });

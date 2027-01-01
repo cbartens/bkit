@@ -251,7 +251,8 @@ Step 1 of design, plan, build, debug and ship makes one call, `bkit workflows st
 - A non-zero exit takes the **Failure Path**, apart from exit 80, where the MCP reads what the call could not and the call is re-run:
   - `issue-fetch` or `blocked-by` → read them through the tracker MCP and write them into `{SESSION_DIR}`: `issue-description.md`, `issue-comments.json` and `issue-facts.json`, or `issue-blockers.json`.
   - `prs-probe` (debug) → look up the branch's open PR through MCP, and add `--open-pr={number}` or `--open-pr=none` to the re-run.
-- `{SESSION_DIR}/start-state.json` keeps what one session's calls share: the fetch, the pending question, the answered issue or branch, the lock token and the posted comment. A re-run therefore asks, locks and posts once.
+- `{SESSION_DIR}/start-state.json` keeps what one session's calls share: the fetch, the pending question, the answered issue or branch, the lock token and the posted comment. A re-run therefore locks and posts once, and does not repeat a question that has an answer.
+- A reply that picks nothing, such as two issues, gets the question again. A new reply also replaces an answer that named a branch that does not exist or an issue that could not be read.
 - `resume` is the `status resume` fold of the opened run; where that names Step 1 or 2 (a new run, or one that stopped there), it names Step 3.
 - `languageServer` is `{canSwitch, reason, searchRoot}` for the worktree; the workflow switches or searches on it after its `cd`.
 - The held outputs (`fid`, `lockToken`, `file`, `worktreePath` and the rest) are listed in `bkit workflows start --help` and held by name in Step 1.
@@ -1465,7 +1466,7 @@ Then, for `created` / `resumed` worktrees only:
 - **direnv:** a worktree `.envrc` byte-identical to the main checkout's gets `direnv allow` (`direnvAllowed`), so the worktree carries the trust given there and nothing more. A differing `.envrc` or a failed `direnv allow` → narrated, never fatal, with a warning that the pre-push hook blocks the first push until a human reads the file and runs `direnv allow .`. direnv missing → narrated; the hook then loads no `.envrc`. No git hook can do it: `core.hooksPath` (`.husky/_`) exists only after the install.
 - `logDir` created; `baseRef` = the base above; `baseSha` = `git merge-base {baseRef} HEAD` (design / plan anchor).
 
-Refused (exit 7): `dev` / `main` as the working branch (debug: `main` only), a detached HEAD, ship unable to switch to its branch, or design / plan / build in the main checkout already on `feat/{FID}` under `--worktrees` (or `--detect` resolving to worktrees; open it in a linked worktree instead).
+Refused (exit 7): `dev` / `main` as the working branch (debug: `main` only), a detached HEAD, ship unable to switch to its branch, ship or debug naming a branch while `.worktrees/{FID}` is on another, or design / plan / build in the main checkout already on `feat/{FID}` under `--worktrees` (or `--detect` resolving to worktrees; open it in a linked worktree instead).
 
 **`/bkit-debug` adopts, never mints.** Debug resumes an existing worktree, adds one for an existing `feat/{FID}`, or remediates on the session's branch in place. It creates no new branch, because a fresh branch per debug run strands the fix off the surface whose CI actually failed. `main` is the one ineligible branch.
 
