@@ -391,6 +391,20 @@ function gitRepo(t, files) {
   return dir;
 }
 
+/**
+ * Give `repo` its own `node_modules` with links to the two installed tools a gate runs on a plain
+ * script. Returns the environment that keeps Vitest's module cache there too: by default Vitest
+ * puts it in the `node_modules` of the workspace around `repo`, which is the real one.
+ */
+function linkGateTools(repo) {
+  const modules = join(repo, "node_modules");
+  mkdirSync(join(modules, ".bin"), { recursive: true });
+  for (const tool of ["vitest", "prettier"])
+    for (const entry of [tool, `.bin/${tool}`])
+      symlinkSync(join(root, "node_modules", entry), join(modules, entry));
+  return { VITEST_FS_MODULE_CACHE_PATH: join(modules, ".vitest-cache") };
+}
+
 test("a deleted tracked prompt file runs the text ceiling test", (t) => {
   const repo = gitRepo(t, {
     ".bkit/core/prompts/a.md": "hello\n",
@@ -1044,7 +1058,7 @@ test("a test reported by related is left out of named", (t) => {
       "",
     ].join("\n"),
   });
-  symlinkSync(join(root, "node_modules"), join(repo, "node_modules"));
+  const toolEnv = linkGateTools(repo);
   for (const file of [
     "scripts/gate/bkit-gate-changed.mjs",
     "scripts/ci/bkit-test-file.mjs",
@@ -1062,7 +1076,7 @@ test("a test reported by related is left out of named", (t) => {
   const res = spawnSync(process.execPath, ["scripts/gate/bkit-gate-changed.mjs", "thing.js"], {
     cwd: repo,
     encoding: "utf-8",
-    env: { ...env, BKIT_TEST_REPORT_DIR: "", RUN_LOG: runLog },
+    env: { ...env, ...toolEnv, BKIT_TEST_REPORT_DIR: "", RUN_LOG: runLog },
   });
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.equal(readFileSync(runLog, "utf-8"), "run\n", res.stdout + res.stderr);
@@ -1332,7 +1346,7 @@ function gateWithInstalledVitest(t, gate, files, changed) {
     "package.json": JSON.stringify({ type: "module" }),
     ...files,
   });
-  symlinkSync(join(root, "node_modules"), join(repo, "node_modules"));
+  const toolEnv = linkGateTools(repo);
   for (const [from, to] of gate.copies) {
     mkdirSync(join(repo, to, ".."), { recursive: true });
     copyFileSync(join(root, from), join(repo, to));
@@ -1341,7 +1355,7 @@ function gateWithInstalledVitest(t, gate, files, changed) {
   const res = spawnSync(process.execPath, [gate.script, changed], {
     cwd: repo,
     encoding: "utf-8",
-    env: { ...env, BKIT_TEST_REPORT_DIR: "" },
+    env: { ...env, ...toolEnv, BKIT_TEST_REPORT_DIR: "" },
   });
   return { status: res.status, out: res.stdout + res.stderr };
 }
