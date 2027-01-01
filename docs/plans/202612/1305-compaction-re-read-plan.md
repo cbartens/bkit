@@ -178,6 +178,8 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 ## Alternative Approaches & Recommendations
 
 - **Smallest approach, taken:** change the fixed text in the two hook parts, which reaches Claude, Codex and OpenCode with no new state. It leaves out Cursor and Antigravity, which get no message after a compaction. It gives up certainty when the summary does not say which run the chat was on. `Decision order` step 1: the owner's scope decision of 1 January 2027 (#1441).
+  - Suggestion, verbatim from #1305 `Smallest fix`: "This issue is the smallest fix: add fixed text to the shared after-compaction message. It reaches Claude, Codex and OpenCode with no new state. It leaves out naming the exact files, and it leaves out Cursor and Antigravity. It gives up certainty when the summary does not say which run the chat was on."
+  - Suggestion, verbatim from #1305 `How it was found`: "The workflow-file gap was seen on a real run: the build worker for [#1127 — Build agents read matched skills by path; ship flags keepers](https://github.com/cbartens/bkit/issues/1127) in the managed run of 2026-12-24, measured from its Claude chat log."
 - **Stopping the message after the workflow file (Q2 B):** not recommended. Step 1: the owner's decision `1305-reread-rules-workflow-then-run-record` includes the place-finding step.
 - **Re-reading the run's input file as well:** rejected. Step 1: the same decision leaves it out. Mostly subagents read that file, and it is large.
 - **Naming the run's exact files in the message:** rejected. Step 1: the owner's decision `1305-compaction-message-stays-fixed-text`.
@@ -248,10 +250,10 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
 | Index | `.agents/docs.md` | yes | `.agents/docs.md` § Universal Documents, § Project Documents | covered | None. |
-| architecture | `docs/architecture.md` | yes — shared hook parts | `docs/architecture.md` § File placement ("Shared hook source and host-specific hook drivers") | covered | None: no new file. |
-| technology | `docs/technology.md` | yes — Vitest | `docs/technology.md` § Stack, § Conventions ("Test placement") | covered | None: no new library. |
-| security | `docs/security.md` | yes — agent hooks | `docs/security.md` § Trust boundaries ("CLI and project hooks") | covered | None: only constant text changes. |
-| testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Which tier does a behaviour need?, § Test first, § Runner configuration (`tests/experiments/hooks/`), § Key test files | covered | Task 17 updates two Key test files rows. |
+| architecture | `docs/architecture.md` | yes — shared hook parts | `docs/architecture.md` § File placement ("Shared hook source and host-specific hook drivers") | covered | None: no new file. Task 5 reads it. |
+| technology | `docs/technology.md` | yes — Vitest | `docs/technology.md` § Stack, § Conventions ("Test placement") | covered | None: no new library. Task 5 reads it. |
+| security | `docs/security.md` | yes — agent hooks | `docs/security.md` § Trust boundaries ("CLI and project hooks") | covered | None: only constant text changes. Task 5 reads it. |
+| testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Which tier does a behaviour need?, § Test first, § Runner configuration (`tests/experiments/hooks/`), § Key test files | covered | None. Tasks 1 and 5 read it, and Task 17 updates two Key test files rows. |
 | host facts | `.bkit/core/.bkit/providers.md` | yes — the one home for host routes | § Rules-read advisory, § ReadGuard, § Context compaction | covered | Tasks 1 and 16 update § Rules-read advisory and § Context compaction. |
 | observability, data schema, deployments, design, noise, setup | `docs/observability.md`, `docs/data-schema.md`, `docs/deployments.md`, `docs/design.md`, `docs/noise.md`, `docs/setup.md` | no — no log line, stored data, release, UI, alert or setup change | none | none | None. |
 
@@ -370,6 +372,8 @@ Build order: the live check of the text, then the text itself with its tests, th
 - [ ] **TASK 5:** The wider fixed message in both hook parts (WS-2, WS-3)
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, § Test first
   - **READ:** `docs/security.md`: § Trust boundaries ("CLI and project hooks")
+  - **READ:** `docs/architecture.md`: § File placement ("Shared hook source and host-specific hook drivers")
+  - **READ:** `docs/technology.md`: § Conventions ("Test placement")
   - **UPDATE:** `RULES_COMPACT_ADVISORY` in `.bkit/core/hooks/session-rules-advisory.js`: the Q2 A text, as one double-quoted literal
   - **UPDATE:** `BKIT_RULES_COMPACT_ADVISORY` in `.bkit/core/hooks/preflight-rules.sh`: the same text, as one single-quoted literal
   - **UPDATE:** `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts`: the case below, in `describe("the shared rules-read advisory")`
