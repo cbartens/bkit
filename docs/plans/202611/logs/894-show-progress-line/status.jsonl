@@ -95,3 +95,9 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:40Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"3ad54b06c38016ff9b62c3c39aa0229f00fe91042d5ad6aa33959a24ab392bc0","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8280012513","at":"2027-01-01T11:30:41Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T11:30:41Z","parentSha":"c7351bc1518fe551d5e5ca87a552405cb6c26c7c","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-decision-1-1.md"],"attempt":1,"route":"plan"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:43Z","noun":"branches","verb":"anchor-read","flags":["file","field","against-dev-base"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:31:07Z","noun":"tasks","verb":"currency","flags":["plan","base","against","json"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:32:19Z","noun":"steps","verb":"verdict","flags":["file","field"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:32:29Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-current/-/1/comment","hash":"65dbb426c6838467cf9cad7affa7a7ea88cb52d5df5ebe0fa7351f2d756e1277","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8280043175","at":"2027-01-01T11:32:30Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-current","status":"DONE","at":"2027-01-01T11:32:30Z","parentSha":"69583619e222f3986e6326c7ee2138fef47959e6","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-current.md"],"verdict":"PASS","attempt":1}
