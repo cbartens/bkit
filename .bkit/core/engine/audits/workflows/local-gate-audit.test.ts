@@ -274,7 +274,6 @@ const GATE_CALLERS: ReadonlyArray<readonly [string, string]> = [
   [".bkit/templates/.husky/pre-push", "bkit ci push-gate --gate=bkit:gate:min"],
   // Agent steps check their own change through `bkit tests changed`, which runs
   // `bkit:gate:changed` when declared and the named fallback gate otherwise.
-  [".bkit/core/prompts/bkit-build-plan-tasks.md", "--fallback=bkit:gate:static`"],
   [".bkit/core/prompts/bkit-build-plan-gaps-remediate.md", "--fallback=bkit:gate:static-unit`"],
   [".bkit/core/prompts/bkit-debug-failure-remediate.md", "--fallback=bkit:gate:static-unit`"],
   [".bkit/core/prompts/bkit-debug-failure-soak.md", "--fallback=bkit:gate:static-unit`"],
@@ -305,7 +304,8 @@ const validTimer = (text: string) => {
 
 const ordered = (body: string) => {
   const process = body.slice(body.indexOf("**Process:**"));
-  const checks = process.indexOf("tests changed");
+  // The gap fixer runs `bkit tests changed`; the code helper runs its own checks.
+  const checks = process.search(/Run `bkit tests changed |Run your tasks' `TEST FIRST` files/);
   const final = [...process.matchAll(/set `Verdict`/gi)].at(-1)?.index ?? -1;
   const stop = process.lastIndexOf("STOP");
   return (
@@ -343,12 +343,14 @@ describe("bkit-local-gate-audit (#437)", () => {
       expect(dispatch).toMatch(/(?:Helper|helper)[^\n]*(?:identity|who|name)/);
       expect(dispatch).toContain(observedName);
     }
+    const gaps = fs.readFileSync(
+      path.join(PROMPTS_DIR, "bkit-build-plan-gaps-remediate.md"),
+      "utf8",
+    );
+    expect(gaps).toMatch(/tests changed[^\n]*--who=/);
+    expect(gaps.match(/tests changed[^\n]*--who="?(\{[A-Z_]+\})/)?.[1]).toBe(observedName);
     for (const prompt of ["bkit-build-plan-tasks.md", "bkit-build-plan-gaps-remediate.md"]) {
       const source = fs.readFileSync(path.join(PROMPTS_DIR, prompt), "utf8");
-      expect(source, prompt).toMatch(/tests changed[^\n]*--who=/);
-      expect(source.match(/tests changed[^\n]*--who="?(\{[A-Z_]+\})/)?.[1], prompt).toBe(
-        observedName,
-      );
       const generator = source.match(/LOCAL_STACK_LOCK_WHO="(\{[A-Z_]+\})" pnpm bkit:generate/);
       expect(generator?.[1], prompt).toBe(observedName);
       expect(source, prompt).toMatch(/(?:supplied|Context)[^\n]*(?:identity|who|name)/);
@@ -442,7 +444,7 @@ describe("bkit-local-gate-audit (#437)", () => {
 
   it("every prompt that runs bkit tests changed routes exit 81 to a re-run of the command", () => {
     const callers = GATE_CALLERS.filter(([, call]) => call.startsWith("--fallback=bkit:gate:"));
-    expect(callers).toHaveLength(4);
+    expect(callers).toHaveLength(3);
     for (const [rel, call] of callers) {
       const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
       const steps = body.split(/\n(?=\d+\. )/);
@@ -451,6 +453,107 @@ describe("bkit-local-gate-audit (#437)", () => {
       expect(step, rel).toMatch(/\btests changed\b/);
       expect(step, rel).toMatch(/(?:exit(?:s)?|exit code)\s+`?81\b/i);
       expect(step, rel).toMatch(/(?:re-run|rerun|run (?:it|the command|that command) again)/i);
+    }
+  });
+
+  it("the code helper checks its own files and starts no gate", () => {
+    const name = "bkit-build-plan-tasks";
+    for (const rel of [
+      `.bkit/core/prompts/${name}.md`,
+      `.claude/agents/${name}.md`,
+      `.cursor/agents/${name}.md`,
+      `.opencode/agents/${name}.md`,
+      `.codex/agents/${name}.toml`,
+      `.agents/plugins/bkit/agents/${name}.md`,
+    ]) {
+      const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+      expect(body, rel).not.toContain("bkit:gate:static");
+      const steps = body.slice(body.indexOf("**Process:**"));
+      // `bkit tests changed` may be named only to forbid it.
+      for (const line of steps.split("\n").filter((l) => l.includes("tests changed")))
+        expect(line, rel).toMatch(/NEVER/);
+      expect(steps, rel).toMatch(/`TEST FIRST` (?:test )?files/);
+      expect(steps, rel).toContain("bkit:lint:file");
+      expect(steps, rel).toMatch(/type[ -]?check/i);
+      expect(steps, rel).toContain("RUN — {command}");
+      expect(steps, rel).toMatch(/NEVER hand back[^\n]*(?:alive|running|runs)/i);
+      for (const verdict of ["PASS", "FAIL"]) {
+        const line = steps.split("\n").find((l) => l.trim().startsWith(`- \`${verdict}\` =`));
+        expect(line, `${rel}: no ${verdict} line`).toBeDefined();
+        expect(line, `${rel}: ${verdict}`).toMatch(/\btests?\b/i);
+      }
+    }
+  });
+
+  it("every fixing helper logs each run before it starts", () => {
+    const runLines = (name: string) => {
+      const body = fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), "utf-8");
+      const [steps, output] = body.slice(body.indexOf("**Process:**")).split("**Output format:**");
+      const lines = steps!.split("\n").filter((line) => line.includes("RUN — {command}"));
+      expect(lines.length, `${name}: no RUN log line`).toBeGreaterThan(0);
+      const text = lines.join("\n");
+      expect(text, name).toMatch(/before each run/i);
+      expect(text, name).toMatch(/again after exit `?81/i);
+      expect(output, `${name}: the log format names no RUN entry`).toContain("RUN — {command}");
+      return text;
+    };
+    runLines("bkit-debug-failure-remediate");
+    runLines("bkit-debug-failure-soak");
+    const fixer = runLines("bkit-build-plan-gaps-remediate");
+    expect(fixer).toContain("bkit:generate");
+    expect(fixer).toMatch(/group[^\n]*gate/i);
+    expect(fixer).toMatch(/holistic gate/i);
+  });
+
+  it("the code helper sets a report path for each single-file test run", () => {
+    const name = "bkit-build-plan-tasks";
+    const command = 'BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file {file}';
+    for (const rel of [
+      `.bkit/core/prompts/${name}.md`,
+      `.claude/agents/${name}.md`,
+      `.cursor/agents/${name}.md`,
+      `.opencode/agents/${name}.md`,
+      `.codex/agents/${name}.toml`,
+      `.agents/plugins/bkit/agents/${name}.md`,
+    ]) {
+      const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+      const steps = body.slice(body.indexOf("**Process:**")).split("**Output format:**")[0]!;
+      const lines = steps.split("\n").filter((line) => line.includes("bkit:test:file"));
+      expect(lines.length, `${rel}: no single-file test step`).toBeGreaterThan(0);
+      // Without a report path, the shipped Vitest example writes its report over the test file.
+      for (const line of lines) expect(line, rel).toContain(command);
+    }
+  });
+
+  it("every run log line leaves out environment values", () => {
+    const line = "`RUN — {command}` without secret values to the log with Bash `echo '…'>>`";
+    // Each prompt and its installed agent names; the gap fixer also ships a raised-limit copy.
+    for (const [name, ...copies] of [
+      ["bkit-build-plan-tasks", "bkit-build-plan-tasks"],
+      [
+        "bkit-build-plan-gaps-remediate",
+        "bkit-build-plan-gaps-remediate",
+        "bkit-build-plan-gaps-remediate-raised",
+      ],
+      ["bkit-debug-failure-remediate", "bkit-debug-failure-remediate"],
+      ["bkit-debug-failure-soak", "bkit-debug-failure-soak"],
+    ]) {
+      for (const rel of [
+        `.bkit/core/prompts/${name}.md`,
+        ...copies.flatMap((copy) => [
+          `.claude/agents/${copy}.md`,
+          `.cursor/agents/${copy}.md`,
+          `.opencode/agents/${copy}.md`,
+          `.codex/agents/${copy}.toml`,
+          `.agents/plugins/bkit/agents/${copy}.md`,
+        ]),
+      ]) {
+        const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+        const asks = body.split("\n").filter((text) => text.includes("append `RUN — {command}`"));
+        expect(asks.length, `${rel}: no RUN log line`).toBeGreaterThan(0);
+        // Single quotes keep the shell from filling a value into the committed report.
+        for (const ask of asks) expect(ask, rel).toContain(line);
+      }
     }
   });
 

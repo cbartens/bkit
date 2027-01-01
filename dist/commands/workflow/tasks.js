@@ -9,8 +9,9 @@
 //
 // `open` reads the execute log for the group's `DONE` / `BLOCKED` lines; `currency`
 // matches each task's `CREATE` / `READ` / `UPDATE` / `DELETE` paths and symbols against
-// `{base}...{against}` and prints the matched paths, needles and diff hunks — the
-// mechanical half of the plan-currency judgement, which stays with the agent.
+// `{base}...{against}` and prints each task's matched paths and needles, then each
+// matched path's diff hunks once under `files` — the mechanical half of the
+// plan-currency judgement, which stays with the agent.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseJson } from "../../shared/json.js";
@@ -748,7 +749,7 @@ export const tasksCommand = {
             },
         },
         currency: {
-            summary: "Print each task whose CREATE / READ / UPDATE / DELETE paths or symbols moved between --base and --against, with its matched paths, needles and diff hunks (run logs under docs/plans/*/logs/ are left out); exit 0 (including no match), 1 a plan with no task blocks, 2 a bad plan.",
+            summary: "Print each task whose CREATE / READ / UPDATE / DELETE paths or symbols moved between --base and --against, with its matched paths and needles, then the diff hunks of each matched path once under `files` (run logs under docs/plans/*/logs/ are left out); exit 0 (including no match), 1 a plan with no task blocks, 2 a bad plan.",
             use: "by-hand",
             flags: [
                 {
@@ -772,7 +773,8 @@ export const tasksCommand = {
                 plan: "the plan file read, as given",
                 base: "the commit the plan was written against",
                 against: "the commit landed changes were judged on",
-                tasks: "each matched task ({task, group, paths, needles, hunks}): the changed paths and the needles that moved, and the diff over those paths only",
+                tasks: "each matched task ({task, group, paths, needles}): the changed paths and the needles that moved",
+                files: "each matched path ({path, hunks}) once: its diff, which every task naming it shares",
             },
             exitCodes: {
                 [EXIT_DIFF_FAILED]: "--base or --against does not resolve, or git diff failed",
@@ -842,20 +844,17 @@ export const tasksCommand = {
                         : [...new Set(needles.flatMap((needle) => needleMoves(needle)))].sort();
                     if (matched.length === 0)
                         continue;
-                    const diff = runGit(top, ["diff", "--no-renames", range, "--", ...matched]);
+                    tasks.push({ task: task.task, group: task.group, paths: matched, needles });
+                }
+                const files = [...new Set(tasks.flatMap((t) => t.paths))].sort().map((file) => {
+                    const diff = runGit(top, ["diff", "--no-renames", range, "--", file]);
                     if (!diff.ok)
                         throw new CommandError(EXIT_DIFF_FAILED, `git diff ${range} failed: ${diff.stderr}`);
-                    tasks.push({
-                        task: task.task,
-                        group: task.group,
-                        paths: matched,
-                        needles,
-                        hunks: diff.stdout === "" ? [] : diff.stdout.split("\n"),
-                    });
-                }
+                    return { path: file, hunks: diff.stdout === "" ? [] : diff.stdout.split("\n") };
+                });
                 for (const t of tasks)
                     ctx.log(`TASK ${t.task}: ${t.paths.join(", ")}`);
-                ctx.emit({ plan: planArg, base, against, tasks });
+                ctx.emit({ plan: planArg, base, against, tasks, files });
                 return EXIT.OK;
             },
         },

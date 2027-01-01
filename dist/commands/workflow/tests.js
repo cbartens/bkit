@@ -26,7 +26,7 @@ import { clampLogPath } from "../../ledgers/clamp-log.js";
 import { COMPACT_LEDGERS } from "../../ledgers/compact.js";
 import { fold, normalizeEvent } from "../../ledgers/telemetry.js";
 import { appendLine, createExclusive, statusTimestamp, validateCiSelection, testRunProblem, tsCompare, } from "../../ledgers/status.js";
-import { CommandError, EXIT, classifyLockOutcome, git, outboxRel, outboxRoot, runGit, wholeNumber, } from "../lib.js";
+import { CommandError, EXIT, classifyLockOutcome, git, lstatIfThere, outboxRel, outboxRoot, runGit, wholeNumber, } from "../lib.js";
 import { parseJson } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
 import { readPackageJson } from "../../shared/package-json.js";
@@ -1935,7 +1935,9 @@ function helperObservation(value) {
     return { state: "unknown", identity: null };
 }
 function progressSnapshot(value) {
-    if (!progressRecord(value) || value.schema !== 1)
+    if (!progressRecord(value) || value.schema !== 2)
+        return false;
+    if (value.activity !== null && (typeof value.activity !== "string" || !value.activity))
         return false;
     for (const key of ["who", "checkout", "invocation", "host", "clock"]) {
         if (typeof value[key] !== "string" || value[key].length === 0)
@@ -1947,39 +1949,47 @@ function progressSnapshot(value) {
         "nowMs",
         "creditedWaitMs",
         "chargedMs",
+        "extendedMs",
         "remainingMs",
     ]) {
         if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0)
             return false;
     }
-    const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, remainingMs } = value;
+    const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, extendedMs, remainingMs } = value;
     if (typeof budgetMs !== "number" ||
         typeof startedMs !== "number" ||
         typeof nowMs !== "number" ||
         typeof creditedWaitMs !== "number" ||
         typeof chargedMs !== "number" ||
+        typeof extendedMs !== "number" ||
         typeof remainingMs !== "number")
         return false;
     return (budgetMs > 0 &&
         nowMs >= startedMs &&
-        Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs) < 0.01 &&
+        Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs - extendedMs) < 0.01 &&
         remainingMs === Math.max(0, budgetMs - chargedMs) &&
         helperObservation(value).state === value.state &&
         (value.state !== "waiting" || waitIdentity(value.identity)));
 }
-/** Charge every interval except two observations of the same verified waiting instance. */
+/**
+ * Charge every interval except two observations of the same verified waiting instance.
+ * A changed fingerprint or a running test gives all charged time back, unless the budget
+ * had already run out.
+ */
 export function helperProgressBudget(input) {
-    const { previous, observation, nowMs, ...scope } = input;
+    const { previous, observation, nowMs, activity = null, ...scope } = input;
     const current = helperObservation(observation);
     const validClock = Number.isFinite(nowMs) && nowMs >= 0 && scope.clock.length > 0;
     const base = {
-        schema: 1,
+        schema: 2,
+        activity,
         ...scope,
         ...current,
         startedMs: validClock ? nowMs : 0,
         nowMs: validClock ? nowMs : 0,
         creditedWaitMs: 0,
         chargedMs: 0,
+        extendedMs: 0,
         remainingMs: scope.budgetMs,
     };
     if (validClock && previous === null)
@@ -2011,12 +2021,17 @@ export function helperProgressBudget(input) {
         current.identity.ticket === previous.identity.ticket;
     const interval = nowMs - previous.nowMs;
     const creditedWaitMs = previous.creditedWaitMs + (continuous ? interval : 0);
-    const chargedMs = previous.chargedMs + (continuous ? 0 : interval);
+    const charged = previous.chargedMs + (continuous ? 0 : interval);
+    const changed = activity !== null && previous.activity !== null && activity !== previous.activity;
+    const restored = previous.remainingMs > 0 && (changed || current.state === "running");
+    const chargedMs = restored ? 0 : charged;
     return {
         ...base,
+        activity: activity ?? previous.activity,
         startedMs: previous.startedMs,
         creditedWaitMs,
         chargedMs,
+        extendedMs: previous.extendedMs + (restored ? charged : 0),
         remainingMs: Math.max(0, scope.budgetMs - chargedMs),
     };
 }
@@ -2045,6 +2060,57 @@ function observeHelper(who, checkout, log) {
     if (matches.length > 1)
         return { state: "ambiguous", identity: null };
     return helperObservation(matches[0]);
+}
+/** Records the engine writes on its own, which show no progress of a helper. */
+const ENGINE_RECORDS = [
+    /^docs\/plans\/(?:.*\/)?(?:status\.jsonl|\.lock)$/,
+    /^\.bkit\/[^/]+\.jsonl$/,
+];
+/** The bytes a helper progress snapshot starts with. */
+const SNAPSHOT_MARKER = Buffer.from('{"kind":"bkit-helper-progress",');
+/** Whether the regular file at `file` starts with the marker; no further byte is read. */
+function isHelperSnapshot(file, log) {
+    let descriptor;
+    try {
+        descriptor = fs.openSync(file, "r");
+        const head = Buffer.alloc(SNAPSHOT_MARKER.length);
+        const length = fs.readSync(descriptor, head, 0, head.length, 0);
+        return length === head.length && head.equals(SNAPSHOT_MARKER);
+    }
+    catch (error) {
+        log(`counting ${file} as helper activity: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
+    }
+    finally {
+        if (descriptor !== undefined)
+            fs.closeSync(descriptor);
+    }
+}
+/**
+ * `HEAD` plus the path, size and modification time of every changed or untracked file
+ * that git does not ignore in `checkout`, hashed, without any helper progress snapshot;
+ * null when git cannot read them.
+ */
+function helperActivity(checkout, snapshot, log) {
+    const top = git(checkout, ["rev-parse", "--show-toplevel"]);
+    const head = top && git(top, ["rev-parse", "-q", "--verify", "HEAD"]);
+    const edited = top && git(top, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]);
+    const untracked = top && git(top, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    if (!top || head === null || edited === null || untracked === null) {
+        log(`no helper activity readable: git cannot read ${checkout}`);
+        return null;
+    }
+    const own = path.relative(top, snapshot);
+    const hash = createHash("sha256").update(head);
+    for (const file of [...new Set(`${edited}\0${untracked}`.split("\0"))].sort()) {
+        if (!file || file === own || ENGINE_RECORDS.some((record) => record.test(file)))
+            continue;
+        const stat = lstatIfThere(path.join(top, file));
+        if (stat?.isFile() && isHelperSnapshot(path.join(top, file), log))
+            continue;
+        hash.update(`\0${file}\0${stat ? `${stat.size} ${stat.mtimeMs}` : "gone"}`);
+    }
+    return hash.digest("hex");
 }
 function helperClock(log) {
     try {
@@ -2105,7 +2171,7 @@ export const testsCommand = {
         changed: testsChangedVerb,
         jump: testsJumpVerb,
         progress: {
-            summary: "Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits.",
+            summary: "Observe one helper and charge its fallback budget, excluding continuously verified tests-lock waits; a changed checkout or a running test restores an unspent budget.",
             use: "by-hand",
             flags: [
                 { name: "who", type: "string", required: true, help: "exact gate run name" },
@@ -2134,6 +2200,7 @@ export const testsCommand = {
                 state: "waiting, held, running, ambiguous or unknown for this helper",
                 creditedWaitMs: "continuously verified waiting milliseconds excluded from the fallback budget",
                 chargedMs: "elapsed milliseconds charged to the fallback budget",
+                extendedMs: "charged milliseconds given back for changed files or a running test",
                 remainingMs: "remaining charged fallback budget in milliseconds",
             },
             run: async (ctx) => {
@@ -2169,6 +2236,7 @@ export const testsCommand = {
                         invocation,
                         budgetMs,
                         observation,
+                        activity: helperActivity(checkout, file, ctx.log),
                         host: os.hostname(),
                         clock: helperClock(ctx.log),
                         nowMs: Number(process.hrtime.bigint()) / 1e6,

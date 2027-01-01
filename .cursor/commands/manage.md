@@ -575,7 +575,7 @@ Each item routes around a current engine gap:
   - Append your latest `Progress:` line verbatim to each `Build {N}:` message.
   - Run `--by=owner` only when the owner typed the answer in your chat. **If** it is refused → tell the manager, who reads your chat and records it. NEVER run an owner-only override.
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
-  - Give background helpers a 20-minute timer and one retry. Give the workflow's own gate and `steps finish` commands no kill timer.
+  - Give background helpers a 20-minute budget (one retry): before the helper starts and at each check, run the `bkit tests progress` command in `.bkit/workflows.md` § Helper fallback accounting with `--budget-ms=1200000`. After each check, set the next one at most `remainingMs` later. Stop one only at `remainingMs` 0. Give the workflow's own gate and `steps finish` commands no kill timer.
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.
   - Start each test run once, and check on it instead of starting another.
   - **If** a gate is red only from timeouts → rerun it once before a fix round.
