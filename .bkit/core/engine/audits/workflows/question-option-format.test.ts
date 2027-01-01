@@ -708,11 +708,30 @@ describe("question option format: the build Decision Pause in the shared shape",
   });
 });
 
+/** The question `workflows start` asks for `prompt` in a fresh repo. */
+async function startAsks(
+  phase: string,
+  prompt: string,
+  kind: string,
+  prepare: (repo: ReturnType<typeof startRepo>) => void = () => {},
+): Promise<string> {
+  const repo = startRepo();
+  prepare(repo);
+  const result = await repo.session(phase, prompt).start();
+  expect(result.code, result.err).toBe(0);
+  expect(result.json).toMatchObject({ route: "ask", askKind: kind });
+  return String(result.json.question);
+}
+
+const branchAsk = () =>
+  startAsks("debug", "/bkit-debug #101 feat/101-one feat/101-two", "branch-select", (repo) => {
+    repo.branch("feat/101-one");
+    repo.branch("feat/101-two");
+  });
+
 describe("question option format: the debug questions in the shared shape", () => {
   const loop = () => numberedStep(section(workflow("bkit-debug"), /Loop Question/), 3);
-  const step1 = () => section(workflow("bkit-debug"), /Step 1 — Start Workflow/);
-  const step2 = () => section(workflow("bkit-debug"), /Step 2 — Worktree Setup/);
-  const branchQuestion = () => bulletFrom(step1(), /Q1 — Branch/, 0) || step1();
+  const step2 = () => section(workflow("bkit-debug"), /Step 2 — Prepare Input/);
 
   /** The `show` lines `decisions counts --loop=` prints for a soak loop with the given attempt. */
   const loopShow = async (attempt: number) => {
@@ -758,8 +777,8 @@ describe("question option format: the debug questions in the shared shape", () =
     expect(stuck).toContain("**Q1 — Soak:** The fix attempts are used up.");
   });
 
-  it("bkit-debug: the branch check asks a formatted question", () => {
-    const text = step1();
+  it("bkit-debug: the branch check asks a formatted question", async () => {
+    const text = await branchAsk();
     expect(text).toContain("**Q1 — Branch:**");
     expect(text, "the branch route is still a bare STOP").not.toMatch(
       /Exit 3 or 8 → \*\*STOP\*\* with the missing or ambiguous branch/,
@@ -776,10 +795,10 @@ describe("question option format: the debug questions in the shared shape", () =
     expect(text).toContain("owner-pause --field=reason=decision");
   });
 
-  it("bkit-debug: the branch check and CI-run question show a Default if unanswered line", () => {
+  it("bkit-debug: the branch check and CI-run question show a Default if unanswered line", async () => {
     const fallback =
       "Default if unanswered: the run waits for you; the run stops when nobody can be asked";
-    expect(step1()).toContain(fallback);
+    expect(await branchAsk()).toContain(fallback);
     expect(step2()).toContain(fallback);
   });
 
@@ -801,15 +820,15 @@ describe("question option format: the debug questions in the shared shape", () =
     );
   });
 
-  it("bkit-debug: every question message ends with the reply line its point uses", () => {
-    const step1Text = step1();
-    expect(step1Text).toContain(
+  it("bkit-debug: every question message ends with the reply line its point uses", async () => {
+    const branchQuestion = await branchAsk();
+    expect(branchQuestion).toContain(
       'Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.',
     );
     expect(step2()).toContain(
       'Reply with a letter per question. "stop" ends here with a handover; the next run resumes here.',
     );
-    expect(branchQuestion()).not.toContain('or "yes" to take every recommendation');
+    expect(branchQuestion).not.toContain('or "yes" to take every recommendation');
     expect(step2()).not.toContain('or "yes" to take every recommendation');
     expect(loop()).toContain(
       'Reply with a letter per question, or "yes" to take every recommendation.',
@@ -996,7 +1015,7 @@ describe("question option format: tool-first presentation, fallback and overflow
       {
         label: "bkit-debug Step 2 CI run",
         text: bulletFrom(
-          section(workflow("bkit-debug"), /Step 2 — Worktree Setup/),
+          section(workflow("bkit-debug"), /Step 2 — Prepare Input/),
           /\*\*If\*\* exit 8 or 82/,
           3,
         ),
@@ -1076,29 +1095,26 @@ describe("question option format: tool-first presentation, fallback and overflow
 });
 
 describe("question option format: the Step 1 issue-and-branch stops in the shared shape", () => {
-  const step1 = (name: string) => section(workflow(name), /Step 1/);
   const SLUG_WORKFLOWS = ["bkit-design", "bkit-plan", "bkit-build", "bkit-ship"];
   const BARE_NUMBER_WORKFLOWS = ["bkit-build", "bkit-ship"];
+  const phaseOf = (name: string) => name.replace(/^bkit-/, "");
+  const issueAsk = (name: string) =>
+    startAsks(phaseOf(name), `/${name} #101 #102`, "issue-ambiguous");
 
-  it("every workflow's Step 1 ambiguous-issue stop asks a formatted question", () => {
+  it("every workflow's Step 1 ambiguous-issue stop asks a formatted question", async () => {
     for (const name of PHASE_WORKFLOWS) {
-      const text = step1(name);
+      const text = await issueAsk(name);
       expect(text, `${name}: no Q1 — Issue question`).toContain("**Q1 — Issue:**");
-      expect(text, `${name}: no Use {issue} option`).toContain(
-        "Use {issue} — the run works on {issue}",
-      );
+      expect(text, `${name}: no Use {issue} option`).toContain("Use #101 — the run works on #101");
       expect(text, `${name}: no Stop option`).toContain(
         "Stop — nothing changes; the run can be started again",
       );
-      expect(text, `${name}: the exit 8 route is still a bare STOP`).not.toMatch(
-        /exit 8 → \*\*STOP\*\*; tell the user the prompt names more than one issue/,
-      );
     }
-  });
+  }, 300_000);
 
-  it("every workflow's Step 1 issue question shows Recommended: none and a Default if unanswered line", () => {
+  it("every workflow's Step 1 issue question shows Recommended: none and a Default if unanswered line", async () => {
     for (const name of PHASE_WORKFLOWS) {
-      const text = step1(name);
+      const text = await issueAsk(name);
       expect(text, `${name}: no Recommended: none`).toContain(
         "Recommended: none — only you know which issue you meant",
       );
@@ -1106,35 +1122,31 @@ describe("question option format: the Step 1 issue-and-branch stops in the share
         "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
       );
     }
-  });
+  }, 300_000);
 
-  it("every workflow's Step 1 slug and bare-number stops show the Action needed line", () => {
+  it("every workflow's Step 1 slug and bare-number stops show the Action needed line", async () => {
     for (const name of SLUG_WORKFLOWS) {
-      const text = step1(name);
-      expect(text, `${name}: no slug Action needed line`).toContain(
-        '**Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue".',
-      );
-      expect(text, `${name}: the exit 3 route is still a bare STOP`).not.toContain(
-        "tell the user to rename `BRANCH`",
+      const text = await startAsks(phaseOf(name), `/${name}`, "branch-rename", (repo) => {
+        git(repo.cwd, "checkout", "-q", "-b", "feat/Bad_Slug");
+      });
+      expect(text, `${name}: no slug Action needed line`).toBe(
+        '**Action needed — Branch name:** rename feat/Bad_Slug to feat/{lowercase-slug}, or name an issue. Then say "continue".',
       );
     }
     for (const name of BARE_NUMBER_WORKFLOWS) {
-      const text = step1(name);
-      expect(text, `${name}: no bare-number Action needed line`).toContain(
-        '**Action needed — Issue reference:** name the issue as `#N`, its key or its URL. Then say "continue".',
-      );
-      expect(text, `${name}: the exit 9 route is still a bare STOP`).not.toContain(
-        "the prompt holds only a bare number and to name the issue",
+      const text = await startAsks(phaseOf(name), `/${name} 101`, "issue-reference");
+      expect(text, `${name}: no bare-number Action needed line`).toBe(
+        '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".',
       );
     }
-  });
+  }, 300_000);
 
   it("the Step 1 issue question re-runs fids parse on the owner's answer file", () => {
     for (const name of PHASE_WORKFLOWS) {
-      const text = step1(name);
+      const text = section(workflow(name), /Step 1/);
       expect(text, `${name}: no owner-answer.md write`).toContain("{SESSION_DIR}/owner-answer.md");
-      expect(text, `${name}: no fids parse re-run on the answer file`).toContain(
-        'fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"',
+      expect(text, `${name}: the reply is not passed back`).toContain(
+        '--answer-file="{SESSION_DIR}/owner-answer.md"',
       );
     }
   });

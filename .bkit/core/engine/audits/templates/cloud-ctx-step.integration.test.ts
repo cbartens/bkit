@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { requireTsx } from "../../../../../vitest.tsx-bin";
+import { openRun } from "../../commands/workflow/workflows";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const TEMPLATE_PATH = path.join(REPO_ROOT, ".bkit/templates/.github/workflows/bkit-cloud.yml");
@@ -1932,21 +1933,13 @@ describe.skipIf(!hasTools)("bkit-cloud.yml waiting-question gate and build resum
     expect(parsedAuto.mode).toBe("BRIEF");
     expect(parsedAuto.issueId).toBe(ISSUE);
 
-    const startRes = runBkitCli(worktreeDir, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${FID}`,
-      `--month=${MONTH}`,
-      "--json",
-    ]);
-    expect(startRes.status, startRes.stderr).toBe(0);
-    const started = JSON.parse(startRes.stdout) as {
-      file: string;
-      resumed: boolean;
-      run: number;
-      openDecision: { file: string } | null;
-    };
+    const started = openRun({
+      cwd: worktreeDir,
+      workflow: "build",
+      fid: FID,
+      month: MONTH,
+      log: () => undefined,
+    });
     expect(started.resumed).toBe(true);
     expect(started.run).toBe(1);
     expect(fs.realpathSync(started.file)).toBe(

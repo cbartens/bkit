@@ -16,6 +16,7 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import { newRecord, readRecord, removeRecord, writeRecord } from "./ledgers";
+import { openRun } from "./workflows";
 
 useGateRunner();
 
@@ -116,17 +117,7 @@ async function startRun(cwd: string) {
     `--fid=${FID}`,
     `--month=${MONTH}`,
   );
-  const start = await bkit(
-    cwd,
-    "workflows",
-    "start",
-    "--workflow=debug",
-    `--fid=${FID}`,
-    `--month=${MONTH}`,
-    "--lock-held",
-    `--token=${lock.json.token}`,
-  );
-  expect(start.code).toBe(0);
+  openRun({ cwd, workflow: "debug", fid: FID, month: MONTH, log: () => undefined });
   write(cwd, `${LOGS}/verify-1.md`, "Verdict: PASS\nFailures: 0\n\n<!-- verdict:end -->\n");
   return { setup, token: lock.json.token as string };
 }

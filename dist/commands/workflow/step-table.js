@@ -12,7 +12,7 @@ import { CONFIG_DEFAULTS } from "../../shared/settings.js";
 export const WORKFLOW_STEPS = {
     plan: [
         { step: "plan-start-workflow", number: 1, title: "Start Workflow", setup: true },
-        { step: "plan-worktree-setup", number: 2, title: "Worktree Setup", setup: true },
+        { step: "plan-prepare-input", number: 2, title: "Prepare Input", setup: true },
         { step: "plan-generate", number: 3, title: "Generate Plan" },
         { step: "plan-fetch-context", number: 4, title: "Fetch Context" },
         { step: "plan-review", number: 5, title: "Review Plan" },
@@ -22,7 +22,7 @@ export const WORKFLOW_STEPS = {
     ],
     design: [
         { step: "design-start-workflow", number: 1, title: "Start Workflow", setup: true },
-        { step: "design-worktree-setup", number: 2, title: "Worktree Setup", setup: true },
+        { step: "design-prepare-input", number: 2, title: "Prepare Input", setup: true },
         { step: "design-grill", number: 3, title: "Grill" },
         { step: "design-brainstorm-ideate", number: 4, title: "Brainstorm & Ideate" },
         { step: "design-generate", number: 5, title: "Generate Design" },
@@ -42,7 +42,7 @@ export const WORKFLOW_STEPS = {
     ],
     build: [
         { step: "build-start-workflow", number: 1, title: "Start Workflow", setup: true },
-        { step: "build-worktree-setup", number: 2, title: "Worktree Setup", setup: true },
+        { step: "build-prepare-input", number: 2, title: "Prepare Input", setup: true },
         { step: "build-branch-sync", number: 3, title: "Branch Sync" },
         // A converted plan is checked again: Step 4 runs its plan check once more.
         {
@@ -120,7 +120,7 @@ export const WORKFLOW_STEPS = {
     ],
     debug: [
         { step: "debug-start-workflow", number: 1, title: "Start Workflow", setup: true },
-        { step: "debug-worktree-setup", number: 2, title: "Worktree Setup", setup: true },
+        { step: "debug-prepare-input", number: 2, title: "Prepare Input", setup: true },
         // Run Tests routes on its own verdict, and every fix loops back to it.
         { step: "debug-run-tests", number: 3, title: "Run Tests", resumeAt: "debug-run-tests" },
         { step: "context-fetch", number: 4, title: "Fetch Context" },
@@ -146,15 +146,9 @@ export const WORKFLOW_STEPS = {
     ship: [
         { step: "ship-start-workflow", number: 1, title: "Start Workflow", setup: true },
         {
-            step: "ship-worktree-setup",
+            step: "ship-verify-pr",
             number: 2,
-            title: "Verify PR (Worktree Setup + Regression Guard)",
-            setup: true,
-        },
-        {
-            step: "ship-regression-guard",
-            number: 2,
-            title: "Verify PR (Worktree Setup + Regression Guard)",
+            title: "Verify PR",
             setup: true,
         },
         { number: 3, title: "Base Check" },

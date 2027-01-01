@@ -72,16 +72,13 @@ const workflowFiles = fs
 // Resolve FID: with an issue ID and nothing named, every phase reuses the feature
 // already logged for THAT issue, never the newest leftover `.lock` or newest bucket.
 const PHASES = ["bkit-build.md", "bkit-debug.md", "bkit-design.md", "bkit-plan.md", "bkit-ship.md"];
-const issueLookups = workflowFiles
-  .map((file) => ({
-    file: path.basename(file),
-    line: fs
-      .readFileSync(file, "utf-8")
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l.startsWith('"{BKIT}" fids resolve --prompt-file=')),
-  }))
-  .filter((x): x is { file: string; line: string } => x.line !== undefined);
+/** The FID lookup `workflows start` runs for an issue, as a command line per phase. */
+const issueLookups = PHASES.map((file) => ({
+  file,
+  line: `"{BKIT}" fids resolve --prompt-file="{SESSION_DIR}/prompt.md" --issue="{ISSUE_ID}" --title-file="{SESSION_DIR}/issue-facts.json" --workflow=${file.replace(/^bkit-|\.md$/g, "")}`,
+}));
+
+const readPhase = (file: string) => fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf-8");
 
 const HAS_ZSH = spawnSync("zsh", ["-c", "true"]).status === 0;
 
@@ -119,7 +116,10 @@ function runLookup(
 
 describe("Resolve FID — issue lookup reuses only that issue's feature", () => {
   it("every phase workflow carries the lookup", () => {
-    expect(issueLookups.map((l) => l.file).sort()).toEqual(PHASES);
+    for (const file of PHASES) {
+      const phase = file.replace(/^bkit-|\.md$/g, "");
+      expect(readPhase(file), file).toContain(`"{BKIT}" workflows start --workflow=${phase}`);
+    }
   });
 
   it.each(issueLookups)("$file: names issue 68's feature, not 680's or a locked one", (lookup) => {
@@ -166,29 +166,25 @@ describe("Resolve FID — issue lookup reuses only that issue's feature", () => 
 });
 
 describe("every phase takes its feature lock through bkit locks acquire", () => {
-  // The command owns the month bucket and the split-bucket refusal.
+  // `workflows start` takes it, and owns the month bucket and the split-bucket refusal.
   it.each(PHASES)("%s", (file) => {
-    const phase = file.replace(/^bkit-|\.md$/g, "");
-    const content = fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf-8");
-    expect(content).toMatch(
-      new RegExp(`"\\{BKIT\\}" locks acquire --kind=workflow --workflow=${phase} --fid=`),
-    );
+    const content = readPhase(file);
+    expect(content).toContain("`lockToken` as `LOCK_TOKEN`");
+    expect(content).not.toContain("locks acquire --kind=workflow");
   });
 });
 
 describe("a start refused by a live lock stops without the Failure Path", () => {
-  // `locks acquire` prints the route: `go` for a taken lock, `stop` for a live holder (the other
-  // run is healthy, so this start writes no failed run, label or comment). An error prints none.
+  // `workflows start` prints the route: `stop` for a live holder (the other run is healthy, so this
+  // start writes no failed run, label or comment).
   it.each(PHASES)("%s", (file) => {
-    const lines = fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf-8").split("\n");
-    const at = lines.findIndex((l) => l.includes('"{BKIT}" locks acquire --kind=workflow'));
-    expect(at).toBeGreaterThan(-1);
-    const after = lines.slice(at + 1, at + 4).map((l) => l.trim());
-    const route = after.find((l) => l.startsWith("Route:"));
-    expect(route).toBe(
-      "Route: hold `token` as `LOCK_TOKEN`, `month` as `YYYYMM`. Follow `route`: `go` → next sub-step; `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row, because the other run is healthy and keeps its lock; no `route` → **Failure Path**.",
+    const lines = readPhase(file)
+      .split("\n")
+      .map((l) => l.trim());
+    expect(lines).toContain(
+      "- **If** `route` = `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row.",
     );
-    expect(after.join("\n")).not.toMatch(/\*\*If\*\* exit [08] →/);
+    expect(lines.join("\n")).not.toMatch(/\*\*If\*\* exit [08] → hold `token`/);
   });
 });
 

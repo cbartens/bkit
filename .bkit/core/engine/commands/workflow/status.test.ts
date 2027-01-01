@@ -1041,7 +1041,7 @@ describe("bkit status route", () => {
   it("falls back to the last step carrying debugMode / pushMode when no workflow-meta sets it", async () => {
     const file = log([
       started("debug", "2026-10-01T00:00:00Z"),
-      done("debug", "debug-worktree-setup", "2026-10-01T00:01:00Z", {
+      done("debug", "debug-prepare-input", "2026-10-01T00:01:00Z", {
         debugMode: "NORMAL",
         pushMode: "LOCAL",
       }),
@@ -1538,7 +1538,7 @@ describe("bkit status resume debug test round", () => {
   it("a debug run stopped after Step 3 prints what counters derive and status route print for Step 3's round", async () => {
     const file = log([
       started("debug", "2026-11-01T00:00:00Z"),
-      done("debug", "debug-worktree-setup", "2026-11-01T00:01:00Z"),
+      done("debug", "debug-prepare-input", "2026-11-01T00:01:00Z"),
       tests("2026-11-01T00:02:00Z", "FAIL", "local"),
       done("debug", "debug-failure-remediate", "2026-11-01T00:03:00Z"),
       tests("2026-11-01T00:04:00Z", "FAIL", "ci"),
@@ -1576,7 +1576,7 @@ describe("bkit status resume debug test round", () => {
   it("a debug run that resumes at Step 3 prints its last round, and one with no round prints null", async () => {
     const file = log([
       started("debug", "2026-11-01T00:00:00Z"),
-      done("debug", "debug-worktree-setup", "2026-11-01T00:01:00Z"),
+      done("debug", "debug-prepare-input", "2026-11-01T00:01:00Z"),
       tests("2026-11-01T00:02:00Z", "PASS", "local"),
     ]);
     const r = await resume(file);
@@ -1599,7 +1599,7 @@ describe("bkit status resume debug test round", () => {
   it("a debug run past Step 3 with no readable test round exits 4", async () => {
     const file = log([
       started("debug", "2026-11-01T00:00:00Z"),
-      done("debug", "debug-worktree-setup", "2026-11-01T00:01:00Z"),
+      done("debug", "debug-prepare-input", "2026-11-01T00:01:00Z"),
       done("debug", "context-fetch", "2026-11-01T00:05:00Z"),
     ]);
     const r = await resume(file);
@@ -2765,7 +2765,7 @@ describe("bkit status invocation", () => {
     // An agent with no reported model is recorded unavailable.
     expect(remediate.json.observedModel).toBe("unavailable");
 
-    const setup = await issue("build", "build-worktree-setup");
+    const setup = await issue("build", "build-prepare-input");
     expect(setup.json).toMatchObject({
       number: 2,
       group: null,

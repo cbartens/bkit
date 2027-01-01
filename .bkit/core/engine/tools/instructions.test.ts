@@ -241,20 +241,15 @@ it("workflow-labels-transition fallback writes only the rule additions from an e
 });
 
 it("phase-start label write keeps the snapshot when labels is null", () => {
+  // `workflows start --post` writes the labels and prints the fetched set when the read fails.
   for (const name of ["design", "plan", "build", "debug", "ship"]) {
     const text = fs.readFileSync(
       path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${name}.md`),
       "utf8",
     );
-    const from = text.indexOf(`issues labels --write --phase=${name} --board=progress`);
-    expect(from, name).toBeGreaterThan(-1);
-    const hold = text
-      .slice(from)
-      .split("\n")
-      .find((l) => l.includes("Hold `labels` as `LABELS`"));
-    expect(hold, name).toBeDefined();
-    expect(hold, name).toMatch(/Null[^\n]*hold[^\n]*`--label`[^\n]*snapshot[^\n]*as `LABELS`/i);
-    expect(hold, name).not.toContain("keep `--label`");
+    expect(text, name).toMatch(new RegExp(`workflows start --workflow=${name}[^\\n]*--post`));
+    expect(text, name).not.toContain(`issues labels --write --phase=${name} --board=progress`);
+    expect(text, name).toContain("the printed `labels` (`add` on Linear)");
   }
 });
 
@@ -1530,6 +1525,7 @@ describe("fully retired clauses", () => {
       "execution-protocol",
       "code-reads",
       "workflow-timeouts",
+      "workflow-lock-busy",
       "disregard-auto-approvals",
       "just-analyse",
       "synthesise",
@@ -1546,12 +1542,42 @@ describe("fully retired clauses", () => {
       "fix-pivot",
       "fix-final-rediagnose",
       "fix-repeat-tests-scope",
+      "workflow-phase-start-labels-null",
       "workflow-record-not-pushed",
       "workflow-record-reply",
       "workflow-handover-exit",
+      "workflow-fid-named-held",
+      "workflow-issue-id-parsed",
+      "workflow-issue-id-missing",
+      "workflow-issue-id-parse-hit",
+      "workflow-issue-id-parse-none",
+      "workflow-issue-id-parse-slug",
+      "workflow-issue-id-parse-ambiguous",
+      "workflow-issue-id-none",
+      "workflow-issue-fetch",
+      "workflow-issue-fetch-hold",
+      "workflow-issue-fetch-fallback",
+      "workflow-issue-read-none",
+      "workflow-repo-held",
+      "workflow-fid-resolve",
+      "workflow-fid-ambiguous",
+      "workflow-fid-bare-number",
+      "workflow-fid-held",
+      "workflow-lock-acquire",
+      "workflow-worktree-commit",
+      "workflow-worktree-dirty",
+      "workflow-worktree-setup",
+      "workflow-worktree-rebase",
+      "workflow-status-held",
+      "workflow-runtime-headless-held",
+      "workflow-bkit-advisory",
+      "workflow-lock-held",
       "workflow-strategy-read",
       "workflow-strategy-held",
       "workflow-strategy-row-held",
+      "workflow-worktree-held",
+      "workflow-run-enter",
+      "workflow-resolve-repo-branch",
       "audit-fallback-not-checked",
       "audit-empty-result-inconclusive",
       "audit-empty-query-no-absence",
@@ -1653,25 +1679,21 @@ describe("issue-less workflow clauses", () => {
   });
 
   it("the fids parse routes: hit, no issue, non-slug STOP", () => {
-    expect(clause("workflow-issue-id-parse-hit").texts[0]).toContain(
-      "hold `issueId` as `ISSUE_ID`",
-    );
-    const none = clause("workflow-issue-id-parse-none").texts[0];
-    expect(none).toContain('`ISSUE_ID=""`');
-    expect(none).toMatch(/^\*\*Issue-less:\*\* /);
-    expect(none).not.toContain("STOP");
-    const slug = clause("workflow-issue-id-parse-slug").texts[0];
-    expect(slug).toContain("**Action needed — Branch name:**");
-    expect(slug).toContain("exit 3");
-    expect(slug).toContain("rename `BRANCH`");
+    // The engine takes these routes inside `workflows start`; the workflow routes on `route`.
+    for (const name of ["parse-hit", "parse-none", "parse-slug"]) {
+      expect(clause(`workflow-issue-id-${name}`).fullyRetired, name).toBe(true);
+    }
+    expect(clause("workflow-start-route-ask").texts[0]).toContain("owner `question`");
+    expect(clause("workflow-start-route-ask").texts[0]).toContain("Write no status row");
+    expect(clause("workflow-start-route-stop").texts[0]).toContain("**STOP**");
+    expect(clause("workflow-start-held").texts[0]).toContain("`issueId` as `ISSUE_ID`");
   });
 
   it("Step 1 reads the issue and FID from the prompt file, and resolves FID in the engine", () => {
     expect(clause("workflow-session-prompt").texts[0]).toContain("`{SESSION_DIR}/prompt.md`");
-    expect(clause("workflow-issue-id-parsed").texts[0]).toBe(
-      "Hold `issue` as `ISSUE_ID`, `ref` as `REF`.",
-    );
-    expect(clause("workflow-issue-id-missing").texts[0]).toContain("`FID_NAMED`");
+    expect(clause("workflow-start-held").texts[0]).toContain("`ref` as `REF`");
+    expect(clause("workflow-start-held").texts[0]).toContain("`fid` as `FID`");
+    expect(clause("workflow-fid-resolve").fullyRetired).toBe(true);
   });
 
   it("changed issue clauses keep their old text in retired", () => {

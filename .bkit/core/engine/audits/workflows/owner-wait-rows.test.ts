@@ -148,7 +148,11 @@ describe("a wait before the run's status file exists", () => {
     const waitAt = lines.findIndex((l) => l.includes(PRE_STATUS_WAIT));
     expect(waitAt, "no pre-status wait found in bkit-debug.md").toBeGreaterThanOrEqual(0);
     const startAt = lines.findIndex((l) => l.includes('"{BKIT}" workflows start'));
-    expect(startAt).toBeGreaterThan(waitAt);
+    // The wait is the start command's `ask` route, which opens no run.
+    expect(startAt).toBeGreaterThanOrEqual(0);
+    expect(waitAt).toBeGreaterThan(startAt);
+    expect(lines[waitAt]).toContain("`route` = `ask`");
+    expect(lines[waitAt]).toContain("Write no status row");
     expect(lines[waitAt]).not.toContain("owner-pause");
   });
 
@@ -162,7 +166,9 @@ describe("a wait before the run's status file exists", () => {
     });
     expect(preStatusWaits.length, "no pre-status wait found").toBeGreaterThan(0);
     for (const w of preStatusWaits) {
-      expect(w.startAt, `${w.where} does not sit before workflows start`).toBeGreaterThan(w.at);
+      expect(w.startAt, `${w.where}: no workflows start`).toBeGreaterThanOrEqual(0);
+      expect(w.at, w.where).toBeGreaterThan(w.startAt);
+      expect(w.line, w.where).toContain("`route` = `ask`");
       expect(w.line, w.where).not.toContain("owner-pause");
     }
   });
@@ -387,15 +393,8 @@ describe("open questions route to waiting handover, not Failure Path", () => {
     expect(decisionPause.slice(gateIdx)).not.toMatch(/hard blockers[^\n]*Failure Path/i);
 
     const debug = readWorkflow("bkit-debug.md");
-    const step2 = h2Section(debug, /Step 2 — Worktree Setup/);
-    const runtimeRowAt = step2.indexOf('"{BKIT}" runtime row --workflow=debug');
-    const runtimeAssertAt = step2.indexOf(
-      '"{BKIT}" runtime assert --file="{STATUS}" --workflow=debug',
-    );
-    const runsLocateAt = step2.indexOf('"{BKIT}" runs locate');
-    expect(runtimeRowAt).toBeGreaterThan(-1);
-    expect(runtimeAssertAt).toBeGreaterThan(runtimeRowAt);
-    expect(runsLocateAt).toBeGreaterThan(runtimeAssertAt);
+    const step2 = h2Section(debug, /Step 2 — Prepare Input/);
+    expect(step2).toContain('"{BKIT}" runs locate');
 
     const exit8Start = step2.indexOf("exit 8 or 82");
     expect(exit8Start).toBeGreaterThan(-1);

@@ -80,8 +80,7 @@ function workflowFailedRow(): string {
 function pathAStatus(): string {
   return [
     row("ship-start-workflow"),
-    row("ship-worktree-setup"),
-    row("ship-regression-guard"),
+    row("ship-verify-pr"),
     // Step 3 (Base Check) writes no step-done row — it's a router
     // Step 4 (Integrate) skipped — Path A
     row("ship-deferred-sweep"),
@@ -99,8 +98,7 @@ function pathAStatus(): string {
 function pathBStatus(): string {
   return [
     row("ship-start-workflow"),
-    row("ship-worktree-setup"),
-    row("ship-regression-guard"),
+    row("ship-verify-pr"),
     row("ship-conflict-resolve", { verdict: "PASS" }),
     row("ship-deferred-sweep"),
     row("ship-update-docs"),
@@ -117,8 +115,8 @@ function pathBStatus(): string {
 function mergedOnEntryStatus(): string {
   return [
     row("ship-start-workflow"),
-    // Step 2 routes to Step 11 at sub-step 5 (`state` = MERGED) — BEFORE sub-step
-    // 8 writes ship-worktree-setup + ship-regression-guard, so neither appears.
+    // Step 2 routes to Step 11 at sub-step 3 (`state` = MERGED) — BEFORE sub-step
+    // 6 writes ship-verify-pr, so it does not appear.
     // The explicit marker identifies this path.
     JSON.stringify({ type: "ship-merged-on-entry", workflow: "ship", at: "2026-07-29T00:00:00Z" }),
     // Steps 3–10 skipped entirely — PR was already merged
@@ -235,12 +233,12 @@ describe("source derivation", () => {
       "```",
       "## 🧠 Step 2 — Setup",
       "```bash",
-      '  step:"ship-worktree-setup"',
+      '  step:"ship-verify-pr"',
       "```",
     ].join("\n");
     expect(deriveContract(fakeMd, "ship").universe).toEqual([
       "ship-start-workflow",
-      "ship-worktree-setup",
+      "ship-verify-pr",
     ]);
   });
 
@@ -291,8 +289,7 @@ describe("classifyRun", () => {
   it("classifies a clean Path A run (no conflict-resolve)", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
+      "ship-verify-pr",
       "ship-deferred-sweep",
       "ship-update-docs",
       "ship-summary",
@@ -308,8 +305,7 @@ describe("classifyRun", () => {
   it("classifies a Path B run (conflict-resolve present)", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
+      "ship-verify-pr",
       "ship-conflict-resolve",
       "ship-deferred-sweep",
       "ship-update-docs",
@@ -324,11 +320,13 @@ describe("classifyRun", () => {
   });
 
   it("classifies a MERGED-on-entry run (Step 2 routed to Step 11 before its writes)", () => {
-    // bkit-ship.md Step 2 routes on `state` = MERGED at sub-step 5, BEFORE
-    // sub-step 8 writes ship-worktree-setup + ship-regression-guard — so a real
-    // MERGED-on-entry resume carries neither.
     const observed = new Set(["ship-start-workflow", "ship-switch-to-dev", "ship-close-workflow"]);
-    expect(classifyRun(observed, false)).toBe("MERGED_ON_ENTRY");
+    expect(classifyRun(observed, false, true)).toBe("MERGED_ON_ENTRY");
+  });
+
+  it("does not read a missing Step 2 row as MERGED_ON_ENTRY without the marker row", () => {
+    const observed = new Set(["ship-start-workflow", "ship-switch-to-dev", "ship-close-workflow"]);
+    expect(classifyRun(observed, false)).toBe("PATH_A");
   });
 
   it("does NOT read a double hole as MERGED_ON_ENTRY (regression)", () => {
@@ -336,8 +334,7 @@ describe("classifyRun", () => {
     // and reports both holes.
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
+      "ship-verify-pr",
       "ship-update-docs",
       "ship-summary",
       "ship-prune-skills",
@@ -354,16 +351,12 @@ describe("classifyRun", () => {
   });
 
   it("classifies an aborted run (workflow-failed, no close-workflow)", () => {
-    const observed = new Set([
-      "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
-    ]);
+    const observed = new Set(["ship-start-workflow", "ship-verify-pr"]);
     expect(classifyRun(observed, true)).toBe("ABORTED");
   });
 
   it("classifies an in-progress run (no close-workflow, no workflow-failed)", () => {
-    const observed = new Set(["ship-start-workflow", "ship-worktree-setup"]);
+    const observed = new Set(["ship-start-workflow", "ship-verify-pr"]);
     expect(classifyRun(observed, false)).toBe("IN_PROGRESS");
   });
 });
@@ -417,8 +410,7 @@ describe("detectHoles", () => {
   it("reports no holes for a clean Path A run", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
+      "ship-verify-pr",
       "ship-deferred-sweep",
       "ship-update-docs",
       "ship-summary",
@@ -433,11 +425,10 @@ describe("detectHoles", () => {
     expect(unexpected).toEqual([]);
   });
 
-  it("reports ship-regression-guard as missing when skipped in a completed Path A run", () => {
+  it("reports ship-verify-pr as missing when skipped in a completed Path A run", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      // ship-regression-guard SKIPPED — this is a real hole
+      // ship-verify-pr SKIPPED — this is a real hole
       "ship-deferred-sweep",
       "ship-update-docs",
       "ship-summary",
@@ -448,15 +439,14 @@ describe("detectHoles", () => {
       "ship-close-workflow",
     ]);
     const { missing, unexpected } = detectHoles(observed, universe, "PATH_A");
-    expect(missing).toContain("ship-regression-guard");
+    expect(missing).toContain("ship-verify-pr");
     expect(unexpected).toEqual([]);
   });
 
   it("reports conflict-resolve as missing when skipped in a completed Path B run", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
+      "ship-verify-pr",
       // ship-conflict-resolve SKIPPED but merge-pr is present → classified PATH_B
       "ship-deferred-sweep",
       "ship-update-docs",
@@ -476,8 +466,7 @@ describe("detectHoles", () => {
   it("surfaces invented step names as unexpected (ship-resume-human-override)", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      "ship-regression-guard",
+      "ship-verify-pr",
       "ship-deferred-sweep",
       "ship-update-docs",
       "ship-summary",
@@ -507,19 +496,18 @@ describe("detectHoles", () => {
   it("aborted run: flags pre-abort holes but not post-abort absences", () => {
     const observed = new Set([
       "ship-start-workflow",
-      "ship-worktree-setup",
-      // ship-regression-guard SKIPPED — this is a hole before the abort
+      // ship-verify-pr SKIPPED — this is a hole before the abort
       "ship-deferred-sweep",
       // Run aborted here — merge-pr and everything after is NOT a hole
     ]);
     const { missing } = detectHoles(observed, universe, "ABORTED");
-    expect(missing).toContain("ship-regression-guard"); // pre-abort hole
+    expect(missing).toContain("ship-verify-pr"); // pre-abort hole
     expect(missing).not.toContain("ship-merge-pr"); // post-abort — not a hole
     expect(missing).not.toContain("ship-close-workflow"); // post-abort — not a hole
   });
 
   it("in-progress run: no holes reported", () => {
-    const observed = new Set(["ship-start-workflow", "ship-worktree-setup"]);
+    const observed = new Set(["ship-start-workflow", "ship-verify-pr"]);
     const { missing, unexpected } = detectHoles(observed, universe, "IN_PROGRESS");
     expect(missing).toEqual([]);
     expect(unexpected).toEqual([]);
@@ -597,8 +585,7 @@ describe("auditStatusJsonl (end-to-end)", () => {
   it("a pre-change run's ship-failure rows are unexpected against the current ship workflow", () => {
     const status = [
       row("ship-start-workflow"),
-      row("ship-worktree-setup"),
-      row("ship-regression-guard"),
+      row("ship-verify-pr"),
       row("ship-conflict-resolve", { verdict: "PASS" }),
       row("ship-deferred-sweep"),
       row("ship-update-docs"),
@@ -619,11 +606,10 @@ describe("auditStatusJsonl (end-to-end)", () => {
     expect([...report.sourceUniverse].sort()).toEqual([...SHIP_STEP_ORDER].sort());
   });
 
-  it("holey fixture: ship-regression-guard missing surfaces in advisory report", () => {
+  it("holey fixture: ship-verify-pr missing surfaces in advisory report", () => {
     const holey = [
       row("ship-start-workflow"),
-      row("ship-worktree-setup"),
-      // ship-regression-guard SKIPPED
+      // ship-verify-pr SKIPPED
       row("ship-deferred-sweep"),
       row("ship-merge-pr", { verdict: "PASS" }),
       row("ship-switch-to-dev"),
@@ -634,10 +620,10 @@ describe("auditStatusJsonl (end-to-end)", () => {
     ].join("\n");
     const report = auditStatusJsonl(holey, shipMd);
     expect(report.path).toBe("PATH_A");
-    expect(report.missing).toContain("ship-regression-guard");
+    expect(report.missing).toContain("ship-verify-pr");
     const formatted = formatAdvisoryReport(report);
     expect(formatted).toContain("ADVISORY");
-    expect(formatted).toContain("ship-regression-guard");
+    expect(formatted).toContain("ship-verify-pr");
   });
 
   it("invented name (ship-resume-human-override) surfaces as unexpected", () => {
@@ -649,14 +635,13 @@ describe("auditStatusJsonl (end-to-end)", () => {
   it("aborted run with pre-abort hole detected", () => {
     const aborted = [
       row("ship-start-workflow"),
-      row("ship-worktree-setup"),
-      // ship-regression-guard SKIPPED — hole before abort
+      // ship-verify-pr SKIPPED — hole before abort
       row("ship-deferred-sweep"),
       workflowFailedRow(),
     ].join("\n");
     const report = auditStatusJsonl(aborted, shipMd);
     expect(report.path).toBe("ABORTED");
-    expect(report.missing).toContain("ship-regression-guard");
+    expect(report.missing).toContain("ship-verify-pr");
   });
 
   it("empty status.jsonl → IN_PROGRESS, no holes, no crash", () => {
@@ -674,7 +659,6 @@ describe("auditStatusJsonl (end-to-end)", () => {
       row("ship-close-workflow"),
     ].join("\n");
     const report = auditStatusJsonl(junk, shipMd);
-    // start-workflow + close-workflow, no merge-pr → MERGED_ON_ENTRY
     expect(report.observed).toContain("ship-start-workflow");
     expect(report.observed).toContain("ship-close-workflow");
   });
@@ -712,8 +696,7 @@ describe("CLI main() — advisory exit 0", () => {
     );
     const holey = [
       row("ship-start-workflow"),
-      row("ship-worktree-setup"),
-      // ship-regression-guard SKIPPED — hole
+      // ship-verify-pr SKIPPED — hole
       row("ship-deferred-sweep"),
       row("ship-merge-pr", { verdict: "PASS" }),
       row("ship-switch-to-dev"),
@@ -739,7 +722,7 @@ describe("CLI main() — advisory exit 0", () => {
     }
     // Verify advisory output appeared
     expect(captured).toContain("ADVISORY");
-    expect(captured).toContain("ship-regression-guard"); // the hole surfaced
+    expect(captured).toContain("ship-verify-pr"); // the hole surfaced
     // No explicit exit code assertion — main() returning = exit 0 (no process.exit)
   });
 
@@ -917,9 +900,7 @@ describe("CLI sweep summary", () => {
       };
       const holeyShip = write(
         "a.jsonl",
-        [row("ship-start-workflow"), row("ship-worktree-setup"), row("ship-close-workflow")].join(
-          "\n",
-        ),
+        [row("ship-start-workflow"), row("ship-verify-pr"), row("ship-close-workflow")].join("\n"),
       );
       // One file, two holey runs of two other workflows.
       const mixed = write(
@@ -1333,7 +1314,7 @@ describe("check — hole classes", () => {
   it("a run whose journal starts mid-run reports no evidence hole for steps finished before its first engine-call row", () => {
     const md = [
       "## 🧠 Step 1 — Setup",
-      ...fence("tests run --gate=a", FINISH("build-worktree-setup", 1)),
+      ...fence("tests run --gate=a", FINISH("build-prepare-input", 1)),
       "## 🧠 Step 2 — Verify",
       ...fence("tests run --gate=b", FINISH("build-b", 2)),
       "## 🧠 Step 3 — Close",
@@ -1342,7 +1323,7 @@ describe("check — hole classes", () => {
     const contract = deriveContract(md, "build");
     const midRun = check(
       [
-        stepRow("build", "build-worktree-setup"),
+        stepRow("build", "build-prepare-input"),
         callRow("build", "steps", "finish"),
         stepRow("build", "build-b"),
         callRow("build", "steps", "finish"),
@@ -1353,7 +1334,7 @@ describe("check — hole classes", () => {
     expect(midRun.preJournal).toBe(false);
     expect(midRun.evidenceHoles.map((h) => h.step)).toEqual(["build-b"]);
     const none = check(
-      [stepRow("build", "build-worktree-setup"), stepRow("build", "build-b")] as StatusRow[],
+      [stepRow("build", "build-prepare-input"), stepRow("build", "build-b")] as StatusRow[],
       contract,
     );
     expect(none.preJournal).toBe(true);
@@ -1362,7 +1343,7 @@ describe("check — hole classes", () => {
   it("a run whose journal saw only ambient calls reports no evidence hole for steps whose finish call was not journaled", () => {
     const md = [
       "## 🧠 Step 1 — Setup",
-      ...fence("tests run --gate=a", FINISH("build-worktree-setup", 1)),
+      ...fence("tests run --gate=a", FINISH("build-prepare-input", 1)),
       "## 🧠 Step 2 — Verify",
       ...fence("tests run --gate=b", FINISH("build-b", 2)),
       "## 🧠 Step 3 — Close",
@@ -1372,7 +1353,7 @@ describe("check — hole classes", () => {
     const ambient = check(
       [
         callRow("build", "disk", "prune"),
-        stepRow("build", "build-worktree-setup"),
+        stepRow("build", "build-prepare-input"),
         callRow("build", "disk", "prune"),
         stepRow("build", "build-b"),
         stepRow("build", "build-close-workflow"),

@@ -94,13 +94,13 @@ Not scanned; run the rollup with `--reachability`.
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
 | --- | --- | --- | --- |
-| `.bkit/core/engine/shared/text.ts` | `Symbol` | 277 | 170 |
-| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 256 | 159 |
-| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 256 | 159 |
-| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 256 | 159 |
-| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 256 | 159 |
-| `.bkit/core/engine/commands/workflow/decisions.ts` | `HOOK_CASE_DIR.replace` | 256 | 159 |
-| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 256 | 159 |
+| `.bkit/core/engine/shared/text.ts` | `Symbol` | 280 | 173 |
+| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 260 | 163 |
+| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 260 | 163 |
+| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 260 | 163 |
+| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 260 | 163 |
+| `.bkit/core/engine/commands/workflow/decisions.ts` | `HOOK_CASE_DIR.replace` | 260 | 163 |
+| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 260 | 163 |
 
 1 further file nothing imports, though an entrypoint is supposed to do work when it loads. In the JSON report only.
 
@@ -377,7 +377,7 @@ flowchart LR
   nscripts_ci["scripts/ci<br/>41 symbols · 6 files"]
   nscripts_gate["scripts/gate<br/>100 symbols · 4 files"]
   nscripts_harvest["scripts/harvest<br/>177 symbols · 3 files"]
-  nvitest_workflows_fixture_ts["vitest.workflows-fixture.ts<br/>29 symbols · 1 files"]
+  nvitest_workflows_fixture_ts["vitest.workflows-fixture.ts<br/>31 symbols · 1 files"]
   nvitest_workflows_start_fixture_ts["vitest.workflows-start-fixture.ts<br/>18 symbols · 1 files"]
   n_bkit_core_engine_commands_workflow_branches -->|134| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_workflows -->|119| n_bkit_core_engine_commands_lib
@@ -390,7 +390,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_workflows -->|53| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_prs -->|52| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_workflows -->|52| n_bkit_core_engine_commands_workflow_status
-  n_bkit_core_engine_commands_workflow_issues -->|49| n_bkit_core_engine_commands_workflow_tracker
+  n_bkit_core_engine_commands_workflow_issues -->|50| n_bkit_core_engine_commands_workflow_tracker
   n_bkit_core_engine_commands_workflow_ledgers -->|46| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_tests_base -->|45| n_bkit_core_engine_commands_workflow_junit
   n_bkit_core_engine_commands_workflow_counters -->|42| n_bkit_core_engine_commands_workflow_status
@@ -410,8 +410,8 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_decisions -->|33| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_workflows -->|33| n_bkit_core_engine_commands_workflow_locks
   n_bkit_core_engine_checks_tips_catalogue -->|32| n_bkit_core_engine_checks_tips_detect
+  n_bkit_core_engine_commands_workflow_workflows -->|32| n_bkit_core_engine_commands_workflow_issues
   n_bkit_core_engine_commands_workflow_context -->|31| n_bkit_core_engine_commands_lib
-  n_bkit_core_engine_commands_workflow_workflows -->|31| n_bkit_core_engine_commands_workflow_issues
   n_bkit_core_engine_commands_workflow_runs -->|30| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_plans -->|29| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_steps -->|29| n_bkit_core_engine_commands_workflow_status

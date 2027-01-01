@@ -10,6 +10,7 @@ import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import { decisionItems } from "./open-decision";
 import { buildSummary, NEXT_STEP, refOf, type SummaryInput } from "./summary";
+import { openRun } from "./workflows";
 
 /** A `read` that serves these files and nothing else. */
 /** Run 1's start row from before the engine marked it (no `decisionLayout`), so a folder's old decision files read as written. */
@@ -3865,13 +3866,13 @@ describe("buildSummary", () => {
       path.join(repo.root, RUN_STATUS),
       statusLine({ type: "workflow-done", workflow: "build", at: "2026-01-01T01:00:00Z" }),
     );
-    await bkitIn(repo.root, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      "--fid=412-export-csv",
-      `--file=${path.join(repo.root, RUN_STATUS)}`,
-    ]);
+    openRun({
+      cwd: repo.root,
+      workflow: "build",
+      fid: "412-export-csv",
+      file: path.join(repo.root, RUN_STATUS),
+      log: () => undefined,
+    });
     expect(fs.existsSync(path.join(repo.root, DEC))).toBe(false);
     expect(fs.existsSync(path.join(repo.root, LOG, "build-run-1", path.basename(DEC)))).toBe(true);
     return { repo, sameRun, restarted: guardOutcome(await summaryOf(repo, "build")) };

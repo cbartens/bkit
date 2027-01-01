@@ -910,15 +910,20 @@ export async function writeStartLabels(
   return out;
 }
 
-/** Post the Step 1 `Start Workflow` comment, once per session (`--session-dir`). */
+/**
+ * Post the Step 1 `Start Workflow` comment, associated with the session (`--session-dir`). With
+ * the run's `file`, post it once per run: a later session of the same run posts nothing.
+ */
 export async function postStartWorkflowComment(
   ctx: RunContext,
   body: string,
-  o: { workflow: string; issue: string; sessionDir: string },
+  o: { workflow: string; issue: string; sessionDir: string; file?: string },
 ): Promise<TrackerOutcome> {
+  const runKey = runActionKey(o.file, o.workflow, "step", "1");
   return postForVerb({ ...ctx, flags: { sessionDir: o.sessionDir, workflow: o.workflow } }, body, {
     issue: o.issue,
-    key: actionKey(o.workflow, 1, "step", "1", "comment"),
+    key: runKey ?? actionKey(o.workflow, 1, "step", "1", "comment"),
+    ...(runKey === undefined ? {} : { file: o.file }),
     purpose: "routine",
   });
 }

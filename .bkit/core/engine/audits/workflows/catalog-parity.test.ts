@@ -158,7 +158,10 @@ function reportingCommands(body: string): string[] {
   return [...body.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap((match) =>
     (match[1] ?? "")
       .split("\n")
-      .filter((line) => /issues comment.*--post/.test(line) && !/--kind=failure/.test(line)),
+      .filter(
+        (line) =>
+          /(?:issues comment|workflows start).*--post/.test(line) && !/--kind=failure/.test(line),
+      ),
   );
 }
 
@@ -241,7 +244,7 @@ describe("rendered workflow comment contracts", () => {
       );
     }
     for (const { body, label } of rendered.filter(isWired).filter(isPhase)) {
-      const starts = [...body.matchAll(/^[^\n]*workflows start[^\n]*$/gm)];
+      const starts = [...body.matchAll(/^\s*"\{BKIT\}" workflows start[^\n]*$/gm)];
       expect(starts.length, label).toBeGreaterThan(0);
       for (const start of starts) expect(start[0], label).toContain("--session-dir=");
     }
@@ -290,7 +293,9 @@ describe("rendered workflow comment contracts", () => {
     for (const { body, label } of renderedReportingWorkflows().filter(isWired)) {
       const calls = body
         .split("\n")
-        .filter((line) => /"\{BKIT\}" issues comment|bin\/bkit" issues comment/.test(line));
+        .filter((line) =>
+          /(?:"\{BKIT\}"|bin\/bkit") (?:issues comment|workflows start)/.test(line),
+        );
       expect(calls.length, label).toBeGreaterThan(0);
       for (const call of calls) {
         expect(call, label).toMatch(/--session-dir="\{SESSION_DIR\}"|--file=/);

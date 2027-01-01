@@ -555,17 +555,14 @@ describe("workflow progress command wiring", () => {
 
   it("workflow progress command wiring progress accepts the ship base-check regression guard gate", async () => {
     const cwd = repo("ship");
-    fs.appendFileSync(
-      path.join(cwd, STATUS),
-      jsonl([completed(cwd, "ship", "ship-regression-guard")]),
-    );
+    fs.appendFileSync(path.join(cwd, STATUS), jsonl([completed(cwd, "ship", "ship-verify-pr")]));
     const before = domainRows(cwd);
     const result = await run(cwd, [
       "steps",
       "gate",
       "--workflow=ship",
       `--file=${STATUS}`,
-      "--step=ship-regression-guard",
+      "--step=ship-verify-pr",
       "--progress-number=3",
       "--placeholder=BASE_PATH=A",
     ]);
@@ -578,12 +575,12 @@ describe("workflow progress command wiring", () => {
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
     vi.stubEnv("GIT_EXEC_PATH", "");
     const cwd = repo("ship");
-    const setup = completed(cwd, "ship", "ship-worktree-setup");
+    const setup = completed(cwd, "ship", "ship-verify-pr");
     const book = completed(cwd, "ship", "ship-bookkeeping-push");
     fs.appendFileSync(path.join(cwd, STATUS), jsonl([setup, book]));
     const before = domainRows(cwd);
     for (const [step, number, expected] of [
-      ["ship-worktree-setup", "3", "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check"],
+      ["ship-verify-pr", "3", "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check"],
       ["ship-bookkeeping-push", "9", "Progress: ████████░░ 82% · Step 9/11 Re-validate"],
     ]) {
       const result = await run(cwd, [

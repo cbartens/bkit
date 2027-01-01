@@ -1059,7 +1059,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     });
     Object.assign(out, {
       add: labels.add ?? [],
-      labels: labels.labels ?? facts.labels,
+      // A failed label read prints none: apply the transition to the fetched set for the fallback.
+      labels: labels.labels ?? transitionLabels(facts.labels, { phase: workflow }).labels,
       trackerState: labels.trackerState ?? null,
       board: labels.board ?? null,
       boardSkipped: labels.boardSkipped ?? null,
@@ -1100,7 +1101,13 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     if (state.comment?.hash === hash) {
       out.tracker = { ...state.comment.outcome, deduped: true };
     } else {
-      const outcome = await postStartWorkflowComment(ctx, body, { workflow, issue, sessionDir });
+      // A resumed ship posts no second comment: its run's status log holds the receipt.
+      const outcome = await postStartWorkflowComment(ctx, body, {
+        workflow,
+        issue,
+        sessionDir,
+        ...(workflow === "ship" ? { file } : {}),
+      });
       if ("done" in outcome && outcome.done) {
         state.comment = { hash, outcome };
         save();

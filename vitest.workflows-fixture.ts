@@ -6,10 +6,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, vi } from "vitest";
 import { gatePackage } from "./vitest.gate-fixture";
-import { runCommand } from "./.bkit/core/engine/commands/lib";
+import { CommandError, runCommand } from "./.bkit/core/engine/commands/lib";
 import { branchesCommand } from "./.bkit/core/engine/commands/workflow/branches";
-import { locksCommand } from "./.bkit/core/engine/commands/workflow/locks";
-import { workflowsCommand } from "./.bkit/core/engine/commands/workflow/workflows";
+import { locksCommand, tryAcquireWorkflowLock } from "./.bkit/core/engine/commands/workflow/locks";
+import { openRun, workflowsCommand } from "./.bkit/core/engine/commands/workflow/workflows";
 
 export const dirs: string[] = [];
 // The close reads every host's chats under HOME to fill `outcome.models`: each test gets an
@@ -103,6 +103,31 @@ export const wf = (verb: string, workflow: string, ...extra: string[]) => [
   `--fid=${FID}`,
   ...extra,
 ];
+
+/**
+ * Take the feature's lock, unless a holder already has it, and open or resume the run of
+ * `workflow` in the tree at `cwd` with `openRun`. `json.lock` is the lock this call took.
+ */
+export function openStart(
+  cwd: string,
+  workflow: string,
+  o: { fid?: string; month?: string; sessionDir?: string } = {},
+) {
+  const err: string[] = [];
+  const log = (m: string) => void err.push(`[bkit-workflows] ${m}\n`);
+  const fid = o.fid ?? FID;
+  const taken = tryAcquireWorkflowLock({ cwd, workflow, fid, month: o.month, log });
+  const lock = "heldBy" in taken ? undefined : taken;
+  try {
+    const opened = openRun({ ...o, cwd, workflow, fid, log });
+    const json = JSON.parse(JSON.stringify({ ...opened, lock }));
+    return { code: 0, json, err: err.join("") };
+  } catch (error: unknown) {
+    if (!(error instanceof CommandError)) throw error;
+    log(error.message);
+    return { code: error.code, json: undefined, err: err.join("") };
+  }
+}
 
 /** Every host's chat-id variable; a test sets the ones its host would. */
 export const HOST_ID_VARS = [

@@ -236,16 +236,12 @@ function invokeReadLines(content: string, agent: string): string[] {
 describe("the Sensitive files rule after challenge round 1, group 5", () => {
   it("debug routes the sensitive-file question's nobody-can-be-asked branch on the engine's headless flag", () => {
     const debug = read("workflows/bkit-debug.md");
-    const step2 = section(debug, /Step 2 — Worktree Setup/);
-    const assertLine = lineWith(
-      step2,
-      'runtime assert --file="{STATUS}" --workflow=debug',
-      "Step 2",
-    );
-    expect(assertLine, "Step 2 keeps the runtime assert output").not.toContain(">/dev/null");
-    const flag = captured(/`runtimeHeadless` as `([A-Z_]+)`/, step2);
-    expect(flag, "Step 2 holds runtimeHeadless as a variable").not.toBe("");
-    expect(debug, "a resume runs Step 2 again, so it sets the flag too").toContain(
+    const step1 = section(debug, /Step 1 — Start Workflow/);
+    const startLine = lineWith(step1, "workflows start --workflow=debug", "Step 1");
+    expect(startLine, "Step 1 keeps the start output").not.toContain(">/dev/null");
+    const flag = captured(/`runtimeHeadless` as `([A-Z_]+)`/, step1);
+    expect(flag, "Step 1 holds runtimeHeadless as a variable").not.toBe("");
+    expect(debug, "a resume runs Step 1 again, so it sets the flag too").toContain(
       "Steps 1-2 run again on every resume",
     );
 

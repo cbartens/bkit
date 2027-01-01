@@ -39,7 +39,13 @@ describe("workflow language-server routing", () => {
         "Point the language server at it when the server can switch projects.",
       );
       expect(text, name).toMatch(/Language-server lookups/);
-      expect(text, name).toContain('worktrees serena-check --target="{WORKTREE_PATH}"');
+      const step1 = text.split("## 🤖 Step 1")[1]!.split("## 🤖 Step 2")[0]!;
+      expect(step1.indexOf("Language-server lookups"), name).toBeGreaterThan(
+        step1.indexOf('cd "{WORKTREE_PATH}"'),
+      );
+      expect(step1, name).toContain("Route on the printed `languageServer`");
+      expect(text.split("## 🤖 Step 2")[1], name).not.toContain("Language-server lookups");
+      expect(text, name).not.toContain("serena-check");
       expect(text, name).toMatch(/canSwitch/);
       expect(text, name).toMatch(/searchRoot/);
     }
@@ -63,11 +69,11 @@ describe("workflow language-server routing", () => {
     expect(debugStep5, "bkit-debug Loop Question step 5").toContain(restoreClause);
 
     const debugStep2 = debug
-      .split("## 🤖 Step 2 — Worktree Setup")[1]!
-      .split("### 🔒 Gate 2 — Worktree Setup")[0]!;
+      .split("## 🤖 Step 2 — Prepare Input")[1]!
+      .split("### 🔒 Gate 2 — Prepare Input")[0]!;
     const ciStopMatch = /\*\*If\*\* the answer is `Stop`[^\n]*/.exec(debugStep2);
-    expect(ciStopMatch, "bkit-debug Step 2 sub-step 4 Stop").not.toBeNull();
-    expect(ciStopMatch![0], "bkit-debug Step 2 sub-step 4 Stop").toContain(
+    expect(ciStopMatch, "bkit-debug Step 2 sub-step 2 Stop").not.toBeNull();
+    expect(ciStopMatch![0], "bkit-debug Step 2 sub-step 2 Stop").toContain(
       "**Loop Question** steps 5-6",
     );
 

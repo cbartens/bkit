@@ -168,18 +168,24 @@ describe("bkit-runtime-prose-audit (presence, NOT behaviour)", () => {
 
     it("runtimeGithubCli's reader chain includes the runtime-resolved row it is durably read back from", () => {
       // runtimeGithubCli: BOTH halves present — the reader (the gh->MCP fallback rule,
-      // close-guard) and the emission call site, which runs before the first
-      // `bkit runtime assert` that reads the row back. Sections above Step 1
+      // close-guard) and the emission call site: Step 1's `workflows start`, which writes
+      // the row before it asserts the runtime from it. Sections above Step 1
       // (Failure Path, Decision Pause) are entered only after Step 1 has run.
       expect(corpus).toContain("runtime-resolved");
       for (const workflow of ["design", "plan", "build", "debug", "ship"] as const) {
         const content = readWorkflow(`bkit-${workflow}.md`);
         const step1 = content.indexOf("## 🤖 Step 1 — ");
-        const row = content.indexOf(`"{BKIT}" runtime row --workflow=${workflow} `);
+        const start = content.indexOf(`"{BKIT}" workflows start --workflow=${workflow}`);
         expect(step1, `bkit-${workflow}.md has a Step 1 heading`).toBeGreaterThan(-1);
-        expect(row, `bkit-${workflow}.md emits the runtime-resolved row`).toBeGreaterThan(step1);
-        expect(row).toBeLessThan(content.indexOf("runtime assert", step1));
+        expect(start, `bkit-${workflow}.md emits the runtime-resolved row`).toBeGreaterThan(step1);
       }
+      const engine = fs.readFileSync(
+        path.resolve(__dirname, "../../commands/workflow/workflows.ts"),
+        "utf-8",
+      );
+      const row = engine.indexOf("writeRuntimeRow(\n");
+      expect(row).toBeGreaterThan(-1);
+      expect(row).toBeLessThan(engine.indexOf("assertRuntime(file, workflow, log)"));
     });
   });
 

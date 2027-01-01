@@ -52,28 +52,13 @@ const SKIP_CI_SUBJECTS: Array<{
   },
   {
     file: "bkit-build.md",
-    description: "build worktree-setup",
-    literal: "chore({FID}): worktree-setup bkit [skip ci]",
+    description: "build prepare-input",
+    literal: "chore({FID}): prepare-input bkit [skip ci]",
   },
   {
     file: "bkit-ship.md",
     description: "ship bookkeeping",
     literal: "docs({FID}): ship bookkeeping bkit [skip ci]",
-  },
-  {
-    file: "bkit-design.md",
-    description: "design pre-worktree dirty-tree commit",
-    literal: "chore({FID}): pre-worktree uncommitted changes bkit [skip ci]",
-  },
-  {
-    file: "bkit-plan.md",
-    description: "plan pre-worktree dirty-tree commit",
-    literal: "chore({FID}): pre-worktree uncommitted changes bkit [skip ci]",
-  },
-  {
-    file: "bkit-build.md",
-    description: "build pre-worktree dirty-tree commit",
-    literal: "chore({FID}): pre-worktree uncommitted changes bkit [skip ci]",
   },
 ];
 
@@ -94,6 +79,11 @@ const COMMAND_SUBJECTS: Array<{ source: string; description: string; literal: st
     source: "commands/workflow/workflows.ts",
     description: "build / debug abort (workflows handover --push)",
     literal: "docs(${fid}): ${workflow} aborted bkit [skip ci]",
+  },
+  {
+    source: "commands/workflow/ledgers.ts",
+    description: "design / plan / build pre-worktree dirty-tree commit (workflows start)",
+    literal: "chore(${input.fid}): pre-worktree uncommitted changes bkit [skip ci]",
   },
   {
     source: "commands/workflow/workflows.ts",

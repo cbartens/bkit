@@ -3649,8 +3649,7 @@ export const stepsCommand: CommandSpec = {
           const step = String(f.step);
           const recordedNumber = WORKFLOW_STEPS[workflow].find((s) => s.step === step)?.number;
           const gateNumber =
-            workflow === "ship" &&
-            (step === "ship-worktree-setup" || step === "ship-regression-guard")
+            workflow === "ship" && step === "ship-verify-pr"
               ? 3
               : workflow === "ship" && step === "ship-bookkeeping-push"
                 ? 9

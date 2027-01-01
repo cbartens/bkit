@@ -212,6 +212,8 @@ Run-completeness check (`checks/status-holes.ts`, `bkit completeness check`). Ad
 - `[bkit-status-holes] {path} not found — skipping (advisory)` / `{path}: no workflow rows — skipping (advisory)` / `bkit-{workflow}.md not found — skipping {workflow} run (advisory)` / `no status.jsonl path given — skipping (advisory)` — sweep inputs skipped.
 - `[bkit-status-holes] {file} not readable: {message}` / `bkit-{workflow}.md not readable — skipping {workflow} (advisory)` / `{workflow}: {message} — no verdict (advisory)` / `no status.jsonl to check` / `no verdict` — `bkit completeness check` inputs missing; exit 0.
 
+Step 1's `bkit workflows start` logs each of these to stderr with the `[bkit-workflows]` prefix: a failed `git fetch origin dev`, an unreadable `start-state.json`, a tracker read it cannot make (`issue-fetch`, `blocked-by` or `prs-probe`, with the reason), open blockers, several logged FIDs, no free FID, and a lock that is busy or no longer the run's. Its `advisories` lines keep their `[bkit-{workflow}]` prefix.
+
 `bkit workflows start` and `resume` print `[bkit-workflows] previous run ({workflow} run {n}, closed {at}) was incomplete: …` when the previous run for the FID was holey; it warns and never blocks.
 
 ### `[bkit-harvest]` prefix
@@ -376,7 +378,7 @@ Phase 3 emits credential findings as advisory text. Finding ids = audit trail:
 
 ## Runtime capability row
 
-Each phase workflow's Step 2 (Worktree Setup — the first point `{FID}` / `WORKTREE_PATH` are resolved) records the runtime capability table once as a `runtime-resolved` `status.jsonl` row: `bkit runtime row --file=` detects (`runtime`, `runtimeWorktrees`, `runtimeDevPushes`, `runtimeGithubCli` + its exit code and last stderr line) and appends in one call, and `bkit runtime assert` reads it back (exit 4 no row, 5 an unresolved field). The row is the durable, cross-block record later steps read `runtimeGithubCli` back from instead of re-probing `gh`. Row shape → `.bkit/workflows.md` § `status.jsonl`. `gh`-preflight loudness (never silent, non-blocking dual-lane signal) lives in `.claude/hooks/bkit-cloud-bootstrap.sh`.
+Step 1 of each phase workflow records the runtime capability table once as a `runtime-resolved` `status.jsonl` row: `bkit workflows start` (`bkit runtime row --file=` alone) detects (`runtime`, `runtimeWorktrees`, `runtimeDevPushes`, `runtimeGithubCli` + its exit code and last stderr line) and appends it, and the same call and `bkit runtime assert` read it back (exit 4 no row, 5 an unresolved field). The row is the durable, cross-block record later steps read `runtimeGithubCli` back from instead of re-probing `gh`. Row shape → `.bkit/workflows.md` § `status.jsonl`. `gh`-preflight loudness (never silent, non-blocking dual-lane signal) lives in `.claude/hooks/bkit-cloud-bootstrap.sh`.
 
 The Close Workflow adds two more rows, both transport-agnostic: `transport-fallback` (one per gh→MCP transition, bounded max 1/run; `bkit prs transport-row --kind=fallback`) and `close-transport`. The row records the shape that ran, the landed SHA, and the `bkit prs scan-body` post-close skip-token result; `--kind=close`. `bkit prs cross-check` fails an `mcp` close that recorded `runtimeGithubCli=false` but no fallback row. Row shapes → `.bkit/workflows.md` § `status.jsonl`.
 

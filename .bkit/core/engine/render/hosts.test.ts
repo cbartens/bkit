@@ -1116,7 +1116,7 @@ describe("workflow progress narration", () => {
       it("retains explicit rowless ship gates", () => {
         for (const rendered of renderedHosts) {
           expect(rendered).toContain(
-            'steps gate --workflow=ship --step=ship-regression-guard --file="{STATUS}" --progress-number=3',
+            'steps gate --workflow=ship --step=ship-verify-pr --file="{STATUS}" --progress-number=3',
           );
           expect(rendered).toContain(
             'steps gate --workflow=ship --step=ship-bookkeeping-push --file="{STATUS}" --progress-number=9',
@@ -1381,7 +1381,7 @@ describe("applyAntigravityToolRewrites", () => {
 
     const shipOut = rendered.get("bkit-ship.md")!;
     expect(shipOut).toContain(
-      '   cd "{WORKTREE_PATH}" && "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"',
+      '   cd "{WORKTREE_PATH}" && "{BKIT}" steps done --workflow=ship --step=ship-start-workflow',
     );
     expect(shipOut).toContain("- [ ] Subagent invoked (`@bkit-ship-update-docs`, no inline work)");
 
@@ -1401,74 +1401,30 @@ describe("applyAntigravityToolRewrites", () => {
     expect(autoOut).toMatch(/in[- ]session/i);
   });
 
-  it("rewrites bkit-debug Step 2 stateful cd and prefixes worktree cd on workflows start", () => {
+  it("prefixes the worktree cd onto every workflow's start row, and on no workflows start line", () => {
     const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
-    const rawDebug = fs.readFileSync(path.join(workflowsDir, "bkit-debug.md"), "utf-8");
-    const debugOut = applyAntigravityToolRewrites(
-      substituteWorkflow(rawDebug, DEFAULT_ISSUE_TRACKER).output,
-    );
-
-    const step2Parts = debugOut.split("## 🤖 Step 2 — Worktree Setup\n");
-    expect(step2Parts).toHaveLength(2);
-    const step2 = step2Parts[1].split("\n## 🤖 Step 3 — Run Tests")[0];
-
-    expect(debugOut).not.toContain("verify with `pwd`");
-    expect(debugOut).not.toContain("verify with pwd");
-    const exit0Route = step2.split("Route:\n")[1].split("\n   - **If** exit 3 →")[0];
-    expect(exit0Route).not.toContain('→ `cd "{WORKTREE_PATH}"` →');
-    expect(exit0Route).toMatch(/run_command/);
-    expect(exit0Route).toContain('cd "{WORKTREE_PATH}" &&');
-    expect(exit0Route).toContain("sub-step 2");
-
-    expect(step2).not.toMatch(/^[ \t]*mkdir -p "\{OUTBOX\}" \|\| exit 1$/m);
-    expect(step2).toContain(
-      '   cd "{WORKTREE_PATH}" && mkdir -p "{OUTBOX}" || exit 1\n   "{BKIT}" workflows start --workflow=debug',
-    );
-    expect(applyAntigravityToolRewrites(debugOut)).toBe(debugOut);
-
-    for (const wf of ["bkit-build.md", "bkit-design.md", "bkit-plan.md"]) {
-      const raw = fs.readFileSync(path.join(workflowsDir, wf), "utf-8");
-      const out = applyAntigravityToolRewrites(
-        substituteWorkflow(raw, DEFAULT_ISSUE_TRACKER).output,
-      );
-      expect(out, wf).toMatch(
-        /cd "\{WORKTREE_PATH\}" && mkdir -p "\{OUTBOX\}" \|\| exit [12]\n[ \t]*"\{BKIT\}" workflows start/,
-      );
-      expect(out, wf).not.toContain('cd "{WORKTREE_PATH}" && cd "{WORKTREE_PATH}" &&');
-      expect(applyAntigravityToolRewrites(out), wf).toBe(out);
+    for (const phase of ["design", "plan", "build", "debug", "ship"]) {
+      const raw = fs.readFileSync(path.join(workflowsDir, `bkit-${phase}.md`), "utf-8");
+      const substituted = substituteWorkflow(raw, DEFAULT_ISSUE_TRACKER).output;
+      for (const out of [
+        applyAntigravityToolRewrites(substituted),
+        applyAntigravitySkill(substituted, `bkit-${phase}`),
+      ]) {
+        expect(out, phase).toContain(
+          `   cd "{WORKTREE_PATH}" && "{BKIT}" steps done --workflow=${phase} --step=${phase}-start-workflow`,
+        );
+        expect(out, phase).not.toMatch(/&& "\{BKIT\}" workflows start/);
+        expect(out, phase).not.toContain('cd "{WORKTREE_PATH}" && cd "{WORKTREE_PATH}" &&');
+        expect(applyAntigravityToolRewrites(out), phase).toBe(out);
+      }
     }
-  });
-
-  it("prefixes worktree cd onto bkit-ship workflows start block", () => {
-    const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
-    const rawShip = fs.readFileSync(path.join(workflowsDir, "bkit-ship.md"), "utf-8");
-    const substitutedShip = substituteWorkflow(rawShip, DEFAULT_ISSUE_TRACKER).output;
-    const shipOut = applyAntigravityToolRewrites(substitutedShip);
-
-    const step1Parts = shipOut.split("## 🤖 Step 1 — Start Workflow\n");
-    expect(step1Parts).toHaveLength(2);
-    const step1 = step1Parts[1].split("\n### 🔒 Gate 1 — Start Workflow")[0];
-
-    expect(step1).toContain(
-      '   cd "{WORKTREE_PATH}" && "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"',
+    const ship = applyAntigravityToolRewrites(
+      substituteWorkflow(
+        fs.readFileSync(path.join(workflowsDir, "bkit-ship.md"), "utf-8"),
+        DEFAULT_ISSUE_TRACKER,
+      ).output,
     );
-    expect(shipOut).not.toMatch(/^[ \t]*"\{BKIT\}" workflows start --workflow=ship/m);
-    expect(step1).toContain(
-      [
-        '   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1',
-        '   "{BKIT}" steps done --workflow=ship --step=ship-start-workflow --file="{STATUS}" --commit=none >/dev/null || exit 1',
-        '   "{BKIT}" runtime row --workflow=ship --file="{STATUS}" >/dev/null || exit 1',
-        '   "{BKIT}" runtime assert --workflow=ship --file="{STATUS}" >/dev/null',
-      ].join("\n"),
-    );
-    expect(shipOut).not.toContain('cd "{WORKTREE_PATH}" && cd "{WORKTREE_PATH}" &&');
-    expect(applyAntigravityToolRewrites(shipOut)).toBe(shipOut);
-
-    const skillOut = applyAntigravitySkill(substitutedShip, "bkit-ship");
-    expect(skillOut).not.toMatch(/^[ \t]*"\{BKIT\}" workflows start --workflow=ship/m);
-    expect(skillOut).toContain(
-      '   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1',
-    );
+    expect(ship).toContain("## 🤖 Step 2 — Verify PR\n");
   });
 });
 

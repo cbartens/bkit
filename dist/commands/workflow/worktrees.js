@@ -1949,24 +1949,8 @@ export const worktreesCommand = {
     noun: "worktrees",
     summary: "Set up and remove the per-feature worktrees under .worktrees/.",
     verbs: {
-        "serena-check": {
-            summary: "Check target project switching restrictions without activating Serena.",
-            use: "workflow",
-            flags: [
-                { name: "target", type: "string", required: true, help: "absolute target checkout path" },
-            ],
-            output: {
-                canSwitch: "whether the target permits a return switch; host isolation still required",
-                reason: "eligibility or scoped-search fallback explanation",
-                searchRoot: "absolute text search root",
-            },
-            run(ctx) {
-                ctx.emit(serenaWorktreeCheck(String(ctx.flags.target), ctx.cwd));
-                return EXIT.OK;
-            },
-        },
         setup: {
-            summary: "Create, resume or adopt the feature's worktree (Step 2 — Worktree Setup).",
+            summary: "Create, resume or adopt the feature's worktree.",
             use: "workflow",
             flags: [
                 WORKFLOW_FLAG,

@@ -76,7 +76,7 @@ describe("selected CI evidence routing", () => {
 
   it("routes selected evidence through context diagnosis and generation-scoped fixes", () => {
     const setup = debugStep(1) + debugStep(2);
-    expect(setup).toMatch(/branches parse[^\n]*--workflow=debug/);
+    expect(setup).toMatch(/workflows start[^\n]*--workflow=debug/);
     expect(setup).toMatch(/runs locate\b/);
     expect(setup).toMatch(/status meta[^\n]*--ci-selection-file=/);
     expect(debugMd.slice(0, debugMd.indexOf("## "))).toMatch(/(?:selection|evidence)[\s\S]*resum/i);

@@ -3,11 +3,12 @@ import { spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { startRepo } from "../../../../../vitest.workflows-start-fixture";
-import { git } from "../../../../../vitest.workflows-fixture";
+import { git, openStart } from "../../../../../vitest.workflows-fixture";
+import { openRun } from "./workflows";
 import { acquireWorkflowLock } from "./locks";
 import { runCommand } from "../lib";
 import { detectInvalidAskSettings } from "../../checks/before/repo";
@@ -93,13 +94,7 @@ it("real failure command queues debug only for a debug next step and rejects aut
     ["/bkit-build 864", []],
     ["/bkit-debug 864", ["next:debug"]],
   ] as const) {
-    const started = await invoke([
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${FID}`,
-      `--month=${MONTH}`,
-    ]);
+    const started = openStart(cwd, "build", { fid: FID, month: MONTH });
     expect(started.code, started.err).toBe(0);
     const lock = started.json?.lock as { token: string; path: string };
     const result = await invoke([
@@ -288,16 +283,13 @@ describe("workflows summary documentation warnings", () => {
     fs.mkdirSync(sessionDir8, { recursive: true });
     fs.writeFileSync(path.join(sessionDir8, "marker"), "keep-session\n");
 
-    const start8 = invokeCli(cwd8, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${FID}`,
-      `--month=${MONTH}`,
-      `--session-dir=${sessionDir8}`,
-    ]);
+    const start8 = openStart(cwd8, "build", {
+      fid: FID,
+      month: MONTH,
+      sessionDir: sessionDir8,
+    });
     expect(start8.code, start8.err).toBe(0);
-    const lock8 = JSON.parse(start8.out).lock as { token: string; path: string };
+    const lock8 = start8.json.lock as { token: string; path: string };
 
     const manageMarker8 = path.join(common8, "bkit-outbox", "manage", "run-1", "active");
     fs.mkdirSync(path.dirname(manageMarker8), { recursive: true });
@@ -365,16 +357,13 @@ describe("workflows summary documentation warnings", () => {
     fs.mkdirSync(sessionDir17, { recursive: true });
     fs.writeFileSync(path.join(sessionDir17, "marker"), "keep-session\n");
 
-    const start17 = invokeCli(cwd17, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${FID}`,
-      `--month=${MONTH}`,
-      `--session-dir=${sessionDir17}`,
-    ]);
+    const start17 = openStart(cwd17, "build", {
+      fid: FID,
+      month: MONTH,
+      sessionDir: sessionDir17,
+    });
     expect(start17.code, start17.err).toBe(0);
-    const lock17 = JSON.parse(start17.out).lock as { token: string; path: string };
+    const lock17 = start17.json.lock as { token: string; path: string };
 
     const manageMarker17 = path.join(common17, "bkit-outbox", "manage", "run-2", "active");
     fs.mkdirSync(path.dirname(manageMarker17), { recursive: true });
@@ -455,16 +444,13 @@ describe("workflows summary documentation warnings", () => {
     fs.mkdirSync(sessionDir8, { recursive: true });
     fs.writeFileSync(path.join(sessionDir8, "marker"), "keep-session\n");
 
-    const start8 = invokeCli(cwd8, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${FID}`,
-      `--month=${MONTH}`,
-      `--session-dir=${sessionDir8}`,
-    ]);
+    const start8 = openStart(cwd8, "build", {
+      fid: FID,
+      month: MONTH,
+      sessionDir: sessionDir8,
+    });
     expect(start8.code, start8.err).toBe(0);
-    const lock8 = JSON.parse(start8.out).lock as { token: string; path: string };
+    const lock8 = start8.json.lock as { token: string; path: string };
 
     const manageMarker8 = path.join(common8, "bkit-outbox", "manage", "run-scrub-1", "active");
     fs.mkdirSync(path.dirname(manageMarker8), { recursive: true });
@@ -534,16 +520,13 @@ describe("workflows summary documentation warnings", () => {
     fs.mkdirSync(sessionDir17, { recursive: true });
     fs.writeFileSync(path.join(sessionDir17, "marker"), "keep-session\n");
 
-    const start17 = invokeCli(cwd17, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${FID}`,
-      `--month=${MONTH}`,
-      `--session-dir=${sessionDir17}`,
-    ]);
+    const start17 = openStart(cwd17, "build", {
+      fid: FID,
+      month: MONTH,
+      sessionDir: sessionDir17,
+    });
     expect(start17.code, start17.err).toBe(0);
-    const lock17 = JSON.parse(start17.out).lock as { token: string; path: string };
+    const lock17 = start17.json.lock as { token: string; path: string };
 
     const manageMarker17 = path.join(common17, "bkit-outbox", "manage", "run-scrub-2", "active");
     fs.mkdirSync(path.dirname(manageMarker17), { recursive: true });
@@ -1045,14 +1028,10 @@ describe("workflows close real-CLI context block", () => {
     const statusFile = `docs/plans/${month}/logs/${fid}/status.jsonl`;
     const env = codexShell(home, codexHome, privateTmp, thread);
 
-    const started = runCliIn(cwd, env, [
-      "workflows",
-      "start",
-      "--workflow=design",
-      `--fid=${fid}`,
-      `--month=${month}`,
-    ]);
-    expect(started.code, started.stderr).toBe(0);
+    // `openRun` reads the host record from this process's TMPDIR and the chat id from its env.
+    for (const name of ["CODEX_THREAD_ID", "TMPDIR"]) vi.stubEnv(name, env[name]);
+    openRun({ cwd, workflow: "design", fid, month, env, log: () => undefined });
+    vi.unstubAllEnvs();
     const rows = jsonRows(read(cwd, statusFile));
     // The start recorded this chat as a Codex one.
     expect(rows.find((r) => r.type === "session")).toMatchObject({ platform: "codex" });
@@ -1113,14 +1092,8 @@ describe("workflows start", () => {
     { type: "workflow-done", workflow: "build", at: `2026-12-${day}T01:00:00Z` },
   ];
 
-  const startBuild = (cwd: string, home: string) => {
-    const res = runCliJson(cwd, home, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${fid}`,
-      `--month=${month}`,
-    ]);
+  const startBuild = (cwd: string) => {
+    const res = openStart(cwd, "build", { fid, month });
     // Free the lock so the next start in the same test can take it.
     const lock = res.json?.lock as { path?: string } | undefined;
     fs.rmSync(String(lock?.path), { force: true });
@@ -1146,15 +1119,15 @@ describe("workflows start", () => {
   ];
 
   it("a new build run moves the earlier run's build files into build-run-1", () => {
-    const { cwd, home } = gitRepo("bkit-start-move-");
+    const { cwd } = gitRepo("bkit-start-move-");
     write(cwd, statusFile, jsonl(closedBuildRun("01")));
     write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "DONE — TASK 1\n");
     write(cwd, `${logDir}/build-brief-1-1.md`, "brief\n");
     write(cwd, `${logDir}/plan-summary.md`, "plan\n");
 
-    const res = startBuild(cwd, home);
+    const res = startBuild(cwd);
 
-    expect(res.code, res.stderr).toBe(0);
+    expect(res.code, res.err).toBe(0);
     expect(res.json).toMatchObject({ resumed: false, run: 2 });
     expect(topLevelBuildFiles(cwd)).toEqual([]);
     expect(fs.readdirSync(path.join(cwd, logDir, "build-run-1")).sort()).toEqual([
@@ -1165,25 +1138,25 @@ describe("workflows start", () => {
     expect(read(cwd, `${logDir}/build-run-1/build-brief-1-1.md`)).toBe("brief\n");
     expect(read(cwd, `${logDir}/plan-summary.md`)).toBe("plan\n");
     expect(fs.existsSync(path.join(cwd, statusFile))).toBe(true);
-    const moveLines = res.stderr.split("\n").filter((l) => /build-run-1.*\b2\b/.test(l));
+    const moveLines = res.err.split("\n").filter((l) => /build-run-1.*\b2\b/.test(l));
     expect(moveLines).toHaveLength(1);
   });
 
   it("a resumed build run moves nothing", () => {
-    const { cwd, home } = gitRepo("bkit-start-resume-");
+    const { cwd } = gitRepo("bkit-start-resume-");
     write(cwd, statusFile, jsonl(closedBuildRun("01")));
     write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "DONE — TASK 1\n");
 
-    const second = startBuild(cwd, home);
-    expect(second.code, second.stderr).toBe(0);
+    const second = startBuild(cwd);
+    expect(second.code, second.err).toBe(0);
     expect(second.json).toMatchObject({ resumed: false, run: 2 });
     expect(read(cwd, `${logDir}/build-run-1/build-plan-tasks-1-log.md`)).toBe("DONE — TASK 1\n");
 
     // The second run is open and writes its own files.
     write(cwd, `${logDir}/build-brief-1-1.md`, "run 2 brief\n");
-    const resumed = startBuild(cwd, home);
+    const resumed = startBuild(cwd);
 
-    expect(resumed.code, resumed.stderr).toBe(0);
+    expect(resumed.code, resumed.err).toBe(0);
     expect(resumed.json).toMatchObject({ resumed: true, run: 2 });
     expect(topLevelBuildFiles(cwd)).toEqual(["build-brief-1-1.md"]);
     expect(fs.readdirSync(path.join(cwd, logDir, "build-run-1"))).toEqual([
@@ -1193,15 +1166,15 @@ describe("workflows start", () => {
   });
 
   it("a third run moves run 2's files into build-run-2", () => {
-    const { cwd, home } = gitRepo("bkit-start-third-");
+    const { cwd } = gitRepo("bkit-start-third-");
     write(cwd, statusFile, jsonl([...closedBuildRun("01"), ...closedBuildRun("10")]));
     write(cwd, `${logDir}/build-run-1/build-plan-tasks-1-log.md`, "run 1 log\n");
     write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "run 2 log\n");
     write(cwd, `${logDir}/build-summary.md`, "run 2 summary\n");
 
-    const res = startBuild(cwd, home);
+    const res = startBuild(cwd);
 
-    expect(res.code, res.stderr).toBe(0);
+    expect(res.code, res.err).toBe(0);
     expect(res.json).toMatchObject({ resumed: false, run: 3 });
     expect(topLevelBuildFiles(cwd)).toEqual([]);
     expect(fs.readdirSync(path.join(cwd, logDir, "build-run-2")).sort()).toEqual([
@@ -1216,14 +1189,14 @@ describe("workflows start", () => {
   });
 
   it("a name clash in build-run-n fails the start and moves nothing", () => {
-    const { cwd, home } = gitRepo("bkit-start-clash-");
+    const { cwd } = gitRepo("bkit-start-clash-");
     const before = jsonl(closedBuildRun("01"));
     write(cwd, statusFile, before);
     write(cwd, `${logDir}/build-brief-1-1.md`, "top level\n");
     write(cwd, `${logDir}/build-summary.md`, "summary\n");
     write(cwd, `${logDir}/build-run-1/build-brief-1-1.md`, "already archived\n");
 
-    const res = startBuild(cwd, home);
+    const res = startBuild(cwd);
 
     expect(res.code).not.toBe(0);
     expect(topLevelBuildFiles(cwd)).toEqual(["build-brief-1-1.md", "build-summary.md"]);
@@ -1257,8 +1230,8 @@ describe("workflows start", () => {
     // The earlier run's log reuses the new plan's task numbers.
     write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "DONE — TASK 1\nDONE — TASK 2\n");
 
-    const started = startBuild(cwd, home);
-    expect(started.code, started.stderr).toBe(0);
+    const started = startBuild(cwd);
+    expect(started.code, started.err).toBe(0);
 
     const brief = runCliJson(cwd, home, [
       "context",
@@ -1458,14 +1431,8 @@ describe("plan ask settings real-CLI integration", () => {
     // A run started now keeps its ask after the package changes.
     setPackage(cwd, { plan: { ask: false } });
     write(cwd, statusPath, "");
-    const start = cli(cwd, home, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${fid}`,
-      `--month=${month}`,
-    ]);
-    expect(start.code, start.stderr).toBe(0);
+    const start = openStart(cwd, "build", { fid, month });
+    expect(start.code, start.err).toBe(0);
     fs.rmSync(String((start.json?.lock as { path?: string } | undefined)?.path), { force: true });
     setPackage(cwd, { plan: { ask: true } });
     const frozen = maxOf(cwd, home);
@@ -1481,13 +1448,7 @@ describe("plan ask settings real-CLI integration", () => {
   it("new and resumed plan runs freeze ask independently of package edits and headless override", () => {
     const { cwd, home } = gitRepo("bkit-plan-ask-resume-");
     const start = () => {
-      const res = cli(cwd, home, [
-        "workflows",
-        "start",
-        "--workflow=build",
-        `--fid=${fid}`,
-        `--month=${month}`,
-      ]);
+      const res = openStart(cwd, "build", { fid, month });
       fs.rmSync(String((res.json?.lock as { path?: string } | undefined)?.path), { force: true });
       return res;
     };
@@ -1501,7 +1462,7 @@ describe("plan ask settings real-CLI integration", () => {
     setPackage(cwd, { plan: { ask: false, maxAttempts: 5 } });
     write(cwd, statusPath, "");
     const first = start();
-    expect(first.code, first.stderr).toBe(0);
+    expect(first.code, first.err).toBe(0);
     expect(first.json).toMatchObject({ resumed: false });
     const begun = rows().find((r) => r.type === "workflow-started");
     expect(begun?.limits?.["build.plan"]).toEqual({ ask: false });
@@ -1579,14 +1540,8 @@ describe("plan ask settings real-CLI integration", () => {
       ].join("\n"),
     );
 
-    const started = runCliJson(cwd, home, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${runFid}`,
-      `--month=${runMonth}`,
-    ]);
-    expect(started.code, started.stderr).toBe(0);
+    const started = openStart(cwd, "build", { fid: runFid, month: runMonth });
+    expect(started.code, started.err).toBe(0);
     fs.rmSync(String((started.json?.lock as { path?: string } | undefined)?.path), { force: true });
 
     // Step 4: plans summary surfaces unticked Sensitive-file changes.
@@ -1653,14 +1608,8 @@ describe("plan ask settings real-CLI integration", () => {
     expect(answers.json?.approvedSensitive).not.toContain(".github/workflows/release.yml");
 
     // Resume preserves owner PLAN_REVIEW approval without mutating the unticked checkbox.
-    const resumed = runCliJson(cwd, home, [
-      "workflows",
-      "start",
-      "--workflow=build",
-      `--fid=${runFid}`,
-      `--month=${runMonth}`,
-    ]);
-    expect(resumed.code, resumed.stderr).toBe(0);
+    const resumed = openStart(cwd, "build", { fid: runFid, month: runMonth });
+    expect(resumed.code, resumed.err).toBe(0);
     expect(resumed.json?.resumed).toBe(true);
     fs.rmSync(String((resumed.json?.lock as { path?: string } | undefined)?.path), { force: true });
 

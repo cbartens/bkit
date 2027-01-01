@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 import { parseText } from "../../shared/text";
+import { openRun } from "../../commands/workflow/workflows";
 
 useGateRunner();
 
@@ -627,19 +628,13 @@ describe("bkit-build.md held close", () => {
     expect(lock.status, lock.stderr).toBe(0);
     const token = /token: "?([^"\s]+)"?/.exec(lock.stdout)?.[1];
     expect(token, lock.stdout).toBeTruthy();
-    const start = run(
-      [
-        "workflows",
-        "start",
-        "--workflow=build",
-        `--fid=${BUILD_FID}`,
-        `--month=${MONTH}`,
-        "--lock-held",
-        `--token=${token}`,
-      ],
-      wt,
-    );
-    expect(start.status, start.stderr).toBe(0);
+    openRun({
+      cwd: wt,
+      workflow: "build",
+      fid: BUILD_FID,
+      month: MONTH,
+      log: () => undefined,
+    });
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.writeFileSync(path.join(sessionDir, "prompt.md"), "build it publish=false\n");
     return { wt, status, token: token!, env };

@@ -42,8 +42,7 @@ import { ciRoundMatches } from "../ledgers/status.js";
 
 export const SHIP_STEP_ORDER: readonly string[] = [
   "ship-start-workflow",
-  "ship-worktree-setup",
-  "ship-regression-guard",
+  "ship-verify-pr",
   "ship-conflict-resolve",
   "ship-deferred-sweep",
   "ship-update-docs",
@@ -63,15 +62,13 @@ const PATH_B_ONLY_STEPS = new Set<string>(["ship-conflict-resolve"]);
 /**
  * The steps a MERGED-on-entry resume skips entirely.
  *
- * bkit-ship.md Step 2 routes to Step 11 at sub-step 5 (`state` = MERGED), which
- * is BEFORE sub-step 8 writes `ship-worktree-setup` + `ship-regression-guard` —
- * so those two are absent too, not just the middle. The pre-merge docs,
- * summary, prune and bookkeeping-push steps (6-8) ride the PR, so a PR that is
- * already merged skips them too.
+ * bkit-ship.md Step 2 routes to Step 11 at sub-step 3 (`state` = MERGED), which
+ * is before sub-step 6 writes `ship-verify-pr`, so that step is absent too, not
+ * just the middle. The pre-merge docs, summary, prune and bookkeeping-push steps
+ * (6-8) ride the PR, so a PR that is already merged skips them too.
  */
 const MERGED_ON_ENTRY_SKIP = new Set<string>([
-  "ship-worktree-setup",
-  "ship-regression-guard",
+  "ship-verify-pr",
   "ship-conflict-resolve",
   "ship-deferred-sweep",
   "ship-update-docs",
@@ -1148,19 +1145,14 @@ export function readCompleteness(
  * row was emitted. Classification logic mirrors bkit-ship.md's routing:
  *
  * - close-workflow present → completed (sub-classify by the Step 2 marker)
- *   - no regression-guard → MERGED_ON_ENTRY (Step 2 jumped to 13)
+ *   - `ship-merged-on-entry` row present → MERGED_ON_ENTRY
  *   - conflict-resolve present → PATH_B
  *   - else → PATH_A
  * - workflow-failed present (and no close-workflow) → ABORTED
  * - else → IN_PROGRESS
  *
- * MERGED_ON_ENTRY is decided by the explicit `ship-merged-on-entry` row that
- * bkit-ship.md Step 2 sub-step 5 writes on the `state` = MERGED route. It does NOT
- * key on the absence of `ship-merge-pr` / `ship-deferred-sweep`.
- *
- * For corpus rows without the marker, it falls back to requiring BOTH
- * `ship-worktree-setup` and `ship-regression-guard` to be absent (Step 2 writes those
- * two in a single fenced block); a run that dropped only one stays Path A/B.
+ * MERGED_ON_ENTRY is decided only by the `ship-merged-on-entry` row that
+ * bkit-ship.md Step 2 sub-step 3 writes on the `state` = MERGED route.
  */
 export function classifyRun(
   observedSteps: Set<string>,
@@ -1169,9 +1161,6 @@ export function classifyRun(
 ): RunPath {
   if (observedSteps.has("ship-close-workflow")) {
     if (hasMergedOnEntryMarker) return "MERGED_ON_ENTRY";
-    if (!observedSteps.has("ship-worktree-setup") && !observedSteps.has("ship-regression-guard")) {
-      return "MERGED_ON_ENTRY";
-    }
     if (observedSteps.has("ship-conflict-resolve")) {
       return "PATH_B";
     }
