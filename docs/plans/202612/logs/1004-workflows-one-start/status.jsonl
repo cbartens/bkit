@@ -73,3 +73,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:14Z","noun":"decisions","verb":"check","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:20:20Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T01:20:20Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:43:36Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:43:43Z","noun":"decisions","verb":"answers","flags":["file"]}
