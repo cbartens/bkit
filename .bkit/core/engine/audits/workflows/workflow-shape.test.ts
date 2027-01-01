@@ -3627,9 +3627,9 @@ describe("build publish ending", () => {
   });
 
   it("re-derives publish on resume", () => {
-    // Steps 1-2 run again on every resume, so the only place `PUBLISH` is set is Step 2,
-    // after `runtime row`, and nothing reads it before except the Failure Path and Decision
-    // Pause, which treat an unset value as publish true.
+    // Steps 1-2 run again on every resume, so `PUBLISH` is set in Step 2, after `runtime row`,
+    // or by § After a compaction, and nothing reads it before Step 2 except the Failure Path
+    // and Decision Pause, which handle a value that is not held.
     const reads = build
       .replace(section(build, /Failure Path/), "")
       .replace(section(build, /Decision Pause/), "");

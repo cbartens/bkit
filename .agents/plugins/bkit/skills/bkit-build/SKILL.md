@@ -382,7 +382,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - **If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 10 sub-step 4.
    - **Else** → the printed step and sub-step; a printed Step 7 runs a takeover group's code first.
 
-7. Record the wait (step 4 `owner-pause` block). On a headless resume at the same question, skip the diff and `@bkit-debug-abort-handover` and run the `--no-comment` handover. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
+7. **If** `PUBLISH` is not held → § After a compaction sub-steps 1-2 first. Record the wait (step 4 `owner-pause` block). On a headless resume at the same question, skip the diff and `@bkit-debug-abort-handover` and run the `--no-comment` handover. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
@@ -702,6 +702,24 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
 - [ ] Installed skills listed: `build-install-skills.md`
 - [ ] Every plan task group mapped to its skills (or `None`): `build-install-skills.md`
 - [ ] Mechanical checks passed (`steps finish`)
+
+---
+
+## After a compaction
+
+**Run only if** the chat was compacted after Step 2.
+
+1. **If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
+   ```bash
+   "{BKIT}" status route --workflow=build --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md"
+   ```
+   Hold `publish` as `PUBLISH`.
+2. **If** the command failed **or** `PUBLISH` is still not held → `PUBLISH` = false, and say so.
+3. Look for an open owner question, dropping `--token` or `--session-dir` when not held:
+   ```bash
+   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=build --fid={FID} --month={YYYYMM} --lock-held --token={LOCK_TOKEN} --session-dir="{SESSION_DIR}"
+   ```
+   **If** `openDecision` != null → the **Resume** rule's **Open decision** steps.
 
 ---
 
@@ -1306,6 +1324,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
      - **Else** → sub-step 2.
 
 2. Write `build-summary.md` from this run's status rows and the plan's tasks:
+   **If** `PUBLISH` is not held → § After a compaction sub-steps 1-2 first.
    ```bash
    "{BKIT}" workflows summary --workflow=build --file="{STATUS}" --publish={PUBLISH}
    ```
@@ -1349,6 +1368,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 **Run only if** `SUMMARY_VERDICT` = PASS **or** CONCERNS.
 
+**If** `PUBLISH` is not held → § After a compaction sub-steps 1-2 first.
 **If** `PUBLISH` = false → **Held close**.
 **Else** → **Publish close**.
 
