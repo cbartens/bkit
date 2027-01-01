@@ -168,6 +168,8 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "summary-findings.ts"),
   // Each workflow's ordered steps and resume rule, read by `status resume`.
   path.join("commands", "workflow", "step-table.ts"),
+  // The newest finished step's progress line, read by `status progress`.
+  path.join("commands", "workflow", "latest-progress.ts"),
   // The newest numbered draft in a run's log folder, read by `workflow promote` and run-facts.
   path.join("commands", "workflow", "plan-versions.ts"),
   // The plan's group and task blocks, read by `tests`, `challenge`, the summary and run-facts.
