@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const workflows = ["bkit-build", "bkit-debug", "bkit-ship"];
+const allWorkflows = ["bkit-design", "bkit-plan", ...workflows];
 const read = (name: string) => fs.readFileSync(`.bkit/core/workflows/${name}.md`, "utf-8");
 
 describe("workflow language-server routing", () => {
@@ -33,7 +34,7 @@ describe("workflow language-server routing", () => {
     );
     expect(policy).toMatch(/(?:rg|ripgrep)[\s\S]{0,300}git grep/i);
     expect(policy).toMatch(/(?:text search|search)[^\n]*\{WORKTREE_PATH\}/i);
-    for (const name of workflows) {
+    for (const name of allWorkflows) {
       const text = read(name);
       expect(text, name).not.toContain(
         "Point the language server at it when the server can switch projects.",
@@ -44,6 +45,9 @@ describe("workflow language-server routing", () => {
         step1.indexOf('cd "{WORKTREE_PATH}"'),
       );
       expect(step1, name).toContain("Route on the printed `languageServer`");
+      expect(step1, name).toMatch(
+        /\*\*If\*\*[^\n]*verified per-chat isolation \*\*and\*\* `languageServer\.canSwitch` = true/,
+      );
       expect(text.split("## 🤖 Step 2")[1], name).not.toContain("Language-server lookups");
       expect(text, name).not.toContain("serena-check");
       expect(text, name).toMatch(/canSwitch/);
@@ -106,7 +110,6 @@ describe("workflow language-server routing", () => {
       );
     }
 
-    const allWorkflows = ["bkit-design", "bkit-plan", "bkit-build", "bkit-debug", "bkit-ship"];
     for (const name of allWorkflows) {
       const text = read(name);
       const restoration = text.split("## Language-server restoration")[1]!.split("\n## ")[0]!;
