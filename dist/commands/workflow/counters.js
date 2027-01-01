@@ -668,8 +668,10 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
     const byNames = prevTests !== undefined && (prevTests.length > 0 || lastRow?.verdict === "FAIL");
     const fixed = byNames && lastTests ? prevTests.filter((t) => !lastTests.includes(t)).length : 0;
     const added = byNames && lastTests ? lastTests.filter((t) => !prevTests.includes(t)).length : 0;
-    // A name missing from a cut list may have moved past the cut, not passed.
-    const cut = fixed > 0 && lastRow?.failedTestsTruncated === true && (lastTests?.length ?? 0) > 0;
+    // A name missing from a cut list may be past the cut: a test missing from the last one may
+    // still fail, and with no gate a test past the previous one's cut may now pass.
+    const cut = (fixed > 0 && lastRow?.failedTestsTruncated === true && (lastTests?.length ?? 0) > 0) ||
+        (gateStep === undefined && byNames && fixed === 0 && prevRow?.failedTestsTruncated === true);
     // The previous round was red outside any named test, and this one names its results.
     const recovered = prevRow?.verdict === "FAIL" &&
         prevTests === undefined &&

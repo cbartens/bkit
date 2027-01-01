@@ -4680,6 +4680,28 @@ describe("loopProgress compares the failing tests of the previous comparable rou
     expect(truncated.trendLine).not.toContain("recorded no count");
   });
 
+  it("loopProgress reads an ungated round as unknown when the previous list was cut and no listed test passes", () => {
+    const listed = Array.from({ length: 100 }, (_, i) => `t${String(i).padStart(3, "0")}`);
+    for (const { before, after, afterCut } of [
+      { before: 300, after: 150, afterCut: true },
+      { before: 150, after: 100, afterCut: false },
+    ]) {
+      const f = tierFixture(testsLoop);
+      f.check(before, listed);
+      latest(f).gate.failedTestsTruncated = true;
+      f.check(after, listed);
+      latest(f).gate.failedTestsTruncated = afterCut;
+      f.save();
+      const progress = progressOf(f);
+      expect(progress, `${before} → ${after}`).toMatchObject({
+        codeChanged: true,
+        trend: "unknown",
+        recommend: null,
+      });
+      expect(progress.trendLine).toMatch(/\b100 names\b/);
+    }
+  });
+
   it("loopProgress marks unchanged failing sets and zero-diff passes as stuck and superset failing sets as worse", () => {
     const untouched = testRounds(["A"], ["B", "C"]);
     sameSource(untouched);
