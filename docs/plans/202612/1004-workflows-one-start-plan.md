@@ -562,7 +562,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Prepare the worktree and open or resume the run inside `bkit workflows start` for all five workflows, and remove its old flags
+- [x] **TASK 3:** Prepare the worktree and open or resume the run inside `bkit workflows start` for all five workflows, and remove its old flags
   - **UPDATE:** `branchesCommand` in `.bkit/core/engine/commands/workflow/branches.ts`: extract and export `finishRebase` from `rebaseVerb` (the abort, `rebuildRegisters`, log file, sentinel and `recordRebase` around the unchanged `resolveRebase`), shared by `branches rebase` and `workflows start`
   - **UPDATE:** `worktreesCommand` in `.bkit/core/engine/commands/workflow/worktrees.ts`: return the full setup output and exit code from `setupWorktreeForWorkflow` for all five workflows, `EXIT_REBASE_CONFLICT` included
   - **UPDATE:** `runtimeCommand` in `.bkit/core/engine/commands/workflow/runtime.ts`: export `writeRuntimeRow` and `assertRuntime`, shared by `runtime row`, `runtime assert` and `workflows start`
