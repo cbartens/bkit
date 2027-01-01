@@ -719,7 +719,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 7 end -->
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** The owner answers ship's branch question with the option's own text, and the start reads it as a branch called "Use", exits 3 into the Failure Path, and keeps the bad answer so a corrected one fails too
+- [x] **TASK 8:** The owner answers ship's branch question with the option's own text, and the start reads it as a branch called "Use", exits 3 into the Failure Path, and keeps the bad answer so a corrected one fails too
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:739` · **Round:** 1
   - **DONE WHEN:** The letter forms and the text of an option pick that option, Stop included, and a reply that contains one existing branch name picks that branch. An answer that names no existing branch does not stay in `start-state.json`, so a corrected answer in the same session is read. A missing branch that the prompt itself names still exits 3 in ship.
   - **TEST FIRST:**
@@ -730,7 +730,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 8 end -->
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** On a Linear or Jira repo the owner answers the issue question with `#1004`, as the question suggests, and the session is stuck on an issue id that can never resolve
+- [x] **TASK 9:** On a Linear or Jira repo the owner answers the issue question with `#1004`, as the question suggests, and the session is stuck on an issue id that can never resolve
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:746` · **Round:** 1
   - **DONE WHEN:** With Linear or Jira, a reply without a valid key is not saved and the issue question is asked again. A later answer in the same session replaces an issue that came from an earlier answer and could not be read.
   - **TEST FIRST:**
@@ -740,7 +740,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 9 end -->
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** The owner answers "not #101 but #102", and the run starts on #101
+- [x] **TASK 10:** The owner answers "not #101 but #102", and the run starts on #101
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:744` · **Round:** 1
   - **DONE WHEN:** A reply that names more than one issue picks none: the start asks the issue question again, and takes no lock and writes nothing to the tracker.
   - **TEST FIRST:**
