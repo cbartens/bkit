@@ -128,7 +128,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>369 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>2767 symbols · 65 files"]
-    n_bkit_core_engine_install["install<br/>529 symbols · 22 files"]
+    n_bkit_core_engine_install["install<br/>531 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>298 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>73 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>320 symbols · 14 files<br/>1 open finding"]
@@ -334,7 +334,7 @@ flowchart LR
       end
       n_bkit_core_engine_install_network_allowlist["network-allowlist<br/>6 symbols · 1 files"]
       n_bkit_core_engine_install_project_docs["project-docs<br/>68 symbols · 1 files"]
-      n_bkit_core_engine_install_shell_permissions["shell-permissions<br/>75 symbols · 1 files"]
+      n_bkit_core_engine_install_shell_permissions["shell-permissions<br/>77 symbols · 1 files"]
       n_bkit_core_engine_install_template_copies["template-copies<br/>18 symbols · 1 files"]
     end
     subgraph gn_bkit_core_engine_ledgers[".bkit/core/engine/ledgers"]

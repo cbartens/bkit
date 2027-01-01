@@ -3,13 +3,8 @@
 import { formatModelPin, lookupEffort } from "./models.js";
 import { LOG_PREFIX } from "../shared/log-prefix.js";
 /**
- * Convert a Claude `tools:` frontmatter block (a YAML array of capitalized tool names,
- * e.g. `- Read`/`- Write`) into opencode's `AgentConfig.tools` shape: an object map of
- * lowercase tool names → true (`tools:\n  read: true`). opencode REJECTS the array form
- * ("tools: Expected object | undefined, got [...]"), and its tool names are lowercase.
- * MCP tools are `<server>_<tool>` on opencode, so Claude's `mcp__<server>__<tool>` (or
- * `mcp__<server>__*`) is respelled rather than lowercased; the key may be a `*` pattern.
- * Returns "" when there are no tools (field omitted — also valid per the schema).
+ * Disable omitted OpenCode built-ins while preserving inherited permissions for declared
+ * tools. MCP tools remain inherited. Missing declarations and empty blocks are omitted.
  */
 export function opencodeToolsBlock(toolsBlock) {
     if (!toolsBlock)
@@ -30,12 +25,9 @@ export function opencodeToolsBlock(toolsBlock) {
     }
     if (names.length === 0)
         return "";
-    let out = "tools:\n";
-    for (const n of names) {
-        const mcp = /^mcp__(.+?)__(.+)$/.exec(n);
-        out += `  ${mcp ? `${mcp[1]}_${mcp[2]}` : n.toLowerCase()}: true\n`;
-    }
-    return out;
+    const declared = new Set(names.map((name) => name.toLowerCase()));
+    const omitted = ["read", "write", "edit", "grep", "glob", "bash", "webfetch", "websearch"].filter((name) => !declared.has(name));
+    return omitted.length ? `tools:\n${omitted.map((name) => `  ${name}: false\n`).join("")}` : "";
 }
 /**
  * Antigravity built-in tool names. Antigravity (`.agents/`) uses lower_snake_case tool

@@ -79,6 +79,8 @@ function gitSubGlobs(row) {
     ]);
 }
 function claudePatternsForDenyRule(rule) {
+    if (rule.kind === "opencode-permission-reply")
+        return [];
     if (rule.kind === "rm-root") {
         const out = [];
         for (const flags of rule.flagClusters) {
@@ -165,6 +167,19 @@ export function buildClaudeShellPermissions() {
     return { deny: claudeRowEntries().flatMap((row) => row.entries) };
 }
 function appendOpencodeDenyEntries(out, rule) {
+    if (rule.kind === "opencode-permission-reply") {
+        const heads = [`opencode api post ${rule.route}`];
+        for (const protocol of ["http", "https"]) {
+            const url = `${protocol}://*${rule.route}`;
+            heads.push(`curl -X POST ${url}`, `curl --request POST ${url}`);
+            heads.push(`wget --post-data=* ${url}`, `wget --post-file=* ${url}`);
+        }
+        for (const head of heads) {
+            out[head] = "deny";
+            out[`${head} *`] = "deny";
+        }
+        return;
+    }
     if (rule.kind === "git-no-verify") {
         out[`git * ${rule.longFlag}`] = "deny";
         out[`git * ${rule.longFlag} *`] = "deny";
@@ -538,6 +553,8 @@ function codexSpecsForDenyRule(rule) {
         notMatch: [notMatch],
     });
     switch (rule.kind) {
+        case "opencode-permission-reply":
+            return [];
         case "git":
             return [
                 spec(["git", rule.sub, gitFlagSpellings(rule)], `git ${rule.sub} ${rule.longFlags[0]} origin HEAD`, `git ${rule.sub} origin HEAD`),
@@ -692,6 +709,8 @@ function cursorEntriesForDenyRule(rule) {
     const prefix = (words) => void out.add(`Shell(${words})`);
     const argGlob = (exe, args) => void out.add(`Shell(${exe}:${args.join("")})`);
     switch (rule.kind) {
+        case "opencode-permission-reply":
+            return [];
         case "git": {
             const sub = rule.sub;
             for (const flag of gitFlagSpellings(rule))
@@ -793,6 +812,12 @@ const HOOK_ONLY_INLINE_ROW_IDS = [
     "analysis-limit",
     "decisions-owner",
 ];
+const HOST_HOOK_ONLY_ROW_IDS = {
+    claude: ["opencode-permission-reply"],
+    opencode: [],
+    codex: ["opencode-permission-reply"],
+    cursor: ["opencode-permission-reply"],
+};
 function hookOnlyRowIds() {
     const tierIds = loadHookRuntime()
         .tierTable.filter((row) => !isBackstopTierRow(row) && (row.tier === "lost-work" || row.tier === "production"))
@@ -956,7 +981,7 @@ export function verifyShellPermissionParity(opts) {
         ...PARITY_HOSTS.map((host) => ({
             host,
             rendered: renderedByHost[host],
-            hookOnly: new Set(hookOnlyIds.filter((id) => !opts?.dropHookOnly?.[host]?.includes(id))),
+            hookOnly: new Set([...hookOnlyIds, ...HOST_HOOK_ONLY_ROW_IDS[host]].filter((id) => !opts?.dropHookOnly?.[host]?.includes(id))),
         })),
         { host: "antigravity", rendered: new Set(), hookOnly: new Set(allIds) },
     ];

@@ -5,11 +5,9 @@ description: Senior technical lead matching feature requirements to relevant ins
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
-  read: true
-  grep: true
-  glob: true
-  write: true
-  bash: true
+  edit: false
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

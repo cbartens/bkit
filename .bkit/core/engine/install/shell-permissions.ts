@@ -73,6 +73,14 @@ interface WordsDenyRule {
   fix: string;
 }
 
+interface OpencodePermissionReplyDenyRule {
+  id: string;
+  kind: "opencode-permission-reply";
+  route: string;
+  what: string;
+  fix: string;
+}
+
 interface RmRootDenyRule {
   id: string;
   kind: "rm-root";
@@ -105,7 +113,8 @@ type ShellDenyRule =
   | PrivDenyRule
   | ProgramOpsDenyRule
   | GhOpsDenyRule
-  | WordsDenyRule;
+  | WordsDenyRule
+  | OpencodePermissionReplyDenyRule;
 
 /** A `SHELL_TIER_TABLE` row; a `git-sub` row without `backstop: false` gets a permission-file rule. */
 interface ShellTierRow {
@@ -225,6 +234,7 @@ function gitSubGlobs(row: ShellTierRow): string[] {
 }
 
 function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
+  if (rule.kind === "opencode-permission-reply") return [];
   if (rule.kind === "rm-root") {
     const out: string[] = [];
     for (const flags of rule.flagClusters) {
@@ -320,6 +330,19 @@ export function buildClaudeShellPermissions(): { deny: string[] } {
 }
 
 function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: ShellDenyRule): void {
+  if (rule.kind === "opencode-permission-reply") {
+    const heads = [`opencode api post ${rule.route}`];
+    for (const protocol of ["http", "https"]) {
+      const url = `${protocol}://*${rule.route}`;
+      heads.push(`curl -X POST ${url}`, `curl --request POST ${url}`);
+      heads.push(`wget --post-data=* ${url}`, `wget --post-file=* ${url}`);
+    }
+    for (const head of heads) {
+      out[head] = "deny";
+      out[`${head} *`] = "deny";
+    }
+    return;
+  }
   if (rule.kind === "git-no-verify") {
     out[`git * ${rule.longFlag}`] = "deny";
     out[`git * ${rule.longFlag} *`] = "deny";
@@ -706,6 +729,8 @@ function codexSpecsForDenyRule(rule: ShellDenyRule): CodexRuleSpec[] {
     notMatch: [notMatch],
   });
   switch (rule.kind) {
+    case "opencode-permission-reply":
+      return [];
     case "git":
       return [
         spec(
@@ -922,6 +947,8 @@ function cursorEntriesForDenyRule(rule: ShellDenyRule): string[] {
   const argGlob = (exe: string, args: string[]): void =>
     void out.add(`Shell(${exe}:${args.join("")})`);
   switch (rule.kind) {
+    case "opencode-permission-reply":
+      return [];
     case "git": {
       const sub = rule.sub;
       for (const flag of gitFlagSpellings(rule)) prefix(`git ${sub} ${flag}`);
@@ -1024,6 +1051,13 @@ const HOOK_ONLY_INLINE_ROW_IDS = [
   "analysis-limit",
   "decisions-owner",
 ];
+
+const HOST_HOOK_ONLY_ROW_IDS: Record<ParityHost, readonly string[]> = {
+  claude: ["opencode-permission-reply"],
+  opencode: [],
+  codex: ["opencode-permission-reply"],
+  cursor: ["opencode-permission-reply"],
+};
 
 function hookOnlyRowIds(): string[] {
   const tierIds = loadHookRuntime()
@@ -1222,7 +1256,11 @@ export function verifyShellPermissionParity(opts?: {
       ...PARITY_HOSTS.map((host) => ({
         host,
         rendered: renderedByHost[host],
-        hookOnly: new Set(hookOnlyIds.filter((id) => !opts?.dropHookOnly?.[host]?.includes(id))),
+        hookOnly: new Set(
+          [...hookOnlyIds, ...HOST_HOOK_ONLY_ROW_IDS[host]].filter(
+            (id) => !opts?.dropHookOnly?.[host]?.includes(id),
+          ),
+        ),
       })),
       { host: "antigravity", rendered: new Set<string>(), hookOnly: new Set(allIds) },
     ];

@@ -5,12 +5,9 @@ description: Senior editor merging review and scope critiques into the plan, no 
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  edit: true
-  bash: true
+  write: false
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

@@ -4,16 +4,6 @@ name: bkit-debug-failure-diagnose
 description: Senior debug engineer specialising in CI / runtime failure root-cause analysis.
 model: openrouter/openai/gpt-6.1-sol
 variant: high
-tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
-  webfetch: true
-  websearch: true
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

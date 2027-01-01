@@ -4,16 +4,6 @@ name: bkit-design-review-2
 description: Senior engineer assessing operability of designs — failure modes, observability, on-call ergonomics.
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
-tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
-  webfetch: true
-  websearch: true
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

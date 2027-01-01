@@ -9900,7 +9900,7 @@ NEVER force-push (--force, --force-with-lease, --force-if-includes, -f or a +ref
 ### guardrails-hard-rows
 
 - hook: Guardrails
-- fires: Skipped git hooks, `sudo` / `doas`, package publish, `gh repo delete`, text ceiling update, `bkit manage end` (hard-deny tier)
+- fires: Skipped git hooks, `sudo` / `doas`, package publish, `gh repo delete`, text ceiling update, `bkit manage end`, permission reply submissions (hard-deny tier)
 - hosts: All five
 - source: `.bkit/core/hooks/guardrails-deny.js` `shellDenyTable`
 
@@ -9916,6 +9916,8 @@ NEVER delete a repository from a run.
 NEVER run the text ceiling update: only the owner does. Cut words instead.
 
 NEVER end a manage run from the shell. The owner ends it.
+
+NEVER submit a permission reply from a run. Ask the owner to answer it.
 ```
 
 ### guardrails-retry-not-logged
@@ -10475,6 +10477,24 @@ WebSearch
     "pnpm bkit:text:ceiling update*": "deny",
     "bkit manage end*": "deny",
     "pnpm bkit manage end*": "deny",
+    "opencode api post /api/session/*/permission/*/reply": "deny",
+    "opencode api post /api/session/*/permission/*/reply *": "deny",
+    "curl -X POST http://*/api/session/*/permission/*/reply": "deny",
+    "curl -X POST http://*/api/session/*/permission/*/reply *": "deny",
+    "curl --request POST http://*/api/session/*/permission/*/reply": "deny",
+    "curl --request POST http://*/api/session/*/permission/*/reply *": "deny",
+    "wget --post-data=* http://*/api/session/*/permission/*/reply": "deny",
+    "wget --post-data=* http://*/api/session/*/permission/*/reply *": "deny",
+    "wget --post-file=* http://*/api/session/*/permission/*/reply": "deny",
+    "wget --post-file=* http://*/api/session/*/permission/*/reply *": "deny",
+    "curl -X POST https://*/api/session/*/permission/*/reply": "deny",
+    "curl -X POST https://*/api/session/*/permission/*/reply *": "deny",
+    "curl --request POST https://*/api/session/*/permission/*/reply": "deny",
+    "curl --request POST https://*/api/session/*/permission/*/reply *": "deny",
+    "wget --post-data=* https://*/api/session/*/permission/*/reply": "deny",
+    "wget --post-data=* https://*/api/session/*/permission/*/reply *": "deny",
+    "wget --post-file=* https://*/api/session/*/permission/*/reply": "deny",
+    "wget --post-file=* https://*/api/session/*/permission/*/reply *": "deny",
     "rm -rf /": "deny",
     "rm -rf / *": "deny",
     "rm -rf ~": "deny",

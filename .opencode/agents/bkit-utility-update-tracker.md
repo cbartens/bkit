@@ -5,18 +5,10 @@ description: Senior PM bringing open tracker issues in line with tracker rules.
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  bash: true
-  github_list_issues: true
-  github_issue_read: true
-  github_issue_write: true
-  github_sub_issue_write: true
-  github_list_label: true
-  github_projects_list: true
-  github_projects_write: true
+  write: false
+  edit: false
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

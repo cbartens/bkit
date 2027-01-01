@@ -5,12 +5,9 @@ description: Senior auditor verifying every plan task has scope, criteria, and v
 model: openrouter/openai/gpt-6.1-sol
 variant: medium
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
+  bash: false
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

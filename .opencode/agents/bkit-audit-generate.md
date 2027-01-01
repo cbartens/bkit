@@ -4,18 +4,6 @@ name: bkit-audit-generate
 description: Senior auditor running one audit template into a report.
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
-tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
-  webfetch: true
-  websearch: true
-  github_add_issue_comment: true
-  github_search_issues: true
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

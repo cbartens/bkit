@@ -2517,6 +2517,13 @@ function shellDenyTable() {
       fix: "NEVER end a manage run from the shell. The owner ends it.",
     },
     {
+      id: "opencode-permission-reply",
+      kind: "opencode-permission-reply",
+      route: "/api/session/*/permission/*/reply",
+      what: "submitting an OpenCode permission reply",
+      fix: "NEVER submit a permission reply from a run. Ask the owner to answer it.",
+    },
+    {
       id: "root-delete",
       kind: "rm-root",
       program: "rm",
@@ -2684,10 +2691,44 @@ function runsWords(rule, words) {
   return false;
 }
 
+/** Match permission reply submissions while leaving GET and HEAD inspection unchanged. */
+function submitsOpencodePermissionReply(rule, c) {
+  const route = rule.route.replace(/\*/g, "[^/\\s?]+");
+  if (c.program === "opencode") {
+    return (
+      c.words[1] === "api" &&
+      (c.words[2] || "").toLowerCase() === "post" &&
+      new RegExp(`^${route}(?:\\?.*)?$`).test(c.words[3] || "")
+    );
+  }
+  if (c.program !== "curl" && c.program !== "wget") return false;
+  if (!c.words.some((word) => new RegExp(`^https?://[^/]+${route}(?:\\?.*)?$`).test(word))) {
+    return false;
+  }
+  let method = "";
+  let body = false;
+  let inspect = false;
+  for (let i = 1; i < c.words.length; i++) {
+    const word = c.words[i];
+    if (c.program === "curl") {
+      if (word === "-X" || word === "--request") method = c.words[++i] || "";
+      else if (/^(?:-X.|--request=)/.test(word)) method = word.replace(/^(?:-X|--request=)/, "");
+      else if (["-G", "--get", "-I", "--head"].includes(word)) inspect = true;
+      else if (
+        /^(?:-d|--data(?:-ascii|-binary|-raw|-urlencode)?(?:=|$)|--json(?:=|$))/.test(word)
+      ) {
+        body = true;
+      }
+    } else if (word === "--method") method = c.words[++i] || "";
+    else if (word.startsWith("--method=")) method = word.slice("--method=".length);
+    else if (/^--post-(?:data|file)(?:=|$)/.test(word)) body = true;
+  }
+  return method ? method.toUpperCase() === "POST" : body && !inspect;
+}
+
 /**
  * `{ id, what, fix }` when a parsed command matches a non-force-push, non-root row of
- * `SHELL_DENY_TABLE` (skipped hooks, privilege escalation, publish, repo delete, the two
- * `bkit` admin commands), else null.
+ * `SHELL_DENY_TABLE`, else null.
  */
 function hardRule(c) {
   const g = parseGit(c.words);
@@ -2705,6 +2746,9 @@ function hardRule(c) {
       hit =
         c.program === rule.program && rule.subcommands.includes(`${ops[0] || ""} ${ops[1] || ""}`);
     } else if (rule.kind === "words") hit = runsWords(rule, c.words);
+    else if (rule.kind === "opencode-permission-reply") {
+      hit = submitsOpencodePermissionReply(rule, c);
+    }
     if (hit) return { id: rule.id, what: rule.what, fix: rule.fix };
   }
   return null;

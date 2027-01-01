@@ -5,15 +5,8 @@ description: Senior editor closing deferrals the codebase has already resolved.
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
-  github_list_issues: true
-  github_issue_read: true
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

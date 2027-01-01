@@ -601,27 +601,22 @@ describe("applyOpencodeAgent", () => {
     expect(result).toContain("tools:");
   });
 
-  it("converts Claude tools array → opencode tools object map with lowercase names", () => {
-    // opencode's AgentConfig.tools is an object {name: boolean}, NOT a YAML array, and
-    // its tool names are lowercase. The array form fails: "tools: Expected object, got [...]".
+  it("converts Claude tools array to omitted OpenCode built-ins with lowercase names", () => {
     const input = `---\nname: build-plan\ndescription: desc\neffort: low\nmodel: claude-sonnet-4-6\ntools:\n  - Read\n  - Glob\n  - Write\n  - Edit\n  - WebFetch\n---\nBody.\n`;
     const result = applyOpencodeAgent(input, opencodeModelLookup, effortMap, "ollama");
     expect(result).toContain("tools:\n");
-    expect(result).toContain("  read: true");
-    expect(result).toContain("  glob: true");
-    expect(result).toContain("  write: true");
-    expect(result).toContain("  edit: true");
-    expect(result).toContain("  webfetch: true");
-    // No array-form items survive (would be "  - Read"), and no capitalized tool keys.
+    expect(result).toContain("  grep: false\n  bash: false\n  websearch: false\n");
+    expect(result).not.toMatch(/:\s*true\b/);
+    expect(result).not.toMatch(/^\s+(?:read|glob|write|edit|webfetch):/m);
     expect(result).not.toMatch(/^\s*-\s*Read/m);
     expect(result).not.toContain("Read: true");
   });
 
-  it("respells MCP tools as opencode's <server>_<tool> ids, wildcard included", () => {
+  it("leaves declared MCP tools inherited without generated grants", () => {
     const input = `---\nname: build-plan\ndescription: desc\neffort: low\nmodel: claude-sonnet-4-6\ntools:\n  - Read\n  - mcp__serena__*\n  - mcp__github__issue_read\n---\nBody.\n`;
     const result = applyOpencodeAgent(input, opencodeModelLookup, effortMap, "ollama");
-    expect(result).toContain("  serena_*: true\n");
-    expect(result).toContain("  github_issue_read: true\n");
+    expect(result).toContain("  write: false\n");
+    expect(result).not.toMatch(/serena|github|:\s*true\b/);
     expect(result).not.toContain("mcp__");
   });
 
@@ -722,9 +717,9 @@ describe("applyOpencodeAgent", () => {
     const input = `---\nname: build-plan\ndescription: desc\neffort: medium\nmodel: claude-sonnet-4-6\ntools:\n  - Read\n  - Edit\n  - Bash\n---\nBody.\n`;
     const result = applyOpencodeAgent(input, opencodeModelLookup, effortMap, "ollama");
     expect(result).toContain("tools:");
-    expect(result).toContain("  read: true");
-    expect(result).toContain("  edit: true");
-    expect(result).toContain("  bash: true");
+    expect(result).toContain("  write: false\n  grep: false\n  glob: false\n");
+    expect(result).toContain("  webfetch: false\n  websearch: false\n");
+    expect(result).not.toMatch(/^\s+(?:read|edit|bash):|:\s*true\b/m);
     expect(result).not.toContain("- Read");
   });
 
