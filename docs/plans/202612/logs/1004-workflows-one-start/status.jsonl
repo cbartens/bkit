@@ -485,3 +485,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T10:48:20Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/8/comment","hash":"b00b00499014af88a11d4e670c0f16a7345e2e9ab1a128ccd3ecedf6c9430840","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8279258517","at":"2027-01-01T10:48:21Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-01T10:48:21Z","parentSha":"477dfb67a77e31ec9f33158f7744d1c5e47556d2","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-verify-1-8.md"],"verdict":"CONCERNS","attempt":8,"group":1,"failures":2,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:51:09Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:40:02Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T11:40:02Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:49:47Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T11:49:47Z","by":"owner","via":"manager"}
