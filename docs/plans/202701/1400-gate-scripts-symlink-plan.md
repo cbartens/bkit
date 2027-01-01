@@ -21,6 +21,8 @@ Three faults in the check scripts and settings bkit ships as templates.
 - The shipped slop settings ignore `docs/plans/**/spike/**`, and the template guide says to add the same folder to the dead-code tool.
 - A gate never checks less than today: a test file runs at least once in every case, also when `related` passes for only some of its files.
 - A start check that cannot resolve its path does not turn into a silent pass.
+- Each of the 17 start checks runs the main part through a symlinked folder also when Node is started with `--preserve-symlinks-main`.
+- `bkit upgrade` replaces an unedited `bkit-test-awake.mjs` of releases 6.3.0 and 6.4.0 with the corrected one.
 
 ## Edge Cases
 
@@ -32,18 +34,21 @@ Three faults in the check scripts and settings bkit ships as templates.
 | The `related` report is missing, empty or incomplete | Every file the report does not show as passed runs in `named` |
 | `related` passes for only some of the files `named` found | The files it did not report run in `named` |
 | The start check cannot resolve its path (the file was removed while it ran) | The script ends with an error, not exit 0 |
+| Node is started with `--preserve-symlinks-main` (or `NODE_PRESERVE_SYMLINKS_MAIN=1`) and the script is called through a symlinked folder | The main part runs, as today |
+| `bkit upgrade` finds an edited `bkit-test-awake.mjs` | The copy stays as it is, as today |
 
 ## Derived Test Matrix
 
 <!-- prettier-ignore -->
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
-| Each template script with a start check runs its main part through a symlinked folder | Unit | `.bkit/core/engine/audits/templates/ci-scripts.test.ts` | 1 |
-| Each of bkit's own scripts with a start check runs its main part through a symlinked folder | Unit | `.bkit/core/engine/audits/templates/ci-scripts.test.ts` | 1 |
+| Each template script with a start check runs its main part through a symlinked folder, also with `--preserve-symlinks-main` | Unit | `.bkit/core/engine/audits/templates/ci-scripts.test.ts` | 1 |
+| Each of bkit's own scripts with a start check runs its main part through a symlinked folder, also with `--preserve-symlinks-main` | Unit | `.bkit/core/engine/audits/templates/ci-scripts.test.ts` | 1 |
 | A start check that cannot resolve its path ends with an error | Unit | `.bkit/core/engine/audits/templates/ci-scripts.test.ts` | 1 |
 | A test that both imports and names a changed file runs once, with the installed Vitest | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 2 |
 | Only a file that a passing `related` run reported is left out of `named`, in both gates | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 2 |
 | The shipped slop settings ignore the spike folder | Unit | `.bkit/core/engine/audits/templates/templates-content.test.ts` | 3 |
+| The upgrade replaces an unedited 6.4.0 `bkit-test-awake.mjs` with the current template | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 4 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -53,7 +58,7 @@ Three faults in the check scripts and settings bkit ships as templates.
 
 From the session prompt of this build:
 
-- "Every other place that already compares real paths stays as it is, and so do `tests/experiments/` and `tests/fixtures/`."
+- "Every other place that already compares real paths stays as it is, and so do `tests/experiments/` and `tests/fixtures/`." One exception, from the owner's answer ["Q103 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8269979247): `tests/fixtures/machine-lock/` gains one new file. Every existing file there stays as it is.
 
 From the owner's answer "Q57 A":
 
@@ -61,37 +66,42 @@ From the owner's answer "Q57 A":
 
 ## Breaking Changes & Naming Review
 
-No database, route or API contract changes, and no new file or name.
+No database, route or API contract changes. One new file: the fixture `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`, named like the 6.1.1 one beside it.
 
-**Behaviour that reaches projects**, when they copy the templates again (`bkit upgrade` does not rewrite these copies):
+**Behaviour that reaches projects**, when they copy the templates again (`bkit upgrade` does not rewrite these copies, except an unedited `bkit-test-awake.mjs`):
 
 - A gate called through a symlinked folder now runs, so it can fail where it passed without running.
 - The changed-files gate no longer runs a test twice.
 - The slop check no longer reads spike folders.
 
-The owner approved these edits on 30 December 2026: ["Q57 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8213239547) and, for `scripts/ci/bkit-test-powers.mjs`, ["Q73 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8220365047). The list below is the session prompt's complete list.
+The owner approved these edits on 30 December 2026: ["Q57 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8213239547) and, for `scripts/ci/bkit-test-powers.mjs`, ["Q73 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8220365047). On 1 January 2027 the owner added the script's own real path in the 17 start checks and the five files of TASK 4: ["Q102 A, Q103 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8269979247). The list below is complete. It gives each start check on one line; Prettier breaks the ones longer than 100 characters over several lines.
 
 **Sensitive-file changes:**
 
-- `.bkit/templates/scripts/ci/bkit-check-accepted-divergences.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`.
-- `.bkit/templates/scripts/ci/bkit-check-capstone.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`; `import path from "node:path"`, used nowhere else, becomes `import fs from "node:fs"`.
-- `.bkit/templates/scripts/ci/bkit-check-dependency-audit.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`.
-- `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`. A test file that a passing `related` run has reported is left out of `named`; if `related` fails or reports no file list, `named` runs everything, as today.
-- `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: in the start check, `pathToFileURL(process.argv[1])` becomes `pathToFileURL(realpathSync(process.argv[1]))`; `realpathSync` joins the existing `node:fs` import.
-- `.bkit/templates/scripts/ci/bkit-unit-budget.mjs`: in the start check, `pathToFileURL(process.argv[1])` becomes `pathToFileURL(fs.realpathSync(process.argv[1]))`; `import fs from "node:fs"` is added.
-- `.bkit/templates/scripts/ci/lanes/bkit-resolve-push-base.mjs`: in the start check, `pathToFileURL(process.argv[1] ?? "")` becomes `pathToFileURL(fs.realpathSync(process.argv[1] ?? ""))`.
-- `.bkit/templates/scripts/cleanup/bkit-tmp-prune.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`.
+- `.bkit/templates/scripts/ci/bkit-check-accepted-divergences.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`.
+- `.bkit/templates/scripts/ci/bkit-check-capstone.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`; `import path from "node:path"`, used nowhere else, becomes `import fs from "node:fs"`.
+- `.bkit/templates/scripts/ci/bkit-check-dependency-audit.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`.
+- `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`. A test file that a passing `related` run has reported is left out of `named`; if `related` fails or reports no file list, `named` runs everything, as today.
+- `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the start check becomes `if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {`; `realpathSync` joins the existing `node:fs` import; in the `node:url` import, `pathToFileURL`, used nowhere else, becomes `fileURLToPath`.
+- `.bkit/templates/scripts/ci/bkit-unit-budget.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`; `import fs from "node:fs"` is added; in the `node:url` import, `pathToFileURL`, used nowhere else, becomes `fileURLToPath`.
+- `.bkit/templates/scripts/ci/lanes/bkit-resolve-push-base.mjs`: the start check becomes `if (fs.realpathSync(process.argv[1] ?? "") === fs.realpathSync(fileURLToPath(import.meta.url))) {`; in the `node:url` import, `pathToFileURL`, used nowhere else, becomes `fileURLToPath`.
+- `.bkit/templates/scripts/cleanup/bkit-tmp-prune.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`.
 - `scripts/ci/bkit-check-capstone.mjs`: the same bytes as its template.
 - `scripts/ci/bkit-check-dependency-audit.mjs`: the same bytes as its template.
 - `scripts/ci/bkit-test-awake.mjs`: the same bytes as its template.
-- `scripts/ci/bkit-test-file.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`.
-- `scripts/ci/bkit-test-powers.mjs`: in the start check (line 49), `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`.
+- `scripts/ci/bkit-test-file.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`.
+- `scripts/ci/bkit-test-powers.mjs`: the start check (line 49) becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`.
 - `scripts/ci/lanes/bkit-resolve-push-base.mjs`: the same bytes as its template.
 - `scripts/cleanup/bkit-tmp-prune.mjs`: the same bytes as its template.
-- `scripts/gate/bkit-gate-changed.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`. A test file that a passing `related` run has reported is left out of `named`; if `related` fails or reports no file list, `named` runs everything, as today.
-- `scripts/harvest/bkit-harvest.mjs`: in the start check, `path.resolve(process.argv[1])` becomes `fs.realpathSync(process.argv[1])`.
+- `scripts/gate/bkit-gate-changed.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`. A test file that a passing `related` run has reported is left out of `named`; if `related` fails or reports no file list, `named` runs everything, as today.
+- `scripts/harvest/bkit-harvest.mjs`: the start check becomes `if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {`.
 - `.bkit/templates/slop-scan.config.json`: `ignores` gains `docs/plans/**/spike/**`.
 - `slop-scan.config.json`: `ignores` gains `docs/plans/**/spike/**`.
+- `.bkit/core/engine/install/modules/core.ts`: `SHIPPED_AWAKE_HASHES` gains the entry `"4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8"`, the text of releases 6.3.0 and 6.4.0.
+- `dist/install/modules/core.js`: rebuilt by `pnpm build` from that change, with the same entry.
+- `.bkit/core/engine/install/modules/core.integration.test.ts`: one new test, `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, once`. No existing test changes.
+- `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: new, byte for byte `.bkit/templates/scripts/ci/bkit-test-awake.mjs` of tag `v6.4.0`.
+- `docs/migrations.md`: in the row `Machine-lock copies without the hold limit`, the versions `6.1.0-6.2.x` become `6.1.0-6.4.x`.
 
 ### 👤 ✅ Human Confirmation
 
@@ -105,19 +115,10 @@ From the issue:
 
 Found while planning:
 
-- **Assumption:** nobody starts these scripts with `--preserve-symlinks-main` (or `NODE_PRESERVE_SYMLINKS_MAIN=1`). [check this first] Under that flag Node keeps the link path as the script's own path. A call through a symlinked folder then runs the main part today and would skip it with exit 0 after the approved line. A run on Node 24.22.2 showed both results. See Q1.
 - **Assumption:** whatever imports one of these scripts has an existing file or no path in `process.argv[1]`. [check this first] With any other value, such as a plain argument after `node -e`, `fs.realpathSync` throws `ENOENT`, so the import fails instead of skipping the main part.
 - **Assumption:** a file path in the Vitest report can be matched to the test name Git lists. A path that does not match only makes that file run twice.
-- **Q1 — Compare real paths on one side or both:** the approved line resolves only the called path → the owner decides, through the manager, before the plan is approved.
-  - A) The approved line, as listed above — fixes the fault in a normal start, and leaves the flag case above as a new silent pass.
-  - B) Also resolve the script's own path, `fs.realpathSync(fileURLToPath(import.meta.url))`, in the 17 start checks — holds with and without the flag, as `scripts/gate/bkit-text-ceiling.mjs` does. It changes more than "Q57 A" lists, so `Sensitive-file changes` must say so before approval.
-  - Recommended: B) — a gate must never check less than today.
-  - Default if unanswered: the plan assumes A.
-- **Q2 — The hash of the replaced wrapper:** `SHIPPED_AWAKE_HASHES` in `.bkit/core/engine/install/modules/core.ts` holds every older template text of `bkit-test-awake.mjs`. Task 1 makes today's text (releases 6.3.0 and 6.4.0, `4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8`) an older one → the owner decides, through the manager, before the plan is approved.
-  - A) Leave `core.ts` unchanged — `bkit upgrade` does not replace an unedited copy of that text, so it keeps the fault until the project copies the template again.
-  - B) Add that hash to the list, with its upgrade test, a fixture under `tests/fixtures/machine-lock/`, `docs/migrations.md` and the rebuilt `dist/` — files outside the approved list, and an extended migration (`.agents/rules.md`, `bkit migrations`). It rewrites 0 files in this repository.
-  - Recommended: B) — the upgrade that already keeps unedited copies of this wrapper current would then carry the fix.
-  - Default if unanswered: the plan assumes A.
+- **Q1 — Compare real paths on one side or both:** decided by the owner on 1 January 2027, ["Q102 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8269979247): both sides. Each of the 17 start checks also resolves the script's own path, `fs.realpathSync(fileURLToPath(import.meta.url))`, as `scripts/gate/bkit-text-ceiling.mjs` does. With `--preserve-symlinks-main`, Node keeps the link path as the script's own path, so resolving only the called path would skip the main part with exit 0.
+- **Q2 — The hash of the replaced wrapper:** decided by the owner on 1 January 2027, ["Q103 A"](https://github.com/cbartens/bkit/issues/1400#issuecomment-8269979247): add it. TASK 1 makes today's text of `bkit-test-awake.mjs` (releases 6.3.0 and 6.4.0) an older one, and `SHIPPED_AWAKE_HASHES` must hold it for `bkit upgrade` to replace an unedited copy. This extends a migration and rewrites 0 files in this repository.
 
 ### 👤 ✅ Human Confirmation
 
@@ -138,7 +139,7 @@ Found while planning:
 | --- | --- | --- | --- | --- | --- |
 | Architecture | `docs/architecture.md` | yes | `docs/architecture.md` § File placement | covered | None |
 | Technology | `docs/technology.md` | yes | `docs/technology.md` § Conventions | covered | None |
-| Security | `docs/security.md` | yes | `docs/security.md` § Shell Injection | partial | Nothing on start checks. The issue and the two owner answers are the evidence. No task passes input to a shell |
+| Security | `docs/security.md` | yes | `docs/security.md` § Shell Injection | partial | Nothing on start checks. The issue and the owner's answers are the evidence. No task passes input to a shell |
 | Testing | `docs/testing.md` | yes | `docs/testing.md` § Where tests live, § Test first, § Local test sleep prevention, § Runner configuration | partial | TASK 2 rewrites the `Changed files` bullet of § Runner configuration |
 | Data schema | `docs/data-schema.md` | no: no database | none | none | None |
 | Design | `docs/design.md` | no: no UI | none | none | None |
@@ -152,10 +153,12 @@ Found while planning:
 <!-- prettier-ignore -->
 | Capability | File | Search performed | Existing candidates | Decision | Justification |
 | --- | --- | --- | --- | --- | --- |
-| Start a script's main part through a symlinked folder | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` and the 16 other start-check files under `Sensitive-file changes` | `git grep -n "process\.argv\[1\]" -- '*.mjs' '*.js' '*.cjs' '*.ts' ':!dist'` | `.bkit/templates/scripts/secrets/bkit-secrets.mjs` already resolves the called path | EXTEND | Each start check takes the same call |
+| Start a script's main part through a symlinked folder | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` and the 16 other start-check files under `Sensitive-file changes` | `git grep -n "process\.argv\[1\]" -- '*.mjs' '*.js' '*.cjs' '*.ts' ':!dist'` | `scripts/gate/bkit-text-ceiling.mjs` already resolves both paths | EXTEND | Each start check takes the same two calls |
 | Prove a script runs through a symlinked folder | `.bkit/core/engine/audits/templates/ci-scripts.test.ts` | `ls .bkit/core/engine/audits/templates/`; `grep -n` of the file's tests | The file already runs every shipped `.test.mjs` as its own process | EXTEND | Add tests in a block of their own |
 | Know which test files `related` ran | `scripts/gate/bkit-gate-changed.mjs` and `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `grep -n "related\|named"` on both gates; `git grep -n "testResults\|parseJunit"`; `class JsonReporter` in the installed Vitest; `grep -niE "gate-changed\|spike\|realpath" docs/capabilities.md` (no owner) | Vitest's built-in JSON reporter; `parseJunit` in the engine, which a copied script cannot import | EXTEND | Both gates ask `related` for the JSON report and filter `named` by it |
 | Keep spike code out of the slop check | `.bkit/templates/slop-scan.config.json` and `slop-scan.config.json` | `cat` of both files; `grep -n "slop\|knip\|dead-code" .bkit/core/.bkit/templates.md` | The `ignores` list of each file | EXTEND | One pattern in each |
+| Replace an unedited older wrapper on upgrade | `.bkit/core/engine/install/modules/core.ts` | `grep -n "SHIPPED_AWAKE_HASHES" -A22` of the file; `grep -n "machine-lock/"` of `core.integration.test.ts` | `migrateHoldSupervisor` replaces each copy whose hash is in `SHIPPED_AWAKE_HASHES` | EXTEND | One more entry in the list |
+| Hold the 6.4.0 wrapper text for the upgrade test | `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs` | `ls tests/fixtures/machine-lock/`; `sha256sum` of the wrapper template at each tag from `v6.1.0` to `v6.4.0` | `bkit-test-awake-6.1.1.mjs` holds another text | NEW | The test needs the exact bytes of that release |
 
 ## Architecture & Component Changes
 
@@ -175,6 +178,17 @@ Found while planning:
 - **Existence Check:** the file exists, as does `slop-scan.config.json`.
 - One `ignores` pattern, and one line in `.bkit/core/.bkit/templates.md`.
 
+### Upgrade
+
+#### [MODIFY] `.bkit/core/engine/install/modules/core.ts`
+
+- **Existence Check:** the file exists, as do `core.integration.test.ts`, `docs/migrations.md` and `dist/install/modules/core.js`.
+- One entry in `SHIPPED_AWAKE_HASHES`.
+
+#### [NEW] `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`
+
+- **Existence Check:** the folder holds only the 6.1.1 text of this wrapper.
+
 ## Agent Execution Runbook
 
 <!-- bkit:group 1 start -->
@@ -188,9 +202,9 @@ Found while planning:
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-check-capstone.mjs`: the same, with its import swap
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-check-dependency-audit.mjs`: the same
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: the same
-  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the same, with its import
-  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-unit-budget.mjs`: the same, with its import
-  - **UPDATE:** `.bkit/templates/scripts/ci/lanes/bkit-resolve-push-base.mjs`: the same, keeping `?? ""`
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the same, with its imports
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-unit-budget.mjs`: the same, with its imports
+  - **UPDATE:** `.bkit/templates/scripts/ci/lanes/bkit-resolve-push-base.mjs`: the same, with its import, keeping `?? ""`
   - **UPDATE:** `.bkit/templates/scripts/cleanup/bkit-tmp-prune.mjs`: the same
   - **UPDATE:** `scripts/ci/bkit-check-capstone.mjs`: the same bytes as its template
   - **UPDATE:** `scripts/ci/bkit-check-dependency-audit.mjs`: the same bytes as its template
@@ -202,12 +216,12 @@ Found while planning:
   - **UPDATE:** `scripts/gate/bkit-gate-changed.mjs`: start check
   - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: start check
   - **UPDATE:** `.bkit/core/engine/audits/templates/ci-scripts.test.ts`: the three tests below, in a block of their own
-  - **READ:** `.bkit/templates/scripts/secrets/bkit-secrets.mjs`: its start check already does this
+  - **READ:** `scripts/gate/bkit-text-ceiling.mjs`: its start check already resolves both paths
   - **READ:** `.bkit/core/engine/audits/repo/dogfood-templates.test.ts`: which own copies must match their template byte for byte
-  - **DONE WHEN:** `git grep -nE 'path\.resolve\(process\.argv\[1\]\)|pathToFileURL\(process\.argv\[1\]' -- .bkit/templates/scripts scripts` prints nothing, so no template or own copy compares an unresolved `process.argv[1]`; no start check catches a failure of `fs.realpathSync`; the symlink tests call each script by full and by relative path, from a scratch folder so no script acts on this checkout (`bkit-harvest.mjs` under `tsx`); importing a script still runs no main part; `dogfood-templates.test.ts` passes
+  - **DONE WHEN:** `git grep -nE 'path\.resolve\(process\.argv\[1\]\)|pathToFileURL\(process\.argv\[1\]' -- .bkit/templates/scripts scripts` prints nothing, so no template or own copy compares an unresolved `process.argv[1]`; each of the 17 start checks also resolves the script's own path, exactly as listed; no start check catches a failure of `fs.realpathSync`; the symlink tests call each script by full and by relative path, and each of the 17 also by full path with `--preserve-symlinks-main`, from a scratch folder so no script acts on this checkout (`bkit-harvest.mjs` under `tsx`); importing a script still runs no main part; `dogfood-templates.test.ts` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/templates/ci-scripts.test.ts` `every template script with a start check runs through a symlinked folder` fails on a script that exits 0 without output
-    - `.bkit/core/engine/audits/templates/ci-scripts.test.ts` `every bkit-own script with a start check runs through a symlinked folder` fails on a script that exits 0 without output
+    - `.bkit/core/engine/audits/templates/ci-scripts.test.ts` `every template script with a start check runs through a symlinked folder` fails on a script that exits 0 without output, in a normal start or with `--preserve-symlinks-main`
+    - `.bkit/core/engine/audits/templates/ci-scripts.test.ts` `every bkit-own script with a start check runs through a symlinked folder` fails on a script that exits 0 without output, in a normal start or with `--preserve-symlinks-main`
     - `.bkit/core/engine/audits/templates/ci-scripts.test.ts` `a start check that cannot resolve its path does not pass` fails on a script that runs or ends without the resolve error when `fs.realpathSync` throws for its called path
 
 <!-- bkit:task 1 end -->
@@ -242,5 +256,20 @@ Found while planning:
     - `.bkit/core/engine/audits/templates/templates-content.test.ts` `slop settings ignore the spike folder` fails on the missing pattern
 
 <!-- bkit:task 3 end -->
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** Let the upgrade replace the older wrapper
+  - **UPDATE:** `.bkit/core/engine/install/modules/core.ts`: the `SHIPPED_AWAKE_HASHES` entry, exactly as listed under `Sensitive-file changes`
+  - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: byte for byte `git show v6.4.0:.bkit/templates/scripts/ci/bkit-test-awake.mjs`
+  - **UPDATE:** `.bkit/core/engine/install/modules/core.integration.test.ts`: the test below, beside the 6.1.1 one; it reads the fixture inside the test, so a missing file fails only this test
+  - **UPDATE:** `docs/migrations.md`: the versions of the row `Machine-lock copies without the hold limit`, as listed
+  - **UPDATE:** `dist/install/modules/core.js`: rebuilt by `pnpm build`
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** the SHA-256 of the fixture is the new entry; an unedited copy of that text becomes the current template, and an edited copy stays as it is; `pnpm build` leaves no further change in `dist/`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, once` fails on the older wrapper staying in place
+
+<!-- bkit:task 4 end -->
 
 <!-- bkit:group 1 end -->
