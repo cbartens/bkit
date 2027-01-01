@@ -192,3 +192,7 @@
 {"type":"test-span","workflow":"build","step":"tests-changed","at":"2027-01-01T13:07:11Z","startedAt":"2027-01-01T12:53:17.192Z","endedAt":"2027-01-01T13:07:11.850Z","testMs":834072,"lockWaitMs":51,"outcome":"acquired","slots":1}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T13:13:43Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T13:13:43Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:21:24Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:22:04Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate-holistic/-/1/comment","hash":"c9799f2ffa56c1199b459fc90cb8f9ad6095771081c4ac73868ebe20cb05a952","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8281957755","at":"2027-01-01T13:23:35Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate-holistic","status":"DONE","at":"2027-01-01T13:23:35Z","parentSha":"1118687edea229810666ac4122cb16cb3792e75e","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-gaps-remediate-holistic-1-1-log.md"],"verdict":"CONCERNS","attempt":1,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

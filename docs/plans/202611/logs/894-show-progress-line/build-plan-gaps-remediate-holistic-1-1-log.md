@@ -1,5 +1,5 @@
-Verdict: FAIL
-Fixed: 2
+Verdict: CONCERNS
+Fixed: 3
 
 <!-- verdict:end -->
 
@@ -16,3 +16,8 @@ Gap 2 red before the fix (status.test.ts at the time, now latest-progress.test.t
 DONE — Gap 2: status progress exits 3 on an unreadable or invalid status.jsonl — directory, self-link and non-UTF-8 now exit 3, a missing file still prints nothing (.bkit/core/engine/commands/workflow/latest-progress.ts)
 DONE — Gap 3: test for two debug-failure-remediate rows — pins the newer row with Attempt 2, today's behaviour (.bkit/core/engine/commands/workflow/step-table.test.ts)
 BLOCKED — Holistic gate: not run; conventions.test.ts is red for Gap 1 until its HELPER_SOURCES entry is approved, so the gate cannot exit 0
+Approval for Gap 1: "A, approved by the manager (not the owner)", on issue #894 after the comment https://github.com/cbartens/bkit/issues/894#issuecomment-8281863244; it covers the one latest-progress.ts entry in HELPER_SOURCES, which the caller added.
+DONE — Gap 1: move latestProgress to latest-progress.ts — committed as d9f046e43, with the approved HELPER_SOURCES entry in the working tree; the caller reports bkit:graph:check and check-at HEAD both passing on d9f046e43 (.bkit/core/engine/commands/workflow/latest-progress.ts)
+Affected tests after the entry: 6 files, 271 tests passed (conventions, latest-progress, step-table, status, progress.integration, ledger-integrity).
+Note: the holistic gate was left to the next attempt, which the caller runs, on the manager's instruction.
+Note: pnpm bkit:generate was not run in this step; pnpm build and bkit:graph:refresh were.
