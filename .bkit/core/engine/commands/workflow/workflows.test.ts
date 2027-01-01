@@ -7964,3 +7964,31 @@ describe("bkit workflows start — output contract and failures", () => {
     expect(unread.json.route).toBeNull();
   });
 });
+
+describe("bkit workflows start — a refused worktree setup exits with the setup code", () => {
+  it("exits 3, not 7, when the setup refuses the checkout it would adopt", async () => {
+    const t = startRepo();
+    git(t.cwd, "checkout", "-q", "-b", `feat/${CSV_FID}`);
+    const refused = await t.session("design", "/bkit-design #101").start();
+    expect(refused.code, refused.err).toBe(3);
+    expect(refused.json).toMatchObject({ route: null, lockToken: null });
+    expect(refused.json.reason).toContain(`feat/${CSV_FID}`);
+    expect(refused.err).toContain(refused.json.reason);
+    expect(t.locks()).toEqual([]);
+  });
+
+  it("exits 3, not 13, while another setup holds the shared checkout", async () => {
+    const t = startRepo();
+    const guard = path.resolve(
+      t.cwd,
+      git(t.cwd, "rev-parse", "--git-path", "bkit/shared-checkout/.setup.lock"),
+    );
+    fs.mkdirSync(path.dirname(guard), { recursive: true });
+    fs.writeFileSync(guard, "");
+    const busy = await t.session("debug", "/bkit-debug #101 branch=dev").start();
+    expect(busy.code, busy.err).toBe(3);
+    expect(busy.json).toMatchObject({ route: null, lockToken: null });
+    expect(busy.json.reason).toContain("running in this checkout");
+    expect(t.locks()).toEqual([]);
+  });
+});

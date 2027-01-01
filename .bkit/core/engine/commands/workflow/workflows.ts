@@ -979,6 +979,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       /^refusing to ship (dev|main)\b/.test(err.message)
     )
       return stop(err.message);
+    // The setup and the rebase number their refusals for their own verbs.
+    if (err instanceof CommandError) throw new CommandError(EXIT_START_SETUP, err.message);
     throw err;
   }
   if (setup.code !== EXIT.OK || setup.out === null)
