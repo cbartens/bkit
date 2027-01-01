@@ -95,6 +95,7 @@ When a build starts a task group, its chat shows the progress line for that grou
 | With no finished step or no run log, `status progress` prints nothing and exits 0 | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 1 |
 | Build does not discard the group start line, and says to show it | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
 | All five `manage` prompts hold the read command | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
+| status progress follows a resumed build after another workflow ran in between | Unit | `.bkit/core/engine/commands/workflow/step-table.test.ts` | 4 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -365,6 +366,21 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 3 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** A paused build resumes after a plan or debug run of the same feature, and every manager report shows that other run's `100% · Step 8/8 Close Workflow` while the build is still working
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/latest-progress.ts:31` · **Round:** 1
+  - **DONE WHEN:** The owner has chosen which run the line comes from, and the code, the plan's Edge Cases row and `.bkit/core/.bkit/workflows.md` § Progress Lines agree. No agent can settle it: decision `894-group-start-line-and-manager-progress-read` and that row say "the run that started last", while the third Success Criterion says a restarted run shows its percentage from before the stop. Option A: take the run whose start or step row is newest, which still prints nothing for a build that just started after a plan. Option B: keep the rule and accept the wrong line for this order.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/step-table.test.ts` `status progress follows a resumed build after another workflow ran in between` fails on the finished plan run's 100% line in place of the build's Step 7 line
+
+<!-- bkit:task 4 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
