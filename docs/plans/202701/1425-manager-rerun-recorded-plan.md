@@ -35,7 +35,10 @@ The manager of a managed run tells a stopped build to run its red gate again, an
 
 None.
 
-**Sensitive-file changes:** None
+**Sensitive-file changes:**
+
+- `.bkit/core/engine/commands/workflow/decisions.ts`: Task 1, in `answerRerun` only, `by` is worked out once and used for both the row and its sentence, so a `by: manager` row reads "the manager resumed the run"; the owner's sentence, who the record names, what counts as an approval and every refusal stay the same.
+- `dist/commands/workflow/decisions.js`: Task 1, its built copy, written by `pnpm build`.
 
 ### 👤 ✅ Human Confirmation
 
@@ -57,7 +60,7 @@ None.
 | architecture | `docs/architecture.md` | yes — an engine command changes | `docs/architecture.md` § File placement | covered | None. |
 | technology | `docs/technology.md` | yes — compiled output and test naming | `docs/technology.md` § Build & Output, § Conventions | covered | None. Task 1 rebuilds `dist/`. |
 | security | `docs/security.md` | yes — the row records who decided | `docs/security.md` § Authorization; `docs/decisions.jsonl` keys `1300-by-names-who-decided`, `1300-rerun-answers-only-through-route` | partial | The document does not cover decision records. The two ledger rows do. Who may answer does not change. |
-| testing | `docs/testing.md` | yes — one test-first unit test | `docs/testing.md` § Where tests live, § Which tier does a behaviour need?, § Unit, § Test first | covered | None. |
+| testing | `docs/testing.md` | yes — one test-first unit test | `docs/testing.md` § Where tests live, § Which tier does a behaviour need?, § Unit, § Test first, § Key test files (the `commands/workflow/decisions.test.ts` row) | covered | That row says the `--rerun` sentence names the owner. Task 1 updates that clause only. |
 | capabilities | `docs/capabilities.md` | yes — reuse search | `docs/capabilities.md` (searched for decision, managed and rerun) | none | No row covers the sentence. The Reuse Inventory records the code search. |
 | data schema | `docs/data-schema.md` | no — no database | none | none | None. |
 | design | `docs/design.md` | no — no UI | none | none | None. |
@@ -83,12 +86,13 @@ None.
 - [ ] **TASK 1:** Take the name in the sentence from the record
   - **UPDATE:** `answerRerun` in `.bkit/core/engine/commands/workflow/decisions.ts`: work out `by` once, and use it for both the row and its sentence; the owner's sentence stays word for word
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: add one test beside the two `route --rerun records Try again` tests that checks the sentence with and without the run's `active` file; change no existing assertion
+  - **UPDATE:** `docs/testing.md`: in the `commands/workflow/decisions.test.ts` row of § Key test files, only the clause on the sentence of the Q1 row that `--rerun` appends: in a managed run it names the manager
   - **UPDATE:** `docs/failures.jsonl`: close `decisions-route-rerun-in-cloud-records-manager-answer-as-owner` with a new row
   - **UPDATE:** `CHANGELOG.md`: one entry under `[Unreleased]` § Fixed
   - **READ:** `managedRunFor` in `.bkit/core/engine/commands/lib.ts`: who counts as the manager. It does not change
   - **READ:** `docs/decisions.jsonl`: rows `1300-by-names-who-decided` and `1300-rerun-answers-only-through-route`
   - **READ:** `docs/testing.md`: § Unit and § Test first
-  - **DONE WHEN:** the new test and the existing `route --rerun` tests pass with no existing assertion changed; a `by: manager` re-run row reads `Try again — the manager resumed the run, so the gate runs again first ({date})` and a `by: owner` row reads as before; the latest `docs/failures.jsonl` row of that key has `status: CLOSED`; `CHANGELOG.md` holds the entry; `dist/` is rebuilt with `pnpm build` in the same commit
+  - **DONE WHEN:** the new test and the existing `route --rerun` tests pass with no existing assertion changed; a `by: manager` re-run row reads `Try again — the manager resumed the run, so the gate runs again first ({date})` and a `by: owner` row reads as before; the latest `docs/failures.jsonl` row of that key has `status: CLOSED`; `CHANGELOG.md` holds the entry; the `--rerun` clause of the `commands/workflow/decisions.test.ts` row in `docs/testing.md` says the sentence names the manager in a managed run, in the same commit; `dist/` is rebuilt with `pnpm build` in the same commit
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `route --rerun names in its sentence whoever the record names` fails on the sentence of a `by: manager` row still reading "the owner resumed"
 

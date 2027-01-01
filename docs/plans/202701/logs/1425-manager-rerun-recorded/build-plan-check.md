@@ -12,7 +12,7 @@ Plan: `docs/plans/202701/1425-manager-rerun-recorded-plan.md`. Caps: 5 tasks and
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | The sentence names whoever the record names | 1 | 1 | 1.8 |
+| 1 | The sentence names whoever the record names | 1 | 1 | 2.1 |
 
 ## Tasks
 
