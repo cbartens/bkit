@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2027-01-01T21:39:42Z)_
+_(refreshed 2027-01-01T23:07:29Z)_
 
 ### Design
 
@@ -134,6 +134,7 @@ _(refreshed 2027-01-01T21:39:42Z)_
 | 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
 | 1272-use-evidence-summaries | Feature 1272-use-evidence-summaries reached BUILT after build close. | 1798597147718 |
+| 1282-smooth-run-settings | Feature 1282-smooth-run-settings reached BUILT after build close. | 1798844849793 |
 | 1286-build-rebuilt-issue | Feature 1286-build-rebuilt-issue reached BUILT after build close. | 1797752587231 |
 | 1288-opencode-v2-plugins | Feature 1288-opencode-v2-plugins reached BUILT after build close. | 1797907399946 |
 | 1289-cursor-ignores-bkit | Feature 1289-cursor-ignores-bkit reached BUILT after build close. | 1798208247890 |
