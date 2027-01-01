@@ -1148,17 +1148,6 @@ function reportingGate(t, gateScript, copies, testFiles) {
   const dispatcher = join(root, "tests/fixtures/gh/bin/gh");
   for (const name of ["vitest", "prettier", "bats", "pnpm"])
     symlinkSync(dispatcher, join(bin, name));
-  // Stands in for the `vitest` package, for a gate that reads the Vitest config.
-  const vitestPackage = join(repo, "node_modules/vitest");
-  mkdirSync(vitestPackage, { recursive: true });
-  writeFileSync(
-    join(vitestPackage, "package.json"),
-    JSON.stringify({ name: "vitest", type: "module", exports: { "./node": "./node.js" } }),
-  );
-  writeFileSync(
-    join(vitestPackage, "node.js"),
-    'export const resolveConfig = async () => ({ test: { reporters: [["default", {}]] } });\n',
-  );
   const calls = join(logDir, "calls.log");
   const reports = join(logDir, "reports.log");
   const lines = (file) =>

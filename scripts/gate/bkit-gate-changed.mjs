@@ -14,7 +14,7 @@
  *                  the ceiling test file is missing); leaves out a Vitest file that a passing
  *                  related run reported as passed, unless `vitest list` does not show that every
  *                  project including it passed it
- *   lint        → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
+ *   lint         → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
  *   format       → prettier --check on every changed file it knows, symlinks excluded (writes JUnit XML)
  *   prose        → bkit ci prose on changed .md files matching package.json bkit:lint:prose globs, symlinks excluded
  *   types        → pnpm typecheck when a .ts file changed (writes JUnit XML with scope-entry labels)
