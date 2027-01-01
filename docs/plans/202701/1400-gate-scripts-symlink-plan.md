@@ -49,6 +49,9 @@ Three faults in the check scripts and settings bkit ships as templates.
 | Only a file that a passing `related` run reported is left out of `named`, in both gates | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 2 |
 | The shipped slop settings ignore the spike folder | Unit | `.bkit/core/engine/audits/templates/templates-content.test.ts` | 3 |
 | The upgrade replaces an unedited 6.4.0 `bkit-test-awake.mjs` with the current template | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 4 |
+| the template gate keeps the reporters the project configures | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 5 |
+| both gates run a file again that one of its projects has not run | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 6 |
+| both gates leave a file out only when every project passed it | Unit | `scripts/gate/bkit-gate-changed.test.mjs` | 6 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -273,3 +276,36 @@ Found while planning:
 <!-- bkit:task 4 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** A project's own Vitest reporter refuses a run, and the copied changed-files gate now passes it, because `related` drops that reporter and `named` then leaves the file out
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs:579` · **Round:** 1
+  - **DONE WHEN:** without `BKIT_TEST_REPORT_DIR`, the template's `related` run also runs the reporters the project's Vitest config sets, so a reporter that fails the run fails the gate; the JSON report is still written, and a file it shows as passed still runs once; `related` names each configured reporter beside `json`, read through `resolveConfig` of `vitest/node` in a child process, so config code cannot change the gate's own environment; when a reporter cannot be named without losing it or its options (an object, a relative path with options, the project's own `json`), or the config cannot be read, `related` runs without any `--reporter` argument, `named` leaves nothing out, and one line says so; one comment line at the reporter list for `BKIT_TEST_REPORT_DIR` says that a repo whose own Vitest config names other reporters must name them there too, because `--reporter` replaces them
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: the `related` reporters, and the comment line
+  - **UPDATE:** `scripts/gate/bkit-gate-changed.test.mjs`: the test below, as a new `test()` block; the fake tools of `reportingGate` also answer the config read, with no existing assertion changed
+  - **READ:** `reportingGate` in `scripts/gate/bkit-gate-changed.test.mjs`: its scratch repository holds no `vitest` package today
+  - **TEST FIRST:**
+    - `scripts/gate/bkit-gate-changed.test.mjs` `the template gate keeps the reporters the project configures` fails on the template gate exiting 0, with the installed Vitest in a scratch repository whose configured reporter sets exit code 1 for a file that ran no test
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** The changed-files gate leaves a test file out after one Vitest project passed it, so a failure of the same file in another project is never seen
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/gate/bkit-gate-changed.mjs:748` · **Round:** 1
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: leave a file out only when `related` reported it as passed in every project that includes it
+  - **UPDATE:** `scripts/gate/bkit-gate-changed.mjs`: the same; the `named` line of its header names the exception
+  - **UPDATE:** `scripts/gate/bkit-gate-changed.test.mjs`: the two tests below, as new `test()` blocks; the fake tool of `reportingGate` also answers `list`, with no existing assertion changed
+  - **UPDATE:** `docs/testing.md`: the `Changed files` bullet says that every project must have passed the file
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:** in both gates, `named` leaves a file out only when the `related` report holds at least as many passed entries for it as `vitest list --filesOnly {files} --json` prints, the list prints at least one, and the report holds no entry for it that is not passed; `--json` is the last argument, because Vitest reads a path after it as an output file; the list is called only when a file could be left out; when the call fails or prints something unreadable, nothing is left out and one line says so; neither script reads the Vitest config for the word `projects`
+  - **TEST FIRST:**
+    - `scripts/gate/bkit-gate-changed.test.mjs` `both gates run a file again that one of its projects has not run` fails on a gate exiting 0, with the installed Vitest and two projects `a` and `b` that both include `two.test.ts`, which names `impl.a.js`, is related to it only in `a`, passes in `a` and fails in `b`
+    - `scripts/gate/bkit-gate-changed.test.mjs` `both gates leave a file out only when every project passed it` fails on a file left out with fewer passed entries than the list prints, with an entry that is not passed, or after a list that failed, was unreadable or was empty; it also holds that a file with a passed entry for every project is left out, and that no list is called without a file to leave out
+
+<!-- bkit:task 6 end -->
+<!-- bkit:group 2 end -->
