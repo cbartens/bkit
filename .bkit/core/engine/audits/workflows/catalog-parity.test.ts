@@ -426,3 +426,23 @@ describe("#1079 — guide adoption conditions across host and tracker renders", 
     expect(workflows).toHaveLength(6 * 4 * 5);
   });
 });
+
+describe("rendered workflows start posting sites", () => {
+  const postingStarts = (body: string) =>
+    [...body.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap((match) =>
+      (match[1] ?? "")
+        .replace(/\\\n\s*/g, " ")
+        .split("\n")
+        .filter((line) => /\bworkflows start\b.*--post\b/.test(line)),
+    );
+
+  it("every wired phase workflow renders a non-empty workflows start --post call with explicit session-dir", () => {
+    const rendered = renderedReportingWorkflows().filter(isWired).filter(isPhase);
+    expect(rendered).toHaveLength(5 * 3 * 5);
+    const calls = rendered.map(({ body, label }) => ({ label, starts: postingStarts(body) }));
+    expect(calls.filter(({ starts }) => starts.length === 0).map(({ label }) => label)).toEqual([]);
+    for (const { label, starts } of calls) {
+      for (const start of starts) expect(start, label).toContain('--session-dir="{SESSION_DIR}"');
+    }
+  });
+});

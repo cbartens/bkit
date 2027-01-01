@@ -6,6 +6,9 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { requireTsx } from "../../../../../vitest.tsx-bin";
+import { startRepo } from "../../../../../vitest.workflows-start-fixture";
+import { git } from "../../../../../vitest.workflows-fixture";
+import { acquireWorkflowLock } from "./locks";
 import { runCommand } from "../lib";
 import { detectInvalidAskSettings } from "../../checks/before/repo";
 import { COMMANDS } from "../registry";
@@ -1719,4 +1722,96 @@ describe("plan ask settings real-CLI integration", () => {
     expect(tickedSummary.json?.sensitiveConfirmed).toBe(true);
     expect(tickedSummary.json?.sensitiveChanges).toContain(".github/workflows/ci.yml");
   });
+});
+
+describe("bkit workflows start through the built CLI", () => {
+  const BUILT = path.resolve(__dirname, "../../../../../dist/cli.js");
+  const CSV_FID = "101-export-csv-report";
+
+  /** One built-CLI call; the env carries the `gh` stub `startRepo` put on PATH. */
+  function built(cwd: string, argv: string[]) {
+    const res = spawnSync("node", [BUILT, ...argv, "--json"], { cwd, encoding: "utf-8" });
+    return {
+      code: res.status,
+      err: res.stderr,
+      json: res.stdout.trim() ? JSON.parse(res.stdout) : undefined,
+    };
+  }
+
+  /** Everything a refused start must leave as it was. */
+  const gitState = (cwd: string) => ({
+    head: git(cwd, "rev-parse", "HEAD"),
+    branch: git(cwd, "branch", "--show-current"),
+    refs: git(cwd, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"),
+    worktrees: git(cwd, "worktree", "list", "--porcelain"),
+    status: git(cwd, "status", "--porcelain"),
+  });
+
+  const openedRows = (file: string) =>
+    fs
+      .readFileSync(file, "utf-8")
+      .split("\n")
+      .filter((line) => line.includes('"workflow-started"'));
+
+  it("workflows start drives an ask-then-go start opens the run and resumes it in a real git repo", () => {
+    const t = startRepo();
+    const s = t.session("design", "/bkit-design #101 #102");
+
+    const ask = built(t.cwd, s.argv());
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "issue-ambiguous" });
+    expect(ask.json.question).toContain("**Q1 — Issue:**");
+    expect(t.locks()).toEqual([]);
+
+    s.write("owner-answer.md", "A\n");
+    const answered = s.argv(`--answer-file=${path.join(s.dir, "owner-answer.md")}`);
+    const go = built(t.cwd, answered);
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", issueId: "101", fid: CSV_FID });
+    expect(git(t.cwd, "worktree", "list")).toContain(go.json.worktreePath);
+    expect(go.json.worktreePath).not.toBe(t.cwd);
+    expect(openedRows(go.json.file)).toHaveLength(1);
+    expect(t.locks()).toHaveLength(1);
+    expect(fs.readFileSync(s.promptFile, "utf-8")).toBe("/bkit-design #101 #102\n");
+
+    const resumed = built(t.cwd, answered);
+    expect(resumed.code, resumed.err).toBe(0);
+    expect(resumed.json).toMatchObject({
+      route: "go",
+      resumed: true,
+      fid: CSV_FID,
+      lockToken: go.json.lockToken,
+    });
+    expect(openedRows(go.json.file)).toHaveLength(1);
+  }, 120_000);
+
+  it("workflows start exits 0 with route stop without mutating git or leaving a lock when ship targets dev or lock is held", () => {
+    const onDev = startRepo();
+    const shipping = onDev.session("ship", "/bkit-ship #101 branch=dev");
+    const beforeShip = gitState(onDev.cwd);
+    const refused = built(onDev.cwd, shipping.argv());
+    expect(refused.code, refused.err).toBe(0);
+    expect(refused.json.route).toBe("stop");
+    expect(refused.json.message).toBeTruthy();
+    expect(onDev.locks()).toEqual([]);
+    expect(gitState(onDev.cwd)).toEqual(beforeShip);
+
+    const busy = startRepo();
+    const holder = acquireWorkflowLock({
+      cwd: busy.cwd,
+      workflow: "build",
+      fid: CSV_FID,
+      log: () => undefined,
+    });
+    const designing = busy.session("design", "/bkit-design #101");
+    const beforeBusy = gitState(busy.cwd);
+    const lock = fs.readFileSync(holder.path, "utf-8");
+    const held = built(busy.cwd, designing.argv());
+    expect(held.code, held.err).toBe(0);
+    expect(held.json.route).toBe("stop");
+    expect(held.json.message).toBeTruthy();
+    expect(busy.locks()).toHaveLength(1);
+    expect(fs.readFileSync(holder.path, "utf-8")).toBe(lock);
+    expect(gitState(busy.cwd)).toEqual(beforeBusy);
+  }, 120_000);
 });

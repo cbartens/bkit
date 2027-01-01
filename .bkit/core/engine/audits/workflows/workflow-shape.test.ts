@@ -16,6 +16,7 @@ import { DECISION_ROUTES, WORKFLOW_STEPS } from "../../commands/workflow/step-ta
 import { applyCodexSkill } from "../../install/modules/codex";
 import { applyAntigravitySkill, applyOpencodeCommand, applyT1, applyT2 } from "../../render/hosts";
 import * as trackersMod from "../../render/trackers";
+import { compileText, parseClauses } from "../../tools/instructions";
 
 const { substituteWorkflow } = trackersMod;
 
@@ -6092,5 +6093,147 @@ describe("accepted conditions at Plan Convert", () => {
         .filter((line) => line.includes("`converted`"))
         .filter((line) => line.includes("`CONVERTED`")),
     ).toHaveLength(1);
+  });
+});
+
+describe("Step 1 runs one workflows start", () => {
+  const STEP_2 = {
+    design: "Prepare Input",
+    plan: "Prepare Input",
+    build: "Prepare Input",
+    debug: "Prepare Input",
+    ship: "Verify PR",
+  } as const;
+  /** Step 2 condition lines at `99c66d2ae`; ship has no baseline. */
+  const STEP_2_CONDITIONS = { design: 5, plan: 7, build: 6, debug: 16 } as const;
+  /** The commands `workflows start` runs itself. */
+  const REPLACED = [
+    "locks acquire",
+    "worktrees setup",
+    "worktrees serena-check",
+    "branches rebase",
+    "runtime row",
+    "runtime assert",
+    "status resume",
+  ];
+  const REPLACED_IN_STEP_1 = [
+    "fids parse",
+    "fids resolve",
+    "fids design",
+    "branches parse",
+    "repo preflight",
+    "runtime detect",
+    "status path",
+    "prs probe",
+    "status route",
+    "issues labels",
+  ];
+
+  const step1 = (text: string) => section(text, /Step 1 — Start Workflow/);
+  const calls = (text: string, verbs: readonly string[]) =>
+    verbs.flatMap((verb) => commandLines(text, verb).map((line) => line.trim()));
+  const conditions = (text: string) =>
+    text.split("\n").filter((line) => /\*\*(?:If|Else if|Else)\*\*/.test(line)).length;
+  const flagValues = (text: string, flag: string) =>
+    [...text.matchAll(new RegExp(`--${flag}=(?:"([^"]*)"|([^\\s\`"]+))`, "g"))].map(
+      (m) => m[1] ?? m[2],
+    );
+
+  it("every phase workflow starts with bare repo info and one workflows start and keeps no replaced command in Steps 1 and 2", () => {
+    for (const phase of PHASES) {
+      const title = STEP_2[phase];
+      const step = `${phase}-${title.toLowerCase().replace(" ", "-")}`;
+      expect(
+        WORKFLOW_STEPS[phase].filter((s) => s.number === 2).map((s) => [s.step, s.title]),
+        `${phase}: WORKFLOW_STEPS number 2`,
+      ).toEqual([[step, title]]);
+
+      const text = workflow(phase);
+      const one = step1(text);
+      const info = one.split("\n").filter((line) => /\.bin\/bkit" repo info/.test(line));
+      expect(
+        info.map((line) => line.trim().replace(/^.*\.bin\/bkit" /, "")),
+        `${phase}: Step 1 repo info`,
+      ).toEqual(["repo info"]);
+      const starts = commandLines(
+        substituteWorkflow(text, "github").output,
+        "workflows start",
+      ).filter((line) => line.includes(`--workflow=${phase}`));
+      expect(starts, `${phase}: workflows start lines`).toHaveLength(1);
+      expect(starts[0], phase).toContain('--session-dir="{SESSION_DIR}"');
+      expect(starts[0], phase).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
+      expect(commandLines(one, "workflows start").length, `${phase}: Step 1`).toBeGreaterThan(0);
+      expect(conditions(one), `${phase}: Step 1 condition lines`).toBeLessThanOrEqual(10);
+
+      const two = section(text, /Step 2 — /);
+      expect(two.split("\n")[0], `${phase}: Step 2 heading`).toMatch(
+        new RegExp(`Step 2 — ${title}$`),
+      );
+      expect(two, `${phase}: Gate 2 heading`).toMatch(new RegExp(`^### .*Gate 2 — ${title}$`, "m"));
+      expect([...new Set(flagValues(two, "step"))], `${phase}: Step 2 --step`).toEqual([step]);
+      expect(
+        flagValues(two, "title").filter((value) => value !== title),
+        `${phase}: Step 2 --title`,
+      ).toEqual([]);
+
+      expect(calls(`${one}\n${two}`, REPLACED), `${phase}: Steps 1 and 2`).toEqual([]);
+      expect(calls(one, REPLACED_IN_STEP_1), `${phase}: Step 1`).toEqual([]);
+      expect(calls(two, ["workflows start"]), `${phase}: Step 2`).toEqual([]);
+    }
+    for (const [phase, baseline] of Object.entries(STEP_2_CONDITIONS)) {
+      expect(
+        conditions(section(workflow(phase), /Step 2 — /)),
+        `${phase}: Step 2 condition lines`,
+      ).toBeLessThan(baseline);
+    }
+  });
+
+  const startClauses = (store: string) =>
+    parseClauses(store).filter(
+      (clause) => clause.name.startsWith("workflow-start-") && clause.texts.length > 0,
+    );
+
+  it("Step 1 shared clauses in instructions.md cover all five phase workflows without five copies", () => {
+    const store = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
+    const shared = startClauses(store);
+    expect(shared.map((clause) => clause.name)).not.toEqual([]);
+    for (const clause of shared) {
+      const forms = clause.texts.map(compileText);
+      const missing = PHASES.filter((phase) => {
+        const one = step1(workflow(phase));
+        return !forms.some((form) => one.search(form.re) >= 0);
+      });
+      expect(missing, `${clause.name} is not in Step 1 of`).toEqual([]);
+    }
+    const wording = shared.flatMap((clause) => clause.texts).join("\n");
+    expect(wording).toContain("route");
+    for (const phase of PHASES) {
+      expect(step1(workflow(phase)), phase).toContain(
+        "end turn → wait for the answer; no status file yet",
+      );
+    }
+  });
+
+  it("every phase workflow enters the worktree after workflows start and none-tracker rendering strips wired Step 1 blocks", () => {
+    const enter = /^[ \t]*cd "\{WORKTREE_PATH\}"(?: \|\| exit \d+)?[ \t]*$/m;
+    for (const phase of PHASES) {
+      const text = workflow(phase);
+      const start = text.indexOf('"{BKIT}" workflows start');
+      const entered = text.search(enter);
+      const done = text.indexOf('"{BKIT}" steps done');
+      expect(start, `${phase}: no workflows start`).toBeGreaterThan(-1);
+      expect(entered, `${phase}: cd is not after workflows start`).toBeGreaterThan(start);
+      expect(done, `${phase}: cd is not before the first steps done`).toBeGreaterThan(entered);
+
+      const none = step1(substituteWorkflow(text, "none").output);
+      expect(commandLines(none, "workflows start"), `${phase}/none`).not.toEqual([]);
+      expect(none, `${phase}/none keeps a wired or replaced block`).not.toMatch(
+        /fids parse|Tracker not wired|No tracker wired|--post\b|"\{BKIT\}" issues |mcp__(?:linear|atlassian|jira)__/,
+      );
+      const wired = step1(substituteWorkflow(text, "github").output);
+      expect(commandLines(wired, "workflows start").join("\n"), `${phase}/github`).toContain(
+        "--post",
+      );
+    }
   });
 });

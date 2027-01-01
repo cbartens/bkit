@@ -24,6 +24,8 @@ import * as path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { startRepo } from "../../../../../vitest.workflows-start-fixture";
+import { git } from "../../../../../vitest.workflows-fixture";
 import { runCommand } from "../../commands/lib";
 import { COMMANDS } from "../../commands/registry";
 
@@ -1489,6 +1491,68 @@ describe("question option format: Decision order and settled questions in writer
       expect(scopeRow, `${PROMPTS_INDEX} missing Scope row for ${name}`).toBeDefined();
       expect(scopeRow).toContain("## Settled questions");
       expect(scopeRow).toMatch(/override/i);
+    }
+  });
+});
+
+describe("question option format: the Step 1 questions workflows start prints", () => {
+  type Session = ReturnType<ReturnType<typeof startRepo>["session"]>;
+
+  /** The `question` of a first `workflows start` call, which must stop to ask. */
+  async function asked(session: Session, kind: string): Promise<string> {
+    const result = await session.start();
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({ route: "ask", askKind: kind });
+    return String(result.json.question);
+  }
+
+  /** The shared `Q1` layout: title, lettered options with effects, recommendation, default. */
+  function layoutProblems(question: string, title: string): string[] {
+    const wanted = [
+      new RegExp(`^\\*\\*Q1 — ${title}:\\*\\* \\S`, "m"),
+      /^A\) /m,
+      /^B\) /m,
+      /^Recommended: none — \S/m,
+      /^Default if unanswered: \S/m,
+      /^Reply with a letter per question/m,
+    ];
+    return [
+      ...wanted.filter((form) => !form.test(question)).map((form) => `${title}: no ${form}`),
+      ...optionLineViolations(title, question),
+    ];
+  }
+
+  it("workflows start formats every Step 1 ask question and Action needed prompt in the shared shape", async () => {
+    const named = startRepo();
+    const issue = await asked(named.session("design", "/bkit-design #101 #102"), "issue-ambiguous");
+    expect(layoutProblems(issue, "Issue")).toEqual([]);
+
+    const branches = startRepo();
+    branches.branch("feat/101-one");
+    branches.branch("feat/101-two");
+    const branch = await asked(
+      branches.session("debug", "/bkit-debug #101 feat/101-one feat/101-two"),
+      "branch-select",
+    );
+    expect(layoutProblems(branch, "Branch")).toEqual([]);
+
+    const bare = startRepo();
+    const reference = await asked(bare.session("plan", "/bkit-plan 101"), "issue-reference");
+    expect(reference).toMatch(/^\*\*Action needed — Issue reference:\*\* \S/m);
+    expect(optionLineBlocks(reference)).toEqual([]);
+
+    const slug = startRepo();
+    git(slug.cwd, "checkout", "-q", "-b", "feat/Bad_Slug");
+    const rename = await asked(slug.session("build", "/bkit-build"), "branch-rename");
+    expect(rename).toMatch(/^\*\*Action needed — Branch name:\*\* \S/m);
+    expect(optionLineBlocks(rename)).toEqual([]);
+
+    for (const name of PHASE_WORKFLOWS) {
+      const text = section(workflow(name), /Step 1/);
+      expect(text, `${name}: no workflows start`).toContain('"{BKIT}" workflows start');
+      expect(text, `${name}: the reply is not passed back`).toContain(
+        '--answer-file="{SESSION_DIR}/owner-answer.md"',
+      );
     }
   });
 });
