@@ -35,3 +35,6 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T15:53:58Z","noun":"decisions","verb":"check","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:11Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T15:54:11Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:41Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:41Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns","words","evidence"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:42Z","noun":"decisions","verb":"answers","flags":["file"]}
