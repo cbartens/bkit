@@ -8048,6 +8048,71 @@ describe("bkit workflows start — what the prepared run prints and keeps", () =
     }
   });
 
+  it("workflows start resumes a second call of an issue-less run under its first name and lock", async () => {
+    for (const workflow of ["design", "plan", "build"]) {
+      const t = startRepo();
+      const s = t.session(workflow, `/bkit-${workflow} add csv export`);
+      const first = await s.start();
+      expect(first.code, `${workflow}: ${first.err}`).toBe(0);
+      const second = await s.start();
+      expect(second.code, `${workflow}: ${second.err}`).toBe(0);
+      expect(second.json, workflow).toMatchObject({
+        fid: first.json.fid,
+        lockToken: first.json.lockToken,
+        resumed: true,
+        noIssueWarning: first.json.noIssueWarning,
+      });
+      expect(opened(first.json.file), workflow).toHaveLength(1);
+      expect(t.locks(), workflow).toHaveLength(1);
+    }
+  });
+
+  it("workflows start keeps an issue-less debug run's name and lock across the --open-pr re-run", async () => {
+    const t = startRepo();
+    t.setGh({ prExit: 4 });
+    git(t.cwd, "checkout", "-q", "-b", "claude/work");
+    const s = t.session("debug", "/bkit-debug add csv export");
+    const unprobed = await s.start();
+    expect(unprobed.code, unprobed.err).toBe(80);
+    expect(unprobed.json).toMatchObject({ mcpStep: "prs-probe", fid: "work-add-csv-export" });
+    const go = await s.start("--open-pr=450");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: unprobed.json.fid,
+      lockToken: unprobed.json.lockToken,
+      prNumber: 450,
+    });
+    expect(t.locks()).toHaveLength(1);
+  });
+
+  it("workflows start names an issue-less run of its own for another prompt or another session", async () => {
+    const t = startRepo();
+    const s = t.session("design", "/bkit-design add csv export");
+    const first = await s.start();
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.fid).toBe("dev-add-csv-export");
+    const lockFile = t.locks()[0]!;
+
+    // The same session, another text that mints the same slug.
+    fs.writeFileSync(s.promptFile, "/bkit-design add the csv export\n");
+    const reworded = await s.start();
+    expect(reworded.code, reworded.err).toBe(0);
+    expect(reworded.json).toMatchObject({ fid: "dev-add-csv-export-b", resumed: false });
+
+    const other = await t.session("design", "/bkit-design add csv export").start();
+    expect(other.code, other.err).toBe(0);
+    expect(other.json).toMatchObject({ fid: "dev-add-csv-export-c", resumed: false });
+
+    fs.writeFileSync(s.promptFile, "/bkit-design add pdf import\n");
+    const unrelated = await s.start();
+    expect(unrelated.code, unrelated.err).toBe(0);
+    expect(unrelated.json).toMatchObject({ fid: "dev-add-pdf-import", resumed: false });
+
+    expect(fs.readFileSync(lockFile, "utf-8")).toContain(first.json.lockToken);
+    expect(t.locks()).toHaveLength(4);
+  });
+
   it("workflows start warns about a ship branch named for neither the FID nor the issue", async () => {
     const ship = async (branch: string) => {
       const t = startRepo();

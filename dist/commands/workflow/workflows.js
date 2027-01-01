@@ -222,6 +222,18 @@ function readStartState(file, log) {
     log(`${file}: start-state is not a JSON object; starting over`);
     return {};
 }
+/** What identifies a `start` call: its workflow and its prompt's text. */
+const startHash = (workflow, promptText) => actionHash(`${workflow}\n${promptText}`);
+/** The FID whose lock `state` saved and still holds, with its month bucket. */
+function heldFid(root, state) {
+    const { lockFid: fid, lockToken: token } = state;
+    if (fid === undefined || token === undefined)
+        return undefined;
+    const month = resolveMonth(root, fid, undefined);
+    if (readHolder(workflowLockPath(root, month, fid))?.token !== token)
+        return undefined;
+    return { kind: "ok", fid, month };
+}
 /** Every key `start` prints, whatever the workflow and the route. */
 const startOutput = () => ({
     route: "go",
@@ -516,14 +528,18 @@ async function startFromPrompt(run) {
             return EXIT_BLOCKED_BY;
         }
     }
-    const found = resolveWorkflowFid({
-        cwd: ctx.cwd,
-        tracker,
-        issue,
-        prompt: promptText,
-        title: facts?.title ?? "",
-        workflow,
-    });
+    const started = startHash(workflow, promptText);
+    // A repeated issue-less call keeps the name it holds the lock of: a new mint would suffix it.
+    const kept = issue === "" && state.lockStart === started ? heldFid(root, state) : undefined;
+    const found = kept ??
+        resolveWorkflowFid({
+            cwd: ctx.cwd,
+            tracker,
+            issue,
+            prompt: promptText,
+            title: facts?.title ?? "",
+            workflow,
+        });
     if (found.kind === "several") {
         out.fids = found.fids;
         log(`more than one FID is logged for ${issueRef(issue, tracker)}: ${found.fids.join(", ")}`);
@@ -562,6 +578,7 @@ async function startFromPrompt(run) {
     run.lock = { file: lockFile, fid, token };
     state.lockToken = token;
     state.lockFid = fid;
+    state.lockStart = started;
     save();
     Object.assign(out, { fid, month, lockToken: token });
     if (workflow === "plan") {
