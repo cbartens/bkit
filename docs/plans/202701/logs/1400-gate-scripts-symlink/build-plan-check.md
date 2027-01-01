@@ -12,7 +12,7 @@ Plan: `docs/plans/202701/1400-gate-scripts-symlink-plan.md`. Caps: 5 tasks and 2
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Shipped gate scripts and settings | 3 | 7 | 6.0 |
+| 1 | Shipped gate scripts and settings | 4 | 8 | 7.5 |
 
 ## Tasks
 
@@ -22,6 +22,7 @@ Plan: `docs/plans/202701/1400-gate-scripts-symlink-plan.md`. Caps: 5 tasks and 2
 | 1 | 1 | 3 | 1 |
 | 2 | 1 | 3 | 1 |
 | 3 | 1 | 1 | 1 |
+| 4 | 1 | 1 | 1 |
 
 ## Problems
 

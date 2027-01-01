@@ -33,3 +33,14 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:17:06Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T01:17:06Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:17:06Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","scope","mode","message"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:25:51Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:25Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:25Z","noun":"plans","verb":"summary","flags":["json","plan","status","decision-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:26Z","noun":"decisions","verb":"counts","flags":["decision"]}
+{"workflow":"build","at":"2027-01-01T01:28:26Z","file":"docs/plans/202701/logs/1400-gate-scripts-symlink/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:26Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:26Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:34Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:35Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:35Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:38Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","scope","mode","message"]}
