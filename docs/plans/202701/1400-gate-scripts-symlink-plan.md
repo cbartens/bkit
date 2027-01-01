@@ -197,7 +197,7 @@ Found while planning:
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Compare real paths in every start check
+- [x] **TASK 1:** Compare real paths in every start check
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-check-accepted-divergences.mjs`: start check, exactly as listed under `Sensitive-file changes`
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-check-capstone.mjs`: the same, with its import swap
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-check-dependency-audit.mjs`: the same
