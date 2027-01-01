@@ -8324,3 +8324,262 @@ describe("bkit workflows start — a refused worktree setup exits with the setup
     expect(t.locks()).toEqual([]);
   });
 });
+
+describe("bkit workflows start — answered branches and issue replies", () => {
+  type Repo = ReturnType<typeof startRepo>;
+  const stateOf = (dir: string) =>
+    JSON.parse(fs.readFileSync(path.join(dir, "start-state.json"), "utf-8")) as {
+      issue?: string;
+      branch?: string;
+    };
+  /** A repo whose `names` are pushed feature branches. */
+  const withBranches = (names: string[], o: Parameters<typeof startRepo>[0] = {}) => {
+    const t = startRepo(o);
+    for (const name of names) t.branch(name);
+    return t;
+  };
+  /** `101-export` is the feature logged for #101, and its worktree is on `feat/101-export`. */
+  const withExportWorktree = (others: string[]) => {
+    const t = withBranches(["feat/101-export", ...others], {
+      files: { "docs/plans/202607/logs/101-export/note.md": "one\n" },
+    });
+    const wt = path.join(t.cwd, ".worktrees", "101-export");
+    git(t.cwd, "worktree", "add", "-q", wt, "feat/101-export");
+    return { t, wt };
+  };
+  const writesTo = (t: Repo, n: string) =>
+    t.ghCalls().filter((c) => c.includes(`issues/${n}/`) && c.includes("--method POST"));
+
+  it("workflows start ships the picked branch under its own feature and issue", async () => {
+    const features = [
+      { kind: "feature", key: "101-export" },
+      { kind: "feature", key: "102-import" },
+    ];
+    const t = withBranches(["feat/101-export", "feat/102-import"], {
+      files: { ".bkit/issues.jsonl": jsonl(features) },
+    });
+    const s = t.session("ship", "/bkit-ship feat/101-export feat/102-import");
+    const ask = await s.start("--post");
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(ask.json.question).toContain("B) Use branch feat/102-import");
+
+    const go = await s.answer("B", "--post");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: "102-import",
+      issueId: "102",
+      shipBranch: "feat/102-import",
+      worktreePath: path.join(t.cwd, ".worktrees", "102-import"),
+    });
+    expect(commentsOn(t, "101")).toEqual([]);
+    expect(writesTo(t, "101")).toEqual([]);
+    expect(commentsOn(t, "102")).toHaveLength(1);
+    expect(go.json.add).toContain("bkit:ship");
+    expect(writesTo(t, "102")).not.toEqual([]);
+  });
+
+  it("workflows start ships the picked branch when the other branch of the issue has a worktree", async () => {
+    const { t, wt } = withExportWorktree(["feat/101-other"]);
+    const s = t.session("ship", "/bkit-ship #101 feat/101-export feat/101-other");
+    const ask = await s.start();
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json.question).toContain("B) Use branch feat/101-other");
+
+    const go = await s.answer("B");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      shipBranch: "feat/101-other",
+      fid: "101-other",
+      worktreePath: path.join(t.cwd, ".worktrees", "101-other"),
+    });
+    expect(git(wt, "branch", "--show-current")).toBe("feat/101-export");
+  });
+
+  it("workflows start takes the feature id from the answered branch when the prompt names a missing feature", async () => {
+    const cases: Array<[prompt: string, replies: string[]]> = [
+      ["/bkit-debug #101 branch=feat/nope", ["feat/101-real"]],
+      ["/bkit-debug #101 #102 branch=feat/nope", ["B", "feat/102-real"]],
+    ];
+    const results: object[] = [];
+    for (const [prompt, replies] of cases) {
+      const t = withBranches(["feat/101-real", "feat/102-real"]);
+      const s = t.session("debug", prompt);
+      let last = await s.start();
+      for (const reply of replies) last = await s.answer(reply);
+      const { route, fid, issueId, namedBranch } = last.json;
+      results.push({ code: last.code, route, fid, issueId, namedBranch });
+    }
+    expect(results).toEqual([
+      {
+        code: 0,
+        route: "go",
+        fid: "101-real",
+        issueId: "101",
+        namedBranch: "feat/101-real",
+      },
+      {
+        code: 0,
+        route: "go",
+        fid: "102-real",
+        issueId: "102",
+        namedBranch: "feat/102-real",
+      },
+    ]);
+  });
+
+  it("workflows start opens the run of the answered branch, not of the missing one the prompt names", async () => {
+    const t = withBranches(["feat/101-real"]);
+    const s = t.session("debug", "/bkit-debug #101 branch=feat/101-nope");
+    const ask = await s.start();
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+
+    const go = await s.answer("feat/101-real");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: "101-real",
+      namedBranch: "feat/101-real",
+      branch: "feat/101-real",
+    });
+    expect(go.json.file).toContain(path.join("logs", "101-real", "status.jsonl"));
+    expect(t.locks().map((f) => path.basename(path.dirname(f)))).toEqual(["101-real"]);
+  });
+
+  it("workflows start refuses to ship a named branch when the feature's worktree is on another branch", async () => {
+    const { t, wt } = withExportWorktree(["claude/fix-export"]);
+    const head = git(wt, "rev-parse", "HEAD");
+
+    const refused = await t.session("ship", "/bkit-ship #101 branch=claude/fix-export").start();
+
+    expect({
+      code: refused.code,
+      route: refused.json.route,
+      shipBranch: refused.json.shipBranch,
+    }).toEqual({ code: 3, route: null, shipBranch: null });
+    expect(refused.json.reason).toContain("claude/fix-export");
+    expect(refused.json.reason).toContain("feat/101-export");
+    expect(refused.json.file).toBeNull();
+    expect(t.locks()).toEqual([]);
+    expect(git(wt, "branch", "--show-current")).toBe("feat/101-export");
+    expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("workflows start reads an option's own text and letter forms as that branch option", async () => {
+    const replies = [
+      "Use branch feat/101-two",
+      "Q1: B",
+      "B.",
+      "use feat/101-two",
+      "`feat/101-two`",
+      "feat/101-two.",
+    ];
+    const results: object[] = [];
+    for (const reply of replies) {
+      const t = withBranches(["feat/101-one", "feat/101-two"]);
+      const s = t.session("ship", "/bkit-ship #101 feat/101-one feat/101-two");
+      expect((await s.start()).json.question).toContain("B) Use branch feat/101-two");
+      const r = await s.answer(reply);
+      const { route, shipBranch } = r.json;
+      results.push({ reply, code: r.code, route, shipBranch });
+    }
+    expect(results).toEqual(
+      replies.map((reply) => ({ reply, code: 0, route: "go", shipBranch: "feat/101-two" })),
+    );
+  });
+
+  it("workflows start stops on the full Stop option of the branch question", async () => {
+    const t = withBranches(["feat/101-one", "feat/101-two"]);
+    const s = t.session("ship", "/bkit-ship #101 feat/101-one feat/101-two");
+    const option = "Stop — nothing changes; the run can be started again";
+    expect((await s.start()).json.question).toContain(`D) ${option}`);
+
+    const stopped = await s.answer(option);
+
+    expect(stopped.code, stopped.err).toBe(0);
+    expect(stopped.json).toMatchObject({ route: "stop", message: "" });
+    expect(t.locks()).toEqual([]);
+  });
+
+  it("workflows start ships after a mistyped branch answer is corrected in the same session", async () => {
+    const t = withBranches(["feat/101-export", "feat/101-other"]);
+    const s = t.session("ship", "/bkit-ship #101 feat/101-export feat/101-other");
+    expect((await s.start()).json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    const mistyped = await s.answer("feat/101-exprt");
+    expect(mistyped.code, mistyped.err).toBe(3);
+    expect(mistyped.json.reason).toContain("feat/101-exprt");
+    expect(stateOf(s.dir).branch).toBeUndefined();
+
+    const go = await s.answer("feat/101-export");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/101-export" });
+  });
+
+  it("workflows start asks again when a Linear or Jira reply is a bare number", async () => {
+    const results: object[] = [];
+    for (const tracker of ["linear", "jira"] as const) {
+      for (const reply of ["#1004", "1004"]) {
+        const t = startRepo({ tracker });
+        const s = t.session("plan", "/bkit-plan 1004");
+        expect((await s.start()).json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+        const r = await s.answer(reply);
+        const { route, askKind } = r.json;
+        const saved = stateOf(s.dir).issue;
+        results.push({ tracker, reply, code: r.code, route, askKind, saved, locks: t.locks() });
+      }
+    }
+    const again = { code: 0, route: "ask", askKind: "issue-reference", locks: [] };
+    expect(results).toEqual([
+      { tracker: "linear", reply: "#1004", ...again },
+      { tracker: "linear", reply: "1004", ...again },
+      { tracker: "jira", reply: "#1004", ...again },
+      { tracker: "jira", reply: "1004", ...again },
+    ]);
+  });
+
+  it("workflows start takes a corrected issue answer after the first could not be read", async () => {
+    const t = startRepo();
+    const s = t.session("plan", "/bkit-plan 101");
+    expect((await s.start()).json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+    const unread = await s.answer("#999");
+    expect(unread.code, unread.err).not.toBe(0);
+    expect(t.locks()).toEqual([]);
+
+    const go = await s.answer("#101");
+
+    expect(stateOf(s.dir).issue).toBe("101");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", issueId: "101", fid: CSV_FID });
+  });
+
+  it("workflows start asks again when the issue reply names two issues", async () => {
+    const results: object[] = [];
+    const replies = ["not #101 but #102", "#101 is done, use #102"];
+    for (const reply of replies) {
+      const t = startRepo();
+      const s = t.session("plan", "/bkit-plan #101 #102");
+      expect((await s.start("--post")).json).toMatchObject({ askKind: "issue-ambiguous" });
+      const r = await s.answer(reply, "--post");
+      const { route, askKind, issueId } = r.json;
+      const writes = [...writesTo(t, "101"), ...writesTo(t, "102")];
+      results.push({ reply, code: r.code, route, askKind, issueId, locks: t.locks(), writes });
+    }
+    expect(results).toEqual(
+      replies.map((reply) => ({
+        reply,
+        code: 0,
+        route: "ask",
+        askKind: "issue-ambiguous",
+        issueId: null,
+        locks: [],
+        writes: [],
+      })),
+    );
+  });
+});
