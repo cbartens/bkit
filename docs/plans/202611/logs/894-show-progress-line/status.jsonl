@@ -84,3 +84,6 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:19:41Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:19:49Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T11:19:49Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:22:50Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
+{"workflow":"build","at":"2027-01-01T11:22:51Z","file":"docs/plans/202611/logs/894-show-progress-line/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2027-01-01)","by":"owner","questionHash":"f60aad8e8f8f0f449d564a21a5b7439cb4c5aac8657c9ac8bf4ff7921f0e79ce"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:22:52Z","noun":"decisions","verb":"answers","flags":["file"]}
