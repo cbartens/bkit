@@ -217,3 +217,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T13:53:50Z","noun":"steps","verb":"finish","flags":["workflow","step","file","verdict","scope","attempt-of","derived-artifact","clamp-log","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-holistic-gate/-/2/comment","hash":"20df13cbbbb1ca03c60a73067ab3cca32e05e89e946d77b3254a5918aed35384","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8282506087","at":"2027-01-01T13:53:50Z"}
 {"type":"step-done","workflow":"build","step":"build-holistic-gate","status":"DONE","at":"2027-01-01T13:53:50Z","parentSha":"5a4a2f23f4babc20d1bcdc179232aacc5ee590ce","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-holistic-gate-1-2.md"],"verdict":"PASS","attempt":2,"scope":"pnpm bkit:gate:changed (41 changed files)","clamped":[{"artifact":"docs/plans/202611/logs/894-show-progress-line/build-holistic-gate-1-2.md","clamped":true,"origLines":64112,"keptLines":6190,"origBytes":4581413,"keptBytes":462056,"lineCapped":1,"ceilingHit":false,"raw":".git/bkit-outbox/894-show-progress-line/build-holistic-gate-2.log","source":"pnpm bkit:gate:changed (41 changed files)","fetchedAt":"2027-01-01T13:27:43Z"}]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:53:53Z","noun":"loops","verb":"next","flags":["file","workflow","loop","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:53:53Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:04Z","noun":"decisions","verb":"counts","flags":["decision"]}
+{"workflow":"build","at":"2027-01-01T13:54:04Z","file":"docs/plans/202611/logs/894-show-progress-line/build-decision-1-2.md","type":"decision-counts","sourceChanged":false,"provenance":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:04Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:05Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:05Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T13:54:13Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T13:54:13Z","reason":"decision"}
