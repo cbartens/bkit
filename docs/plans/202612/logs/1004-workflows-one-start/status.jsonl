@@ -296,3 +296,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T06:47:53Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns"]}
 {"workflow":"build","at":"2027-01-01T06:47:53Z","file":"docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Try again — Both gaps are text corrections that one fix round makes directly; the count fell from 19 to 2 and the last check found no code gap (manager, 2027-01-01)","by":"manager","why":"managed-run","point":"build.verify","question":"Verify","chose":"A) Try again","reason":"Both gaps are text corrections that one fix round makes directly; the count fell from 19 to 2 and the last check found no code gap","step":6,"runnerUp":"B Decide: Fix now twice adds a new task group for two sentences, with its own tests, verify and gate","overturns":"none","runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T06:48:04Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:53:18Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:53:18Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:53:24Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T06:53:24Z","by":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:53:24Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"allowance-granted","workflow":"build","at":"2027-01-01T06:53:24Z","point":"build.verify","group":1,"value":3}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T06:53:31Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"fd85f11dea23613ab0290efdc44b31a12d86d2f15582b1adc21d5f9635fc463b","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8275323204","at":"2027-01-01T06:53:32Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T06:53:32Z","parentSha":"40071cd3553c1809cde10eb4231bbf24fdf894a3","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-2.md"],"attempt":2,"route":"retry"}
