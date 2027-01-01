@@ -90,7 +90,7 @@ function useGitWithoutCatFile(): void {
   const bin = plainDir();
   fs.writeFileSync(
     path.join(bin, "git"),
-    `#!/bin/sh\ncase " $* " in *" cat-file "*) exit 128 ;; esac\nexec '${real}' "$@"\n`,
+    `#!/bin/sh\ncase " $* " in *" cat-file "*) cat >/dev/null; exit 128 ;; esac\nexec '${real}' "$@"\n`,
     { mode: 0o755 },
   );
   vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
