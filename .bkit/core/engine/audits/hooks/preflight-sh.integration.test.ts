@@ -36,7 +36,7 @@ function runPreflight(
   hook: string,
   env: Record<string, string | undefined>,
   input = "{}",
-  opts: { path?: string; cwd?: string; timeout?: number } = {},
+  opts: { path?: string; cwd?: string; timeout?: number; shell?: string } = {},
 ): { status: number | null; stdout: string; stderr: string } {
   // Strip undefined keys so we don't leak the parent process env back in.
   const cleanEnv: Record<string, string> = {};
@@ -44,7 +44,7 @@ function runPreflight(
     if (v !== undefined) cleanEnv[k] = v;
   }
   // cwd outside any git repo: Cursor's runtime marker write is skipped.
-  const result = spawnSync("bash", [hook], {
+  const result = spawnSync(opts.shell ?? "bash", [hook], {
     cwd: opts.cwd ?? GENERATED,
     env: { PATH: opts.path ?? process.env.PATH ?? "", ...cleanEnv },
     input,
@@ -211,6 +211,29 @@ describe("preflight.sh — the rules-read advisory", () => {
       expect(result.status, input).toBe(0);
       expect(emittedContext(result.stdout), input).toBe(startup);
     }
+  });
+
+  it("under /bin/bash a Claude compaction sends the whole fixed message as one JSON document", () => {
+    const result = runPreflight(
+      CLAUDE_HOOK,
+      {},
+      '{"hook_event_name":"SessionStart","source":"compact"}',
+      { shell: "/bin/bash" },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trim().split("\n")).toHaveLength(1);
+    const compact = emittedContext(result.stdout);
+    expect(compact).toContain("carry on from there without first running Steps 1-2 again");
+    expect(compact).toBe(
+      "[bkit] Your context was just summarised, so your earlier read of `.agents/rules.md` is gone. " +
+        "Read it again now, before your next action, and follow every rule in it. " +
+        "If you are running a /bkit-* workflow, read its workflow file again too, to its last line, " +
+        "continuing from where a read stops early. " +
+        "Then find your place with the `status resume` command its **Resume** rule names, " +
+        "or in the manager notes for /bkit-manage, " +
+        "and carry on from there without first running Steps 1-2 again.",
+    );
   });
 });
 

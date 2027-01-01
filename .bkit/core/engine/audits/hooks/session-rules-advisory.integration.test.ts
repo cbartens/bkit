@@ -780,6 +780,29 @@ describe("the shared rules-read advisory", () => {
     expect(jsMatch![1]).not.toContain("AGENTS.md");
     expect(jsMatch![1]).toBe(shellMatch![1]);
   });
+
+  it("the post-compaction constant names the workflow file and the run record with no run-specific value", () => {
+    const src = fs.readFileSync(path.join(PARTS_DIR, "session-rules-advisory.js"), "utf-8");
+    const match = /^const RULES_COMPACT_ADVISORY =\s*"([^"]*)";$/m.exec(src);
+    expect(match, "RULES_COMPACT_ADVISORY not found in session-rules-advisory.js").not.toBeNull();
+    const advisory = match![1]!;
+
+    for (const phrase of [
+      "carry on from there without first running Steps 1-2 again",
+      "`.agents/rules.md`",
+      "If you are running a /bkit-* workflow",
+      "read its workflow file again too, to its last line",
+      "continuing from where a read stops early",
+      "`status resume` command its **Resume** rule names",
+      "in the manager notes for /bkit-manage",
+    ]) {
+      expect(advisory).toContain(phrase);
+    }
+
+    // Fixed text: no interpolation or placeholder, and no number beyond the step range.
+    expect(advisory).not.toMatch(/\$|\{|\}|<|>|%[sd]/);
+    expect(advisory.replace("Steps 1-2", "")).not.toMatch(/\d/);
+  });
 });
 
 describe("group 2 — post-compaction advisory resilience and state-dir hardening", () => {
