@@ -84,3 +84,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:19:41Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:19:49Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T11:19:49Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:16Z","noun":"context","verb":"provision","flags":[]}
