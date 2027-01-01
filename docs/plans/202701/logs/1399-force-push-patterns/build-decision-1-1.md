@@ -20,3 +20,7 @@ A) Accept — the plan is recorded as accepted, the protected-file changes liste
 B) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — only you can approve a sensitive-file change
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2027-01-01):
+
+> Q123 A

@@ -38,3 +38,9 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:41Z","noun":"decisions","verb":"check","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:41Z","noun":"decisions","verb":"apply","flags":["by","file","answer","step","reason","runner-up","overturns","words","evidence"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T15:54:42Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:05:43Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
+{"workflow":"build","at":"2027-01-01T22:05:43Z","file":"docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2027-01-01)","by":"owner","questionHash":"d29bba38da768e4e15ef62ac026ebfdd3e8bd61ea6f0600d6e47f1aa2e7eccb0","guardFiles":[".bkit/core/engine/install/shell-permissions.ts"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:07:12Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:07:19Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T22:07:19Z","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:07:19Z","noun":"decisions","verb":"answers","flags":["file"]}
