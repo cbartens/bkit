@@ -6947,6 +6947,51 @@ describe("bkit workflows input", () => {
       }
     });
 
+    it.each(["design", "audit"])("a --%s path through a file does not exist", async (flag) => {
+      const cwd = withIssue();
+      write(cwd, "docs/note.md", "a file\n");
+      const r = await run(cwd, input("plan", `--${flag}=docs/note.md/x.md`));
+      expect(r.code, r.err).toBe(13);
+      expect(r.err).toContain(`--${flag} docs/note.md/x.md does not exist`);
+      expect(there(inputFile(cwd, "plan"))).toBe(false);
+    });
+
+    it("a --plan path through a file is left out", async () => {
+      const cwd = withIssue();
+      write(cwd, "docs/note.md", "a file\n");
+      const r = await run(cwd, input("build", "--plan=docs/note.md/x.md"));
+      expect(r.code, r.err).toBe(0);
+      expect(fs.readFileSync(inputFile(cwd, "build"), "utf-8")).toBe(PROMPT);
+    });
+
+    it("an earlier run's input path through a file counts as missing", async () => {
+      const { cwd, build } = await rebuiltAfterConvert(
+        "# Plan\n\n- Kept line.\n",
+        "2026-10-03T00:00:00Z",
+      );
+      fs.rmSync(inputFile(cwd, "build"));
+      write(cwd, `${REL}/build-run-1`, "a file\n");
+      const r = await run(cwd, build);
+      expect(r.code, r.err).toBe(0);
+      expect(fs.readFileSync(inputFile(cwd, "build"), "utf-8")).toContain(
+        "TASK GROUP 1: converted",
+      );
+    });
+
+    it.each([
+      ["the run folder", REL],
+      ["the logs folder", path.dirname(REL)],
+      ["the docs folder", "docs"],
+    ])("refuses a log folder path through a file: %s", async (_which, at) => {
+      for (const extra of [[], [`--file=${REL}/status.jsonl`]]) {
+        const cwd = withIssue();
+        fs.rmSync(path.join(cwd, at), { recursive: true });
+        write(cwd, at, "a file\n");
+        refused(await run(cwd, input("debug", ...extra)), `${REL}/debug-input-2.md`);
+        expect(fs.readFileSync(path.join(cwd, at), "utf-8")).toBe("a file\n");
+      }
+    });
+
     it("keeps Windows line ends as they are", async () => {
       const cwd = withIssue();
       write(cwd, PLAN, "# Plan\r\n\r\n- One.\r\n");

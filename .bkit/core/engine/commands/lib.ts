@@ -573,11 +573,19 @@ function subdirs(dir: string): string[] {
     .map((e) => e.name);
 }
 
+/** `fs.lstatSync`, or undefined when nothing is at `file`; a path through a file counts as missing. */
+export function lstatIfThere(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false });
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ENOTDIR") return undefined;
+    throw err;
+  }
+}
+
 /** `inProgressWorkflow` of a run in a real folder; undefined when the folder is a symbolic link. */
 const unlinkedWorkflow = (file: string): string | undefined =>
-  fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isSymbolicLink()
-    ? undefined
-    : inProgressWorkflow(file);
+  lstatIfThere(path.dirname(file))?.isSymbolicLink() ? undefined : inProgressWorkflow(file);
 
 /** The IN_PROGRESS runs among `files`, each a `status.jsonl` under the checkout `top`. */
 function inProgressRuns(top: string, files: Iterable<string>): ActiveRun[] {

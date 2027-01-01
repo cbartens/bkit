@@ -35,7 +35,7 @@ import { minPushOutside, minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runPushGate } from "../ci/push-gate.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { fetchDev, landDir, pushToDev, sleep } from "../land.js";
-import { CommandError, DEV, EXIT, git, isManagedRun, isSharedBranch, managedRunFor, parseJson, repoRoot, runGh, runGit, statusLocation, statusRelPath, } from "../lib.js";
+import { CommandError, DEV, EXIT, git, isManagedRun, isSharedBranch, lstatIfThere, managedRunFor, parseJson, repoRoot, runGh, runGit, statusLocation, statusRelPath, } from "../lib.js";
 import { syncLocalDev } from "./local-dev.js";
 import { classifyAt } from "./runtime.js";
 import { anchorBkitStatus, inRepoFile, maybePruneDisk, pushBranch, readAnchor, restoreBranchRows, stampAnchor, } from "./branches.js";
@@ -3115,7 +3115,7 @@ const notCheckoutFile = (name) => new CommandError(EXIT_NO_INPUT, `${name} is no
  * the file's folder are resolved first, so a checkout below a linked path matches itself.
  */
 function checkoutText(tops, abs, name) {
-    if (!fs.lstatSync(abs, { throwIfNoEntry: false }))
+    if (!lstatIfThere(abs))
         return undefined;
     const real = path.join(fs.realpathSync.native(path.dirname(abs)), path.basename(abs));
     for (const top of tops) {
@@ -3130,12 +3130,15 @@ function checkoutText(tops, abs, name) {
  * is, or can be created, inside the checkout `top` (a real path).
  */
 function checkInputTarget(top, abs, name) {
-    const existing = fs.lstatSync(abs, { throwIfNoEntry: false });
+    const existing = lstatIfThere(abs);
     let dir = path.dirname(abs);
-    while (!fs.lstatSync(dir, { throwIfNoEntry: false }))
+    while (!lstatIfThere(dir))
         dir = path.dirname(dir);
-    // A link to a missing folder leads nowhere the checkout holds.
-    if (top === undefined || !fs.existsSync(dir) || existing?.isFile() === false)
+    // A link to a missing folder leads nowhere the checkout holds, and a file holds no folder.
+    if (top === undefined ||
+        !fs.existsSync(dir) ||
+        !fs.statSync(dir).isDirectory() ||
+        existing?.isFile() === false)
         throw notCheckoutFile(name);
     const within = path.relative(top, fs.realpathSync.native(dir));
     if (within.split(path.sep)[0] === ".." || path.isAbsolute(within))

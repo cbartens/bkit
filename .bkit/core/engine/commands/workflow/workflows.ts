@@ -82,6 +82,7 @@ import {
   git,
   isManagedRun,
   isSharedBranch,
+  lstatIfThere,
   managedRunFor,
   parseJson,
   repoRoot,
@@ -3807,7 +3808,7 @@ const notCheckoutFile = (name: string) =>
  * the file's folder are resolved first, so a checkout below a linked path matches itself.
  */
 function checkoutText(tops: string[], abs: string, name: string): string | undefined {
-  if (!fs.lstatSync(abs, { throwIfNoEntry: false })) return undefined;
+  if (!lstatIfThere(abs)) return undefined;
   const real = path.join(fs.realpathSync.native(path.dirname(abs)), path.basename(abs));
   for (const top of tops) {
     const text = inRepoFile(top, real);
@@ -3821,11 +3822,16 @@ function checkoutText(tops: string[], abs: string, name: string): string | undef
  * is, or can be created, inside the checkout `top` (a real path).
  */
 function checkInputTarget(top: string | undefined, abs: string, name: string): void {
-  const existing = fs.lstatSync(abs, { throwIfNoEntry: false });
+  const existing = lstatIfThere(abs);
   let dir = path.dirname(abs);
-  while (!fs.lstatSync(dir, { throwIfNoEntry: false })) dir = path.dirname(dir);
-  // A link to a missing folder leads nowhere the checkout holds.
-  if (top === undefined || !fs.existsSync(dir) || existing?.isFile() === false)
+  while (!lstatIfThere(dir)) dir = path.dirname(dir);
+  // A link to a missing folder leads nowhere the checkout holds, and a file holds no folder.
+  if (
+    top === undefined ||
+    !fs.existsSync(dir) ||
+    !fs.statSync(dir).isDirectory() ||
+    existing?.isFile() === false
+  )
     throw notCheckoutFile(name);
   const within = path.relative(top, fs.realpathSync.native(dir));
   if (within.split(path.sep)[0] === ".." || path.isAbsolute(within)) throw notCheckoutFile(name);
