@@ -5,6 +5,7 @@
 //
 // Not `open -a`: `open` routes through launchd, which drops the inherited env.
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync, spawn } from "node:child_process";
@@ -47,27 +48,30 @@ function diskIdentity(file: string): string | undefined {
   return `${stat.dev}:${stat.ino}`;
 }
 
-function spawnGit(cwd: string, args: string[], env = process.env) {
+function spawnGit(cwd: string, args: string[], input = "", env = process.env) {
   return spawnSync("git", args, {
     cwd,
     env,
+    input,
     encoding: "utf-8",
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", "ignore"],
     maxBuffer: OUTPUT_LIMIT,
   });
 }
 
-/** Runs `git` in the repo root `cwd`, whatever the shell exports. */
-function runGit(cwd: string, args: string[]) {
+/** Runs `git` in the repo root `cwd`, whatever the shell exports, with `input` on its stdin. */
+function runGit(cwd: string, args: string[], input = "") {
   // The shell's `GIT_*` variables can point git at another repo or change how it reads patterns.
   const env = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));
   // `safe.bareRepository=explicit`: with a broken `.git`, git would else answer for files beside it
   // that look like a bare repo.
   const git = (gitArgs: string[]) =>
-    spawnGit(cwd, ["-c", "safe.bareRepository=explicit", ...gitArgs], {
+    spawnGit(cwd, ["-c", "safe.bareRepository=explicit", ...gitArgs], input, {
       ...Object.fromEntries(env),
       // The ceiling stops git's search at `cwd`, unless a folder name above it holds `:`.
       GIT_CEILING_DIRECTORIES: path.dirname(cwd),
+      // A partial clone would else fetch an object that it is asked about and does not hold.
+      GIT_NO_LAZY_FETCH: "1",
     });
   const result = git(args);
   if (result.error || result.status !== 0) return result;
@@ -126,6 +130,33 @@ function findTracked(root: string, files: string[], forShell = false): false | T
   return runGit(root, ["ls-tree", "HEAD"]).stdout ? { root, cause: NO_INDEX } : false;
 }
 
+/**
+ * Whether `root` stores the content of `file`, as it is or as it was before a checkout changed line
+ * ends or `$Id$`: then it may have come with a branch. The ids are made here, because git can run
+ * the repo's filters. For a repo that the shell's `GIT_DIR` names, the printed `git rm --cached` is
+ * enough, so only the repos on disk are asked.
+ */
+function findStored(root: string, file: string): boolean | Unlisted {
+  const bytes = fs.readFileSync(file);
+  // A file without a value has nothing to load.
+  if (!parseDotenv(bytes.toString("utf-8")).some(([, value]) => value)) return false;
+  const text = bytes.toString("latin1");
+  const contents = [text, text.replaceAll("\r\n", "\n")].map((c) => `blob ${c.length}\0${c}`);
+  // A repo uses one of the two formats, and reports an id of the other one as missing.
+  const ids = ["sha1", "sha256"].flatMap((format) =>
+    contents.map((content) => createHash(format).update(content, "latin1").digest("hex")),
+  );
+  // A checkout writes the id of the stored content into `$Id$`.
+  for (const [, id] of text.matchAll(/\$Id: ([\da-f]{40}|[\da-f]{64}) \$/g)) ids.push(id!);
+  const result = runGit(root, ["cat-file", "--batch-check"], `${ids.join("\n")}\n`);
+  const error: NodeJS.ErrnoException | undefined = result.error;
+  if (error?.code === "ENOENT") return false;
+  if (error || result.status !== 0) {
+    return { root, cause: error?.message ?? `git cat-file exit status ${result.status}` };
+  }
+  return / blob \d+$/m.test(result.stdout);
+}
+
 /** The nearest repo above the folder `root`; undefined when none holds it. */
 function repoAbove(root: string): string | undefined {
   const parent = path.dirname(root);
@@ -170,17 +201,23 @@ function ownEnvFile(folder: string, start = folder): { file: string } | { warnin
   const root = startRoot(folder);
   const dir = path.join(folder, ".bkit");
   const file = path.join(dir, ".env");
+  const isLink = (entry: string) => fs.lstatSync(entry).isSymbolicLink();
   const forShell = findTracked(folder, [".bkit", ".bkit/.env"], true);
   if (forShell && "path" in forShell) return { warning: trackedWarning(start, forShell) };
   if (forShell && folder === start) return { warning: unlistedWarning(start, forShell) };
+  let storedWarning = "";
   for (let repo = gitRoot(folder); repo; repo = repoAbove(repo)) {
     const tracked = findTracked(repo, [path.relative(repo, dir), path.relative(repo, file)]);
     if (tracked && "path" in tracked) return { warning: trackedWarning(start, tracked) };
     // A repo above counts only at the output limit, which its content alone can reach.
     if (tracked && (repo === root || tracked.cause.includes("ENOBUFS")))
       return { warning: unlistedWarning(start, tracked, repo !== root) };
+    const stored = !storedWarning && !isLink(dir) && !isLink(file) && findStored(repo, file);
+    if (stored === true) storedWarning = STORED_WARNING;
+    else if (stored && repo === root) storedWarning = unlistedWarning(start, stored);
   }
-  const isLink = (entry: string) => fs.lstatSync(entry).isSymbolicLink();
+  // A tracked file in any of the repos comes first, because its warning is the more exact one.
+  if (storedWarning) return { warning: storedWarning };
   if (!isLink(dir)) {
     if (fs.existsSync(path.join(dir, ".git"))) return { warning: ownGitWarning(folder === start) };
     // Git refuses with 128 a path below a submodule entry: the repo lists the folder, not its files.
@@ -201,6 +238,13 @@ const LINK_WARNING =
   "[bkit] .bkit/.env leads through a link that bkit does not follow: ignoring it. Only a link " +
   "straight to a real .bkit/.env in another checkout of this repo loads. Put your own file in " +
   "place of the link.";
+
+const STORED_WARNING =
+  "[bkit] .bkit/.env may have come with a branch, because the Git repo around it stores the same " +
+  "content: ignoring it. Look at what it holds. If you did not write it, delete it or write your " +
+  "own. If it is your own and you committed it, its tokens are in the Git history: replace them. " +
+  "If you only stashed or staged it, change the file, for example add a comment line: new content " +
+  "loads. If it is an unchanged copy of an example file, fill in your values.";
 
 const SUBMODULE_WARNING =
   "[bkit] .bkit/.env is in a submodule without a .git, so it may not be your own: ignoring it. " +

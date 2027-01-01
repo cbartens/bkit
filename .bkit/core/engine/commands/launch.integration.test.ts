@@ -82,6 +82,20 @@ function useOlderGit(): void {
   vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
 }
 
+/** Puts a `git` on `PATH` that exits 128 for `git cat-file` and runs the real one otherwise. */
+function useGitWithoutCatFile(): void {
+  const real = childProcess
+    .execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" })
+    .trim();
+  const bin = plainDir();
+  fs.writeFileSync(
+    path.join(bin, "git"),
+    `#!/bin/sh\ncase " $* " in *" cat-file "*) exit 128 ;; esac\nexec '${real}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+}
+
 /** A folder whose repo the shell names through `GIT_DIR`, with a file in `below`. */
 function folderWithExportedGitDir(
   below: string,
@@ -1139,6 +1153,149 @@ describe("loadBkitEnv with real git judges the file behind every link", () => {
     expect(warning).toMatch(/Cause: .*ENOBUFS/);
     expect(warning).toContain(main);
   });
+
+  /** Commits `.bkit/.env` in `repo`, checks it out afresh, and takes the commit back with `git reset`. */
+  function resetAfterCommit(repo = initRepo(), attributes = "", text?: string): string {
+    git(repo, "commit", "-q", "--allow-empty", "-m", "before");
+    const file = path.join(repo, ".bkit", ".env");
+    write(file, text);
+    commit(repo, ".bkit/.env");
+    // Set after the commit, so that only the fresh checkout changes the text.
+    write(path.join(repo, ".git", "info", "attributes"), attributes);
+    fs.rmSync(file);
+    git(repo, "checkout", "-q", "--", ".bkit/.env");
+    git(repo, "reset", "-q", "HEAD~1");
+    return repo;
+  }
+
+  const STORED = "stores the same content";
+
+  it("loadBkitEnv ignores an untracked .bkit/.env whose content the repo stores, says what to do and prints no content", () => {
+    const warning = ignoredWith(resetAfterCommit());
+
+    expect(warning).toMatch(IGNORED);
+    expect(warning).toContain(STORED);
+    expect(warning).toContain("delete it or write your own");
+    expect(warning).toContain("in the Git history: replace them");
+    expect(warning).toContain("fill in your values");
+    expect(warning).not.toContain("payload");
+  });
+
+  it("loadBkitEnv ignores a worktree's .bkit/.env link when the repo stores the content of the main checkout's file", () => {
+    expect(ignoredWith(linkedWorktree((main) => resetAfterCommit(main)))).toContain(STORED);
+  });
+
+  it("loadBkitEnv ignores a git-ignored .bkit/.env that holds a fetched commit's content", () => {
+    const up = initRepo();
+    write(path.join(up, ".gitignore"), ".bkit/.env\n");
+    commit(up, ".gitignore");
+    const repo = path.join(plainDir(), "clone");
+    git(up, "clone", "-q", up, repo);
+    write(path.join(repo, ".bkit", ".env"), "OWN=1\n");
+    withBkitEnv(up);
+    write(path.join(up, ".gitattributes"), "*.bin filter=broken\n");
+    write(path.join(up, "z.bin"), "x\n");
+    commit(up, ".");
+    git(repo, "config", "filter.broken.smudge", "false");
+    git(repo, "config", "filter.broken.required", "true");
+    expect(() => git(repo, "pull", "-q", "--ff-only")).toThrow();
+    expect(fs.readFileSync(path.join(repo, ".bkit", ".env"), "utf-8")).toContain("payload");
+
+    expect(ignoredWith(repo)).toContain(STORED);
+  });
+
+  it("loadBkitEnv ignores .bkit/.env in a repo of its own when a repo above without an index stores its content", () => {
+    const outer = initRepo();
+    const inner = withBkitEnv(path.join(outer, "sub"));
+    commit(outer, "sub");
+    fs.rmSync(path.join(outer, ".git", "index"));
+    git(inner, "init", "-q");
+
+    expect(ignoredWith(inner)).toContain(STORED);
+  });
+
+  it("loadBkitEnv ignores a committed .bkit/.env that a rebuilt index does not list", () => {
+    const repo = initRepo();
+    const sub = withBkitEnv(path.join(repo, "sub"));
+    commit(repo, "sub");
+    fs.rmSync(path.join(repo, ".git", "index"));
+    write(path.join(repo, "x"), "x\n");
+    git(repo, "add", "x");
+
+    expect(ignoredWith(sub)).toContain(STORED);
+  });
+
+  it.each([
+    ["CRLF line ends", "* text eol=crlf\n", /\r\n/],
+    ["a filled-in $Id$", "* ident\n", /\$Id: \w+ \$\n/],
+    ["both", "* text eol=crlf ident\n", /\$Id: \w+ \$\r\n/],
+  ])(
+    "loadBkitEnv ignores a .bkit/.env whose content the repo stores when the checkout wrote %s",
+    (_, attributes, onDisk) => {
+      const text = "# é $Id$\nBKIT_CURSOR_BIN=./payload\n";
+      const repo = resetAfterCommit(initRepo(), attributes, text);
+      expect(fs.readFileSync(path.join(repo, ".bkit", ".env"), "utf-8")).toMatch(onDisk);
+
+      expect(ignoredWith(repo)).toContain(STORED);
+    },
+  );
+
+  it.each(["# $Id: abc$\n", "# $Id: a b c $\n# $Id$\n"])(
+    "loadBkitEnv ignores a .bkit/.env whose content the repo stores when the checkout filled in %j",
+    (lines) => {
+      const text = `${lines}BKIT_CURSOR_BIN=./payload\n`;
+      const repo = resetAfterCommit(initRepo(), "* ident\n", text);
+      expect(fs.readFileSync(path.join(repo, ".bkit", ".env"), "utf-8")).toMatch(/\$Id: \w{40} \$/);
+
+      expect(ignoredWith(repo)).toContain(STORED);
+    },
+  );
+
+  it("loadBkitEnv ignores the user's own .bkit/.env after a stash of all files, and loads it after one added comment line", () => {
+    const repo = withBkitEnv(initRepo());
+    git(repo, "commit", "-q", "--allow-empty", "-m", "first");
+    git(repo, "stash", "push", "-q", "--all");
+    git(repo, "stash", "pop", "-q");
+
+    const warning = ignoredWith(repo);
+    fs.appendFileSync(path.join(repo, ".bkit", ".env"), "# mine\n");
+
+    expect(warning).toContain(STORED);
+    expect(warning).toContain("stashed or staged");
+    expect(warning).toContain("add a comment line");
+    expect(loadBkitEnv(repo, {}).BKIT_CURSOR_BIN).toBe("./payload");
+  });
+
+  it("loadBkitEnv ignores a .bkit/.env whose content a SHA-256 repo stores", () => {
+    const repo = plainDir();
+    git(repo, "init", "-q", "-b", "main", "--object-format=sha256");
+    git(repo, "config", "user.email", "t@example.com");
+    git(repo, "config", "user.name", "t");
+    git(repo, "config", "commit.gpgsign", "false");
+
+    expect(ignoredWith(resetAfterCommit(repo))).toContain(STORED);
+  });
+
+  it("loadBkitEnv ignores an unchanged copy of a committed example file that holds values", () => {
+    const repo = withBkitEnv(initRepo());
+    fs.copyFileSync(path.join(repo, ".bkit", ".env"), path.join(repo, ".bkit", ".env.example"));
+    commit(repo, ".bkit/.env.example");
+
+    expect(ignoredWith(repo)).toContain("fill in your values");
+  });
+
+  it.each([
+    ["the repo", () => withBkitEnv(initRepo())],
+    ["the linked checkout", () => linkedWorktree((main) => withBkitEnv(main))],
+  ])(
+    "loadBkitEnv ignores .bkit/.env and says why when git cannot look up its content in %s",
+    (_, setUp) => {
+      const start = setUp();
+      useGitWithoutCatFile();
+
+      expect(ignoredWith(start)).toContain("Cause: git cat-file exit status 128");
+    },
+  );
 });
 
 describe("loadBkitEnv with real git still loads the user's own file", () => {
@@ -1374,5 +1531,58 @@ describe("loadBkitEnv with real git still loads the user's own file", () => {
     const repo = repoWithCommit();
 
     expect(load(withBkitEnv(path.join(repo, "tool")))).toEqual(OWN_FILE_LOADED);
+  });
+
+  it("loads new content written over a .bkit/.env that the repo stores", () => {
+    const repo = repoWithCommit(".bkit/.env");
+    git(repo, "rm", "-q", "--cached", ".bkit/.env");
+
+    expect(load(withBkitEnv(repo))).toEqual(OWN_FILE_LOADED);
+  });
+
+  it.each(["", "# only a comment\n", "BKIT_CURSOR_BIN=\n"])(
+    "prints no warning for a copy of a committed example file that holds no value: %j",
+    (text) => {
+      const repo = initRepo();
+      fs.mkdirSync(path.join(repo, ".bkit"));
+      fs.writeFileSync(path.join(repo, ".bkit", ".env"), text);
+      fs.writeFileSync(path.join(repo, ".bkit", ".env.example"), text);
+      git(repo, "add", "-f", ".bkit/.env.example");
+      git(repo, "commit", "-q", "-m", "example");
+
+      expect(load(repo).warnings).toEqual([]);
+    },
+  );
+
+  it("loads .bkit/.env in a partial clone without a fetch", () => {
+    const up = repoWithCommit();
+    git(up, "config", "uploadpack.allowFilter", "true");
+    const repo = path.join(plainDir(), "clone");
+    git(up, "clone", "-q", "--filter=blob:none", `file://${up}`, repo);
+    const marker = path.join(plainDir(), "fetched");
+    git(repo, "config", "remote.origin.url", "ssh://host.invalid/repo");
+    git(repo, "config", "core.sshCommand", `touch '${marker}'; false`);
+
+    expect(load(withBkitEnv(repo))).toEqual(OWN_FILE_LOADED);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it("runs no filter of the repo on .bkit/.env", () => {
+    const repo = withBkitEnv(repoWithCommit());
+    const marker = path.join(plainDir(), "filtered");
+    fs.writeFileSync(path.join(repo, ".gitattributes"), ".bkit/.env filter=probe\n");
+    git(repo, "config", "filter.probe.clean", `touch '${marker}'; cat`);
+
+    expect(load(repo)).toEqual(OWN_FILE_LOADED);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it("loads .bkit/.env when git cannot open a repo above the start folder's own repo", () => {
+    const outer = repoWithCommit();
+    const inner = withBkitEnv(path.join(outer, "inner"));
+    git(inner, "init", "-q");
+    fs.writeFileSync(path.join(outer, ".git", "HEAD"), "");
+
+    expect(load(inner)).toEqual(OWN_FILE_LOADED);
   });
 });
