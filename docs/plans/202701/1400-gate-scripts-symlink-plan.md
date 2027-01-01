@@ -228,7 +228,7 @@ Found while planning:
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Run each test file once in the changed-files gate
+- [x] **TASK 2:** Run each test file once in the changed-files gate
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-gate-changed.mjs`: `related` writes a Vitest JSON report to a fresh temporary path, and `named` leaves out the files it shows as passed, only when `related` exited 0
   - **UPDATE:** `scripts/gate/bkit-gate-changed.mjs`: the same
   - **UPDATE:** `scripts/gate/bkit-gate-changed.test.mjs`: the three tests below, as new `test()` blocks
@@ -245,7 +245,7 @@ Found while planning:
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Keep spike code out of the slop and dead-code checks
+- [x] **TASK 3:** Keep spike code out of the slop and dead-code checks
   - **UPDATE:** `.bkit/templates/slop-scan.config.json`: ignore `docs/plans/**/spike/**`
   - **UPDATE:** `slop-scan.config.json`: the same
   - **UPDATE:** `.bkit/core/.bkit/templates.md`: say to add the same folder to the dead-code tool's ignore list
@@ -259,7 +259,7 @@ Found while planning:
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Let the upgrade replace the older wrapper
+- [x] **TASK 4:** Let the upgrade replace the older wrapper
   - **UPDATE:** `.bkit/core/engine/install/modules/core.ts`: the `SHIPPED_AWAKE_HASHES` entry, exactly as listed under `Sensitive-file changes`
   - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: byte for byte `git show v6.4.0:.bkit/templates/scripts/ci/bkit-test-awake.mjs`
   - **UPDATE:** `.bkit/core/engine/install/modules/core.integration.test.ts`: the test below, beside the 6.1.1 one; it reads the fixture inside the test, so a missing file fails only this test
