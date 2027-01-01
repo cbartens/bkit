@@ -252,7 +252,7 @@ Step 1 of design, plan, build, debug and ship makes one call, `bkit workflows st
   - `issue-fetch` or `blocked-by` → read them through the tracker MCP and write them into `{SESSION_DIR}`: `issue-description.md`, `issue-comments.json` and `issue-facts.json`, or `issue-blockers.json`.
   - `prs-probe` (debug) → look up the branch's open PR through MCP, and add `--open-pr={number}` or `--open-pr=none` to the re-run.
 - `{SESSION_DIR}/start-state.json` keeps what one session's calls share: the fetch, the pending question, the answered issue or branch, the lock token and the posted comment. A re-run therefore locks and posts once, and does not repeat a question that has an answer.
-- A reply that picks nothing, such as two issues, gets the question again. A new reply also replaces an answer that named a branch that does not exist or an issue that could not be read.
+- A reply that picks nothing, such as two issues, gets the question again. A new reply also replaces an answer that named a branch that does not exist or that the start refused, or an issue that could not be read.
 - `resume` is the `status resume` fold of the opened run; where that names Step 1 or 2 (a new run, or one that stopped there), it names Step 3.
 - `languageServer` is `{canSwitch, reason, searchRoot}` for the worktree; the workflow switches or searches on it after its `cd`.
 - The held outputs (`fid`, `lockToken`, `file`, `worktreePath` and the rest) are listed in `bkit workflows start --help` and held by name in Step 1.

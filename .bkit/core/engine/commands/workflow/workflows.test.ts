@@ -8582,4 +8582,130 @@ describe("bkit workflows start — answered branches and issue replies", () => {
       })),
     );
   });
+
+  it("workflows start reads no issue from a branch the answer did not pick, whatever its prefix", async () => {
+    const t = withBranches(["fix/ENG-101", "fix/other"], { tracker: "linear" });
+    const s = t.session("ship", "/bkit-ship fix/ENG-101 fix/other");
+    s.write(
+      "issue-facts.json",
+      JSON.stringify({
+        title: "Title",
+        url: "https://linear.app/o/issue/ENG-101/title",
+        state: "Todo",
+        labels: [],
+        terminal: false,
+      }),
+    );
+    expect((await s.start()).json.question).toContain("B) Use branch fix/other");
+
+    const go = await s.answer("B");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "fix/other", issueId: "" });
+    expect(go.json.fid).not.toContain("eng-101");
+  });
+
+  it("workflows start takes the name given with the letter of Name another branch", async () => {
+    const cases = [
+      ["ship", "C) feat/101-three"],
+      ["ship", "C: feat/101-three"],
+      ["debug", "A) feat/101-three"],
+    ] as const;
+    const prompts = {
+      ship: "/bkit-ship #101 feat/101-one feat/101-two",
+      debug: "/bkit-debug #101 branch=gone",
+    };
+    const results: object[] = [];
+    for (const [workflow, reply] of cases) {
+      const t = withBranches(["feat/101-one", "feat/101-two", "feat/101-three"]);
+      const s = t.session(workflow, prompts[workflow]);
+      expect((await s.start()).json).toMatchObject({ askKind: "branch-select" });
+      const r = await s.answer(reply);
+      const { route, fid } = r.json;
+      results.push({ workflow, reply, code: r.code, route, fid });
+    }
+    expect(results).toEqual(
+      cases.map(([workflow, reply]) => ({
+        workflow,
+        reply,
+        code: 0,
+        route: "go",
+        fid: "101-three",
+      })),
+    );
+  });
+
+  it("workflows start reads an option letter in bold", async () => {
+    const replies = ["**B**", "Q1: **B**", "**B)** Use branch feat/101-two"];
+    const results: object[] = [];
+    for (const reply of replies) {
+      const t = withBranches(["feat/101-one", "feat/101-two"]);
+      const s = t.session("ship", "/bkit-ship #101 feat/101-one feat/101-two");
+      await s.start();
+      const r = await s.answer(reply);
+      const { route, shipBranch } = r.json;
+      results.push({ reply, code: r.code, route, shipBranch });
+    }
+    expect(results).toEqual(
+      replies.map((reply) => ({ reply, code: 0, route: "go", shipBranch: "feat/101-two" })),
+    );
+  });
+
+  it("workflows start reads a new answer after the picked branch belonged to another issue", async () => {
+    const t = withBranches(["feat/101-export", "feat/102-import"]);
+    const s = t.session("ship", "/bkit-ship #101 feat/101-export feat/102-import");
+    await s.start();
+    const refused = await s.answer("B");
+    expect(refused.code, refused.err).toBe(3);
+    expect(stateOf(s.dir).branch).toBeUndefined();
+
+    const go = await s.answer("A");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/101-export" });
+  });
+
+  it("workflows start reads a new answer after the worktree setup refused the picked branch", async () => {
+    const { t } = withExportWorktree(["claude/fix-export"]);
+    const s = t.session("ship", "/bkit-ship #101 claude/fix-export feat/101-export");
+    await s.start();
+    const refused = await s.answer("A");
+    expect(refused.code, refused.err).toBe(3);
+    expect(refused.json.reason).toContain("claude/fix-export");
+    expect(stateOf(s.dir).branch).toBeUndefined();
+
+    const go = await s.answer("B");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/101-export" });
+  });
+
+  it("workflows start drops an unread Linear issue on a new reply that picks none", async () => {
+    const t = startRepo({ tracker: "linear" });
+    const s = t.session("plan", "/bkit-plan 1004");
+    await s.start();
+    expect((await s.answer("ENG-999")).code).toBe(80);
+    expect((await s.answer("ENG-999")).code).toBe(80);
+    expect(stateOf(s.dir).issue).toBe("ENG-999");
+
+    const again = await s.answer("#1004");
+
+    expect(again.code, again.err).toBe(0);
+    expect(again.json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+    expect(stateOf(s.dir).issue).toBeUndefined();
+  });
+
+  it("workflows start drops an unread GitHub issue on a new reply that names two", async () => {
+    const t = startRepo();
+    const s = t.session("plan", "/bkit-plan #101 #102");
+    await s.start();
+    expect((await s.answer("#999")).code).not.toBe(0);
+
+    const again = await s.answer("not #101 but #102");
+
+    expect(again.code, again.err).toBe(0);
+    expect(again.json).toMatchObject({ route: "ask", askKind: "issue-ambiguous" });
+    expect(stateOf(s.dir).issue).toBeUndefined();
+    expect(t.locks()).toEqual([]);
+  });
 });

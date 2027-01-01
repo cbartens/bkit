@@ -656,22 +656,32 @@ function readAnswer(
   asked: StartQuestion,
   tracker: IssueTracker,
 ): { stop?: true; branch?: string; issue?: string } {
-  const letter = ANSWER_LETTER.exec(reply)?.[1]?.toUpperCase();
+  // No branch name or issue reference holds `**`, so it is only Markdown bold.
+  const plain = reply.replaceAll("**", "");
+  const match = ANSWER_LETTER.exec(plain);
+  const letter = match?.[1]?.toUpperCase();
   const picked = letter === undefined ? undefined : asked.options[letter.charCodeAt(0) - 65];
-  if (picked === "stop" || ANSWER_STOP.test(reply)) return { stop: true };
+  if (picked === "stop" || ANSWER_STOP.test(plain)) return { stop: true };
   if (asked.kind !== "branch-select") {
-    const issue = picked ?? answeredIssue(cwd, reply, tracker);
+    const issue = picked ?? answeredIssue(cwd, plain, tracker);
     return issue === null ? {} : { issue };
   }
-  if (picked === ANOTHER_BRANCH) return {};
-  const branch = picked ?? answeredBranch(cwd, reply);
+  // The new name can follow the letter of the option that asks for one.
+  const branch =
+    picked === ANOTHER_BRANCH
+      ? answeredBranch(cwd, plain.slice(match?.[0].length))
+      : (picked ?? answeredBranch(cwd, plain));
   return branch === null ? {} : { branch };
 }
 
 /** The text that names the run's feature: an answered branch replaces the prompt's branch names. */
-function featureText(promptText: string, branch: string | undefined): string {
+function featureText(cwd: string, promptText: string, branch: string | undefined): string {
   if (branch === undefined) return promptText;
-  const rest = promptText.replace(/\S*(?:\bbranch=|\bfeat\/)\S*/g, "");
+  // A `feat/` word names a feature even when no such branch exists.
+  const rest = promptText
+    .split(/\s+/)
+    .filter((w) => !/\bfeat\//.test(w) && parsePromptBranches(cwd, w).status === "none")
+    .join(" ");
   return branch.startsWith("feat/") ? `${branch} ${rest}` : rest;
 }
 
@@ -805,6 +815,11 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       const answer = readAnswer(ctx.cwd, reply, answered, tracker);
       if (answer.stop) return stop("");
       if (answer.branch !== undefined) state.branch = answer.branch;
+      // A new reply gives up the issue that could not be read.
+      if (answered === state.unreadIssueAsk) {
+        delete state.issue;
+        delete state.unreadIssueAsk;
+      }
       if (answer.issue !== undefined) {
         state.issue = answer.issue;
         state.unreadIssueAsk = answered;
@@ -814,7 +829,13 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       save();
     }
   }
-  const namingText = featureText(promptText, state.branch);
+  const namingText = featureText(ctx.cwd, promptText, state.branch);
+  /** Drops the branch answer, so that the corrected name replies to the same question. */
+  const dropBranch = () => {
+    delete state.branch;
+    if (answered?.kind === "branch-select") state.pendingAsk = answered;
+    save();
+  };
 
   let issue = "";
   if (tracker === "none") {
@@ -871,13 +892,9 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       );
     if (parsed.status === "missing") {
       // A branch that does not exist is not kept as the owner's answer.
-      delete state.branch;
-      if (workflow === "ship") {
-        // The corrected name replies to the same question.
-        if (answered?.kind === "branch-select") state.pendingAsk = answered;
-        save();
+      dropBranch();
+      if (workflow === "ship")
         throw new CommandError(EXIT_START_SETUP, `branch ${parsed.branch} does not exist`);
-      }
       return askBranch(`branch ${parsed.branch} does not exist`, []);
     }
     if (parsed.status === "ok") namedBranch = parsed.branch;
@@ -955,7 +972,11 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     log(String(out.reason));
     return EXIT_NO_FREE;
   }
-  if (found.kind === "invalid") throw new CommandError(EXIT_START_SETUP, found.problem);
+  if (found.kind === "invalid") {
+    // The answered branch can name the feature of another issue.
+    if (answered?.kind === "branch-select") dropBranch();
+    throw new CommandError(EXIT_START_SETUP, found.problem);
+  }
   const { fid } = found;
   const month = resolveMonth(root, fid, undefined);
   const noIssueWarning =
@@ -1075,7 +1096,10 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     )
       return stop(err.message);
     // The setup and the rebase number their refusals for their own verbs.
-    if (err instanceof CommandError) throw new CommandError(EXIT_START_SETUP, err.message);
+    if (err instanceof CommandError) {
+      if (err.code === EXIT_SETUP_REFUSED && answered?.kind === "branch-select") dropBranch();
+      throw new CommandError(EXIT_START_SETUP, err.message);
+    }
     throw err;
   }
   if (setup.code !== EXIT.OK || setup.out === null)
