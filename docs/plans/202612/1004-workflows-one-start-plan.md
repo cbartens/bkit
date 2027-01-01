@@ -755,7 +755,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 11 start -->
 
-- [ ] **TASK 11:** `/bkit-ship #101 main` (or `dev`, or any branch name without a slash) drops the named branch without a word, and ship goes on to merge another branch
+- [x] **TASK 11:** `/bkit-ship #101 main` (or `dev`, or any branch name without a slash) drops the named branch without a word, and ship goes on to merge another branch
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:797` · **Round:** 1
   - **DONE WHEN:** for `ship` only, a prompt word that is exactly `dev` or `main` ends in `route: "stop"` with the refusal message and no lock left, and a word without a slash that is an existing local or `origin` branch is used as the named branch, or asked about when the prompt names more than one. A word that only names the merge target (`/bkit-ship #101 to dev`) does not stop the run. `debug` reads its prompt as it does now.
   - **TEST FIRST:**
