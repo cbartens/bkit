@@ -900,3 +900,28 @@ describe("Decision Pause routing table", () => {
     });
   });
 });
+
+describe("bkit status progress", () => {
+  it("status progress prints the line from before the stop, not the repeated setup steps", async () => {
+    const restarted = { parentSha: "b".repeat(40) };
+    const file = log([
+      ...setUp("build"),
+      done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+      done("build", "build-start-workflow", restarted),
+      done("build", "build-worktree-setup", restarted),
+    ]);
+    const out: string[] = [];
+    const err: string[] = [];
+
+    const code = await runCommand(["status", "progress", `--file=${file}`, "--json"], COMMANDS, {
+      classicVerbs: new Set(["status"]),
+      cwd: path.dirname(file),
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+
+    expect(code, err.join("")).toBe(0);
+    expect(JSON.parse(out.join(""))).toEqual({
+      progressLine: "Progress: █████░░░░░ 50% · Step 8/16 Plan Verify · Group 1 of 1",
+    });
+  });
+});

@@ -789,3 +789,55 @@ describe("workflow progress command wiring", () => {
     expect(rowsOf(refused).some((row) => row.type === "engine-call")).toBe(true);
   });
 });
+
+describe("status progress reads a run log", () => {
+  it("status progress prints the step's own line from another checkout and writes nothing", async () => {
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    vi.stubEnv("GIT_EXEC_PATH", "");
+    const main = repo();
+    git(main, "branch", "-m", "dev");
+    write(main, ".gitignore", ".worktrees/\n");
+    git(main, "add", "-A");
+    git(main, "commit", "-qm", "fixture");
+    const worktree = path.join(main, ".worktrees", FID);
+    git(main, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    plan(worktree, [1, 2]);
+    const step = await run(
+      worktree,
+      doneArgs("build", "build-plan-verify", "--group=2", "--attempt=1"),
+    );
+    expect(step.code, step.err).toBe(0);
+    expect(step.json.progressLine).toBe(
+      "Progress: ██████░░░░ 58% · Step 8/16 Plan Verify · Group 2 of 2",
+    );
+    const file = path.join(worktree, STATUS);
+    const state = () => ({
+      log: fs.readFileSync(file, "utf8"),
+      main: git(main, "status", "--porcelain", "--untracked-files=all"),
+      worktree: git(worktree, "status", "--porcelain", "--untracked-files=all"),
+      mainLog: fs.readFileSync(path.join(main, STATUS), "utf8"),
+    });
+    const before = state();
+
+    const read = await run(main, ["status", "progress", `--file=${file}`]);
+
+    expect(read.code, read.err).toBe(0);
+    expect(read.json).toEqual({ progressLine: step.json.progressLine });
+    expect(state()).toEqual(before);
+  });
+
+  it("status progress exits 2 with the reason when the plan is broken", async () => {
+    const cwd = repo();
+    write(cwd, PLAN, "<!-- bkit:group 1 start -->\n<!-- bkit:task 1 start -->\n");
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      jsonl([completed(cwd, "build", "build-plan-verify", { attempt: 1, group: 1 })]),
+    );
+
+    const read = await run(cwd, ["status", "progress", `--file=${STATUS}`]);
+
+    expect(read.err).toMatch(/invalid progress plan/);
+    expect(read.code).toBe(2);
+    expect(read.json?.progressLine).toBeUndefined();
+  });
+});

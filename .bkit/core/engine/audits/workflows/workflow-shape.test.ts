@@ -6094,3 +6094,29 @@ describe("accepted conditions at Plan Convert", () => {
     ).toHaveLength(1);
   });
 });
+
+it("build shows the progress line of a task group's start", () => {
+  const step7 = stepBody(workflow("build"), /Step 7 —/);
+  const start = commandLines(step7, "steps done").filter((line) =>
+    line.includes("--step=build-group-start"),
+  );
+  expect(start).toHaveLength(1);
+  expect(start[0]).not.toMatch(/>\s*\/dev\/null/);
+  expect(step7).toMatch(/Record the group's start commit[^\n]*show[^\n]*`progressLine`/);
+});
+
+it("manage prompts read each worker's newest progress line", () => {
+  const managePrompts = [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+    ".agents/skills/manage/SKILL.md",
+  ];
+  for (const rel of managePrompts) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+    expect(text, `${rel}: missing the progress read`).toContain(
+      "status progress --file={STATUS} | grep -o 'Progress: .*'",
+    );
+  }
+});

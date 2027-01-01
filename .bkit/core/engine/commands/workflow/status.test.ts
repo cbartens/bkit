@@ -4004,3 +4004,18 @@ describe("bkit status route without strategy labels", () => {
     expect(nonDoneRouted.json.verdict).toBe("PASS");
   });
 });
+
+describe("bkit status progress", () => {
+  it("status progress prints nothing without a finished step", async () => {
+    const startedOnly = log([started("build", "2026-10-01T00:00:00Z")]);
+    const absent = path.join(tmp(), "status.jsonl");
+
+    for (const file of [startedOnly, absent]) {
+      const result = await run(["status", "progress", `--file=${file}`], path.dirname(file));
+
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toBeUndefined();
+    }
+    expect(fs.existsSync(absent)).toBe(false);
+  });
+});
