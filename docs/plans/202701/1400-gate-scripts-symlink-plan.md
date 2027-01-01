@@ -66,7 +66,7 @@ From the owner's answer "Q57 A":
 
 ## Breaking Changes & Naming Review
 
-No database, route or API contract changes. One new file: the fixture `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`, named like the 6.1.1 one beside it.
+No database, route or API contract changes. One new file: the fixture `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`. The extra `.txt` keeps the slop check from reading it as code.
 
 **Behaviour that reaches projects**, when they copy the templates again (`bkit upgrade` does not rewrite these copies, except an unedited `bkit-test-awake.mjs`):
 
@@ -100,7 +100,7 @@ The owner approved these edits on 30 December 2026: ["Q57 A"](https://github.com
 - `.bkit/core/engine/install/modules/core.ts`: `SHIPPED_AWAKE_HASHES` gains the entry `"4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8"`, the text of releases 6.3.0 and 6.4.0.
 - `dist/install/modules/core.js`: rebuilt by `pnpm build` from that change, with the same entry.
 - `.bkit/core/engine/install/modules/core.integration.test.ts`: one new test, `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, once`. No existing test changes.
-- `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: new, byte for byte `.bkit/templates/scripts/ci/bkit-test-awake.mjs` of tag `v6.4.0`.
+- `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: new, byte for byte `.bkit/templates/scripts/ci/bkit-test-awake.mjs` of tag `v6.4.0`.
 - `docs/migrations.md`: in the row `Machine-lock copies without the hold limit`, the versions `6.1.0-6.2.x` become `6.1.0-6.4.x`.
 
 ### 👤 ✅ Human Confirmation
@@ -158,7 +158,7 @@ Found while planning:
 | Know which test files `related` ran | `scripts/gate/bkit-gate-changed.mjs` and `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `grep -n "related\|named"` on both gates; `git grep -n "testResults\|parseJunit"`; `class JsonReporter` in the installed Vitest; `grep -niE "gate-changed\|spike\|realpath" docs/capabilities.md` (no owner) | Vitest's built-in JSON reporter; `parseJunit` in the engine, which a copied script cannot import | EXTEND | Both gates ask `related` for the JSON report and filter `named` by it |
 | Keep spike code out of the slop check | `.bkit/templates/slop-scan.config.json` and `slop-scan.config.json` | `cat` of both files; `grep -n "slop\|knip\|dead-code" .bkit/core/.bkit/templates.md` | The `ignores` list of each file | EXTEND | One pattern in each |
 | Replace an unedited older wrapper on upgrade | `.bkit/core/engine/install/modules/core.ts` | `grep -n "SHIPPED_AWAKE_HASHES" -A22` of the file; `grep -n "machine-lock/"` of `core.integration.test.ts` | `migrateHoldSupervisor` replaces each copy whose hash is in `SHIPPED_AWAKE_HASHES` | EXTEND | One more entry in the list |
-| Hold the 6.4.0 wrapper text for the upgrade test | `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs` | `ls tests/fixtures/machine-lock/`; `sha256sum` of the wrapper template at each tag from `v6.1.0` to `v6.4.0` | `bkit-test-awake-6.1.1.mjs` holds another text | NEW | The test needs the exact bytes of that release |
+| Hold the 6.4.0 wrapper text for the upgrade test | `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt` | `ls tests/fixtures/machine-lock/`; `sha256sum` of the wrapper template at each tag from `v6.1.0` to `v6.4.0` | `bkit-test-awake-6.1.1.mjs` holds another text | NEW | The test needs the exact bytes of that release |
 
 ## Architecture & Component Changes
 
@@ -185,7 +185,7 @@ Found while planning:
 - **Existence Check:** the file exists, as do `core.integration.test.ts`, `docs/migrations.md` and `dist/install/modules/core.js`.
 - One entry in `SHIPPED_AWAKE_HASHES`.
 
-#### [NEW] `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`
+#### [NEW] `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`
 
 - **Existence Check:** the folder holds only the 6.1.1 text of this wrapper.
 
@@ -261,7 +261,7 @@ Found while planning:
 
 - [ ] **TASK 4:** Let the upgrade replace the older wrapper
   - **UPDATE:** `.bkit/core/engine/install/modules/core.ts`: the `SHIPPED_AWAKE_HASHES` entry, exactly as listed under `Sensitive-file changes`
-  - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: byte for byte `git show v6.4.0:.bkit/templates/scripts/ci/bkit-test-awake.mjs`
+  - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: byte for byte `git show v6.4.0:.bkit/templates/scripts/ci/bkit-test-awake.mjs`
   - **UPDATE:** `.bkit/core/engine/install/modules/core.integration.test.ts`: the test below, beside the 6.1.1 one; it reads the fixture inside the test, so a missing file fails only this test
   - **UPDATE:** `docs/migrations.md`: the versions of the row `Machine-lock copies without the hold limit`, as listed
   - **UPDATE:** `dist/install/modules/core.js`: rebuilt by `pnpm build`
