@@ -1179,6 +1179,12 @@ describe("resolveActiveRun", () => {
     expect(seen).toEqual(LINK_SKIPPED);
   });
 
+  it("skips a symlinked run folder that --fid and its --month name", async () => {
+    const root = repoWithRuns("901-x");
+    const seen = await lookupsAroundLink(root, { fid: "901-x", month: "202610" });
+    expect(seen).toEqual(LINK_SKIPPED);
+  });
+
   it("skips a symlinked run folder on its feat/FID branch", async () => {
     const root = repoWithRuns("901-x", "902-y");
     sh(root, "checkout", "-q", "-b", "feat/901-x");

@@ -527,7 +527,7 @@ export function resolveActiveRun(opts) {
                 fid: opts.fid,
                 month: opts.month ?? utcMonth(),
             });
-            const workflow = inProgressWorkflow(loc.path);
+            const workflow = unlinkedWorkflow(loc.path);
             if (workflow !== undefined)
                 return { workflow, file: loc.path, bookRoot: loc.bookRoot };
         }

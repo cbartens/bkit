@@ -5688,6 +5688,8 @@ describe("bkit workflows input", () => {
     if (comments.second !== undefined) comment(comments.second);
     const r = await run(cwd, build);
     return {
+      cwd,
+      build,
       json: r.json,
       text: fs.readFileSync(path.join(cwd, REL, "build-input-2.md"), "utf-8"),
     };
@@ -6743,6 +6745,218 @@ describe("bkit workflows input", () => {
     const r = await run(handed, wf("handover", "build", `--month=${M}`));
     expect(r.code, r.err).toBe(0);
     expect.soft(fs.existsSync(marker), "workflows handover ran the command").toBe(false);
+  });
+
+  describe("reads and writes only files of the checkout", () => {
+    const PLAN = `docs/plans/${M}/${FID}-plan.md`;
+    const DESIGN = "docs/plans/202606/9-parent-design.md";
+    const AUDIT = "docs/audits/a.md";
+    const OTHER = "text of another folder";
+    const inputFile = (cwd: string, workflow = "debug") =>
+      path.join(cwd, REL, `${workflow}-input-2.md`);
+    const there = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+
+    /** A folder outside the checkout that holds `note.md`. */
+    function otherFolder() {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-other-")));
+      dirs.push(dir);
+      write(dir, "note.md", `${OTHER}\n`);
+      return dir;
+    }
+    const link = (target: string, cwd: string, rel: string) => {
+      fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+      fs.symlinkSync(target, path.join(cwd, rel));
+    };
+    /** Exit 13 with a message that names `name`. */
+    const refused = (r: Awaited<ReturnType<typeof run>>, name: string) => {
+      expect.soft(r.code).toBe(13);
+      expect.soft(r.err).toContain(`${name} is not a regular file of the checkout`);
+    };
+
+    it.each([
+      ["plan", "build", PLAN],
+      ["design", "plan", DESIGN],
+      ["audit", "plan", AUDIT],
+    ])("refuses a --%s that is a link", async (flag, workflow, rel) => {
+      const cwd = withIssue();
+      link(path.join(otherFolder(), "note.md"), cwd, rel);
+      refused(await run(cwd, input(workflow, `--${flag}=${rel}`)), rel);
+      expect(there(inputFile(cwd, workflow))).toBe(false);
+    });
+
+    it("refuses a --plan that is a link to a missing file", async () => {
+      const cwd = withIssue();
+      link(path.join(otherFolder(), "gone.md"), cwd, PLAN);
+      refused(await run(cwd, input("build", `--plan=${PLAN}`)), PLAN);
+      expect(there(inputFile(cwd, "build"))).toBe(false);
+    });
+
+    it.each([
+      ["plan", "build"],
+      ["design", "plan"],
+      ["audit", "plan"],
+    ])("refuses a --%s in a linked folder outside the checkout", async (flag, workflow) => {
+      const cwd = withIssue();
+      link(otherFolder(), cwd, "docs/linked");
+      const rel = "docs/linked/note.md";
+      refused(await run(cwd, input(workflow, `--${flag}=${rel}`)), rel);
+      expect(there(inputFile(cwd, workflow))).toBe(false);
+    });
+
+    it("refuses a grill file that is a link", async () => {
+      const cwd = withIssue();
+      link(path.join(otherFolder(), "note.md"), cwd, `${REL}/debug-grill-2.md`);
+      refused(await run(cwd, input("debug")), "debug-grill-2.md");
+      expect(there(inputFile(cwd))).toBe(false);
+    });
+
+    it("refuses an earlier run's input file that is a link", async () => {
+      const { cwd, build } = await rebuiltAfterConvert(
+        "# Plan\n\n- Kept line.\n",
+        "2026-10-03T00:00:00Z",
+      );
+      const moved = path.join(otherFolder(), "build-input-1.md");
+      fs.renameSync(inputFile(cwd, "build"), moved);
+      link(moved, cwd, `${REL}/build-run-1/build-input-1.md`);
+      refused(await run(cwd, build), "build-input-1.md");
+      expect(there(inputFile(cwd, "build"))).toBe(false);
+    });
+
+    it("writes no input file through a link at its own path", async () => {
+      const cwd = withIssue();
+      const note = path.join(otherFolder(), "note.md");
+      link(note, cwd, `${REL}/debug-input-2.md`);
+      refused(await run(cwd, input("debug")), "debug-input-2.md");
+      expect(fs.readFileSync(note, "utf-8")).toBe(`${OTHER}\n`);
+      expect(fs.readlinkSync(inputFile(cwd))).toBe(note);
+    });
+
+    it.each([
+      ["the run folder", REL, "."],
+      ["the logs folder", path.dirname(REL), "."],
+      ["a missing target", REL, "gone"],
+    ])(
+      "writes no input file into a log folder outside the checkout: %s",
+      async (_which, at, target) => {
+        const cwd = withIssue();
+        const other = otherFolder();
+        fs.rmSync(path.join(cwd, at), { recursive: true });
+        link(path.join(other, target), cwd, at);
+        refused(
+          await run(cwd, input("debug", `--file=${REL}/status.jsonl`)),
+          `${REL}/debug-input-2.md`,
+        );
+        expect(fs.readdirSync(other)).toEqual(["note.md"]);
+      },
+    );
+
+    it("--fid without --file follows no linked run folder", async () => {
+      vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+      const cwd = withIssue();
+      fs.rmSync(path.join(cwd, REL), { recursive: true });
+      // Inside the checkout, with a run in progress whose log a command adds a row to.
+      const log = jsonl([
+        { type: "workflow-started", workflow: "debug", at: "2026-10-01T00:00:00Z" },
+      ]);
+      write(cwd, "kept/status.jsonl", log);
+      link(path.join(cwd, "kept"), cwd, REL);
+      refused(await run(cwd, input("debug")), `${REL}/debug-input-2.md`);
+      expect(fs.readdirSync(path.join(cwd, "kept"))).toEqual(["status.jsonl"]);
+      expect(fs.readFileSync(path.join(cwd, "kept/status.jsonl"), "utf-8")).toBe(log);
+    });
+
+    it("keeps linked folders that stay inside the checkout", async () => {
+      const cwd = withIssue();
+      write(cwd, "kept/plans/plan.md", "# Plan\n");
+      write(cwd, "kept/log/debug-grill-2.md", "## Grill decisions\n");
+      link(path.join(cwd, "kept/plans"), cwd, "docs/linked");
+      fs.rmSync(path.join(cwd, REL), { recursive: true });
+      link(path.join(cwd, "kept/log"), cwd, REL);
+      const r = await run(
+        cwd,
+        input("debug", `--file=${REL}/status.jsonl`, "--plan=docs/linked/plan.md"),
+      );
+      expect(r.code, r.err).toBe(0);
+      const text = fs.readFileSync(inputFile(cwd), "utf-8");
+      expect(text).toContain("# Plan\n");
+      expect(text).toContain("## Grill decisions\n");
+    });
+
+    it("keeps a checkout that lies below a linked path", async () => {
+      const cwd = withIssue();
+      write(cwd, PLAN, "# Plan\n");
+      write(cwd, `${REL}/build-grill-2.md`, "## Grill decisions\n");
+      const other = otherFolder();
+      link(cwd, other, "alias");
+      const alias = path.join(other, "alias");
+      // The working directory, the log and the plan, each spelled through the linked path.
+      for (const [from, file, plan] of [
+        [alias, `${REL}/status.jsonl`, PLAN],
+        [cwd, statusOf(alias), path.join(alias, PLAN)],
+        [alias, statusOf(cwd), path.join(cwd, PLAN)],
+      ] as const) {
+        const r = await run(from, input("build", `--file=${file}`, `--plan=${plan}`));
+        expect(r.code, r.err).toBe(0);
+        const text = fs.readFileSync(inputFile(cwd, "build"), "utf-8");
+        expect(text).toContain("# Plan\n");
+        expect(text).toContain("## Grill decisions\n");
+        fs.rmSync(inputFile(cwd, "build"));
+      }
+      expect((await run(alias, input("build", `--plan=${PLAN}`))).code).toBe(0);
+    });
+
+    it("keeps a worktree, and a log in another checkout than the working directory", async () => {
+      const cwd = withIssue();
+      write(cwd, DESIGN, "# Design\n");
+      const tree = path.join(cwd, ".worktrees", FID);
+      git(cwd, "worktree", "add", "-q", "-b", `feat/${FID}`, tree);
+      write(tree, AUDIT, "A report\n");
+      write(tree, "s/prompt.md", "tree prompt\n");
+      // From the main checkout, with its own design and the worktree's audit report.
+      const main = await run(
+        cwd,
+        input(
+          "plan",
+          `--file=${statusOf(tree)}`,
+          `--design=${DESIGN}`,
+          `--audit=${path.join(tree, AUDIT)}`,
+        ),
+      );
+      expect(main.code, main.err).toBe(0);
+      const text = fs.readFileSync(inputFile(tree, "plan"), "utf-8");
+      expect(text).toContain("# Design\n");
+      expect(text).toContain("A report\n");
+      // From a subfolder of the worktree, with a log in the main checkout.
+      const other = await run(path.join(tree, "docs"), [
+        ...input("plan", `--file=${statusOf(cwd)}`, "--audit=audits/a.md").filter(
+          (arg) => !arg.startsWith("--prompt-file"),
+        ),
+        "--prompt-file=../s/prompt.md",
+      ]);
+      expect(other.code, other.err).toBe(0);
+      expect(fs.readFileSync(inputFile(cwd, "plan"), "utf-8")).toContain("A report\n");
+    });
+
+    it("keeps a first run without a log folder and a plan that does not exist yet", async () => {
+      for (const extra of [[], [`--file=${REL}/status.jsonl`]]) {
+        const cwd = withIssue();
+        fs.rmSync(path.join(cwd, "docs"), { recursive: true });
+        const r = await run(cwd, input("build", `--plan=${PLAN}`, ...extra));
+        expect(r.code, r.err).toBe(0);
+        expect(fs.readFileSync(inputFile(cwd, "build"), "utf-8")).toBe(PROMPT);
+      }
+    });
+
+    it("keeps Windows line ends as they are", async () => {
+      const cwd = withIssue();
+      write(cwd, PLAN, "# Plan\r\n\r\n- One.\r\n");
+      write(cwd, `${REL}/build-grill-2.md`, "## Grill decisions\r\n\r\n- Two.\r\n");
+      const r = await run(cwd, input("build", `--plan=${PLAN}`));
+      expect(r.code, r.err).toBe(0);
+      const text = fs.readFileSync(inputFile(cwd, "build"), "utf-8");
+      expect(text).toContain("# Plan\r\n\r\n- One.\n");
+      expect(text).toContain("## Grill decisions\r\n\r\n- Two.\r\n");
+    });
   });
 });
 

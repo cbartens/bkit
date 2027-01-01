@@ -3108,6 +3108,39 @@ function inputText(cwd, rel, flag) {
         throw new CommandError(EXIT_NO_INPUT, `--${flag} ${rel} does not exist`);
     return fs.readFileSync(abs, "utf-8").replace(/\s+$/, "");
 }
+const notCheckoutFile = (name) => new CommandError(EXIT_NO_INPUT, `${name} is not a regular file of the checkout`);
+/**
+ * The text of the file at `abs`, or undefined when nothing is there. Anything but a regular file
+ * of one of the checkouts `tops` exits EXIT_NO_INPUT. `tops` holds real paths, and the links in
+ * the file's folder are resolved first, so a checkout below a linked path matches itself.
+ */
+function checkoutText(tops, abs, name) {
+    if (!fs.lstatSync(abs, { throwIfNoEntry: false }))
+        return undefined;
+    const real = path.join(fs.realpathSync.native(path.dirname(abs)), path.basename(abs));
+    for (const top of tops) {
+        const text = inRepoFile(top, real);
+        if (text !== null)
+            return text;
+    }
+    throw notCheckoutFile(name);
+}
+/**
+ * Exits EXIT_NO_INPUT unless the input file `abs` is missing or a regular file, in a folder that
+ * is, or can be created, inside the checkout `top` (a real path).
+ */
+function checkInputTarget(top, abs, name) {
+    const existing = fs.lstatSync(abs, { throwIfNoEntry: false });
+    let dir = path.dirname(abs);
+    while (!fs.lstatSync(dir, { throwIfNoEntry: false }))
+        dir = path.dirname(dir);
+    // A link to a missing folder leads nowhere the checkout holds.
+    if (top === undefined || !fs.existsSync(dir) || existing?.isFile() === false)
+        throw notCheckoutFile(name);
+    const within = path.relative(top, fs.realpathSync.native(dir));
+    if (within.split(path.sep)[0] === ".." || path.isAbsolute(within))
+        throw notCheckoutFile(name);
+}
 /** The run's issue parts from `issues fetch`'s files, oldest first; none for a run with no issue. */
 function inputIssueParts(ctx) {
     const descFile = str(ctx.flags.descriptionFile);
@@ -3305,7 +3338,7 @@ const AFTER_PLAN_CONVERT = new Set(WORKFLOW_STEPS.build.filter((s) => s.number >
  * disk is byte for byte what the last conversion committed and no step after Step 4 has run
  * since; else null.
  */
-function inputBeforeConvert(cwd, status, plan, run) {
+function inputBeforeConvert(cwd, status, plan, run, tops) {
     if (!fs.existsSync(status))
         return null;
     const rows = readStatusRows(status).filter((r) => r.type === "step-done" && r.workflow === "build");
@@ -3327,12 +3360,13 @@ function inputBeforeConvert(cwd, status, plan, run) {
         return null;
     // This run's input, else the newest one an earlier run's files were moved with.
     const dir = path.dirname(status);
-    const earlier = Array.from({ length: run }, (_, i) => run - i)
-        .map((n) => path.join(dir, n === run ? "" : `build-run-${n}`, `build-input-${n}.md`))
-        .find((file) => fs.existsSync(file));
-    if (earlier === undefined)
+    let text;
+    for (let n = run; n > 0 && text === undefined; n -= 1) {
+        const file = path.join(dir, n === run ? "" : `build-run-${n}`, `build-input-${n}.md`);
+        text = checkoutText(tops, file, path.relative(cwd, file));
+    }
+    if (text === undefined)
         return null;
-    const text = fs.readFileSync(earlier, "utf-8");
     const start = text.lastIndexOf(`\n## Plan — ${plan} — `);
     if (start < 0)
         return [];
@@ -3352,6 +3386,24 @@ function inputVerb(ctx) {
             fid,
             month: resolveMonth(repoRoot(ctx.cwd), fid, str(ctx.flags.month) || undefined),
         }).path;
+    const abs = path.join(path.dirname(status), `${workflow}-input-${run}.md`);
+    const rel = path.relative(ctx.cwd, abs);
+    // The log can belong to another checkout than the working directory.
+    const ownTop = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? undefined;
+    const tops = [checkoutTop(status), ownTop].flatMap((top) => top !== undefined && fs.existsSync(top) ? [fs.realpathSync.native(top)] : []);
+    checkInputTarget(tops[0], abs, rel);
+    // A run folder found by its name is never a link, as in `resolveActiveRun`.
+    if (!file &&
+        fs.lstatSync(path.dirname(status), { throwIfNoEntry: false })?.isSymbolicLink() === true)
+        throw notCheckoutFile(rel);
+    /** A named file's text, trailing newlines dropped; undefined when it is missing. */
+    const namedText = (name, flag) => checkoutText(tops, path.resolve(ctx.cwd, name), `--${flag} ${name}`)?.replace(/\s+$/, "");
+    const requiredText = (name, flag) => {
+        const text = namedText(name, flag);
+        if (text === undefined)
+            throw new CommandError(EXIT_NO_INPUT, `--${flag} ${name} does not exist`);
+        return text;
+    };
     const sections = [
         [
             "Session Prompt — this run's, newer than everything below",
@@ -3363,25 +3415,22 @@ function inputVerb(ctx) {
         sections.push([issueHeading(part), part.text]);
     const design = str(ctx.flags.design);
     if (design) {
-        const text = inputText(ctx.cwd, design, "design");
+        const text = requiredText(design, "design");
         sections.push([`Design — ${design} — ${fileDate(ctx.cwd, design)}`, text]);
     }
     for (const audit of list(ctx.flags.audit)) {
-        const text = inputText(ctx.cwd, audit, "audit");
+        const text = requiredText(audit, "audit");
         sections.push([`Audit Report — ${audit} — ${fileDate(ctx.cwd, audit)}`, text]);
     }
-    const abs = path.join(path.dirname(status), `${workflow}-input-${run}.md`);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
     sections.push(...failedRunHandovers(ctx, status));
     // The plan is the last section: `inputBeforeConvert` reads it from its heading to the file's end.
     const plan = str(ctx.flags.plan);
     let unconverted = null;
-    if (plan && fs.existsSync(path.resolve(ctx.cwd, plan))) {
+    const planText = plan ? namedText(plan, "plan") : undefined;
+    if (plan && planText !== undefined) {
         if (workflow === "build")
-            unconverted = inputBeforeConvert(ctx.cwd, status, plan, run);
-        sections.push(...(unconverted ?? [
-            [`Plan — ${plan} — ${fileDate(ctx.cwd, plan)}`, inputText(ctx.cwd, plan, "plan")],
-        ]));
+            unconverted = inputBeforeConvert(ctx.cwd, status, plan, run, tops);
+        sections.push(...(unconverted ?? [[`Plan — ${plan} — ${fileDate(ctx.cwd, plan)}`, planText]]));
     }
     const grill = path.join(path.dirname(status), `${workflow}-grill-${run}.md`);
     // A quoted plan or handover heading gets a second space: it stays a heading, and only bkit's own
@@ -3389,12 +3438,12 @@ function inputVerb(ctx) {
     const sectionText = sections
         .map(([h, text]) => `## ${h}\n\n${text.replace(/^## (?=(?:Plan|Handover) — )/gm, "##  ")}\n`)
         .join("\n");
-    const body = fs.existsSync(grill)
-        ? `${sectionText}\n${fs.readFileSync(grill, "utf-8")}`
-        : sectionText;
+    const grillText = checkoutText(tops, grill, path.relative(ctx.cwd, grill));
+    const body = grillText === undefined ? sectionText : `${sectionText}\n${grillText}`;
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, body);
     ctx.emit({
-        path: path.relative(ctx.cwd, abs),
+        path: rel,
         bytes: Buffer.byteLength(body),
         newerThanPlan: newerThanPlan(ctx.cwd, plan, issue),
         ...(unconverted && !newerThanPlan(ctx.cwd, plan, issue) && { converted: true }),
@@ -4052,7 +4101,7 @@ export const workflowsCommand = {
             },
             exitCodes: {
                 [EXIT_SPLIT_BUCKET]: "no --month and the feature has logs in more than one month bucket",
-                [EXIT_NO_INPUT]: "the prompt, description, comments, design or an audit file is missing, or the comments are not a list",
+                [EXIT_NO_INPUT]: "the prompt, description, comments, design or an audit file is missing, the comments are not a list, or a file to read or write is not a regular file of the checkout",
             },
             run: inputVerb,
         },
