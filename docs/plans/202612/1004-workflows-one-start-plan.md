@@ -710,7 +710,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** `/bkit-ship #101 branch=claude/fix-export` ships `feat/101-export` without a word, because the feature's worktree already exists on that other branch
+- [x] **TASK 7:** `/bkit-ship #101 branch=claude/fix-export` ships `feat/101-export` without a word, because the feature's worktree already exists on that other branch
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1020` · **Round:** 1
   - **DONE WHEN:** A ship whose prompt or answer names a branch never returns `go` with a different `shipBranch`: it exits 3 before the run opens, names both branches in `reason`, releases its lock and leaves the existing worktree as it was.
   - **TEST FIRST:**
