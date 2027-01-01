@@ -186,3 +186,16 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T16:10:54Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8285134812","at":"2027-01-01T16:10:56Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2027-01-01T16:10:56Z","parentSha":"9635471af9370b2a26109c45f013160162e2bdc9","artifacts":["docs/plans/202612/1305-compaction-re-read-plan.md","docs/plans/202612/logs/1305-compaction-re-read/build-plan-check.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:10:58Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:10:59Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:02Z","noun":"plans","verb":"summary","flags":["plan","status","decision-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:03Z","noun":"branches","verb":"anchor-read","flags":["file","field","against-dev-base"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:13Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file","session-dir"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"cd63326d358ca61436418f13704c7f270e787acc5973b1e1fe5512057dd9f18a","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8285200692","at":"2027-01-01T16:11:14Z"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:14Z","noun":"decisions","verb":"counts","flags":["decision"]}
+{"workflow":"build","at":"2027-01-01T16:11:14Z","file":"docs/plans/202612/logs/1305-compaction-re-read/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:15Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:15Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:15Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T16:11:19Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T16:11:19Z","reason":"decision"}
