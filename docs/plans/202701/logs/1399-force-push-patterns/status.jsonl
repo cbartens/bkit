@@ -14,3 +14,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T15:49:21Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"7af297470aa67e94f26c8d76ce536c2677ce1e53d80275f9f22e3014ab9f6cba","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8284762123","at":"2027-01-01T15:49:23Z"}
 {"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-01T15:49:23Z","parentSha":"47d857eaf056512ef3ccbf6d7b624f54d4040825","artifacts":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T15:49:26Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T15:53:06Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T15:53:27Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8284762123","at":"2027-01-01T15:53:29Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2027-01-01T15:53:29Z","parentSha":"4b910e1a9ec737599dd720f29229bab5a2d7a6f3","artifacts":["docs/plans/202701/1399-force-push-patterns-plan.md","docs/plans/202701/logs/1399-force-push-patterns/build-plan-check.md"],"attempt":1}
