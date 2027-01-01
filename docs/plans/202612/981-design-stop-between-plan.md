@@ -107,7 +107,7 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2027-01-01)_
 
 ---
 
@@ -124,7 +124,7 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 - `LAND_WARNING`: a held value in `bkit-design.md` and `bkit-plan.md`, the reason printed on exit `18` or `19`.
 - `LandLockWait`: an error class in `.bkit/core/engine/commands/land.ts`.
 
-**Sensitive-file changes:**
+**Sensitive-file changes:** The owner approved the changes listed here on 1 January 2027.
 
 - `.bkit/core/engine/commands/land.ts`: a tests-lock wait in the landing gate is reported as its own error.
 - `.bkit/core/engine/commands/workflow/branches.ts`: `branches land` exits `81` on that wait, exits `19` when the lock file cannot be removed, and prints the command to repeat.
@@ -135,7 +135,7 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2027-01-01)_
 
 ---
 
@@ -152,7 +152,7 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2027-01-01)_
 
 ---
 
