@@ -67,11 +67,14 @@ export const OPENCODE_PROVIDER_DEFAULTS = {
     },
     // Direct vendors — built into opencode under the same id, each with its own SDK, so prompt
     // caching works. An account connected in opencode is used before this key.
+    // Anthropic's own default is five minutes, which a worker's pause for tests or an answer
+    // often outlasts, so the whole conversation would be saved again at full price.
     anthropic: {
         envVar: "BKIT_ANTHROPIC_API_KEY",
         baseURL: "",
         apiPlaceholder: "{env:BKIT_ANTHROPIC_API_KEY}",
         builtin: true,
+        cacheTtl: "1h",
         displayName: "Anthropic",
         keyPage: "https://console.anthropic.com/settings/keys",
     },
