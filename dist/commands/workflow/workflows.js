@@ -330,22 +330,25 @@ const ANOTHER_BRANCH = "another";
 const ANSWER_LETTER = /^(?:q1\s*[:.)]?\s*)?([a-z])(?:[).:]|$)/i;
 /** `stop` alone, or the Stop option's line with its effect. */
 const ANSWER_STOP = /^["'`]*stop["'`]*(?:\.?$|\s+[—–-]\s)/i;
+/** `text` without the quotes, brackets and emphasis around it and its end punctuation. */
+const unwrapped = (text) => text.replace(/^[\p{Ps}\p{Pi}"'`<*]+|[\p{Pe}\p{Pf}"'`>*.,;:!?…]+$/gu, "");
+/** A reply without the `continue` that may follow its answer. */
+const withoutContinue = (reply) => reply.replace(/\s+["'`]*continue["'`.!]*$/i, "");
+/** A branch option's line without its letter: `Use branch X — ship ships X`. */
+const BRANCH_OPTION_TEXT = /^(use\s+branch\s+(\S+))\s+[—–-]\s+(?:ship ships \2|debug adopts \2 and runs its tests there)\.?$/i;
 /**
- * The branch a reply names: its one existing branch, else its only word or only word with
- * a `/`, which does not exist. Null when it names none or several.
+ * The branch a reply is: one name alone, as `branch=X` or after `use` or `use branch`. A name
+ * that does not exist counts when it is the whole reply or has a `/`. Null for any other reply.
  */
 function answeredBranch(cwd, reply) {
-    const words = reply
-        .split(/\s+/)
-        .map((w) => w.replace(/^[`"'(<[]+|[`"')>\].,;:!?]+$/g, "").replace(/^branch=/, ""))
-        .filter((w) => w !== "");
-    const existing = [
-        ...new Set(words.filter((w) => parsePromptBranches(cwd, `branch=${w}`).status === "ok")),
-    ];
-    if (existing.length > 0)
-        return existing.length === 1 ? existing[0] : null;
-    const named = words.length === 1 ? words : words.filter((w) => w.includes("/"));
-    return named.length === 1 && named[0] !== ANOTHER_BRANCH ? named[0] : null;
+    const said = unwrapped(withoutContinue(reply).replace(BRANCH_OPTION_TEXT, "$1"));
+    const named = unwrapped(said.replace(/^(?:use\s+(?:branch\s+)?)?(?:branch=)?/i, ""));
+    if (named === "" || named === ANOTHER_BRANCH || /\s/.test(named))
+        return null;
+    const counts = named.includes("/") ||
+        !/\s/.test(reply.trim()) ||
+        parsePromptBranches(cwd, `branch=${named}`).status === "ok";
+    return counts ? named : null;
 }
 /** An issue option's line without its letter: `Use #N — the run works on #N`. */
 const ISSUE_OPTION_TEXT = /^(use\s+(\S+))\s+[—–-]\s+the run works on \2\.?$/i;
@@ -353,8 +356,7 @@ const ISSUE_OPTION_TEXT = /^(use\s+(\S+))\s+[—–-]\s+the run works on \2\.?$/
 const WHOLE_REF = /^(?:(?:issue:?)?#[0-9]+|[\w.-]+\/[\w.-]+#[0-9]+|(?:issue[:-])?[a-z][a-z0-9]*-[0-9]+|(?:https?:\/\/|[\w.-]+\.[a-z]+(?::[0-9]+)?\/)(?!.*[,;|](?:#|https?:))\S+|[0-9]+)$/i;
 /** The issue a reply is: one reference alone or after `use`, which `continue` may follow. Null for any other reply. */
 function answeredIssue(cwd, reply, tracker) {
-    const unwrapped = (text) => text.replace(/^[\p{Ps}\p{Pi}"'`<*]+|[\p{Pe}\p{Pf}"'`>*.,;:!?…]+$/gu, "");
-    const said = reply.replace(/\s+["'`]*continue["'`.!]*$/i, "");
+    const said = withoutContinue(reply);
     const ref = unwrapped(unwrapped(said.replace(ISSUE_OPTION_TEXT, "$1")).replace(/^use\s+/i, ""));
     if (!WHOLE_REF.test(ref))
         return null;
@@ -369,26 +371,27 @@ function answeredIssue(cwd, reply, tracker) {
 function readAnswer(cwd, reply, asked, tracker) {
     // No branch name or issue reference holds `**`, so it is only Markdown bold.
     const plain = reply.replaceAll("**", "");
-    const match = ANSWER_LETTER.exec(plain);
+    const lettered = withoutContinue(plain);
+    const match = ANSWER_LETTER.exec(lettered);
     const letter = match?.[1]?.toUpperCase();
     const picked = letter === undefined ? undefined : asked.options[letter.charCodeAt(0) - 65];
     if (picked === "stop" || ANSWER_STOP.test(plain))
         return { stop: true };
-    if (asked.kind !== "branch-select") {
-        if (picked === undefined) {
-            const issue = answeredIssue(cwd, plain, tracker);
-            return issue === null ? {} : { issue };
-        }
-        // A letter picks its option alone or before that option's text.
-        const said = plain.slice(match?.[0].length).trim();
-        const own = said === "" || (/^use\s/i.test(said) && answeredIssue(cwd, said, tracker) === picked);
-        return own ? { issue: picked } : {};
-    }
+    const ofBranch = asked.kind === "branch-select";
+    const read = (text) => ofBranch ? answeredBranch(cwd, text) : answeredIssue(cwd, text, tracker);
+    const said = lettered.slice(match?.[0].length).trim();
+    let answer;
+    if (picked === undefined)
+        answer = read(plain);
     // The new name can follow the letter of the option that asks for one.
-    const branch = picked === ANOTHER_BRANCH
-        ? answeredBranch(cwd, plain.slice(match?.[0].length))
-        : (picked ?? answeredBranch(cwd, plain));
-    return branch === null ? {} : { branch };
+    else if (picked === ANOTHER_BRANCH)
+        answer = read(said);
+    // Any other letter picks its option alone or before that option's text.
+    else
+        answer = said === "" || (/^use\s/i.test(said) && read(said) === picked) ? picked : null;
+    if (answer === null)
+        return {};
+    return ofBranch ? { branch: answer } : { issue: answer };
 }
 /** A `feat/` word names a feature even when no such branch exists. */
 const namesBranch = (cwd, word) => /\bfeat\//.test(word) || parsePromptBranches(cwd, word).status !== "none";
@@ -412,27 +415,51 @@ function withoutBareBranches(cwd, promptText, bare, tracker) {
         const left = issues(rest.filter((w) => w !== word));
         return named.some((id) => !left.includes(id));
     };
-    return words.filter((w) => !bare.has(w) || loses(w)).join(" ");
+    return words.filter((w) => !bare.has(unwrapped(w)) || loses(w)).join(" ");
 }
 /** What precedes a word that names the merge target. */
 const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
-/** The `dev` or `main` a ship prompt names as the branch to ship. */
-function namedSharedBranch(promptText) {
-    const words = promptText.split(/\s+/);
-    return words.find((w, i) => isSharedBranch(w) && !MERGE_TARGET.test(words.slice(0, i).join(" ")));
+/** A prompt word that adds no meaning to a branch name: the command, `branch` or `key=value`. */
+const PLAIN_PROMPT_WORD = /^(?:[/$]?bkit-[a-z]+|branch|[\w-]+=.*)?$/i;
+/**
+ * The branches a ship prompt names, `dev` and `main` first because the setup refuses them.
+ * A word without a `/` counts when it is an existing branch (`bare`) and not the merge target.
+ * One that refers to an issue of the run (`issues`) counts only next to another branch.
+ * `sure` is false when such a word stands in a sentence, where it can mean something else.
+ */
+function shipPromptBranches(cwd, promptText, bare, issues, tracker) {
+    const raw = promptText.split(/\s+/);
+    const words = raw.map((w, i) => {
+        const text = unwrapped(w);
+        const branch = (bare.has(text) || isSharedBranch(text)) &&
+            !raw.includes(`branch=${text}`) &&
+            !MERGE_TARGET.test(raw.slice(0, i).join(" "));
+        const ref = answeredIssue(cwd, text, tracker);
+        return { raw: w, text, branch, ref, ofRun: ref !== null && issues.includes(ref) };
+    });
+    const shared = words.find((w) => w.branch && isSharedBranch(w.text));
+    if (shared !== undefined)
+        return { named: { status: "ok", branch: shared.text }, sure: true };
+    const read = (counts) => parsePromptBranches(cwd, words.map((w) => (w.branch && counts(w) ? `branch=${w.text}` : w.raw)).join(" "));
+    const others = read((w) => !w.ofRun);
+    return {
+        named: others.status === "none" ? others : read(() => true),
+        sure: !words.some((w) => w.branch && !w.ofRun) ||
+            words.every((w) => w.branch || w.ref !== null || PLAIN_PROMPT_WORD.test(w.text)),
+    };
 }
-/** The existing local and `origin` branches without a `/`, `dev` and `main` excepted. */
-function bareBranches(cwd) {
+/** The names of the local and `origin` branches. */
+function branchNames(cwd) {
     const refs = git(cwd, [
         "for-each-ref",
         "--format=%(refname)",
         "refs/heads",
         "refs/remotes/origin",
     ]);
-    return new Set((refs ?? "")
+    const names = (refs ?? "")
         .split("\n")
-        .map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""))
-        .filter((name) => !name.includes("/") && name !== "HEAD" && !isSharedBranch(name)));
+        .map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
+    return [...new Set(names)].filter((name) => name !== "" && name !== "HEAD");
 }
 function releaseStartLock(run) {
     if (run.lock === undefined || run.opened)
@@ -555,7 +582,8 @@ async function startFromPrompt(run) {
         }
     }
     // Only ship reads a word without a `/` as a branch.
-    const bare = workflow === "ship" ? bareBranches(ctx.cwd) : new Set();
+    const branches = workflow === "ship" ? branchNames(ctx.cwd) : [];
+    const bare = new Set(branches.filter((name) => !name.includes("/") && !isSharedBranch(name)));
     // An answered branch also replaces those words in the text that names the feature.
     const promptText = state.branch === undefined || bare.size === 0
         ? run.promptText
@@ -596,18 +624,26 @@ async function startFromPrompt(run) {
             }
         }
     }
-    // The setup refuses a shared branch, so ship takes it before it reads any other branch name.
-    const shared = workflow === "ship" && state.branch === undefined ? namedSharedBranch(promptText) : undefined;
-    let namedBranch = shared ?? null;
-    if (shared === undefined && (workflow === "debug" || workflow === "ship")) {
-        const parsed = parsePromptBranches(ctx.cwd, state.branch === undefined
-            ? promptText
-                .split(/\s+/)
-                .map((w) => (bare.has(w) ? `branch=${w}` : w))
-                .join(" ")
-            : `branch=${state.branch}`);
+    let namedBranch = null;
+    if (workflow === "debug" || workflow === "ship") {
+        const { candidates } = parsePromptIssues(ctx.cwd, promptText, tracker);
+        const issues = [issue, ...candidates].filter((id) => id !== "");
+        const { named: parsed, sure } = workflow === "ship" && state.branch === undefined
+            ? shipPromptBranches(ctx.cwd, promptText, bare, issues, tracker)
+            : {
+                named: parsePromptBranches(ctx.cwd, state.branch === undefined ? promptText : `branch=${state.branch}`),
+                sure: true,
+            };
+        const own = `feat/${issue.toLowerCase()}-`;
+        const offered = sure || issue === "" ? [] : branches.filter((name) => name.startsWith(own));
         if (parsed.status === "ambiguous")
-            return askBranch(`the prompt names more than one branch (${parsed.candidates.join(", ")})`, parsed.candidates);
+            return askBranch(`the prompt names more than one branch (${parsed.candidates.join(", ")})`, [
+                ...new Set([...parsed.candidates, ...offered]),
+            ]);
+        if (parsed.status === "ok" && !sure)
+            return askBranch(`the prompt has a word that is also a branch (${parsed.branch})`, [
+                ...new Set([parsed.branch, ...offered]),
+            ]);
         if (parsed.status === "missing") {
             // A branch that does not exist is not kept as the owner's answer.
             dropBranch();
@@ -801,8 +837,11 @@ async function startFromPrompt(run) {
         if (workflow === "ship" &&
             err instanceof CommandError &&
             err.code === EXIT_SETUP_REFUSED &&
-            /^refusing to ship (dev|main)\b/.test(err.message))
-            return stop(err.message);
+            /^refusing to ship (dev|main)\b/.test(err.message)) {
+            const code = stop(err.message);
+            dropBranch();
+            return code;
+        }
         // The setup and the rebase number their refusals for their own verbs.
         if (err instanceof CommandError) {
             if (err.code === EXIT_SETUP_REFUSED)
