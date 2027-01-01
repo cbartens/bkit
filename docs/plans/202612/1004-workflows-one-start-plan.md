@@ -822,7 +822,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 16 end -->
 <!-- bkit:task 17 start -->
 
-- [ ] **TASK 17:** `/bkit-ship #101 to release/1.0` ships `release/1.0` into `dev` without a question, although the prompt names it only as the merge target
+- [x] **TASK 17:** `/bkit-ship #101 to release/1.0` ships `release/1.0` into `dev` without a question, although the prompt names it only as the merge target
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:781` · **Round:** 2
   - **DONE WHEN:** in a ship prompt, an existing branch with a `/` that stands after `to`, `into` or `onto` (also with `the`) is the merge target and is never the shipped branch, as for a name without a `/`. One that stands directly after `not` is never shipped without the branch question. `branch={name}`, a prompt that only lists references and branch names, and `debug` work as they do now.
   - **TEST FIRST:**
