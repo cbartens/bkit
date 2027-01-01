@@ -446,3 +446,10 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T09:54:37Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/3/comment","hash":"f6a0bc8dcdd6160b4aa78d8d7f72fd4795bee2fe07faf361694c2b548973354e","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8278384155","at":"2027-01-01T09:54:38Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T09:54:38Z","parentSha":"26c9de42b5da15e1669075eb8fe4b0fdedbf638d","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-3.md"],"attempt":3,"route":"retry"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:54:40Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:54:40Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"invocation","workflow":"build","at":"2027-01-01T09:55:21Z","id":"inv-f46a67cd2bef937931daadf43c76602c","step":"build-plan-gaps-remediate","number":9,"title":"Plan Gaps Remediate","run":1,"statusPath":"docs/plans/202612/logs/1004-workflows-one-start/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:55:21Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:58:24Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:59:06Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T10:00:35Z","noun":"context","verb":"provision","flags":[]}
