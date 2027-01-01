@@ -62,3 +62,25 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T03:12:23Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","number","post","title","comment-field","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"3cfb345e449cbbab37f8a013a0ea246125d422c30a7e8e8f8cf8edddf2a676ff","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8271773786","at":"2027-01-01T03:12:44Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2027-01-01T03:12:44Z","parentSha":"d7c527fdd4822ee725923e0df5b262e68afdc4d7","artifacts":[],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:12:59Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:00Z","noun":"plans","verb":"summary","flags":["plan","status","decision-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:08Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"f333b53f024e057cf4ec49f05d3bd6c8fe585b27294feeb793ca0405f87ee81b","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8271856194","at":"2027-01-01T03:13:10Z"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:32Z","noun":"decisions","verb":"counts","flags":["decision"]}
+{"workflow":"build","at":"2027-01-01T03:13:32Z","file":"docs/plans/202612/logs/1013-tests-workflows-engine/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:33Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:33Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:34Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:13:38Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T03:13:38Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:07Z","noun":"decisions","verb":"apply","flags":["by","file","answer","root"]}
+{"workflow":"build","at":"2027-01-01T03:14:07Z","file":"docs/plans/202612/logs/1013-tests-workflows-engine/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2027-01-01)","by":"owner","questionHash":"aa31ebdd4c3816ea2ed6d84ee59846207a83b9d0f595dc6989967132c9440741"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:08Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:20Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T03:14:20Z","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:21Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:31Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:32Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:14:36Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"11910fbb5f84349503eaca0c07272099d8806a88c817aee99819826b921b9a9c","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8271882453","at":"2027-01-01T03:14:46Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T03:14:46Z","parentSha":"de1f5413f23fc438bee89994a6d7bc897263531f","artifacts":["docs/plans/202612/logs/1013-tests-workflows-engine/build-decision-1-1.md"],"attempt":1,"route":"plan"}
