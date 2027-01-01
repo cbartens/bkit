@@ -792,7 +792,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** From a checkout on `feat/101-export`, the owner picks `claude/b` in ship's branch question (or writes `/bkit-ship hotfix-login`), and the start ships that branch as feature 101-export and writes the ship labels and comment to #101
+- [x] **TASK 13:** From a checkout on `feat/101-export`, the owner picks `claude/b` in ship's branch question (or writes `/bkit-ship hotfix-login`), and the start ships that branch as feature 101-export and writes the ship labels and comment to #101
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:990` · **Round:** 2
   - **DONE WHEN:** A ship or debug whose prompt or answer names a branch takes neither its issue nor its feature id from the session's checkout when that checkout is on a different branch. Without an issue in the prompt and without a feature in the branch name, the run is issue-less under a feature id of its own, and nothing is written to the checkout's issue. Without a named branch, both still use the checkout's branch. The FID sentence of `.bkit/workflows.md` says the same.
   - **TEST FIRST:**
@@ -802,7 +802,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 13 end -->
 <!-- bkit:task 14 start -->
 
-- [ ] **TASK 14:** The owner writes ``/bkit-ship #101 `claude/fix-login` `` (or the name with a full stop, comma or brackets), and ship drops the named branch without a word and goes on to merge `feat/101-export-csv-report`
+- [x] **TASK 14:** The owner writes ``/bkit-ship #101 `claude/fix-login` `` (or the name with a full stop, comma or brackets), and ship drops the named branch without a word and goes on to merge `feat/101-export-csv-report`
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:780` · **Round:** 2
   - **DONE WHEN:** In a ship prompt, a word with a `/` that is an existing local or `origin` branch once its quotes, backticks, brackets, emphasis and end punctuation are removed, also when it is written as `origin/{branch}`, counts as that branch, exactly as the bare name does now. Ship never returns `go` for another branch without a question. `debug` and `branches parse` read their prompts as they do now.
   - **TEST FIRST:**
@@ -832,7 +832,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 17 end -->
 <!-- bkit:task 18 start -->
 
-- [ ] **TASK 18:** A ship prompt names `claude/fix-export` in backticks, with end punctuation or as `origin/hotfix-login`, the name is dropped without a word, and ship goes on to merge the feature branch instead
+- [x] **TASK 18:** A ship prompt names `claude/fix-export` in backticks, with end punctuation or as `origin/hotfix-login`, the name is dropped without a word, and ship goes on to merge the feature branch instead
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:780` · **Round:** 2
   - **DONE WHEN:** in a ship prompt, a word that is an existing branch with a `/` once its quotes, backticks, brackets and end punctuation are removed names that branch. `origin/{name}` names the branch `{name}` when `origin` has it, and `origin/dev` and `origin/main` stop the run as `dev` and `main` do. A quoted `branch={name}` reads as `branch={name}`. `debug` reads its prompt as it does now.
   - **TEST FIRST:**
