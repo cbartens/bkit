@@ -88,3 +88,10 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:22:50Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
 {"workflow":"build","at":"2027-01-01T11:22:51Z","file":"docs/plans/202611/logs/894-show-progress-line/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2027-01-01)","by":"owner","questionHash":"f60aad8e8f8f0f449d564a21a5b7439cb4c5aac8657c9ac8bf4ff7921f0e79ce"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T11:22:52Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:27Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:37Z","noun":"status","verb":"row","flags":["file","workflow","type"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-01T11:30:37Z"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:37Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T11:30:40Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"3ad54b06c38016ff9b62c3c39aa0229f00fe91042d5ad6aa33959a24ab392bc0","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8280012513","at":"2027-01-01T11:30:41Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-01T11:30:41Z","parentSha":"c7351bc1518fe551d5e5ca87a552405cb6c26c7c","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-decision-1-1.md"],"attempt":1,"route":"plan"}
