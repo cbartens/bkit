@@ -27,7 +27,7 @@ This plan fixes these three points in `.bkit/core/workflows/bkit-design.md`, `.b
 **Related Issues:**
 
 - #981 — Design: a stop between close and land loses the finished run (open) — https://github.com/cbartens/bkit/issues/981
-- #937 — Local landing target with design / plan local close (open) — https://github.com/cbartens/bkit/issues/937
+- #936 — Local landing for design, plan, build, debug and ship (open) — https://github.com/cbartens/bkit/issues/936
 - #964 — Tech debt review (open) — https://github.com/cbartens/bkit/issues/964
 - #753 — Area: Workflow engine, dispatch and resume (closed) — https://github.com/cbartens/bkit/issues/753
 - #750 — Area: Workflows, delegation and decisions (open) — https://github.com/cbartens/bkit/issues/750
@@ -146,8 +146,8 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
 - **Assumption (owner-settled on 2026-12-01):** `.bkit/core/workflows/bkit-design.md` and `.bkit/core/workflows/bkit-plan.md` are fixed together, with the same landing routes → if `bkit-plan.md` stayed untouched, `/bkit-plan` would still put `bkit:failed` on a plan that landed.
-- **Assumption (owner-settled on 2026-12-01):** `workflows close` stays before `branches land` → if [#937 — Local landing target with design / plan local close](https://github.com/cbartens/bkit/issues/937) moved it, #937 would reorder Close Workflow itself.
-- **Assumption (owner-settled on 2026-12-01):** This plan lands before [#937 — Local landing target with design / plan local close](https://github.com/cbartens/bkit/issues/937) → if #937 landed first, the landing routes in both workflows and `branches.ts` would conflict.
+- **Assumption (owner-settled on 2026-12-01):** `workflows close` stays before `branches land` → if [#936 — Local landing for design, plan, build, debug and ship](https://github.com/cbartens/bkit/issues/936) moved it, #936 would reorder Close Workflow itself.
+- **Assumption (owner-settled on 2026-12-01):** This plan lands before [#936 — Local landing for design, plan, build, debug and ship](https://github.com/cbartens/bkit/issues/936) → if #936 landed first, the landing routes in both workflows and `branches.ts` would conflict.
 - **Assumption (owner-settled on 2027-01-01):** No confirmed case exists of a run stopped between `workflows close` and `branches land`, so nothing detects or resumes one → if such stops happen, each one has to be finished by hand.
 
 ### 👤 ✅ Human Confirmation
@@ -162,7 +162,7 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 2. **Change the workflow text only (rejected):** `branches land` never returns exit `81` today, and it stops with an unhandled error when the lock file cannot be removed, so the text alone would leave both cases in **Failure Path**.
 3. **Add a `lock-wait` result to `DevPush` (rejected):** Every caller of `pushToDev` would need a new branch. An error class that keeps today's exit code changes `branches land` only.
 4. **Print the landing result on exits `18` and `19` (rejected):** `canonicalRef` is always `origin/dev`, and the reason is already on stderr, so the workflow needs no new output.
-5. **Run `branches land` before `workflows close` (rejected):** The close rows and telemetry travel to `dev` in the landed commit, and the order is shared with #937.
+5. **Run `branches land` before `workflows close` (rejected):** The close rows and telemetry travel to `dev` in the landed commit, and the order is shared with #936.
 
 ## Out of Scope
 
@@ -178,7 +178,7 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 <!-- prettier-ignore -->
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
-| Local landing target with design / plan local close | `#937` — https://github.com/cbartens/bkit/issues/937 | `bkit-design.md` Step 12, `bkit-plan.md` Step 8, `branches.ts` (`landVerb`) | Keep separate; this plan lands first. |
+| Local landing for design, plan, build, debug and ship | `#936` — https://github.com/cbartens/bkit/issues/936 | `bkit-design.md` Step 12, `bkit-plan.md` Step 8, `branches.ts` (`landVerb`) | Keep separate; this plan lands first. |
 | Pre-push timeout flakes in `land.test.ts` (`pushToDev` cases) | `docs/failures.jsonl` keys `.bkit/core/engine/commands/land.test.ts pushToDev > *` | `.bkit/core/engine/commands/land.ts` | Keep separate; they concern test timeouts, not landing routes. |
 
 ## Security & Privacy
@@ -195,7 +195,7 @@ None — no new routes, DB writes, secrets, or user input. The printed command r
 - [x] **User Context:** Access to all target engine, workflow, doc, and test files in the worktree is confirmed; the owner settled the open questions on 2026-12-01 and the scope on 2027-01-01.
 - [x] **Project Context:** Read the active rows of `docs/knowledge.jsonl`, `docs/decisions.jsonl`, `docs/deferrals.jsonl` and `docs/failures.jsonl` (`467-bkit-noun-verb-commands-json-stdout-exit-codes`, `instructions-store-clause-text-and-local-entries-need-hand-edits`, `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`).
 - [x] **Project Documents:** Assessed `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`, `docs/observability.md`, `docs/deployments.md`, and `docs/capabilities.md` via `.agents/docs.md` (`Documentation Consultation`).
-- [x] **Prerequisite Plans:** None (`#981` has zero v6.3 blockers and lands before `#937`).
+- [x] **Prerequisite Plans:** None (`#981` has zero v6.3 blockers and lands before `#936`).
 
 ### Conditional
 
