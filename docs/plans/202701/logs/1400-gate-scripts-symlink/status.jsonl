@@ -44,3 +44,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:35Z","noun":"decisions","verb":"check","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:35Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:28:38Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","scope","mode","message"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:31:49Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:43:36Z","noun":"context","verb":"provision","flags":[]}
