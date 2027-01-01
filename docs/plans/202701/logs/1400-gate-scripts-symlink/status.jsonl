@@ -99,3 +99,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T02:15:37Z","noun":"ci","verb":"slop","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T02:16:08Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T02:16:08Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T02:46:59Z","noun":"context","verb":"provision","flags":[]}
