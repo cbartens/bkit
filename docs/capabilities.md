@@ -94,13 +94,13 @@ Not scanned; run the rollup with `--reachability`.
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
 | --- | --- | --- | --- |
-| `.bkit/core/engine/shared/text.ts` | `Symbol` | 276 | 170 |
-| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 254 | 158 |
-| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 254 | 158 |
-| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 254 | 158 |
-| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 254 | 158 |
-| `.bkit/core/engine/commands/workflow/decisions.ts` | `HOOK_CASE_DIR.replace` | 254 | 158 |
-| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 254 | 158 |
+| `.bkit/core/engine/shared/text.ts` | `Symbol` | 277 | 170 |
+| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 255 | 158 |
+| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 255 | 158 |
+| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 255 | 158 |
+| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 255 | 158 |
+| `.bkit/core/engine/commands/workflow/decisions.ts` | `HOOK_CASE_DIR.replace` | 255 | 158 |
+| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 255 | 158 |
 
 1 further file nothing imports, though an entrypoint is supposed to do work when it loads. In the JSON report only.
 

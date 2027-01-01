@@ -455,9 +455,7 @@ describe("workflow comment lifecycle across real CLI processes", () => {
   });
 
   it("redacts malformed Jira authorization from live probe diagnostics", () => {
-    const probe = path.resolve(
-      "docs/plans/202611/logs/826-append-routine-workflow/spike/tracker-contract.ts",
-    );
+    const probe = path.resolve("tests/experiments/tracker/bkit-tracker-contract.ts");
     const networkAttempts = path.join(root, "network-attempts");
     const guard = path.join(root, "network-guard.mjs");
     write(
