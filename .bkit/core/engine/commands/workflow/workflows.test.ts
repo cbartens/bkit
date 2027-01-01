@@ -9524,3 +9524,234 @@ describe("bkit workflows start — which branch an answer or a ship prompt picks
     },
   );
 });
+
+describe("bkit workflows start — one rule for the branch words of a prompt", () => {
+  const BRANCH = `feat/${CSV_FID}`;
+  type Repo = ReturnType<typeof startRepo>;
+  const withBranches = (names: string[], o: Parameters<typeof startRepo>[0] = {}) => {
+    const t = startRepo(o);
+    for (const name of names) t.branch(name);
+    return t;
+  };
+  const writes = (t: Repo) =>
+    t.ghCalls().filter((c) => c.includes("--method POST") || c.includes("issue comment"));
+  const asksBranch = {
+    code: 0,
+    route: "ask",
+    askKind: "branch-select",
+    locks: [],
+    writes: [],
+    saved: undefined,
+  };
+  /** What a `ship` call did, down to the branch it kept for the session. */
+  const outcome = (t: Repo, dir: string, r: Awaited<ReturnType<typeof run>>) => {
+    const file = path.join(dir, "start-state.json");
+    const state = JSON.parse(fs.readFileSync(file, "utf-8")) as { branch?: string };
+    const { route, askKind } = r.json;
+    return {
+      code: r.code,
+      route,
+      askKind,
+      locks: t.locks(),
+      writes: writes(t),
+      saved: state.branch,
+    };
+  };
+  /** One `ship` start for `words` in a fresh repository holding `names`. */
+  const ship = async (words: string, names: string[]) => {
+    const t = withBranches(names);
+    const s = t.session("ship", `/bkit-ship ${words}`);
+    const r = await s.start("--post");
+    return { t, s, r };
+  };
+  type Cases = Array<[words: string, branch: string]>;
+  /** Where each case's `ship` went and which branch it shipped. */
+  const shipped = async (cases: Cases, names: string[]) => {
+    const got: object[] = [];
+    for (const [words] of cases) {
+      const { r } = await ship(words, names);
+      const { route, shipBranch } = r.json;
+      got.push({ words, route, shipBranch });
+    }
+    return got;
+  };
+  /** Each case ships its branch without a question. */
+  const without = (cases: Cases) =>
+    cases.map(([words, shipBranch]) => ({ words, route: "go", shipBranch }));
+  /** `101-export` is logged for #101, and the session's checkout is on its branch. */
+  const onExportBranch = () => {
+    const t = withBranches(["feat/101-export", "claude/a", "claude/b", "hotfix-login"], {
+      files: { ".bkit/issues.jsonl": jsonl([{ kind: "feature", key: "101-export" }]) },
+    });
+    git(t.cwd, "checkout", "-q", "feat/101-export");
+    return t;
+  };
+  /** An issue-less run under a feature id of its own, with nothing written to #101. */
+  const expectOwnFeature = (t: Repo, r: Awaited<ReturnType<typeof run>>, label: string) => {
+    expect(r.json, `${label}: ${r.err}`).toMatchObject({ route: "go", issueId: "" });
+    expect(r.json.fid, label).not.toBe("101-export");
+    expect(commentsOn(t, "101"), label).toEqual([]);
+    expect(writes(t), label).toEqual([]);
+  };
+
+  it("workflows start ships the picked branch outside the feature of the session's checkout", async () => {
+    const t = onExportBranch();
+    const s = t.session("ship", "/bkit-ship claude/a claude/b");
+    const ask = await s.start("--post");
+    expect(ask.json, ask.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(ask.json.question).toContain("B) Use branch claude/b");
+
+    const go = await s.answer("B", "--post");
+
+    expectOwnFeature(t, go, "answer B");
+    expect(go.json).toMatchObject({ shipBranch: "claude/b" });
+  });
+
+  it("workflows start ships a branch the prompt names outside the feature of the session's checkout", async () => {
+    const named = onExportBranch();
+    const r = await named.session("ship", "/bkit-ship hotfix-login").start("--post");
+    expectOwnFeature(named, r, "ship hotfix-login");
+    expect(r.json).toMatchObject({ shipBranch: "hotfix-login" });
+
+    const debugging = onExportBranch();
+    const debug = await debugging.session("debug", "/bkit-debug branch=claude/b").start("--post");
+    expectOwnFeature(debugging, debug, "debug branch=claude/b");
+    expect(debug.json).toMatchObject({ namedBranch: "claude/b" });
+
+    const plain = onExportBranch();
+    const own = await plain.session("ship", "/bkit-ship").start();
+    expect(own.json, `no branch named: ${own.err}`).toMatchObject({
+      route: "go",
+      fid: "101-export",
+      issueId: "101",
+      shipBranch: "feat/101-export",
+    });
+  });
+
+  it("workflows start ships a wrapped or punctuated branch name with a slash", async () => {
+    const named = [
+      "`claude/fix-login`",
+      "claude/fix-login.",
+      "origin/claude/fix-login",
+      "(claude/fix-login),",
+      '**"claude/fix-login"**',
+    ];
+    const cases: Cases = named.map((word) => [`#101 ${word}`, "claude/fix-login"]);
+    expect(await shipped(cases, [BRANCH, "claude/fix-login"])).toEqual(without(cases));
+  });
+
+  it("workflows start ignores a merge target with a slash", async () => {
+    const targets = [
+      "to release/2.0",
+      "onto the `release/2.0` branch",
+      "into (release/2.0).",
+      "to origin/release/2.0",
+    ];
+    const cases: Cases = targets.map((words) => [`#101 ${words}`, BRANCH]);
+    expect(await shipped(cases, [BRANCH, "release/2.0"])).toEqual(without(cases));
+  });
+
+  it("workflows start asks about a branch word after switch, change or set", async () => {
+    const cases: Array<[words: string, offered: string[]]> = [
+      ["#101 switch to hotfix-login", ["hotfix-login", BRANCH]],
+      ["#101 set the branch to hotfix-login", ["hotfix-login", BRANCH]],
+      ["#101 change to hotfix-login", ["hotfix-login", BRANCH]],
+      ["switch to hotfix-login", ["hotfix-login"]],
+    ];
+    for (const [words, offered] of cases) {
+      const { t, s, r } = await ship(words, [BRANCH, "hotfix-login"]);
+      expect(outcome(t, s.dir, r), words).toEqual(asksBranch);
+      const options = offered.map((b, i) => `${"AB".charAt(i)}) Use branch ${b}`);
+      for (const option of options) expect(r.json.question, words).toContain(option);
+    }
+    const asked = await ship("#101 switch to hotfix-login", [BRANCH, "hotfix-login"]);
+    const go = await asked.s.answer("A");
+    expect(go.json, go.err).toMatchObject({ route: "go", shipBranch: "hotfix-login" });
+    // A name with a slash is clear in a sentence.
+    const clear: Cases = [["#101 switch to claude/fix-login", "claude/fix-login"]];
+    expect(await shipped(clear, [BRANCH, "claude/fix-login"])).toEqual(without(clear));
+  });
+
+  it("workflows start ships a branch word next to a merge target", async () => {
+    const words = [
+      "hotfix-login to dev",
+      "#101 hotfix-login to main",
+      "#101 hotfix-login into the dev branch",
+      "#101 hotfix-login onto `staging`.",
+      "#101 hotfix-login to release/2.0",
+    ];
+    const cases: Cases = words.map((w) => [w, "hotfix-login"]);
+    const names = ["main", BRANCH, "hotfix-login", "staging", "release/2.0"];
+    expect(await shipped(cases, names)).toEqual(without(cases));
+  });
+
+  it("workflows start ignores a merge target with a slash in its name", async () => {
+    const targets = [
+      "to release/1.0",
+      "into release/1.0",
+      "onto the release/1.0",
+      `${BRANCH} to release/1.0`,
+    ];
+    const cases: Cases = targets.map((words) => [`#101 ${words}`, BRANCH]);
+    expect(await shipped(cases, [BRANCH, "release/1.0"])).toEqual(without(cases));
+  });
+
+  it("workflows start asks when the prompt rules out a branch with a slash in its name", async () => {
+    const ruledOut = [
+      "not claude/fix-export",
+      "not `claude/fix-export`",
+      "not origin/claude/fix-export.",
+    ];
+    for (const words of ruledOut) {
+      const { t, s, r } = await ship(`#101 ${words}`, [BRANCH, "claude/fix-export"]);
+      expect(outcome(t, s.dir, r), words).toEqual(asksBranch);
+      expect(r.json.question, words).toContain("A) Use branch claude/fix-export");
+      expect(r.json.question, words).toContain(`B) Use branch ${BRANCH}`);
+
+      const go = await s.answer("B");
+      expect(go.json, `${words}: ${go.err}`).toMatchObject({ route: "go", shipBranch: BRANCH });
+    }
+    const alone = ["#101 claude/fix-export", "#101 branch=claude/fix-export"];
+    const cases: Cases = alone.map((words) => [words, "claude/fix-export"]);
+    expect(await shipped(cases, [BRANCH, "claude/fix-export"])).toEqual(without(cases));
+  });
+
+  it("workflows start ships a branch with a slash named in quotes or with end punctuation", async () => {
+    const named = [
+      "claude/fix-export.",
+      "`claude/fix-export`",
+      '"claude/fix-export"',
+      "[claude/fix-export]!",
+      "`branch=claude/fix-export`",
+    ];
+    const cases: Cases = named.map((word) => [`#101 ${word}`, "claude/fix-export"]);
+    expect(await shipped(cases, [BRANCH, "claude/fix-export"])).toEqual(without(cases));
+
+    const debugging = withBranches([BRANCH, "claude/fix-export"]);
+    const debug = await debugging.session("debug", "/bkit-debug #101 `claude/fix-export`").start();
+    expect(debug.json, debug.err).toMatchObject({ route: "go", namedBranch: null });
+  });
+
+  it("workflows start reads origin/ before a branch name as that branch", async () => {
+    const names = [BRANCH, "main", "claude/fix-export", "hotfix-login"];
+    const cases: Cases = [
+      ["#101 origin/hotfix-login", "hotfix-login"],
+      ["#101 `origin/claude/fix-export`.", "claude/fix-export"],
+    ];
+    expect(await shipped(cases, names)).toEqual(without(cases));
+
+    const remoteOnly = withBranches([BRANCH, "hotfix-login"]);
+    git(remoteOnly.cwd, "branch", "-q", "-D", "hotfix-login");
+    const r = await remoteOnly.session("ship", "/bkit-ship #101 origin/hotfix-login").start();
+    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: "hotfix-login" });
+
+    for (const shared of ["dev", "main"]) {
+      const { t, r: stopped } = await ship(`#101 origin/${shared}`, names);
+      expect(stopped.json, `origin/${shared}: ${stopped.err}`).toMatchObject({
+        route: "stop",
+        message: expect.stringContaining(`refusing to ship ${shared}`),
+      });
+      expect(t.locks(), `origin/${shared}`).toEqual([]);
+    }
+  });
+});
