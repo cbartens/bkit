@@ -26,6 +26,7 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -741,6 +742,31 @@ function testsNaming(paths) {
   return res.stdout.split("\n").filter((f) => f !== "" && fs.existsSync(path.join(ROOT, f)));
 }
 
+/**
+ * Repo-relative test files the Vitest JSON report at `report` shows as passed. A missing or
+ * unreadable report shows none, so `named` runs every file.
+ */
+function passedTestFiles(report) {
+  const none = (why) => {
+    console.error(`[bkit:gate:changed] related: ${why}, so named leaves no file out`);
+    return new Set();
+  };
+  if (!fs.existsSync(report)) return none("no JSON report");
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(report, "utf-8"));
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return none(`unreadable JSON report (${err.message})`);
+  }
+  if (!Array.isArray(parsed?.testResults)) return none("the JSON report lists no files");
+  return new Set(
+    parsed.testResults
+      .filter((result) => result?.status === "passed")
+      .map((result) => normalizeRelPath(result.name, ROOT)),
+  );
+}
+
 function runCli() {
   const files = process.argv.slice(2).filter((f) => fs.existsSync(path.join(ROOT, f)));
   if (files.length === 0) process.exit(0);
@@ -753,6 +779,7 @@ function runCli() {
   const failed = [];
   const stage = stageRecorder(reportDir, failed);
 
+  let passed = new Set();
   if (plan.fullVitestUnit) {
     stage(
       "unit",
@@ -765,10 +792,27 @@ function runCli() {
       ]),
     );
   } else {
-    stage(
+    // A `--reporter` argument replaces the reporters `vitest.config.ts` sets, so they are named
+    // beside the JSON report.
+    const configured = reportDir
+      ? "junit"
+      : process.env.GITHUB_ACTIONS === "true" && "github-actions";
+    const reportHome = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-related-"));
+    const report = path.join(reportHome, "related.json");
+    const code = run("related", bin("vitest"), [
       "related",
-      run("related", bin("vitest"), ["related", "--run", "--passWithNoTests", ...files]),
-    );
+      "--run",
+      "--passWithNoTests",
+      "--reporter=default",
+      ...(configured ? [`--reporter=${configured}`] : []),
+      "--reporter=json",
+      `--outputFile.json=${report}`,
+      ...files,
+    ]);
+    // A failed run leaves nothing out.
+    if (code === 0) passed = passedTestFiles(report);
+    fs.rmSync(reportHome, { recursive: true, force: true });
+    stage("related", code);
   }
 
   const isTest = (f) => TEST_GLOBS.some((g) => f.endsWith(g.slice(1)));
@@ -780,7 +824,10 @@ function runCli() {
     const tests = [...new Set([...named, ...files.filter(isTest), ...ceiling.tests])].sort();
     for (const kind of ["vitest", "node", "bats"]) {
       if (kind === "vitest" && plan.fullVitestUnit) continue;
-      const batch = tests.filter((f) => kindOf(f) === kind);
+      // Only Vitest files can be in the `related` report.
+      const batch = tests.filter(
+        (f) => kindOf(f) === kind && !(kind === "vitest" && passed.has(f)),
+      );
       if (batch.length === 0) continue;
       const spec = runnerCommand(kind, batch, {
         report: reportFor(kind),
@@ -877,6 +924,9 @@ function runCli() {
   console.log("\n[bkit:gate:changed] every stage passed");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   runCli();
 }
