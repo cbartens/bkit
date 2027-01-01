@@ -261,12 +261,14 @@ export function loggedOnDev(cwd: string, issue: string): string[] {
 }
 
 type Hit = { value: string; at: number };
+/** A hit with the index after the last character of its match. */
+type Match = Hit & { end: number };
 
-function hits(text: string, re: RegExp, map: (m: RegExpExecArray) => string | null): Hit[] {
-  const out: Hit[] = [];
+function hits(text: string, re: RegExp, map: (m: RegExpExecArray) => string | null): Match[] {
+  const out: Match[] = [];
   for (const m of text.matchAll(re)) {
     const value = map(m);
-    if (value !== null) out.push({ value, at: m.index });
+    if (value !== null) out.push({ value, at: m.index, end: m.index + m[0].length });
   }
   return out;
 }
@@ -321,15 +323,26 @@ export function issueRefs(
   tracker: IssueTracker,
   scope: IssueScope = {},
 ): { explicit: Hit[]; bare: Hit[]; skipped: Hit[] } {
+  const { explicit, bare, skipped } = refMatches(text, tracker, scope);
+  const plain = (list: Match[]): Hit[] => list.map(({ value, at }) => ({ value, at }));
+  return { explicit: plain(explicit), bare: plain(bare), skipped: plain(skipped) };
+}
+
+/** What `issueRefs` reads, each hit with the end of its match. */
+function refMatches(
+  text: string,
+  tracker: IssueTracker,
+  scope: IssueScope,
+): { explicit: Match[]; bare: Match[]; skipped: Match[] } {
   const id = (m: RegExpExecArray) => m[1]!;
   const upper = (m: RegExpExecArray) => {
     const k = m[1]!.toUpperCase();
     return k.startsWith("ISSUE-") && !/^ISSUE-[0-9]+$/.test(k) ? null : k;
   };
   const prefix = scope.key ? `${scope.key.toUpperCase()}-` : null;
-  let explicit: Hit[];
-  let bare: Hit[];
-  let skipped: Hit[] = [];
+  let explicit: Match[];
+  let bare: Match[];
+  let skipped: Match[] = [];
   let urlForm: RegExp;
   if (tracker === "github") {
     // With no origin to compare against, a URL to any repo counts and `owner/repo#N` stays bare.
@@ -397,7 +410,7 @@ export function issueRefs(
   const urls = [...spans(text, ANY_URL), ...spans(text, urlForm)];
   const outsideUrls = (h: Hit) => !urls.some(([from, to]) => h.at >= from && h.at < to);
   const shape = ISSUE_ID_PATTERNS[tracker];
-  const keep = (list: Hit[]) => list.filter((h) => shape.test(h.value)).sort(byPosition);
+  const keep = (list: Match[]) => list.filter((h) => shape.test(h.value)).sort(byPosition);
   return {
     explicit: keep(explicit),
     bare: keep(bare.filter(outsideUrls)),
@@ -700,6 +713,11 @@ export function parsePromptIssues(cwd: string, text: string, tracker: IssueTrack
   const scope = issueScope(cwd, tracker);
   const refs = issueRefs(text, tracker, scope);
   return { refs, candidates: issueCandidates(refs), key: scope.key ?? null };
+}
+
+/** The tag, label and link references a session prompt makes, each with the text it spans. */
+export function explicitRefSpans(cwd: string, text: string, tracker: IssueTracker) {
+  return refMatches(text, tracker, issueScope(cwd, tracker)).explicit;
 }
 
 /** The FID and issue a `feat/{fid}` branch name carries, checked against the repo's feature rows. */

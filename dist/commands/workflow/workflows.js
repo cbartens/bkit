@@ -46,7 +46,7 @@ import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, fetchIssueForSession, issu
 import { scrubSecrets } from "./scrub-secrets.js";
 export { scrubSecrets };
 import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, commitDirtyCoreLedgers, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
-import { fidProblem, issueIdOf, logged, namedFid, parsePromptIssues, readIssueTracker, recoverBranchFid, resolvePlanInputs, resolveWorkflowFid, } from "./fids.js";
+import { explicitRefSpans, fidProblem, issueIdOf, logged, namedFid, parsePromptIssues, readIssueTracker, recoverBranchFid, resolvePlanInputs, resolveWorkflowFid, } from "./fids.js";
 import { agentContextBlock, buildBlock, chatFingerprint, ciList, chatTimestamps, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, testsLockBlock, timeBlock, undeliveredCompactionAdvice, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
@@ -428,13 +428,24 @@ const PLAIN_PROMPT_WORD = /^(?:[/$]?bkit-[a-z]+|branch|[\w-]+=.*)?$/i;
  * `sure` is false when such a word stands in a sentence, where it can mean something else.
  */
 function shipPromptBranches(cwd, promptText, bare, issues, tracker) {
-    const raw = promptText.split(/\s+/);
-    const words = raw.map((w, i) => {
+    const matches = [...promptText.matchAll(/\S+/g)];
+    const raw = matches.map((m) => m[0]);
+    const spans = explicitRefSpans(cwd, promptText, tracker === "none" ? "github" : tracker);
+    /** The issue of the reference that holds the whole word, its surrounding punctuation aside. */
+    const spanned = (word, at) => {
+        const span = spans.find((s) => s.at < at + word.length && s.end > at);
+        if (span === undefined)
+            return null;
+        const outside = word.slice(0, Math.max(0, span.at - at)) + word.slice(Math.max(0, span.end - at));
+        return unwrapped(outside) === "" ? span.value : null;
+    };
+    const words = matches.map((m, i) => {
+        const w = m[0];
         const text = unwrapped(w);
         const branch = (bare.has(text) || isSharedBranch(text)) &&
             !raw.includes(`branch=${text}`) &&
             !MERGE_TARGET.test(raw.slice(0, i).join(" "));
-        const ref = answeredIssue(cwd, text, tracker);
+        const ref = answeredIssue(cwd, text, tracker) ?? spanned(w, m.index);
         return { raw: w, text, branch, ref, ofRun: ref !== null && issues.includes(ref) };
     });
     const shared = words.find((w) => w.branch && isSharedBranch(w.text));

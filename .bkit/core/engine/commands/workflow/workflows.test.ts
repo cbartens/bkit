@@ -9434,4 +9434,93 @@ describe("bkit workflows start — which branch an answer or a ship prompt picks
     });
     expect(t.locks()).toEqual([]);
   });
+
+  it.each([
+    "issue #101",
+    "issue: #101",
+    "GitHub issue: 101",
+    "(GitHub issue: #101),",
+    "<id> 101 </id>",
+    "<github_issue>101</github_issue>",
+    "<github_issue> 101 </github_issue>",
+  ])("workflows start ships the branch word next to the GitHub reference `%s`", async (ref) => {
+    const t = withBranches([BRANCH, "hotfix-login"]);
+    const r = await t.session("ship", `/bkit-ship ${ref} hotfix-login`).start();
+    expect(r.json, r.err).toMatchObject({
+      route: "go",
+      issueId: "101",
+      shipBranch: "hotfix-login",
+    });
+  });
+
+  /** A `ship` session on Linear or Jira with no team or project configured, ENG-101 already read. */
+  const keyedShip = (tracker: "linear" | "jira", prompt: string) => {
+    const config = {
+      tracker: { default: tracker },
+      workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+    };
+    const t = withBranches(["feat/eng-101-title", "hotfix-login", "docs"], {
+      tracker,
+      files: { "package.json": JSON.stringify({ ...gatePackage, bkit: config }) },
+    });
+    const s = t.session("ship", prompt);
+    s.write("issue-description.md", "");
+    s.write("issue-comments.json", "[]");
+    s.write(
+      "issue-facts.json",
+      JSON.stringify({
+        title: "Title",
+        url: "https://linear.app/o/issue/ENG-101/title",
+        state: "Todo",
+        labels: [],
+        terminal: false,
+      }),
+    );
+    return s;
+  };
+
+  it.each([
+    ["linear", "issue ENG-101"],
+    ["linear", "issue: ENG-101"],
+    ["linear", "Linear issue: ENG-101"],
+    ["linear", "<id>ENG-101</id>"],
+    ["linear", "<linear_issue> ENG-101 </linear_issue>"],
+    ["jira", "issue ENG-101"],
+    ["jira", "Jira issue: ENG-101"],
+    ["jira", "<id>ENG-101</id>"],
+    ["jira", "<jira_issue> ENG-101 </jira_issue>"],
+  ] as const)(
+    "workflows start ships the branch word next to the %s reference `%s`",
+    async (tracker, ref) => {
+      const r = await keyedShip(tracker, `/bkit-ship ${ref} hotfix-login`).start();
+      expect(r.json, r.err).toMatchObject({
+        route: "go",
+        issueId: "ENG-101",
+        shipBranch: "hotfix-login",
+      });
+    },
+  );
+
+  it.each([
+    ["GitHub issue: 101 fix the docs first", "docs"],
+    ["#101 issue hotfix-login", "hotfix-login"],
+  ])(
+    "workflows start asks when a sentence holds a longer reference or a bare label: `%s`",
+    async (words, named) => {
+      const t = withBranches([BRANCH, "hotfix-login", "docs"]);
+      const r = await t.session("ship", `/bkit-ship ${words}`).start();
+      expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+      expect(r.json.question).toContain(`A) Use branch ${named}`);
+      expect(t.locks()).toEqual([]);
+    },
+  );
+
+  it.each(["linear", "jira"] as const)(
+    "workflows start asks when a sentence holds a longer %s reference",
+    async (tracker) => {
+      const r = await keyedShip(tracker, "/bkit-ship issue ENG-101 fix the docs first").start();
+      expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+      expect(r.json.question).toContain("A) Use branch docs");
+    },
+  );
 });

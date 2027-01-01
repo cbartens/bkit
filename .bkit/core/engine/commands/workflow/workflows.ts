@@ -157,6 +157,7 @@ import {
   writeParkedCommits,
 } from "./ledgers.js";
 import {
+  explicitRefSpans,
   fidProblem,
   issueIdOf,
   logged,
@@ -750,14 +751,25 @@ function shipPromptBranches(
   issues: string[],
   tracker: IssueTracker,
 ): { named: PromptBranches | { status: "ok"; branch: string }; sure: boolean } {
-  const raw = promptText.split(/\s+/);
-  const words = raw.map((w, i) => {
+  const matches = [...promptText.matchAll(/\S+/g)];
+  const raw = matches.map((m) => m[0]);
+  const spans = explicitRefSpans(cwd, promptText, tracker === "none" ? "github" : tracker);
+  /** The issue of the reference that holds the whole word, its surrounding punctuation aside. */
+  const spanned = (word: string, at: number) => {
+    const span = spans.find((s) => s.at < at + word.length && s.end > at);
+    if (span === undefined) return null;
+    const outside =
+      word.slice(0, Math.max(0, span.at - at)) + word.slice(Math.max(0, span.end - at));
+    return unwrapped(outside) === "" ? span.value : null;
+  };
+  const words = matches.map((m, i) => {
+    const w = m[0];
     const text = unwrapped(w);
     const branch =
       (bare.has(text) || isSharedBranch(text)) &&
       !raw.includes(`branch=${text}`) &&
       !MERGE_TARGET.test(raw.slice(0, i).join(" "));
-    const ref = answeredIssue(cwd, text, tracker);
+    const ref = answeredIssue(cwd, text, tracker) ?? spanned(w, m.index);
     return { raw: w, text, branch, ref, ofRun: ref !== null && issues.includes(ref) };
   });
   const shared = words.find((w) => w.branch && isSharedBranch(w.text));

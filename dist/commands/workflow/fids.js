@@ -235,7 +235,7 @@ function hits(text, re, map) {
     for (const m of text.matchAll(re)) {
         const value = map(m);
         if (value !== null)
-            out.push({ value, at: m.index });
+            out.push({ value, at: m.index, end: m.index + m[0].length });
     }
     return out;
 }
@@ -268,6 +268,12 @@ const ANY_URL = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
  * pointing elsewhere counts as neither, and a key or `#N` inside any URL is never bare.
  */
 export function issueRefs(text, tracker, scope = {}) {
+    const { explicit, bare, skipped } = refMatches(text, tracker, scope);
+    const plain = (list) => list.map(({ value, at }) => ({ value, at }));
+    return { explicit: plain(explicit), bare: plain(bare), skipped: plain(skipped) };
+}
+/** What `issueRefs` reads, each hit with the end of its match. */
+function refMatches(text, tracker, scope) {
     const id = (m) => m[1];
     const upper = (m) => {
         const k = m[1].toUpperCase();
@@ -602,6 +608,10 @@ export function parsePromptIssues(cwd, text, tracker) {
     const scope = issueScope(cwd, tracker);
     const refs = issueRefs(text, tracker, scope);
     return { refs, candidates: issueCandidates(refs), key: scope.key ?? null };
+}
+/** The tag, label and link references a session prompt makes, each with the text it spans. */
+export function explicitRefSpans(cwd, text, tracker) {
+    return refMatches(text, tracker, issueScope(cwd, tracker)).explicit;
 }
 /** The FID and issue a `feat/{fid}` branch name carries, checked against the repo's feature rows. */
 export function recoverBranchFid(cwd, branch, tracker) {
