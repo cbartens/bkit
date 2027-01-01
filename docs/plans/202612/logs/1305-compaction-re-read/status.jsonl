@@ -326,3 +326,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:58:54Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
 {"workflow":"build","at":"2027-01-01T21:58:54Z","file":"docs/plans/202612/logs/1305-compaction-re-read/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-01)","by":"owner","guardFiles":["[.bkit/core/hooks/session-rules-advisory.js:13]",".bkit/core/hooks/session-rules-advisory.js"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:58:57Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T21:59:48Z","noun":"decisions","verb":"answers","flags":["file"]}

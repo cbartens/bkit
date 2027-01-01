@@ -92,6 +92,21 @@ describe("resolveBkitBinary", () => {
     vi.stubEnv("PATH", tmp("bkit-path-"));
     expect(resolveBkitBinary(root)).toBe(path.join(root, "node_modules", ".bin", "bkit"));
   });
+
+  it("returns an absolute path for a relative PATH entry", () => {
+    const root = tmp("bkit-root-");
+    const from = tmp("bkit-rel-");
+    fs.mkdirSync(path.join(from, "bin"));
+    fs.writeFileSync(path.join(from, "bin", "bkit"), "", { mode: 0o755 });
+    vi.stubEnv("PATH", "bin");
+    const before = process.cwd();
+    process.chdir(from);
+    try {
+      expect(resolveBkitBinary(root)).toBe(path.join(from, "bin", "bkit"));
+    } finally {
+      process.chdir(before);
+    }
+  });
 });
 
 describe("bkit repo info", () => {

@@ -4,12 +4,12 @@
     "reason": "Q42 A: #1376 lets the manager decide what passes the three-part test (owner, 30 December 2026)"
   },
   "prompts": {
-    "ceiling": 89840,
-    "reason": "manager-approves-edits-carrying-out-owner-decision (by owner, https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762): the tests and verify prompts accept the same approvals as the other build prompts; Q37 A: 109 more words for #1316 (owner, 30 December 2026)"
+    "ceiling": 90039,
+    "reason": "Q45 A: #1401 adds the Provider stop route, the helper budget rule and the run log lines, within the 400 words for workflows and 200 for prompts that the owner approved (owner, 30 December 2026, https://github.com/cbartens/bkit/issues/1401#issuecomment-8208369064)"
   },
   "workflows": {
-    "ceiling": 58879,
-    "reason": "1192: merge dev + raised fix-loop tier wording (Q224 A, Q229 A, Q232 A); #1316, 8 words approved by the manager: Plan Convert keeps comparing a converted plan after a restart, because Step 2 holds CONVERTED from workflows input; #1374, 20 words: the five workflow input sentences name the failed run's handover (owner decision of 28 December 2026 and Q6 A of 29 December 2026, https://github.com/cbartens/bkit/issues/1147#issuecomment-8186127472)"
+    "ceiling": 59176,
+    "reason": "Q45 A: #1401 adds the Provider stop route, the helper budget rule and the run log lines, within the 400 words for workflows and 200 for prompts that the owner approved (owner, 30 December 2026, https://github.com/cbartens/bkit/issues/1401#issuecomment-8208369064)"
   },
   "managerRaises": {
     "1316": 8

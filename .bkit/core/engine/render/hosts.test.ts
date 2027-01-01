@@ -1340,6 +1340,57 @@ describe("applyAntigravityToolRewrites", () => {
     expect(applyAntigravityToolRewrites(out)).toBe(out);
   });
 
+  /** The sentences of the rendered Antigravity **Subagent spawns** bullet. */
+  const antigravitySpawnSentences = () =>
+    applyAntigravityToolRewrites(
+      "- **No improv:** Skip no step.\n- **Narrate:** Emit lines.\n\n1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n",
+    )
+      .split("\n")
+      .filter((line) => line.startsWith("- **Subagent spawns:**"))
+      .join("\n")
+      .split(/(?<=\.)\s+(?=[A-Z])/);
+
+  it("the Antigravity instructions check the model list first", () => {
+    const sentences = antigravitySpawnSentences();
+    const check = sentences.find((s) => /action\b[^.]{0,10}\bmodels\b/.test(s));
+    expect(check, "no check of the model list").toBeDefined();
+    expect(check).toContain("`swarm`");
+    expect(check).toMatch(/\bbefore\b/i);
+    expect(check).toContain("<model>-<effort>");
+    // A killed worker's name cannot be used again.
+    expect(sentences.join(" ")).toMatch(/give a replacement a new `name`/i);
+  });
+
+  it("an Antigravity model that is not offered follows the recorded route", () => {
+    const sentences = antigravitySpawnSentences();
+    const text = sentences.join(" ");
+    const route = sentences.findIndex((s) => s.includes("is not on the model list"));
+    expect(route, "no route for a model that is not offered").toBeGreaterThanOrEqual(0);
+    const following = sentences.slice(route).join(" ");
+    expect(following).toContain("gemini-4-neon");
+    expect(following).toContain("gemini-4-carbon");
+    expect(following).toContain("bkit status row --type=model-fallback");
+    expect(following).toMatch(/at most `?high\b/i);
+    const both = sentences
+      .filter((s) => /\b(?:too|either|also)\b/i.test(s))
+      .filter((s) => /\bboth\b/i.test(s));
+    expect(both.join(" "), "no stop naming both models when the fallback is missing too").toMatch(
+      /pending|stop/i,
+    );
+    const other = sentences.filter((s) => /\b(?:any )?other model\b/i.test(s));
+    expect(other.join(" "), "no stop for a missing model other than Neon").toMatch(/pending|stop/i);
+    expect(text).toContain("never silently fall back");
+  });
+
+  it("an unreadable Antigravity model list starts the helper as today", () => {
+    const unread = antigravitySpawnSentences().find((s) =>
+      /the model list cannot be read/i.test(s),
+    );
+    expect(unread, "no sentence for a model list that cannot be read").toBeDefined();
+    expect(unread).toMatch(/\bstart\b[^.]*\bhelper\b|\bhelper\b[^.]*\bstarts?\b/i);
+    expect(unread).not.toMatch(/pending|\bstop\b/i);
+  });
+
   it("rewrites subagent worktree cd, standalone ship cd, retry @bkit-* refs, and bkit-auto in-session execution", () => {
     const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
     const files = fs
