@@ -422,26 +422,30 @@ const cleaned = (word) => unwrapped(word).replace(/^origin\//, "");
 /** What precedes a name that is the merge target. */
 const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
 /**
- * A `to` that follows the verb `switch`, `change` or `set` in one clause, so it names no merge
- * target. After a determiner (`the change`, `this change set`) the word is a noun.
+ * The verb `switch`, `change` or `set` at the start of a clause, up to its `to`: that `to` names
+ * no merge target. A clause starts the prompt or a line, or follows punctuation, the command, an
+ * issue reference, `and`, `then` or `please`. Only `it`, `over`, `back`, `the branch` and
+ * `this branch` may stand between the verb and `to`.
  */
-const SWITCH_TO = /(?<!\b(?:a|the|this|that|these|my|our|your)\s+(?:change\s+)?)\b(?:switch|change|set)\b(?:(?![.,;!?]\s|\b(?:to|into|onto)\b).)*\bto\b\S*(?:\s+\W*the\b\S*)?$/i;
+const SWITCH_TO = /(?:^|\n|[.,;:!?—–]\s|(?<!\S)(?:-|[/$]?bkit-[a-z]+|#\d+|[a-z]+-\d+|and|then|please)\s)[^\S\n]*(?:switch|change|set)(?:\s+(?:it|over|back|(?:the|this)\s+branch))*\s+to\b\S*(?:\s+\W*the\b\S*)?\s*$/i;
 /** A prompt word that adds no meaning to a branch name: the command, `branch` or `key=value`. */
 const PLAIN_PROMPT_WORD = /^(?:[/$]?bkit-[a-z]+|branch|[\w-]+=.*)?$/i;
 /**
  * The words of a ship prompt, read against the existing `branches`. `dev`, `main` and an
  * existing name are a `target` after `to`, `into` or `onto`, else a `branch` to ship.
- * `aside` marks a target and the words that lead to it.
+ * `aside` marks a target and the words that lead to it. `doubtful` marks a name after `not`,
+ * or joined to a target by `and`, `or` or a comma. A name that exists as written keeps its
+ * end characters.
  */
 function promptWords(promptText, branches) {
     const words = [...promptText.matchAll(/\S+/g)].map((m) => ({
         raw: m[0],
         at: m.index,
-        text: cleaned(m[0]),
+        text: branches.includes(m[0].replace(/^branch=/, "")) ? m[0] : cleaned(m[0]),
         branch: false,
         target: false,
         aside: false,
-        ruledOut: false,
+        doubtful: false,
     }));
     words.forEach((word, i) => {
         if (!branches.includes(word.text) && !isSharedBranch(word.text))
@@ -449,9 +453,13 @@ function promptWords(promptText, branches) {
         const before = words.slice(0, i);
         word.target =
             MERGE_TARGET.test(before.map((w) => w.text).join(" ")) &&
-                !SWITCH_TO.test(before.map((w) => w.raw).join(" "));
+                !SWITCH_TO.test(promptText.slice(0, word.at));
         word.branch = !word.target && !words.some((w) => w.text === `branch=${word.text}`);
-        word.ruledOut = before.at(-1)?.text.toLowerCase() === "not";
+        const last = before.at(-1);
+        const joined = /^(?:and|or)$/i.test(last?.text ?? "")
+            ? before.at(-2)?.target
+            : last?.target && last.raw.endsWith(",");
+        word.doubtful = joined === true || last?.text.toLowerCase() === "not";
         if (!word.target)
             return;
         const lead = before.at(-1)?.text.toLowerCase() === "the" ? 2 : 1;
@@ -463,8 +471,8 @@ function promptWords(promptText, branches) {
 /**
  * The branches a ship prompt names, `dev` and `main` first because the setup refuses them.
  * A `branch` word that refers to an issue of the run (`issues`) counts only next to another.
- * `sure` is false when a name is ruled out by `not`, or a name without a `/` stands in a
- * sentence, where it can mean something else.
+ * `sure` is false when a name is `doubtful`, or a name without a `/` stands in a sentence,
+ * where it can mean something else.
  */
 function shipPromptBranches(cwd, promptText, prompt, issues, tracker) {
     const spans = explicitRefSpans(cwd, promptText, tracker === "none" ? "github" : tracker);
@@ -494,7 +502,7 @@ function shipPromptBranches(cwd, promptText, prompt, issues, tracker) {
     const unclear = words.some((w) => w.branch && !w.ofRun && !w.text.includes("/"));
     return {
         named: others.status === "none" ? others : read(() => true),
-        sure: !words.some((w) => w.branch && w.ruledOut) &&
+        sure: !words.some((w) => w.branch && w.doubtful) &&
             (!unclear ||
                 words.every((w) => w.branch || w.aside || w.ref !== null || PLAIN_PROMPT_WORD.test(w.text))),
     };

@@ -9769,3 +9769,69 @@ describe("bkit workflows start — switch, change and set as nouns", () => {
     },
   );
 });
+
+describe("bkit workflows start — the words around a merge target", () => {
+  const own = `feat/${CSV_FID}`;
+  /** `ship` for `words` in a fresh repository holding #101's branch, `main` and `names`. */
+  const ship = async (words: string, names: string[] = []) => {
+    const t = startRepo();
+    for (const name of ["main", own, ...names]) t.branch(name);
+    return t.session("ship", `/bkit-ship ${words}`).start();
+  };
+
+  it.each([
+    ["claude/change-login to dev", "claude/change-login"],
+    ["#101 claude/change-login to dev", "claude/change-login"],
+    ["#101 claude/switch-db to main", "claude/switch-db"],
+    ["feat/102-set-password to dev", "feat/102-set-password"],
+    ["#101 branch=claude/change-login to dev", "claude/change-login"],
+    ["#101 claude/change-login to staging", "claude/change-login"],
+    ["#101 change-password to dev", "change-password"],
+    ["#101 fix/login-(v2)", "fix/login-(v2)"],
+    ["#101 branch=fix/login-(v2)", "fix/login-(v2)"],
+    ["#101 claude/done!", "claude/done!"],
+  ])("workflows start ships the branch `%s` names", async (words, shipBranch) => {
+    const r = await ship(words, [shipBranch, "staging"]);
+    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch });
+  });
+
+  it.each([
+    "#101 https://x.io/change-log to dev",
+    "#101 ship the CSV change to dev",
+    "#101 merge the login change to main",
+    "#101 ship the full set to main",
+    "#101 ship the config switch to dev",
+    "#101 ship all change to dev",
+    "#101 set auto-merge and ship to dev",
+    "#101 set auto-merge\nand ship to dev",
+    "#101 the login change is approved and goes to dev",
+    "#101 merge the last change to staging",
+    "#101 ship the CSV change to release/2.0",
+    "#101 ship the change-set to release/2.0",
+    "#101 ship the feature switch to release/2.0",
+    "#101 set auto-merge and ship to release/2.0",
+  ])("workflows start reads a merge target after `to` in `%s`", async (words) => {
+    const r = await ship(words, ["staging", "release/2.0"]);
+    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: own });
+  });
+
+  it.each([
+    "#101 please switch it over to hotfix-login",
+    "#101 ship this, then change back to hotfix-login",
+    "#101 ship this\nset this branch to hotfix-login",
+    "#101 and switch to the hotfix-login",
+  ])("workflows start asks about the branch in `%s`", async (words) => {
+    const r = await ship(words, ["hotfix-login"]);
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+  });
+
+  it.each([
+    "#101 to release/1.0 and release/2.0",
+    "#101 to release/1.0 or release/2.0",
+    "#101 into release/1.0, release/2.0",
+    "#101 to release/1.0, and release/2.0",
+  ])("workflows start asks about a name joined to a merge target: `%s`", async (words) => {
+    const r = await ship(words, ["release/1.0", "release/2.0"]);
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+  });
+});
