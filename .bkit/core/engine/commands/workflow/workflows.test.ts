@@ -7885,3 +7885,82 @@ describe("bkit workflows start — the labels after a failed read", () => {
     });
   });
 });
+
+describe("bkit workflows start — output contract and failures", () => {
+  it('prints parentFid and parentMonth as "" for a plan with no parent design', async () => {
+    const t = startRepo();
+    const go = await t.session("plan", "/bkit-plan #101").start();
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", parentFid: "", parentMonth: "" });
+  });
+
+  it.each(["design", "plan", "build", "debug", "ship"])(
+    "tells the owner who holds the lock and since when on a held %s start",
+    async (workflow) => {
+      const t = startRepo();
+      // A ship takes a pushed feature branch; the other workflows leave it unused.
+      t.branch(`feat/${CSV_FID}`);
+      const holder = otherRunHolds(t.cwd, workflow, CSV_FID);
+      const lock = fs.readFileSync(holder.path, "utf-8");
+
+      const held = await t.session(workflow, `/bkit-${workflow} #101`).start();
+
+      expect(held.code, held.err).toBe(0);
+      expect(held.json).toMatchObject({ route: "stop", heldBy: { workflow } });
+      expect(held.json.message).toContain(`${workflow} has held ${CSV_FID} since`);
+      expect(held.json.message).toContain("Nothing changed");
+      expect(held.err).toContain(`workflow already running for ${CSV_FID}`);
+      expect(fs.readFileSync(holder.path, "utf-8")).toBe(lock);
+    },
+  );
+
+  it("tags a diagnostic line with the verb's prefix once", async () => {
+    const t = startRepo({ tracker: "none" });
+    const go = await t.session("design", "/bkit-design add csv export").start();
+    expect(go.code, go.err).toBe(0);
+    expect(go.err).toContain("[bkit-workflows] Tracker not wired");
+    expect(go.err).not.toContain("[bkit-workflows] [bkit-workflows]");
+  });
+
+  it("refuses an invalid --open-pr before it takes the lock", async () => {
+    const t = startRepo();
+    git(t.cwd, "checkout", "-q", "-b", `feat/${CSV_FID}`);
+    const refused = await t.session("debug", "/bkit-debug #101").start("--open-pr=abc");
+    expect(refused.code, refused.err).toBe(2);
+    expect(refused.err).toContain("--open-pr must be a PR number or none");
+    expect(t.locks()).toEqual([]);
+  });
+
+  it("prints no route when the start fails", async () => {
+    const detached = startRepo();
+    git(detached.cwd, "checkout", "-q", "--detach");
+    const setup = await detached.session("design", "/bkit-design #101").start();
+    expect(setup.code, setup.err).toBe(3);
+    expect(setup.json.route).toBeNull();
+
+    const several = startRepo({
+      files: {
+        "docs/plans/202607/logs/101-first/note.md": "one\n",
+        "docs/plans/202607/logs/101-second/note.md": "two\n",
+      },
+    });
+    const many = await several.session("design", "/bkit-design #101").start();
+    expect(many.code, many.err).toBe(4);
+    expect(many.json.route).toBeNull();
+
+    const waiting = startRepo({
+      issues: {
+        "101": { title: "Export CSV report", body: blockedBy(102) },
+        "102": { title: "Import CSV report" },
+      },
+    });
+    const blocked = await waiting.session("build", "/bkit-build #101").start();
+    expect(blocked.code, blocked.err).toBe(14);
+    expect(blocked.json.route).toBeNull();
+
+    const remote = startRepo({ tracker: "linear" });
+    const unread = await remote.session("build", "/bkit-build issue ENG-4").start();
+    expect(unread.code, unread.err).toBe(80);
+    expect(unread.json.route).toBeNull();
+  });
+});

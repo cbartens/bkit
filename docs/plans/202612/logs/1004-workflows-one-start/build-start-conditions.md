@@ -35,7 +35,7 @@ New places:
 | Several logged FIDs → Failure Path naming `fids` | All | `wf:846`-`wf:849` (exit 4), `design:159` |
 | Bare number → `Action needed — Issue reference`, re-read the answer file | All | `wf:851`-`wf:855` |
 | No free FID or invalid FID → Failure Path | All | `wf:858`-`wf:863` |
-| Take the workflow lock; live holder → tell the owner and stop with no label, comment or row | All | `wf:876`-`wf:881`, `design:158` |
+| Take the workflow lock; live holder → tell the owner and stop with no label, comment or row | All | `wf:877`-`wf:881`, `design:158` |
 | Lock error with no route → Failure Path | All | error handler (exit 3), `design:159` |
 | Long-branch advisory | build | `wf:665`, `build:464` |
 | Plan task caps | plan, build | `wf:664`, held lines |

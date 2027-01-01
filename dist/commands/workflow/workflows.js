@@ -49,7 +49,7 @@ import { fidProblem, issueIdOf, logged, namedFid, parsePromptIssues, readIssueTr
 import { agentContextBlock, buildBlock, chatFingerprint, ciList, chatTimestamps, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, testsLockBlock, timeBlock, undeliveredCompactionAdvice, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
-import { EXIT_REMOVE_FAILED, EXIT_SPLIT_BUCKET, busyMessage, monthBuckets, tryAcquireWorkflowLock, readHolder, readRunsLenient, releaseLock, resolveMonth, workflowLockPath, } from "./locks.js";
+import { EXIT_REMOVE_FAILED, EXIT_SPLIT_BUCKET, busyMessage, heldMessage, monthBuckets, tryAcquireWorkflowLock, readHolder, readRunsLenient, releaseLock, resolveMonth, workflowLockPath, } from "./locks.js";
 import { DECISION_LAYOUT, decisionItems, hasOwnerPlanReview, openDecision, optionAnswer, rowCommit, whoMayAnswer, } from "./open-decision.js";
 import { highestVersion } from "./plan-versions.js";
 import { mergePr, probePr } from "./prs.js";
@@ -553,9 +553,8 @@ async function startFromPrompt(run) {
         const lock = tryAcquireWorkflowLock({ cwd: ctx.cwd, workflow, fid, month, log });
         if ("heldBy" in lock) {
             Object.assign(out, { fid, month, heldBy: lock.heldBy });
-            const message = busyMessage(fid, lock.heldBy);
-            log(message);
-            return stop(message);
+            log(busyMessage(fid, lock.heldBy));
+            return stop(heldMessage(fid, lock.heldBy));
         }
         token = lock.token;
     }
@@ -571,7 +570,7 @@ async function startFromPrompt(run) {
         ]);
         Object.assign(out, {
             parentFid: inputs.parent?.fid ?? "",
-            parentMonth: inputs.parent?.month ?? null,
+            parentMonth: inputs.parent?.month ?? "",
             parentPath: inputs.parent?.path ?? null,
             parentPromoted: inputs.parent?.promoted ?? null,
             auditPaths: inputs.auditPaths,
@@ -597,8 +596,6 @@ async function startFromPrompt(run) {
             }
             else if (openPr !== "none") {
                 prNumber = Number(openPr.replace(/^#/, ""));
-                if (!Number.isInteger(prNumber) || prNumber <= 0)
-                    throw new CommandError(EXIT.USAGE, "--open-pr must be a PR number or none");
             }
         }
         const route = resolveDebugStartRoute(ctx.cwd, { fid, month, promptText });
@@ -3960,7 +3957,7 @@ export const workflowsCommand = {
                 { name: "no-fetch", type: "boolean", help: "do not fetch origin dev first" },
             ],
             output: {
-                route: "go | ask | stop",
+                route: "go | ask | stop; null on a non-zero exit",
                 askKind: "ask: issue-ambiguous | issue-reference | branch-rename | branch-select",
                 question: "ask: the question to show the owner intact",
                 message: "stop: what to tell the owner",
@@ -4051,13 +4048,16 @@ export const workflowsCommand = {
                 const prompt = path.resolve(ctx.cwd, String(ctx.flags.promptFile));
                 if (!fs.existsSync(prompt))
                     throw new CommandError(EXIT_NO_INPUT, `--prompt-file ${prompt} does not exist`);
+                const openPr = str(ctx.flags.openPr);
+                if (openPr !== undefined && openPr !== "none" && !/^#?[1-9]\d*$/.test(openPr))
+                    throw new CommandError(EXIT.USAGE, "--open-pr must be a PR number or none");
                 const run = {
                     ctx,
                     workflow,
                     promptText: fs.readFileSync(prompt, "utf-8"),
                     out: startOutput(),
                     opened: false,
-                    log: (m) => ctx.log(m.startsWith("[bkit-") ? m : `[bkit-workflows] ${m}`),
+                    log: (m) => ctx.log(m),
                 };
                 let code;
                 try {
@@ -4075,6 +4075,8 @@ export const workflowsCommand = {
                     run.log(String(run.out.reason));
                     releaseStartLock(run);
                 }
+                if (code !== EXIT.OK)
+                    run.out.route = null;
                 ctx.emit(run.out);
                 return code;
             },
