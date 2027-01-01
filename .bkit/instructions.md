@@ -11559,6 +11559,7 @@ Finish, then re-run Step 12:
 Unproven planned tests asked once, or none left
 Open-PR probe ran before any push
 Open-PR probe ran
+**If** `PUBLISH` is not held → § After a compaction sub-steps 1-2 first.
 **If** `PUBLISH` = false → **Held close**.
 **Else** → **Publish close**.
 **Held close:** Run the blocks below, then sub-steps 11-12 and Gate 16. Sub-steps 1-10 are for a published run only.
@@ -11589,6 +11590,10 @@ Before `tests plan-check`, record the fix task `{N}`:
 Write the decisions through the engine. **If** an owner answer is left that step 5 did not record → one call naming each such question (`Q1` = the loop question on a loop pause, answered `Try again`, `Decide` or `Stop`; else the first item). **Else** → skip the call:
 **If** exit non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool, run `decisions answers` and show the owner's words beside each recorded option and fix task.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
+**If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
+**If** the command failed **or** `PUBLISH` is still not held → `PUBLISH` = false, and say so.
+Look for an open owner question, dropping `--token` or `--session-dir` when not held:
+**If** `openDecision` != null → the **Resume** rule's **Open decision** steps.
 Read the takeover group whose tests are not recorded yet:
 **If** `pending` != null → record the group's tests now:
 Hold `GROUP` as `TAKEOVER_RETURN`, then set `GROUP` = `pending.group`.

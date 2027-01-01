@@ -355,3 +355,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:04:58Z","noun":"ci","verb":"prose","flags":["glob"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:05:24Z","noun":"ci","verb":"prose","flags":["glob"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:21:15Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:30:21Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:46:47Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/2/1/comment","hash":"04dd017f3baf962851388a045304c57174f47721251f5df272cae7bb0e3b8e32","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8292003549","at":"2027-01-01T22:49:37Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-01T22:49:37Z","parentSha":"0a3ed38f86adf77faa82cd6593eb8d9708d26d16","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-plan-tasks-2-log.md"],"verdict":"PASS","attempt":1,"group":2,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
