@@ -8708,4 +8708,147 @@ describe("bkit workflows start — answered branches and issue replies", () => {
     expect(stateOf(s.dir).issue).toBeUndefined();
     expect(t.locks()).toEqual([]);
   });
+
+  /** Leaves the files of an MCP read of Linear or Jira issue `ENG-101` in the session folder. */
+  const mcpRead = (s: ReturnType<Repo["session"]>) => {
+    s.write("issue-description.md", "");
+    s.write("issue-comments.json", "[]");
+    s.write(
+      "issue-facts.json",
+      JSON.stringify({
+        title: "Title",
+        url: "https://linear.app/o/issue/ENG-101/title",
+        state: "Todo",
+        labels: [],
+        terminal: false,
+      }),
+    );
+  };
+
+  it.each([
+    { tracker: "linear", named: "fix/ENG-101", ref: "ENG-101", id: "ENG-101", own: "eng-101" },
+    { tracker: "jira", named: "fix/ENG-101", ref: "ENG-101", id: "ENG-101", own: "eng-101" },
+    { tracker: "github", named: "fix/ISSUE-101", ref: "#101", id: "101", own: "101" },
+  ] as const)(
+    "workflows start reads the $tracker issue from the picked branch, whatever its prefix",
+    async ({ tracker, named, ref, id, own }) => {
+      const fid = `${own}-export`;
+      const results: object[] = [];
+      // Jira reads a bare key only when its project is configured.
+      const config = {
+        tracker: {
+          default: tracker,
+          github: { project: false },
+          linear: { team: "ENG" },
+          jira: { project: "ENG" },
+        },
+        workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+      };
+      for (const workflow of ["ship", "debug"]) {
+        const cases = [
+          [`${named} fix/other`, "A"],
+          [`${named} fix/other`, "B"],
+          [`${ref} fix/one fix/other`, "B"],
+        ] as const;
+        for (const [words, reply] of cases) {
+          const t = withBranches([named, "fix/one", "fix/other"], {
+            tracker,
+            files: {
+              "package.json": JSON.stringify({ ...gatePackage, bkit: config }),
+              [`docs/plans/202607/logs/${fid}/note.md`]: "one\n",
+            },
+          });
+          const s = t.session(workflow, `/bkit-${workflow} ${words}`);
+          mcpRead(s);
+          expect((await s.start()).json).toMatchObject({ askKind: "branch-select" });
+          const r = await s.answer(reply);
+          const { namedBranch, issueId } = r.json;
+          const ownFeature = r.json.fid === fid;
+          results.push({ workflow, words, reply, code: r.code, namedBranch, issueId, ownFeature });
+        }
+      }
+      expect(results).toEqual(
+        ["ship", "debug"].flatMap((workflow) => [
+          {
+            workflow,
+            words: `${named} fix/other`,
+            reply: "A",
+            code: 0,
+            namedBranch: named,
+            issueId: id,
+            ownFeature: true,
+          },
+          {
+            workflow,
+            words: `${named} fix/other`,
+            reply: "B",
+            code: 0,
+            namedBranch: "fix/other",
+            issueId: "",
+            ownFeature: false,
+          },
+          {
+            workflow,
+            words: `${ref} fix/one fix/other`,
+            reply: "B",
+            code: 0,
+            namedBranch: "fix/other",
+            issueId: id,
+            ownFeature: true,
+          },
+        ]),
+      );
+    },
+  );
+
+  it("workflows start keeps a valid branch answer across an exit 80 and its re-run", async () => {
+    const t = withBranches(["feat/eng-101-a", "feat/eng-101-b"], { tracker: "linear" });
+    const s = t.session("ship", "/bkit-ship ENG-101 feat/eng-101-a feat/eng-101-b");
+    await s.start();
+    expect((await s.answer("B")).code).toBe(80);
+    mcpRead(s);
+
+    const go = await s.answer("B");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/eng-101-b" });
+  });
+
+  it("workflows start reads a new answer when an exit 80 came before the other issue's branch was refused", async () => {
+    const t = withBranches(["feat/eng-101-a", "feat/eng-102-b"], { tracker: "linear" });
+    const s = t.session("ship", "/bkit-ship ENG-101 feat/eng-101-a feat/eng-102-b");
+    await s.start();
+    expect((await s.answer("B")).code).toBe(80);
+    mcpRead(s);
+    const refused = await s.answer("B");
+    expect(refused.code, refused.err).toBe(3);
+    expect(stateOf(s.dir).branch).toBeUndefined();
+
+    const go = await s.answer("A");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/eng-101-a" });
+  });
+
+  it("workflows start reads a new answer when an exit 80 came before the worktree setup refused", async () => {
+    const t = withBranches(["feat/eng-101-export", "claude/fix-export"], {
+      tracker: "linear",
+      files: { "docs/plans/202607/logs/eng-101-export/note.md": "one\n" },
+    });
+    const wt = path.join(t.cwd, ".worktrees", "eng-101-export");
+    git(t.cwd, "worktree", "add", "-q", wt, "feat/eng-101-export");
+    const s = t.session("ship", "/bkit-ship ENG-101 claude/fix-export feat/eng-101-export");
+    await s.start();
+    expect((await s.answer("A")).code).toBe(80);
+    mcpRead(s);
+    const refused = await s.answer("A");
+    expect(refused.code, refused.err).toBe(3);
+    expect(refused.json.reason).toContain("claude/fix-export");
+    expect(stateOf(s.dir).branch).toBeUndefined();
+
+    const go = await s.answer("B");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "feat/eng-101-export" });
+  });
 });

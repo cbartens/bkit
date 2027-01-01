@@ -384,7 +384,7 @@ function featureText(cwd, promptText, branch) {
         .split(/\s+/)
         .filter((w) => !/\bfeat\//.test(w) && parsePromptBranches(cwd, w).status === "none")
         .join(" ");
-    return branch.startsWith("feat/") ? `${branch} ${rest}` : rest;
+    return `${branch} ${rest}`;
 }
 function releaseStartLock(run) {
     if (run.lock === undefined || run.opened)
@@ -477,20 +477,21 @@ async function startFromPrompt(run) {
         ["Name another branch", "reply with its name"],
     ], "branch"), [...candidates, ANOTHER_BRANCH, "stop"]);
     const answerFile = str(ctx.flags.answerFile);
-    let answered;
     if (answerFile !== undefined) {
         const abs = path.resolve(ctx.cwd, answerFile);
         if (!fs.existsSync(abs))
             throw new CommandError(EXIT_NO_INPUT, `--answer-file ${abs} does not exist`);
         const reply = fs.readFileSync(abs, "utf-8").trim();
         // With no question pending, a reply already read is not a correction.
-        answered = state.pendingAsk ?? (reply === state.reply ? undefined : state.unreadIssueAsk);
+        const answered = state.pendingAsk ?? (reply === state.reply ? undefined : state.unreadIssueAsk);
         if (answered !== undefined) {
             const answer = readAnswer(ctx.cwd, reply, answered, tracker);
             if (answer.stop)
                 return stop("");
-            if (answer.branch !== undefined)
+            if (answer.branch !== undefined) {
                 state.branch = answer.branch;
+                state.branchAsk = answered;
+            }
             // A new reply gives up the issue that could not be read.
             if (answered === state.unreadIssueAsk) {
                 delete state.issue;
@@ -509,8 +510,9 @@ async function startFromPrompt(run) {
     /** Drops the branch answer, so that the corrected name replies to the same question. */
     const dropBranch = () => {
         delete state.branch;
-        if (answered?.kind === "branch-select")
-            state.pendingAsk = answered;
+        if (state.branchAsk !== undefined)
+            state.pendingAsk = state.branchAsk;
+        delete state.branchAsk;
         save();
     };
     let issue = "";
@@ -627,8 +629,7 @@ async function startFromPrompt(run) {
     }
     if (found.kind === "invalid") {
         // The answered branch can name the feature of another issue.
-        if (answered?.kind === "branch-select")
-            dropBranch();
+        dropBranch();
         throw new CommandError(EXIT_START_SETUP, found.problem);
     }
     const { fid } = found;
@@ -741,7 +742,7 @@ async function startFromPrompt(run) {
             return stop(err.message);
         // The setup and the rebase number their refusals for their own verbs.
         if (err instanceof CommandError) {
-            if (err.code === EXIT_SETUP_REFUSED && answered?.kind === "branch-select")
+            if (err.code === EXIT_SETUP_REFUSED)
                 dropBranch();
             throw new CommandError(EXIT_START_SETUP, err.message);
         }
@@ -779,6 +780,7 @@ async function startFromPrompt(run) {
     });
     run.opened = true;
     state.opened = true;
+    delete state.branchAsk;
     save();
     const { file } = opened;
     Object.assign(out, {
