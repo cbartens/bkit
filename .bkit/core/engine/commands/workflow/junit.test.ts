@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { localLimit } from "../../../../../vitest.timeout-budget";
 import { LOCK_STATUS_FILE_ENV } from "../lib";
 import {
   appendTestSpan,
@@ -1081,7 +1082,8 @@ describe("runTestFile", () => {
       runner,
       [
         "#!/bin/sh",
-        `node -e 'setTimeout(() => {}, 3000)' &`,
+        // Far longer than the limit below, so only the group stop can end it in time.
+        `node -e 'setTimeout(() => {}, 60000)' &`,
         `echo $! > "${childPidFile}"`,
         "wait",
       ].join("\n"),
@@ -1103,7 +1105,8 @@ describe("runTestFile", () => {
     const timed = runTestFile(dir, "tests/slow.test.ts", log, {
       base,
       budgetS: 0,
-      timeoutMs: 300,
+      // Always spent in full: long enough for a busy machine to start the script and write the pid.
+      timeoutMs: localLimit(1_500),
     });
     expect(timed.timedOut).toBe(true);
     expect(timed.exitCode).toBe(124);
