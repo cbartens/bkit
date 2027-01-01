@@ -1752,6 +1752,21 @@ describe("bkit workflows start through the built CLI", () => {
       fid: CSV_FID,
       log: () => undefined,
     });
+    // A run row and a recent step row make the holder live: without a run it counts as abandoned.
+    const heldAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    fs.writeFileSync(
+      path.join(path.dirname(holder.path), "status.jsonl"),
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: heldAt },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-start-workflow",
+          status: "DONE",
+          at: heldAt,
+        },
+      ]),
+    );
     const designing = busy.session("design", "/bkit-design #101");
     const beforeBusy = gitState(busy.cwd);
     const lock = fs.readFileSync(holder.path, "utf-8");

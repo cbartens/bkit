@@ -1597,7 +1597,7 @@ Conventional Commits — `{type}({FID}): {summary}`.
 | Type | When |
 | --- | --- |
 | `docs` | Doc-only changes (handover, ship close-workflow on `dev`); abort summary commits |
-| `chore` | All per-step workflow commits (worktree-setup, summary, close-workflow, push-remediation attempt N / max, etc.) + pre-worktree carry-over |
+| `chore` | All per-step workflow commits (prepare-input, summary, close-workflow, push-remediation attempt N / max, etc.) + pre-worktree carry-over |
 | `feat` | Build implementation (PR title only) |
 
 ### CI / Vercel commit tags

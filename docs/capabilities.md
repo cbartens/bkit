@@ -128,7 +128,7 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>384 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>3198 symbols · 69 files"]
+    n_bkit_core_engine_commands["commands<br/>3199 symbols · 69 files"]
     n_bkit_core_engine_install["install<br/>550 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>307 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
@@ -304,7 +304,7 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_junit["junit<br/>49 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_ledgers["ledgers<br/>166 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_local_dev["local-dev<br/>23 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_locks["locks<br/>41 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_locks["locks<br/>42 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_loop_defs["loop-defs<br/>9 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_loops["loops<br/>8 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_open_decision["open-decision<br/>128 symbols · 1 files"]
@@ -404,11 +404,11 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_context -->|36| n_bkit_core_engine_commands_workflow_plan_blocks
   n_bkit_core_engine_commands_workflow_challenge -->|35| n_bkit_core_engine_commands_workflow_review_findings
   n_bkit_core_engine_commands_workflow_steps -->|35| n_bkit_core_engine_commands_workflow_review_findings
+  n_bkit_core_engine_commands_workflow_workflows -->|35| n_bkit_core_engine_commands_workflow_locks
   n_bkit_core_engine_commands_workflow_issues -->|34| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_status -->|34| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_branches -->|33| n_bkit_core_engine_commands_workflow_worktrees
   n_bkit_core_engine_commands_workflow_decisions -->|33| n_bkit_core_engine_commands_lib
-  n_bkit_core_engine_commands_workflow_workflows -->|33| n_bkit_core_engine_commands_workflow_locks
   n_bkit_core_engine_checks_tips_catalogue -->|32| n_bkit_core_engine_checks_tips_detect
   n_bkit_core_engine_commands_workflow_workflows -->|32| n_bkit_core_engine_commands_workflow_issues
   n_bkit_core_engine_commands_workflow_context -->|31| n_bkit_core_engine_commands_lib

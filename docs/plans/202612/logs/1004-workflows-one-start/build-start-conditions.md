@@ -13,48 +13,48 @@ New places:
 <!-- prettier-ignore -->
 | Old condition, question or stop | Workflows | Place now |
 | --- | --- | --- |
-| Resolve the binary, repo facts and session folder | All | `design:134` (bare `repo info`), `wf:643` (owner and repo), `wf:650` (branch) |
-| Fetch `origin/dev` first | All | `wf:636` (`--no-fetch` turns it off) |
+| Resolve the binary, repo facts and session folder | All | `design:134` (bare `repo info`), `wf:643` (owner and repo), `wf:649` (branch) |
+| Fetch `origin/dev` first | All | `wf:637` (`--no-fetch` turns it off) |
 | `BKIT_ADVISORY` non-null → emit it | All | `wf:659`, emitted by `design:154` |
 | Write the session prompt verbatim to `prompt.md` | All | `design:139` |
 | Hold the tracker team, project and site | All | `wf:663`, `design` held lines |
 | Prompt names several issues → `Q1 — Issue` question, no status row, wait, re-read the answer file | All | `wf:745` (question), `wf:710` (answer), `design:157` |
-| `Stop` answer → stop, never the Failure Path | All | `wf:719`, `design:158` |
+| `Stop` answer → stop, never the Failure Path | All | `wf:720`, `design:158` |
 | Nobody can be asked → the run stops | All | `wf:678` |
 | Tracker not wired → log it and build the input from the prompt alone | All | `wf:738` |
 | `ISSUE_ID` empty → recover it from the named FID or the branch suffix | All | `wf:763` |
-| Branch and issue both absent → run issue-less, never create an issue | All | `wf:866`-`wf:871` |
+| Branch and issue both absent → run issue-less, never create an issue | All | `wf:867`-`wf:872` |
 | Branch suffix is not a slug → `Action needed — Branch name` | All | `wf:772` |
 | Any other recovery exit → Failure Path | All | `wf` error handler (exit 3), `design:159` |
-| No-issue warning once the FID is held | All | `wf:870`, `design:80` |
-| Fetch the issue; skip when `ISSUE_ID` is empty | All | `wf:804`-`wf:806` |
-| Issue read exits 80 → tracker MCP read into the session files | All | `wf:808` (`mcpStep` = `issue-fetch`), `design:146` |
-| Blocker check; open blocker → Failure Path; skip when issue-less | build | `wf:820`-`wf:834` (exit 14), `build:469` |
-| Blocker read exits 80 → tracker MCP read | build | `wf:825` (`mcpStep` = `blocked-by`), `build:454` |
-| Resolve the FID, never from a leftover lock or the newest bucket | All | `wf:838` |
-| Several logged FIDs → Failure Path naming `fids` | All | `wf:846`-`wf:849` (exit 4), `design:159` |
-| Bare number → `Action needed — Issue reference`, re-read the answer file | All | `wf:851`-`wf:855` |
-| No free FID or invalid FID → Failure Path | All | `wf:858`-`wf:863` |
-| Take the workflow lock; live holder → tell the owner and stop with no label, comment or row | All | `wf:876`-`wf:881`, `design:158` |
+| No-issue warning once the FID is held | All | `wf:871`, `design:80` |
+| Fetch the issue; skip when `ISSUE_ID` is empty | All | `wf:805`-`wf:807` |
+| Issue read exits 80 → tracker MCP read into the session files | All | `wf:809` (`mcpStep` = `issue-fetch`), `design:146` |
+| Blocker check; open blocker → Failure Path; skip when issue-less | build | `wf:821`-`wf:835` (exit 14), `build:469` |
+| Blocker read exits 80 → tracker MCP read | build | `wf:826` (`mcpStep` = `blocked-by`), `build:454` |
+| Resolve the FID, never from a leftover lock or the newest bucket | All | `wf:839` |
+| Several logged FIDs → Failure Path naming `fids` | All | `wf:847`-`wf:850` (exit 4), `design:159` |
+| Bare number → `Action needed — Issue reference`, re-read the answer file | All | `wf:852`-`wf:856` |
+| No free FID or invalid FID → Failure Path | All | `wf:859`-`wf:864` |
+| Take the workflow lock; live holder → tell the owner and stop with no label, comment or row | All | `wf:877`-`wf:881`, `design:158` |
 | Lock error with no route → Failure Path | All | error handler (exit 3), `design:159` |
-| Long-branch advisory | build | `wf:665`, `build:464` |
-| Plan task caps | plan, build | `wf:664`, held lines |
+| Long-branch advisory | build | `wf:666`, `build:464` |
+| Plan task caps | plan, build | `wf:665`, held lines |
 | Parent design, workstreams and audit paths; no parent → `PARENT_FID` empty | plan | `wf:891` onwards, held line at `plan` Step 1 |
 | Named branch: ambiguous or missing → `Q1 — Branch` with candidates, `Name another branch` and `Stop` | debug | `wf:779`-`wf:792` (`askBranch`), `debug:269` |
 | A letter reply means that option | All asks | `wf:715`-`wf:722` |
-| Named branch that does not exist stops a ship | ship | `wf:791` |
+| Named branch that does not exist stops a ship | ship | `wf:792` |
 | `BRANCH` on `dev` or `main` → push mode LOCAL; else find the open PR | debug | `wf:909`-`wf:924` |
 | PR probe exits 80 → `list_pull_requests` | debug | `wf:913`-`wf:917` (`mcpStep` = `prs-probe`), `debug:258` |
-| Attempt, mode, budget, repro and gates; a resume keeps its attempt | debug | `wf:927` (`resolveDebugStartRoute`) |
-| Detect the runtime worktrees mode | ship | `wf:940` |
-| Repo preflight (advisory) | ship | `wf:941`-`wf:944` |
-| Commit dirty core ledgers before the worktree, never push | design, plan, build | `wf:947` |
+| Attempt, mode, budget, repro and gates; a resume keeps its attempt | debug | `wf:925` (`resolveDebugStartRoute`) |
+| Detect the runtime worktrees mode | ship | `wf:938` |
+| Repo preflight (advisory) | ship | `wf:939`-`wf:943` |
+| Commit dirty core ledgers before the worktree, never push | design, plan, build | `wf:945` |
 | Dirty or unpushed primary checkout is not a blocker; never stash or clean; branch off `origin/dev` | All | `worktrees.ts:2796` (`setupWorktreeForWorkflow`), which stashes and cleans nothing; `.agents/rules.md` § Destructive git |
-| Create, resume or adopt the worktree | All | `wf:955` |
-| Rebase conflict (exit 3) → rebase, then set up again; else Failure Path | All but ship | `wf:956`-`wf:974` |
-| Ship of `dev` or `main` → print the refusal, release the lock, stop; line 1 is the no-issue warning | ship | `wf:977`-`wf:983`, `ship:176`, `ship:181` |
+| Create, resume or adopt the worktree | All | `wf:953` |
+| Rebase conflict (exit 3) → rebase, then set up again; else Failure Path | All but ship | `wf:954`-`wf:973` |
+| Ship of `dev` or `main` → print the refusal, release the lock, stop; line 1 is the no-issue warning | ship | `wf:975`-`wf:981`, `ship:176`, `ship:181` |
 | `branchWarning` non-null → emit it | ship | `ship:175` |
-| Any other setup exit → Failure Path | All | `wf:986` |
+| Any other setup exit → Failure Path | All | `wf:983`, `wf:986` |
 | Open the run in the worktree | All | `wf:1007` (`openRun`) |
 | Create the outbox | All | `wf:1029` |
 | Record and assert the runtime row | All | `wf:1031`-`wf:1040` |

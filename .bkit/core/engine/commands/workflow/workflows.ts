@@ -191,6 +191,7 @@ import {
   EXIT_REMOVE_FAILED,
   EXIT_SPLIT_BUCKET,
   busyMessage,
+  heldMessage,
   monthBuckets,
   tryAcquireWorkflowLock,
   readHolder,
@@ -876,9 +877,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     const lock = tryAcquireWorkflowLock({ cwd: ctx.cwd, workflow, fid, month, log });
     if ("heldBy" in lock) {
       Object.assign(out, { fid, month, heldBy: lock.heldBy });
-      const message = busyMessage(fid, lock.heldBy);
-      log(message);
-      return stop(message);
+      log(busyMessage(fid, lock.heldBy));
+      return stop(heldMessage(fid, lock.heldBy));
     }
     token = lock.token;
   }
@@ -895,7 +895,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     ]);
     Object.assign(out, {
       parentFid: inputs.parent?.fid ?? "",
-      parentMonth: inputs.parent?.month ?? null,
+      parentMonth: inputs.parent?.month ?? "",
       parentPath: inputs.parent?.path ?? null,
       parentPromoted: inputs.parent?.promoted ?? null,
       auditPaths: inputs.auditPaths,
@@ -920,8 +920,6 @@ async function startFromPrompt(run: StartRun): Promise<number> {
         prNumber = probe.pr?.number ?? null;
       } else if (openPr !== "none") {
         prNumber = Number(openPr.replace(/^#/, ""));
-        if (!Number.isInteger(prNumber) || prNumber <= 0)
-          throw new CommandError(EXIT.USAGE, "--open-pr must be a PR number or none");
       }
     }
     const route = resolveDebugStartRoute(ctx.cwd, { fid, month, promptText });
@@ -981,6 +979,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       /^refusing to ship (dev|main)\b/.test(err.message)
     )
       return stop(err.message);
+    // The setup and the rebase number their refusals for their own verbs.
+    if (err instanceof CommandError) throw new CommandError(EXIT_START_SETUP, err.message);
     throw err;
   }
   if (setup.code !== EXIT.OK || setup.out === null)
@@ -4802,7 +4802,7 @@ export const workflowsCommand: CommandSpec = {
         { name: "no-fetch", type: "boolean", help: "do not fetch origin dev first" },
       ],
       output: {
-        route: "go | ask | stop",
+        route: "go | ask | stop; null on a non-zero exit",
         askKind: "ask: issue-ambiguous | issue-reference | branch-rename | branch-select",
         question: "ask: the question to show the owner intact",
         message: "stop: what to tell the owner",
@@ -4895,13 +4895,16 @@ export const workflowsCommand: CommandSpec = {
         const prompt = path.resolve(ctx.cwd, String(ctx.flags.promptFile));
         if (!fs.existsSync(prompt))
           throw new CommandError(EXIT_NO_INPUT, `--prompt-file ${prompt} does not exist`);
+        const openPr = str(ctx.flags.openPr);
+        if (openPr !== undefined && openPr !== "none" && !/^#?[1-9]\d*$/.test(openPr))
+          throw new CommandError(EXIT.USAGE, "--open-pr must be a PR number or none");
         const run: StartRun = {
           ctx,
           workflow,
           promptText: fs.readFileSync(prompt, "utf-8"),
           out: startOutput(),
           opened: false,
-          log: (m) => ctx.log(m.startsWith("[bkit-") ? m : `[bkit-workflows] ${m}`),
+          log: (m) => ctx.log(m),
         };
         let code: number;
         try {
@@ -4917,6 +4920,7 @@ export const workflowsCommand: CommandSpec = {
           run.log(String(run.out.reason));
           releaseStartLock(run);
         }
+        if (code !== EXIT.OK) run.out.route = null;
         ctx.emit(run.out);
         return code;
       },

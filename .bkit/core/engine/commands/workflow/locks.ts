@@ -337,6 +337,10 @@ export interface WorkflowLockBusy {
 export const busyMessage = (fid: string, by: LockHeldBy) =>
   `workflow already running for ${fid} (workflow=${by.workflow ?? "?"}, ${by.idleSeconds === null ? "just started" : `idle ${by.idleSeconds}s`})`;
 
+/** The line for the owner when a live run keeps the lock. */
+export const heldMessage = (fid: string, by: LockHeldBy) =>
+  `${by.workflow ?? "another run"} has held ${fid} since ${by.since ?? "an unknown time"} and last stepped at ${by.lastStepAt ?? "no step yet"}. Nothing changed; this run can start again once that run ends or has been idle ${WORKFLOW_LOCK_IDLE_S / 60} minutes.`;
+
 /**
  * Take the feature's workflow lock, reclaiming an idle holder's. A holder still
  * stepping keeps its lock, and the result names it in `heldBy`.
@@ -490,8 +494,7 @@ export const locksCommand: CommandSpec = {
           log: ctx.log,
         });
         if ("heldBy" in lock) {
-          const by = lock.heldBy;
-          const message = `${by.workflow ?? "another run"} has held ${fid} since ${by.since ?? "an unknown time"} and last stepped at ${by.lastStepAt ?? "no step yet"}. Nothing changed; this run can start again once that run ends or has been idle ${WORKFLOW_LOCK_IDLE_S / 60} minutes.`;
+          const message = heldMessage(fid, lock.heldBy);
           ctx.emit({ kind, ...lock, token: null, reclaimed: null, route: "stop", message });
           ctx.log(busyMessage(fid, lock.heldBy));
           return EXIT_LOCK_BUSY;

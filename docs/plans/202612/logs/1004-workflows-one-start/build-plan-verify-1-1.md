@@ -1,0 +1,76 @@
+Verdict: CONCERNS
+Failures: 19
+Fixable: true
+Tasks: none
+Loosened: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes design across go ask and stop with held values and start comment`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes plan across go ask and stop with parent design audits and workstreams`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes build across go ask and stop and exits 14 on open blockers`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start logs bkit-workflows diagnostics omits null behindDev advisories and recovers from corrupt start-state`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start emits noIssueWarning on issue-less wired runs and skips tracker work under none`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start exits 4 exclusively with logged fids on EXIT_SEVERAL maps detached errors to 3 and reuses freeFid`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes debug across go ask and stop for branch selection and start modes`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes ship across go ask and stop creates outbox sets branch to shipBranch and releases lock on dev`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start releases the lock before the run opens and keeps it with its token after`, `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start resumes the open run and prints the step to continue at`, `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `workflows start exits 0 with route stop without mutating git or leaving a lock when ship targets dev or lock is held`, `.bkit/core/engine/audits/workflows/workflow-lock-snippet.integration.test.ts` `extracted Step 1 workflows start lines resolve issue FIDs acquire locks and stop on live holders`
+
+<!-- verdict:end -->
+
+# Plan Verification
+
+## Scope
+
+`Group 1`
+
+## Groups Verified
+
+None
+
+## Integration Gaps
+
+None
+
+## Previously Attempted
+
+None
+
+## Notes
+
+The one-call start works, and the five workflows use it. No task is complete yet: 11 planned tests are red because of the tests themselves, one planned test is flaky, and seven smaller code or doc gaps remain. All can be fixed without a new choice.
+
+**Checks run at `6ac72ccad`, tests through the wrapper (`pnpm bkit:test:file`)**
+
+<!-- prettier-ignore -->
+| Check | Result |
+| --- | --- |
+| 34 unit test files named by the tasks, `worktrees.test.ts` and `ledgers.test.ts` among them | 3437 of 3437 pass |
+| `workflows.test.ts` | 242 pass, 9 fail: the 9 tests the audit names |
+| 8 integration test files | 258 pass, 2 fail (the 2 the audit names), 5 skipped (the zsh cases) |
+| `bkit-check-dist.mjs --ref=HEAD`, `pnpm bkit:graph:check`, `pnpm bkit:text:ceiling check`, `instructions.ts`, `node dist/cli.js check` | exit 0 |
+| Searches and condition-line counts in Task 4's `DONE WHEN` | as asked |
+
+- **Diff read:** The supplied diff says partial diff coverage. The rest was read with `git diff 484b6f278..HEAD`; `dist/` and the rendered copies were covered by the checks above, not read line by line.
+- **The stop on a live lock works:** The rewritten tests `refuses when the lock is live, writing no row` and `--lock-held checks the lock is ours` give the holder a step row, get `route: "stop"` and pass. This supports the view that the shared helper is at fault, not the engine.
+- **Start conditions record:** No gate, question, approval or stop is lost. About 55 of its line references were sampled and point at the named code; `design:134` is one line off. Of its two named differences, the label one matches the code. The lock one is accurate, but the old text had the same gap. One loss it does not name is the wording of the live-lock stop (Task 1).
+- **Changed existing tests:** Their assertions are kept or moved to the engine, except where they state the old behaviour. Renamed tests only swap an old step name, step number or key count. In `hosts.test.ts` two tests became one that covers all five workflows, where the plan asked for two renames. The `MERGED_ON_ENTRY` change in `status-holes.ts` is what the plan describes.
+- **Sensitive files:** They changed as the plan's approved list says. `bkit-text-ceiling.json` only lowers `workflows.ceiling`, with no `reason` change.
+- **Files the plan does not name:** `vitest.workflows-start-fixture.ts`, `vitest.workflows-fixture.ts`, `summary.test.ts`, `tracker.ts` and the `busyMessage` export in `locks.ts` are all used by the change.
+- **Audit report:** `Unproven` is 0, and it has no `Taken over`, `Already landed` or `Updated tests` section.
+- **`build-decision-1-1.md`:** It records the plan review as `Accept` by the manager (assumed, not the owner's acceptance) and accepts no gap, so none was waived on it. The sensitive-file changes rest on the owner's approval quoted in the plan ("Q58 A").
+- **Outside the plan's files, now out of date:** `docs/deployments.md` lines 670 and 679 name the `worktree-setup` commit, `.bkit/core/.bkit/README.md` line 26 calls Step 2 "worktree", and comments in `status-holes.ts` (line 1217) and `comply.ts` (line 134) use old step names. Best corrected in the same doc pass.
+- **Proposal, not a gap:** Count a fresh `workflow-started` row as a sign of life in `locks.ts`. Until a run records its first step, a second start can take its lock.
+- **Side effects of the checks:** `node dist/cli.js check` rewrote `.bkit/advisories.md`, and the graph check refreshed the ignored `docs/graphify-out/`. `git status` lists neither.
+
+## Identified Gaps Log
+
+19 gaps: 12 wrong planned tests, 7 code or doc gaps.
+
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes design across go ask and stop with held values and start comment` — test-wrong: it reads `route: "stop"` for a lock that the helper `otherRunHolds` takes without a status row, which `locks.ts` `liveReason` counts as abandoned; the helper should also write a fresh `workflow-started` row and a recent `step-done` row (whole seconds) for the holder. Keep: `route: "stop"`, a non-empty `message`, `heldBy`, the lock file unchanged, no label or comment write; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes plan across go ask and stop with parent design audits and workstreams` — test-wrong: same helper `otherRunHolds`, same correction (a holder with a fresh run row and a recent step row). Keep: the stop with `message` and `heldBy`, the lock unchanged, and the go, bare-number ask, parent, audit and workstream cases; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes build across go ask and stop and exits 14 on open blockers` — test-wrong: same helper `otherRunHolds`, same correction. Keep: the stop with `message` and `heldBy`, the lock unchanged, exit 14 with `blockers` and no lock left; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start logs bkit-workflows diagnostics omits null behindDev advisories and recovers from corrupt start-state` — test-wrong: same helper `otherRunHolds`, same correction. Keep: the `[bkit-workflows]` stderr lines, the busy-lock line among them, no "null" in an advisory, and the recovery from a corrupt `start-state.json`; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start emits noIssueWarning on issue-less wired runs and skips tracker work under none` — test-wrong: it expects the FID `add-csv-export`, but on branch `dev` the rule in `fids.ts` names an issue-less run `dev-add-csv-export`; it should expect that name, and `fids.ts` stays as it is. Keep: `route: "go"`, `issueId: ""`, the warning both in its own field and in `advisories`, no issue call, and no warning under `none` — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start exits 4 exclusively with logged fids on EXIT_SEVERAL maps detached errors to 3 and reuses freeFid` — test-wrong: it logs the finished run under `add-csv-export` and expects `add-csv-export-b`; it should log it under `dev-add-csv-export` and expect `dev-add-csv-export-b`, with `fids.ts` as it is. Keep: exit 4 only with non-empty `fids`, exit 3 on a detached HEAD, and the free suffix through `freeFid` — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.ts` — `parentMonth` is `null` when a plan has no parent design (`parentMonth: inputs.parent?.month ?? null`), while the plan's output contract says `""` when none, as `parentFid` already does — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.ts` — the live-lock stop prints only "workflow already running for X (workflow=Y, idle Ns)". The owner text of `locks acquire` (`locks.ts:494`: held since when, last step, "Nothing changed; this run can start again once that run ends or has been idle 30 minutes") is lost, although `.bkit/core/.bkit/workflows.md` § Locks says the stop tells the owner who holds the feature and since when. Print that text as `message`; `build-start-conditions.md` does not name the change — Fixable: true
+TASK 1: `.bkit/core/engine/commands/workflow/workflows.ts` — `run.log` adds `[bkit-workflows]` in front of a line that `ctx.log` tags again, so stderr shows `[bkit-workflows] [bkit-workflows] Tracker not wired — proceeding without issue ID.` (seen with `dist/cli.js`); the plan and `docs/observability.md` name one prefix — Fixable: true
+TASK 2: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes debug across go ask and stop for branch selection and start modes` — test-wrong: same helper `otherRunHolds`, same correction (a holder with a fresh run row and a recent step row). Keep: the stop with `message` and `heldBy`, the lock unchanged, the branch question and the start modes; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 2: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes ship across go ask and stop creates outbox sets branch to shipBranch and releases lock on dev` — test-wrong: same helper `otherRunHolds`, same correction. Keep: the stop with `message` and `heldBy`, the lock unchanged, the outbox, `branch` = `shipBranch`, and the lock released on `dev` and `main`; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 2: `.bkit/core/engine/commands/workflow/workflows.ts` — an invalid `--open-pr` value leaves the lock behind. The value is checked after the lock is taken, and the verb rethrows a usage error before `releaseStartLock`. Run with `dist/cli.js` on a feature branch: `--open-pr=abc` exits 2, prints no `fid` or `lockToken`, and `docs/plans/{YYYYMM}/logs/{FID}/.lock` stays. `DONE WHEN` asks for the release on any post-lock fatal error. Check the flag before the lock, or release on this path, with a test — Fixable: true
+TASK 3: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start releases the lock before the run opens and keeps it with its token after` — test-wrong: a plain file at `bkit-outbox/{fid}` already stops `worktrees setup`, which writes its ownership mark there, so the failure comes before `openRun` and the released lock is right; it should make a part after `openRun` fail (for example the runtime record). Keep: exit 3, printed `fid`, `worktreePath` and `file` with a `workflow-started` row, one lock holding the printed `lockToken`, and the before-open and lost-lock cases unchanged — Fixable: true
+TASK 3: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start resumes the open run and prints the step to continue at` — test-wrong: flaky, it writes its step row with `new Date().toISOString()` (line 7773), and `fold` sorts `at` as text, so a millisecond time in the same second sorts before the engine's whole-second `workflow-started` row; it should write whole seconds, not earlier than the run's start, as the helper `stepped` in the same file does. Keep: one `workflow-started` row, `resumed: true`, the same token, `resume.number` 3 then 4, and `resume` equal to `status resume` — Fixable: true
+TASK 4: `.bkit/core/engine/commands/workflow/workflows.ts` and Step 1 of `.bkit/core/workflows/bkit-{design,plan,build,debug,ship}.md` — a failed start prints `route: go` with its non-zero exit (`startOutput` begins at `go`; seen on exit 3 with `dist/cli.js`), and Step 1 routes on `route` = `go` first and on a non-zero exit last, so a run stopped by exit 3, 4 or 14 reads as `go`. The plan gives `route` only on exit 0, and `.bkit/core/.bkit/workflows.md` § Locks says an error exit prints no `route`. Print `route: null` on every non-zero exit, with a test. `DONE WHEN` also names `workflows.test.ts`, which stays red until the tests above are corrected — Fixable: true
+TASK 5: `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `workflows start exits 0 with route stop without mutating git or leaving a lock when ship targets dev or lock is held` — test-wrong: its holder takes the lock with no status row, which counts as abandoned; the holder should have a fresh run row and a recent step row. Keep: exit 0, `route: "stop"`, a non-empty `message`, the lock content and the git state unchanged, and the ship-on-`dev` half; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 5: `.bkit/core/engine/audits/workflows/workflow-lock-snippet.integration.test.ts` `extracted Step 1 workflows start lines resolve issue FIDs acquire locks and stop on live holders` — test-wrong: it starts a second session before the first run has a step row, while the workflow records `{phase}-start-workflow` straight after the start; it should record that step first. Its Jira case names `AB1-12` with no `bkit.tracker.jira.project` in the fixture, so it should set that project. Keep: the stop on a live holder with the lock unchanged, all five phases, `#68` against `#680`, exit 4, the minted title FID, and the Linear and Jira keys; the case must fail when a live run holds the lock and the start says `go` — Fixable: true
+TASK 5: `.bkit/core/.bkit/workflows.md` line 1600 (and its copy `.bkit/workflows.md`) still lists the commit name `worktree-setup`, which the task told it to correct, and `docs/testing.md` line 890 still says "canonical 11 step keys" for `ship-invariants.test.ts`, which now checks 10 — Fixable: true
+TASK 5: `docs/decisions.jsonl` — the update of `test-suite-guard-reasons` is not written. The ledger writer refused it to the code agent, and nobody is to write it around that refusal. The choice itself is made (`1004-step-2-names-match-its-title` is ACTIVE), so a permitted writer, such as `bkit-utility-update-decisions`, can append it — Fixable: true

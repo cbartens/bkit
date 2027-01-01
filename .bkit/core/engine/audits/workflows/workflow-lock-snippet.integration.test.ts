@@ -12,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gatePackage } from "../../../../../vitest.gate-fixture";
 import { startRepo } from "../../../../../vitest.workflows-start-fixture";
 import { substituteWorkflow } from "../../render/trackers";
 import { getWorkflowsRoot } from "../../shared/package-roots";
@@ -236,6 +237,33 @@ describe("Step 1 workflows start, run as each workflow writes it", () => {
     };
   }
 
+  /** The step each workflow records straight after its start, which keeps its lock live. */
+  function recordStartStep(phase: Phase, worktree: string, file: string) {
+    const res = spawnSync(
+      "node",
+      [
+        BKIT_BIN,
+        "steps",
+        "done",
+        `--workflow=${phase}`,
+        `--step=${phase}-start-workflow`,
+        `--file=${file}`,
+        "--commit=none",
+      ],
+      { cwd: worktree, encoding: "utf-8" },
+    );
+    expect(res.status, `${phase}: ${res.stderr}`).toBe(0);
+  }
+
+  /** A jira key is read from a prompt only when it carries the configured project. */
+  const jiraPackage = JSON.stringify({
+    ...gatePackage,
+    bkit: {
+      tracker: { default: "jira", jira: { project: "AB1" } },
+      workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+    },
+  });
+
   const logFile = (month: string, fid: string) => `docs/plans/${month}/logs/${fid}/note.md`;
 
   /** The facts an MCP read leaves in the session folder for a keyed tracker. */
@@ -274,6 +302,8 @@ describe("Step 1 workflows start, run as each workflow writes it", () => {
     const held = fs.readFileSync(lock, "utf-8");
     expect(held, phase).toContain(first.json.lockToken);
 
+    recordStartStep(phase, first.json.worktreePath, first.json.file);
+
     const second = start(logged, phase, `/bkit-${phase} #68`);
     expect(second.code, `${phase}: ${second.err}`).toBe(0);
     expect(second.json.route, phase).toBe("stop");
@@ -302,7 +332,13 @@ describe("Step 1 workflows start, run as each workflow writes it", () => {
       { tracker: "linear", key: "ENG-12", fid: "eng-12-linear-feature" },
       { tracker: "jira", key: "AB1-12", fid: "ab1-12-jira-feature" },
     ] as const) {
-      const keyed = startRepo({ tracker, files: { [logFile(MONTH, fid)]: `${key}\n` } });
+      const keyed = startRepo({
+        tracker,
+        files: {
+          [logFile(MONTH, fid)]: `${key}\n`,
+          ...(tracker === "jira" ? { "package.json": jiraPackage } : {}),
+        },
+      });
       seedBranch(keyed, phase, fid);
       const found = start(keyed, phase, `/bkit-${phase} ${key}`, keyedFacts(key));
       expect(found.code, `${phase}/${tracker}: ${found.err}`).toBe(0);
