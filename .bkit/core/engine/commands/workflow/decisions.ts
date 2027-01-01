@@ -973,12 +973,13 @@ function answerRerun(file: string, cwd: string): void {
       EXIT.USAGE,
       `${name} has undecided questions besides the loop question: ${undecided.join(", ")}`,
     );
+  const by = managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager";
   answerRow(
     file,
     cwd,
     1,
-    `Try again — the owner resumed the run, so the gate runs again first (${today()})`,
-    managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager",
+    `Try again — the ${by} resumed the run, so the gate runs again first (${today()})`,
+    by,
     { why: "rerun" },
   );
 }
