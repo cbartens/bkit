@@ -7074,9 +7074,22 @@ describe("artifactLinks", () => {
   });
 });
 
-/** The one lock a run of `workflow` on `fid` holds before the session under test starts. */
-const otherRunHolds = (cwd: string, workflow: string, fid: string) =>
-  acquireWorkflowLock({ cwd, workflow, fid, log: () => undefined });
+/**
+ * The one lock a live run of `workflow` on `fid` holds before the session under test starts. The
+ * run row and the recent step row make it live: a lock with no run counts as abandoned.
+ */
+const otherRunHolds = (cwd: string, workflow: string, fid: string) => {
+  const holder = acquireWorkflowLock({ cwd, workflow, fid, log: () => undefined });
+  const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  fs.writeFileSync(
+    path.join(path.dirname(holder.path), "status.jsonl"),
+    jsonl([
+      { type: "workflow-started", workflow, at },
+      { type: "step-done", workflow, step: `${workflow}-start-workflow`, status: "DONE", at },
+    ]),
+  );
+  return holder;
+};
 
 const posts = (calls: string[], what: "comments" | "labels") =>
   calls.filter((c) => new RegExp(`issues/\\d+/${what}.*--method POST`).test(c));
@@ -7258,7 +7271,7 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     const wired = startRepo();
     const a = await wired.session("design", "/bkit-design add csv export").start("--post");
     expect(a.code, a.err).toBe(0);
-    expect(a.json).toMatchObject({ route: "go", issueId: "", fid: "add-csv-export" });
+    expect(a.json).toMatchObject({ route: "go", issueId: "", fid: "dev-add-csv-export" });
     expect(a.json.noIssueWarning).toEqual(expect.any(String));
     expect(a.json.noIssueWarning).not.toBe("");
     expect(a.json.advisories).toContain(a.json.noIssueWarning);
@@ -7299,7 +7312,7 @@ describe("bkit workflows start from the session prompt: design, plan and build",
 
     const used = startRepo({
       files: {
-        "docs/plans/202607/logs/add-csv-export/status.jsonl": jsonl([
+        "docs/plans/202607/logs/dev-add-csv-export/status.jsonl": jsonl([
           { type: "workflow-started", workflow: "design", at: "2026-07-01T00:00:00Z" },
           { type: "workflow-done", workflow: "design", at: "2026-07-01T01:00:00Z" },
         ]),
@@ -7307,7 +7320,7 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     });
     const next = await used.session("design", "/bkit-design add csv export").start();
     expect(next.code, next.err).toBe(0);
-    expect(next.json).toMatchObject({ route: "go", fid: "add-csv-export-b" });
+    expect(next.json).toMatchObject({ route: "go", fid: "dev-add-csv-export-b" });
   });
 
   it("workflows start exits 80 with mcpStep on unavailable tracker reads and resumes from session files with add labels", async () => {
@@ -7710,9 +7723,28 @@ describe("bkit workflows start prepares the worktree and opens the run", () => {
     expect(setup.code, setup.err).toBe(3);
     expect(before.locks()).toEqual([]);
 
-    // The outbox folder is made after the run opened: a file in its place fails that part.
+    // The runtime record is written after the run opened. `gh auth status`, which it probes, makes
+    // the status log read-only once the run is in it, so that write fails.
     const after = startRepo();
-    write(after.cwd, `.git/bkit-outbox/${CSV_FID}`, "not a folder\n");
+    const statusLog = path.join(
+      after.cwd,
+      ".worktrees",
+      CSV_FID,
+      "docs",
+      "plans",
+      thisMonth(),
+      "logs",
+      CSV_FID,
+      "status.jsonl",
+    );
+    const shim = path.join(after.cwd, ".git", "shim");
+    write(
+      after.cwd,
+      ".git/shim/gh",
+      `#!/bin/sh\n[ "$1" = auth ] && [ -s "${statusLog}" ] && chmod 444 "${statusLog}"\nPATH="${process.env.PATH}" exec gh "$@"\n`,
+    );
+    fs.chmodSync(path.join(shim, "gh"), 0o755);
+    vi.stubEnv("PATH", `${shim}${path.delimiter}${String(process.env.PATH)}`);
     const opened = await after.session("design", "/bkit-design #101").start();
     expect(opened.code, opened.err).toBe(3);
     const wt = path.join(after.cwd, ".worktrees", CSV_FID);
@@ -7770,7 +7802,8 @@ describe("bkit workflows start prepares the worktree and opens the run", () => {
           workflow: "design",
           step: "design-grill",
           status: "DONE",
-          at: new Date().toISOString(),
+          // Whole seconds, as the engine writes them, so the row sorts after the run's start row.
+          at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
           parentSha: git(first.json.worktreePath, "rev-parse", "HEAD"),
           artifacts: [],
         },

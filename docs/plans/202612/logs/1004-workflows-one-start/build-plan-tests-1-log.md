@@ -44,3 +44,22 @@ WROTE — TASK 5: `.bkit/core/engine/commands/workflow/workflows.integration.tes
 WROTE — TASK 5: `.bkit/core/engine/audits/workflows/workflow-lock-snippet.integration.test.ts` `extracted Step 1 workflows start lines resolve issue FIDs acquire locks and stop on live holders`
 SOURCE — TASK 5: issue-facts.json file name and folder from .bkit/core/engine/commands/workflow/issues.ts:794
 SOURCE — TASK 5: issue facts fields title, url, state, labels, terminal from .bkit/core/engine/commands/workflow/tracker.ts:883
+SKILL — read: `.agents/skills/node/SKILL.md`
+SKILL — read: `.agents/skills/node/rules/testing.md`
+SKILL — read: `.agents/skills/vitest/SKILL.md`
+SOURCE — TASK 1: lock holder liveness (IN_PROGRESS run with a recent step row) from .bkit/core/engine/commands/workflow/locks.ts:263
+SOURCE — TASK 3: runtime record write after openRun from .bkit/core/engine/commands/workflow/runtime.ts:325
+SOURCE — TASK 5: start step record command from .bkit/core/workflows/bkit-design.md:175
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes design across go ask and stop with held values and start comment`
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes plan across go ask and stop with parent design audits and workstreams`
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes build across go ask and stop and exits 14 on open blockers`
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start logs bkit-workflows diagnostics omits null behindDev advisories and recovers from corrupt start-state`
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start emits noIssueWarning on issue-less wired runs and skips tracker work under none`
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start exits 4 exclusively with logged fids on EXIT_SEVERAL maps detached errors to 3 and reuses freeFid`
+WROTE — TASK 2: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes debug across go ask and stop for branch selection and start modes`
+WROTE — TASK 2: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start routes ship across go ask and stop creates outbox sets branch to shipBranch and releases lock on dev`
+WROTE — TASK 3: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start releases the lock before the run opens and keeps it with its token after`
+WROTE — TASK 3: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start resumes the open run and prints the step to continue at`
+WROTE — TASK 5: `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `workflows start exits 0 with route stop without mutating git or leaving a lock when ship targets dev or lock is held`
+WROTE — TASK 5: `.bkit/core/engine/audits/workflows/workflow-lock-snippet.integration.test.ts` `extracted Step 1 workflows start lines resolve issue FIDs acquire locks and stop on live holders`
+Restore check (verify attempt 1): the three files pass through `pnpm bkit:test:file` (251, 25, and 48 with 5 zsh skips). With each holder made abandoned for one scratch run, the 8 live-lock tests failed with `expected 'go' to be 'stop'`; the correct holders were then put back.
