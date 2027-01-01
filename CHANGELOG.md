@@ -10,8 +10,15 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: `bkit tasks currency` prints each changed file's diff once.** The diffs are now in one list, `files`, and a task no longer has its own `hunks`. A script that reads `hunks` under a task must read the entry with the same path under `files`. See [#1401 — Helpers stall or get stopped mid-work and the run cannot recover](https://github.com/cbartens/bkit/issues/1401).
+- **bkit prints one owner-answer command on every host.** A pause shows one `Owner command:`, in the form `"{path to bkit}" decisions apply --by=owner …`, on Codex too. The extra `npx bkit` form and the `host` file of a managed run are gone. The comment that asks you to review a plan now points to `bkit plans unreviewed`, which prints the finished command. See [#1303 — Show owner-answer commands only in the guard's standard form](https://github.com/cbartens/bkit/issues/1303).
+
 ### Fixed
 
+- **`bkit plans unreviewed` lists the plans that really wait for you.** It now shows a plan again when its list of protected files grew after you accepted it. When another worktree holds your answer, a newer review stays on the list, and one you already accepted does not come back. The printed command also runs from a folder whose name holds `$`, a backtick or a quote.
+- **A run carries on when a helper stalls or gets stopped.** When the provider stops a helper, the workflow starts it once more, and a second stop ends the run with the provider's own message. A helper that writes to its log, changes files or has tests running gets its full time back, so the timer no longer stops it in the middle of its work. On Antigravity, a missing model is noticed before the helpers start, and Carbon takes over only for a missing Neon. See [#1401 — Helpers stall or get stopped mid-work and the run cannot recover](https://github.com/cbartens/bkit/issues/1401).
 - **A re-run's sentence names whoever its record names.** When the manager of a managed run directs `bkit decisions route --rerun`, the saved answer now reads `the manager resumed the run` instead of `the owner resumed the run`.
 - **The next run gets the failed run's handover.** When the newest finished run of a feature failed, `bkit workflows input` adds that run's handover to the input file, so `/bkit-debug` starts with what was already tried. A rerun's input file holds it too. An out-of-date handover is left out.
 

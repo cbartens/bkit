@@ -83,7 +83,7 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
 
 **Models:** Manager `grok-4.7` at `high`, worker `grok-4.7` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `bkit decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. Then read what was saved with `bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
+**Owner answers:** Run `[cd <dir> && ]"{BKIT}" decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. `{BKIT}` = the path in the `Owner command:` that bkit prints. Then read what was saved with `bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
 
 **Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one.
 
@@ -130,7 +130,6 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
      - Take the scope, the next question number, changed prompt lines and every setting the owner has not given in this chat from the run summary.
    - **If** the status comment names a branch or commit that this checkout lacks → ask the owner to push it from the other computer, hold that issue and carry on with the rest.
 5. Create `{RUN_DIR}/active` listing the bound child FIDs, which activates Group 2 authority and the managed Failure Path hand-off. Update it on scope changes.
-   - Write your host (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `host` beside `active`, so a pause prints that host's owner command.
 6. Run `bkit status`. **If** the host is not installed → point briefs to `.bkit/core/workflows/bkit-{WORKFLOW}.md`, and ask in § Opening round to install it on `dev`.
 7. Check that the `Landing` route works in this repo. **If** it does not → say why. NEVER switch from `local` to `pr` without the owner's yes.
 8. **If** the repo vendors a local bkit archive → for each worktree missing its latest commit on `dev` (`git merge-base --is-ancestor {COMMIT} {BRANCH}`):
@@ -575,7 +574,7 @@ Each item routes around a current engine gap:
   - Append your latest `Progress:` line verbatim to each `Build {N}:` message.
   - Run `--by=owner` only when the owner typed the answer in your chat. **If** it is refused → tell the manager, who reads your chat and records it. NEVER run an owner-only override.
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
-  - Give background helpers a 20-minute timer and one retry. Give the workflow's own gate and `steps finish` commands no kill timer.
+  - Give background helpers a 20-minute budget (one retry): before the helper starts and at each check, run the `bkit tests progress` command in `.bkit/workflows.md` § Helper fallback accounting with `--budget-ms=1200000`. After each check, set the next one at most `remainingMs` later. Stop one only at `remainingMs` 0. Give the workflow's own gate and `steps finish` commands no kill timer.
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.
   - Start each test run once, and check on it instead of starting another.
   - **If** a gate is red only from timeouts → rerun it once before a fix round.
