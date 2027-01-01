@@ -1098,7 +1098,6 @@ bkit ships no manager prompt yet, so a managed run exists only where the owner r
 - **If** no active managed run covers the session → apply the base rules unchanged.
 - **Else** → look up the point in the table below and apply its group (`1` existing workflow rule, `2` manager answers by `Decision order`, `3` manager checks run-start `manage-permission`, `4` owner only).
 - Any unclassified point fails closed to Group `4`.
-- At run start the manager writes its host (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `<git-common>/bkit-outbox/manage/{N}/host`, beside `active`. The `Who may answer` block prints that host's owner command form, or both forms labelled by host when the file is missing or names another host.
 - The manager records a Group `2` answer with `bkit decisions apply --by=manager`; an owner-only answer exits 7 with nothing written. A bound pause shows the `Who may answer` block in `show`; `handoverShow` holds the same block without the command lines and their absolute paths, and a handover quotes only that. The engine treats any marker that lists the FID as live, so removing a finished run's marker is the manager's job.
 - Group `4` overrides Group `2` and Group `3` whenever an action intersects both, such as a `Fix code not gates` opt-out that edits a sensitive file.
 - Host-level execution modes, stray ask rules, worker mode inheritance and environment settings that keep managed runs smooth on every host live in `.bkit/providers.md` § Smooth managed runs.

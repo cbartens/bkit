@@ -87,7 +87,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Models:** Manager `claude-opus-5-6` at `high`, worker `claude-opus-5-6` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `bkit decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. Then read what was saved with `bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
+**Owner answers:** Run `[cd <dir> && ]"{BKIT}" decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. `{BKIT}` = the path in the `Owner command:` that bkit prints. Then read what was saved with `bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
 
 **Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one.
 
@@ -152,7 +152,6 @@ description: "Manage — Run one parent issue or milestone to completion, only w
      - Take the scope, the next question number, changed prompt lines and every setting the owner has not given in this chat from the run summary.
    - **If** the status comment names a branch or commit that this checkout lacks → ask the owner to push it from the other computer, hold that issue and carry on with the rest.
 5. Create `{RUN_DIR}/active` listing the bound child FIDs, which activates Group 2 authority and the managed Failure Path hand-off. Update it on scope changes.
-   - Write your host (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `host` beside `active`, so a pause prints that host's owner command.
 6. Run `bkit status`. **If** the host is not installed → point briefs to `.bkit/core/workflows/bkit-{WORKFLOW}.md`, and ask in § Opening round to install it on `dev`.
 7. Check that the `Landing` route works in this repo. **If** it does not → say why. NEVER switch from `local` to `pr` without the owner's yes.
 8. **If** the repo vendors a local bkit archive → for each worktree missing its latest commit on `dev` (`git merge-base --is-ancestor {COMMIT} {BRANCH}`):

@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2027-01-01T17:56:04Z)_
+_(refreshed 2027-01-01T21:39:42Z)_
 
 ### Design
 
@@ -138,6 +138,7 @@ _(refreshed 2027-01-01T17:56:04Z)_
 | 1288-opencode-v2-plugins | Feature 1288-opencode-v2-plugins reached BUILT after build close. | 1797907399946 |
 | 1289-cursor-ignores-bkit | Feature 1289-cursor-ignores-bkit reached BUILT after build close. | 1798208247890 |
 | 1300-manager-s-answer | Feature 1300-manager-s-answer reached BUILT after build close. | 1798296249490 |
+| 1303-show-owner-answer | Feature 1303-show-owner-answer reached BUILT after build close. | 1798839582596 |
 | 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
 | 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
 | 1316-build-takeover-gaps | Feature 1316-build-takeover-gaps reached BUILT after build close. | 1798731653191 |

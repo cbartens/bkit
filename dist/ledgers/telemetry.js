@@ -259,7 +259,7 @@ export const KIND_WRITERS = {
         ]),
         // Build: Decision Pause accept; plan: an open question answered after close; design: an
         // open question answered by the owner at close (the human decides, the orchestrator
-        // records); ship: an assumed accept the owner confirms (`bkit decisions apply --by=owner`);
+        // records); ship: an assumed accept the owner confirms (`decisions apply --by=owner`);
         // utility: a direct chat outside any workflow, the owner deciding in it (appended with a
         // `--standalone=utility` invocation, `by.step` `utility:{name}`).
         // All ONLY after explicit human approval.
