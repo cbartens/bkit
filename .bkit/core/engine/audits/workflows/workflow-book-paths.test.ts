@@ -66,9 +66,10 @@ describe("workflow bookkeeping pathspec — no BOOK_PATHS regression (#446)", ()
     const totalCalls = workflowFiles
       .map((file) => fs.readFileSync(file, "utf-8"))
       .reduce((n, content) => n + countLedgersCalls(content), 0);
-    // The bookkeeping call sites left in the markdown: the three pre-worktree
-    // commits (design, plan, build) and ship's bookkeeping commit.
-    // The land, close, flush and re-validate bookkeeping runs inside commands.
-    expect(totalCalls).toBeGreaterThanOrEqual(5);
+    // The bookkeeping call sites in the markdown: build's accepted test-exception
+    // commit and ship's bookkeeping commit. The pre-worktree commit of design,
+    // plan and build runs inside `workflows start`; the land, close, flush and
+    // re-validate bookkeeping also runs inside commands.
+    expect(totalCalls).toBeGreaterThanOrEqual(2);
   });
 });

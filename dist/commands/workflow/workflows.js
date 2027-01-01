@@ -1264,8 +1264,8 @@ async function failVerb(ctx) {
             }
         }
     }
-    // State only for a run that took the lock: without the token the failure came
-    // before Step 1 locked, and nothing here is this run's to change.
+    // State only for a run that holds its lock. Without the token it holds none (none was taken,
+    // or `start` released it), and nothing here is this run's to change.
     const state = token === undefined || fid === undefined
         ? {
             row: null,
@@ -4095,7 +4095,7 @@ export const workflowsCommand = {
                 STATUS_FILE_FLAG,
                 {
                     ...TOKEN_FLAG,
-                    help: "the lock token Step 1 took; without it nothing is written or released (the run never locked)",
+                    help: "the lock token Step 1 took; without it nothing is written or released (the run holds no lock)",
                 },
                 {
                     name: "max-exceeded",
