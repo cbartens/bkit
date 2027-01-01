@@ -10,3 +10,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:23Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"867d747c5c7746184f604d4629b26c4e179f7028d646d0eacfbf769b2ef057a1","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8269795879","at":"2027-01-01T01:10:25Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-01T01:10:25Z","parentSha":"e259d11a239b35f648996f47f33f6de72052c804","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:31Z","noun":"branches","verb":"sync","flags":["merge-docs"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:32Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"3726650c2e2a32a9c111aa948e480b1f01c1a280f659f7afcb57cf2fa612b51f","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8269798204","at":"2027-01-01T01:10:33Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-01T01:10:33Z","parentSha":"d469b6a07c0e34a047a59a9214554101f59d2f5f","artifacts":[]}
