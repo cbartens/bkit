@@ -2600,3 +2600,15 @@ describe("tracker guide waiting label documentation", () => {
     expect(labelDescriptionsLine).toContain("`bkit:question`");
   });
 });
+
+describe("spike code and the slop check", () => {
+  // A design spike keeps its throwaway probe code under the plan's log folder.
+  it("slop settings ignore the spike folder", () => {
+    for (const file of [".bkit/templates/slop-scan.config.json", "slop-scan.config.json"]) {
+      const config = JSON.parse(fs.readFileSync(path.resolve(file), "utf-8")) as {
+        ignores: string[];
+      };
+      expect(config.ignores, file).toContain("docs/plans/**/spike/**");
+    }
+  });
+});

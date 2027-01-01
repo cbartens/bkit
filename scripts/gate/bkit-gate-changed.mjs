@@ -11,7 +11,9 @@
  *                  `$BKIT_TEST_REPORT_DIR` when set); also the text ceiling test when a changed
  *                  path or a deletion against HEAD is under .bkit/core/workflows/ or
  *                  .bkit/core/prompts/, or is the ceiling record (fails the named stage when
- *                  the ceiling test file is missing)
+ *                  the ceiling test file is missing); leaves out a Vitest file that a passing
+ *                  related run reported as passed, unless `vitest list` does not show that every
+ *                  project including it passed it
  *   lint         → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
  *   format       → prettier --check on every changed file it knows, symlinks excluded (writes JUnit XML)
  *   prose        → bkit ci prose on changed .md files matching package.json bkit:lint:prose globs, symlinks excluded
@@ -26,6 +28,7 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -741,6 +744,74 @@ function testsNaming(paths) {
   return res.stdout.split("\n").filter((f) => f !== "" && fs.existsSync(path.join(ROOT, f)));
 }
 
+/**
+ * Repo-relative test files the Vitest JSON report at `report` shows only as passed, each with its
+ * number of passed entries (one per project that ran it). A missing or unreadable report shows
+ * none, so `named` runs every file.
+ */
+function passedTestFiles(report) {
+  const none = (why) => {
+    console.error(`[bkit:gate:changed] related: ${why}, so named leaves no file out`);
+    return new Map();
+  };
+  if (!fs.existsSync(report)) return none("no JSON report");
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(report, "utf-8"));
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return none(`unreadable JSON report (${err.message})`);
+  }
+  if (!Array.isArray(parsed?.testResults)) return none("the JSON report lists no files");
+  const passed = countFiles(
+    parsed.testResults.filter((result) => result?.status === "passed").map((result) => result.name),
+  );
+  for (const result of parsed.testResults)
+    if (result?.status !== "passed") passed.delete(normalizeRelPath(result?.name, ROOT));
+  return passed;
+}
+
+/** How often each file occurs in `names`, keyed by repo-relative path. */
+function countFiles(names) {
+  const counts = new Map();
+  for (const name of names) {
+    const file = normalizeRelPath(name, ROOT);
+    counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The files of `passed` among `tests` that every project including them passed: the report holds at
+ * least as many passed entries as `vitest list` prints. Without a readable list, none.
+ */
+function passedInEveryProject(tests, passed) {
+  const candidates = tests.filter((f) => passed.has(f));
+  if (candidates.length === 0) return new Set();
+  // `--json` stays last: Vitest reads a path after it as the file to write the list to.
+  const res = spawnSync(bin("vitest"), ["list", "--filesOnly", ...candidates, "--json"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  let listed;
+  if (res.status === 0) {
+    try {
+      listed = JSON.parse(res.stdout);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+    }
+  }
+  if (!Array.isArray(listed)) {
+    console.error(
+      "[bkit:gate:changed] related: vitest list failed or is unreadable, so named leaves no file out",
+    );
+    return new Set();
+  }
+  const included = countFiles(listed.map((entry) => entry?.file));
+  return new Set(candidates.filter((f) => passed.get(f) >= included.get(f)));
+}
+
 function runCli() {
   const files = process.argv.slice(2).filter((f) => fs.existsSync(path.join(ROOT, f)));
   if (files.length === 0) process.exit(0);
@@ -753,6 +824,7 @@ function runCli() {
   const failed = [];
   const stage = stageRecorder(reportDir, failed);
 
+  let passed = new Map();
   if (plan.fullVitestUnit) {
     stage(
       "unit",
@@ -765,10 +837,27 @@ function runCli() {
       ]),
     );
   } else {
-    stage(
+    // A `--reporter` argument replaces the reporters `vitest.config.ts` sets, so they are named
+    // beside the JSON report.
+    const configured = reportDir
+      ? "junit"
+      : process.env.GITHUB_ACTIONS === "true" && "github-actions";
+    const reportHome = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-related-"));
+    const report = path.join(reportHome, "related.json");
+    const code = run("related", bin("vitest"), [
       "related",
-      run("related", bin("vitest"), ["related", "--run", "--passWithNoTests", ...files]),
-    );
+      "--run",
+      "--passWithNoTests",
+      "--reporter=default",
+      ...(configured ? [`--reporter=${configured}`] : []),
+      "--reporter=json",
+      `--outputFile.json=${report}`,
+      ...files,
+    ]);
+    // A failed run leaves nothing out.
+    if (code === 0) passed = passedTestFiles(report);
+    fs.rmSync(reportHome, { recursive: true, force: true });
+    stage("related", code);
   }
 
   const isTest = (f) => TEST_GLOBS.some((g) => f.endsWith(g.slice(1)));
@@ -778,9 +867,14 @@ function runCli() {
   if (named === null) stage("named", 1);
   else {
     const tests = [...new Set([...named, ...files.filter(isTest), ...ceiling.tests])].sort();
+    // Only Vitest files can be in the `related` report.
+    const done = passedInEveryProject(
+      tests.filter((f) => kindOf(f) === "vitest"),
+      passed,
+    );
     for (const kind of ["vitest", "node", "bats"]) {
       if (kind === "vitest" && plan.fullVitestUnit) continue;
-      const batch = tests.filter((f) => kindOf(f) === kind);
+      const batch = tests.filter((f) => kindOf(f) === kind && !done.has(f));
       if (batch.length === 0) continue;
       const spec = runnerCommand(kind, batch, {
         report: reportFor(kind),
@@ -877,6 +971,9 @@ function runCli() {
   console.log("\n[bkit:gate:changed] every stage passed");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   runCli();
 }

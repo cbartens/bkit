@@ -30,7 +30,7 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 /** The workflow whose runs establish the base. Set WORKFLOW_FILE if your CI file has another name. */
 export const WORKFLOW_FILE = process.env.WORKFLOW_FILE || "bkit-ci.yml";
@@ -195,6 +195,6 @@ export function main(env, argv = []) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (fs.realpathSync(process.argv[1] ?? "") === fs.realpathSync(fileURLToPath(import.meta.url))) {
   main(process.env, process.argv.slice(2));
 }

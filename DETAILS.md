@@ -360,7 +360,7 @@ flowchart LR
   end
   subgraph gnscripts["scripts"]
     nscripts_ci["ci<br/>53 symbols · 7 files"]
-    nscripts_gate["gate<br/>100 symbols · 4 files"]
+    nscripts_gate["gate<br/>103 symbols · 4 files"]
     nscripts_harvest["harvest<br/>178 symbols · 4 files"]
   end
   n_bkit_core_engine_commands -->|715| n_bkit_core_engine_ledgers
