@@ -857,3 +857,9 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T21:05:10Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-01T21:05:10Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T22:04:15Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T21:08:19Z","noun":"decisions","verb":"check","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T21:09:08Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-01T21:09:08Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:02:52Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
+{"workflow":"build","at":"2027-01-01T22:02:52Z","file":"docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-4.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-01)","by":"owner"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:02:52Z","noun":"decisions","verb":"answers","flags":["file"]}
