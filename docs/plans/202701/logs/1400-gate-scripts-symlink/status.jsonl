@@ -1,0 +1,12 @@
+{"type":"workflow-started","workflow":"build","at":"2027-01-01T01:10:17Z","parentSha":"e259d11a239b35f648996f47f33f6de72052c804","decisionLayout":"rows","progress":"1a2b9e0b966239cfaa487785802d9b091cb0f67ec816016de1b43a96ddc07015","limits":{"build.plan":{"ask":true},"build.verify":{"ask":false,"max":3},"build.holistic":{"ask":false,"max":3},"build.challenge":{"ask":false,"max":3},"build.tests":{"ask":false,"max":3},"build.escalate":{"ask":true,"maxEscalate":3}}}
+{"type":"session","workflow":"build","at":"2027-01-01T01:10:17Z","platform":"claude-code","session":"fp:ea8a0982d555"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:17Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2027-01-01T01:10:17Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - The token in GH_TOKEN is invalid.","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:18Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:18Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:23Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:23Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2027-01-01T01:10:23Z","parentSha":"e259d11a239b35f648996f47f33f6de72052c804","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T01:10:23Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"867d747c5c7746184f604d4629b26c4e179f7028d646d0eacfbf769b2ef057a1","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8269795879","at":"2027-01-01T01:10:25Z"}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-01T01:10:25Z","parentSha":"e259d11a239b35f648996f47f33f6de72052c804","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-input-1.md"]}
