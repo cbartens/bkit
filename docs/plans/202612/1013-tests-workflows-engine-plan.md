@@ -466,7 +466,7 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Derive `verdict`, `scope`, and `failures` from active-run `test-run` rows in `bkit steps finish` across build and debug test steps, refusing missing rows and removing `--verdict` on test steps
+- [x] **TASK 1:** Derive `verdict`, `scope`, and `failures` from active-run `test-run` rows in `bkit steps finish` across build and debug test steps, refusing missing rows and removing `--verdict` on test steps
   - **READ:** `docs/architecture.md`: CLI command dispatch and `status.jsonl` ownership boundaries
   - **READ:** `docs/security.md`: § Input validation for CLI flag refusal
   - **READ:** `.bkit/core/engine/commands/lib.ts`: `parseFlags`, `CommandError`, and `structuredError` define parse-time refusals and the stderr-only generic error contract; leave shared parsing and correction permissions unchanged
@@ -519,7 +519,7 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Update `bkit-build.md` and `bkit-debug.md` to use engine-derived test verdicts, sync `.bkit/instructions.md` and `scripts/gate/bkit-text-ceiling.json`, and update workflow and integration tests
+- [x] **TASK 3:** Update `bkit-build.md` and `bkit-debug.md` to use engine-derived test verdicts, sync `.bkit/instructions.md` and `scripts/gate/bkit-text-ceiling.json`, and update workflow and integration tests
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Workflows Only
   - **READ:** `docs/testing.md`: unit and integration test rules for `workflow-shape.test.ts` and `debug-ci-evidence.integration.test.ts`
   - **READ:** `testsCommand.verbs.run` in `.bkit/core/engine/commands/workflow/tests.ts`: result exits `0` / `1`, command-error exits `3` / `4` / `5`, and confirmed-lock-wait exit `81`
@@ -541,7 +541,7 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Update `.bkit/core/.bkit/workflows.md` and `docs/testing.md`, regenerate `.bkit/core/.bkit/cli.md`, `docs/capabilities.md`, `DETAILS.md`, compiled `dist/`, render snapshots, and host mirrors, and verify drift-free install output
+- [x] **TASK 4:** Update `.bkit/core/.bkit/workflows.md` and `docs/testing.md`, regenerate `.bkit/core/.bkit/cli.md`, `docs/capabilities.md`, `DETAILS.md`, compiled `dist/`, render snapshots, and host mirrors, and verify drift-free install output
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files and § Docs
   - **READ:** `docs/technology.md`: § Build & Output and § Conventions
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: in § Ask points, make **Loop question** say that the last round is compared with the previous round that ran the same tests, by failing test names; in § Local gate scripts, make **Failure count from JUnit reports** say that `steps finish` leaves an unknown count off the row, instead of the step dropping `--failures`; change nothing else there
