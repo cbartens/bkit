@@ -213,3 +213,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T03:49:33Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/2/comment","hash":"e17d5e7c4746507149da6da4bc55a02d4b681dc10452abe80185999f227dd51c","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8272431246","at":"2027-01-01T03:49:34Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-01T03:49:34Z","parentSha":"f6b732c7244e44296a978cf1988bed2b4ced1c96","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-plan-verify-1-2.md"],"verdict":"PASS","attempt":2,"group":1,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:49:37Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:49:37Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:51:47Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:51:47Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:52:03Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:52:04Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:54:45Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:55:25Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:55:48Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:55:50Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T03:56:31Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T04:01:12Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/1/comment","hash":"36a9101f6c60154d7e5ec88c64e610207e1edefa273c97a8e406d010811712b4","ref":"https://github.com/cbartens/bkit/issues/1400#issuecomment-8272610391","at":"2027-01-01T04:01:14Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-01T04:01:14Z","parentSha":"d191431b45a80fbc40107dd07f0ced81a7ef143d","artifacts":["docs/plans/202701/logs/1400-gate-scripts-symlink/build-plan-verify-holistic-1-1.md"],"verdict":"PASS","attempt":1,"failures":0}
