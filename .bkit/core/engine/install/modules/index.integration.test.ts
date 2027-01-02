@@ -18,7 +18,12 @@ import { listFilesRecursive, remapTemplateDest } from "../template-copies";
 import { getBkitDocsRoot, getTemplatesRoot } from "../../shared/package-roots";
 import { runCoreModule } from "./core";
 import { renderOpencodeJson, runOpencodeModule } from "./opencode";
-import { dispatchModules, listRenderedOutputs, type ModuleContext } from "./index";
+import {
+  dispatchModules,
+  listRenderedOutputs,
+  listStampedFiles,
+  type ModuleContext,
+} from "./index";
 import { BKIT_GATE_SCRIPTS, ISSUE_TRACKERS } from "../manifest";
 import { readBkitVersion, writeBkitVersion } from "../version-file";
 import { writeCursorCliPermissionsArtifact } from "../cloud-env";
@@ -490,6 +495,38 @@ describe("listRenderedOutputs: the files bkit force-renders", () => {
     expect(list.filter((p) => p.startsWith(".cursor/"))).toEqual([]);
     expect(list.filter((p) => p.startsWith(".opencode/"))).toEqual([]);
     expect(list.filter((p) => p.startsWith(".codex/"))).toEqual([]);
+  });
+});
+
+describe("listStampedFiles: core files plus the files of installed hosts", () => {
+  const stamped = (): string[] =>
+    listStampedFiles(tmpDir).map((f) => f.path.split(path.sep).join("/"));
+  const write = (rel: string): void => {
+    fs.mkdirSync(path.dirname(path.join(tmpDir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, rel), "x\n");
+  };
+
+  it.each([
+    [".claude/agents", ["CLAUDE.md", ".claude/hooks/bkit-gateguard.cjs"]],
+    [".cursor/agents", [".cursor/hooks/bkit-gateguard.cjs", ".cursor/commands/bkit-x.md"]],
+    [".opencode/agents", [".opencode/plugin/bkit-gateguard.js", ".opencode/commands/bkit-x.md"]],
+    [".codex/agents", [".codex/hooks/bkit-gateguard.cjs", ".agents/skills/bkit-x/SKILL.md"]],
+    [".agents/plugins/bkit/agents", ["GEMINI.md", ".agents/plugins/bkit/hooks/bkit-gateguard.cjs"]],
+  ])("lists a host's files only while %s marks it installed", (sentinel, files) => {
+    for (const rel of [
+      ".cursor/commands/bkit-x.md",
+      ".opencode/commands/bkit-x.md",
+      ".agents/skills/bkit-x/SKILL.md",
+    ]) {
+      write(rel);
+    }
+    const before = stamped();
+    expect(before).toContain("AGENTS.md");
+    expect(before.filter((p) => files.includes(p))).toEqual([]);
+
+    fs.mkdirSync(path.join(tmpDir, sentinel), { recursive: true });
+    const after = stamped();
+    expect(after).toEqual(expect.arrayContaining([...before, ...files]));
   });
 });
 

@@ -5,7 +5,7 @@
 // Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`:
 // bkit generates the same shell detection and deny / ask tiers into all three, and the same
 // read tiers into this hook and Cursor's, at install (bkit's `core/hooks/`). Wired from
-// `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command` —
+// `.agents/hooks.json` (`bkit` entry), matcher `view_file|read_file|run_command` —
 // Antigravity's IDE/CLI and App 2.0 tool names for file reads and shell execution.
 //
 // WHAT DIFFERS FROM THE CODEX TWIN — Antigravity's hook contract, live-verified on the agy
@@ -20,7 +20,7 @@
 //      reason reaches the model — the agent's retry goes through and a refuse-once retry is
 //      logged.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command`.
+// REGISTRATION: `.agents/hooks.json` (`bkit` entry), matcher `view_file|read_file|run_command`.
 // See .bkit/providers.md § Permissions / auto-approve.
 //
 // CONTRACT — do not regress:

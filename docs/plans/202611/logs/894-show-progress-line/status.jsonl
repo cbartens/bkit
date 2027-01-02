@@ -449,3 +449,5 @@
 {"type":"test-span","workflow":"build","step":"build-run-tests","at":"2027-01-02T08:25:26Z","startedAt":"2027-01-02T08:17:37.076Z","endedAt":"2027-01-02T08:25:26.635Z","testMs":361279,"lockWaitMs":317,"outcome":"acquired","slots":2}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:59:27Z","noun":"loops","verb":"next","flags":["file","workflow","loop"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:59:28Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:55:25Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:56:12Z","noun":"ci","verb":"prose","flags":["glob"]}

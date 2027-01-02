@@ -14,7 +14,7 @@
 // install (bkit's `core/hooks/session-rules-advisory.js`), the same source as the opencode
 // and Codex hooks, plus the shared envelope adapter and `adviseOnce` fallback.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, `SessionStart` array (flat handler list).
+// REGISTRATION: `.agents/hooks.json` (`bkit` entry), `SessionStart` array (flat handler list).
 // See .bkit/providers.md § Rules-read advisory.
 //
 // CONTRACT — do not regress:

@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ModuleFlag } from "../cli.js";
 import { parseJson } from "../shared/json.js";
+import { getInstallManifest } from "./manifest.js";
 
 /** Antigravity's workspace hooks file. The project may keep its own named hooks in it. */
 export const ANTIGRAVITY_HOOKS_FILE = ".agents/hooks.json";
@@ -55,4 +56,13 @@ export function detectInstalledHostModules(cwd: string): Set<ModuleFlag> {
   )
     mods.add("antigravity");
   return mods;
+}
+
+/**
+ * Whether the manifest gives `relPath` to a host outside `installed`. Such a file is the
+ * project's own: upgrade never writes it, and the drift and stale-marker checks skip it.
+ */
+export function isFileOfAbsentHost(relPath: string, installed: ReadonlySet<ModuleFlag>): boolean {
+  const owner = getInstallManifest().find((e) => e.path === relPath)?.module;
+  return owner !== undefined && owner !== "core" && !installed.has(owner);
 }

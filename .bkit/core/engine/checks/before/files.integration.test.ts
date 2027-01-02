@@ -67,7 +67,7 @@ afterEach(() => {
 describe("detectTier2JsonDrift advisory", () => {
   it("returns advisory when consumer is missing a template key", () => {
     const relPath = ".claude/settings.json";
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
     // Consumer missing bkit-owned hooks.SessionStart
     fs.writeFileSync(
       path.join(tmpDir, relPath),
@@ -84,7 +84,7 @@ describe("detectTier2JsonDrift advisory", () => {
     const relPath = ".cursor/hooks.json";
     const templatePath = findTemplateSource(relPath)!;
     // Copy template as-is to consumer
-    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
     fs.copyFileSync(templatePath, path.join(tmpDir, relPath));
     const result = detectTier2JsonDrift(tmpDir, relPath);
     expect(result).toBeNull();
@@ -94,7 +94,7 @@ describe("detectTier2JsonDrift advisory", () => {
     const relPath = ".claude/settings.json";
     const templatePath = findTemplateSource(relPath)!;
     const rawTemplate = fs.readFileSync(templatePath, "utf-8");
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, relPath), rawTemplate, "utf-8");
 
     const result = detectTier2JsonDrift(tmpDir, relPath);
@@ -112,7 +112,7 @@ describe("detectTier2JsonDrift advisory", () => {
       unknown
     >;
     expect(rendered.permissions.ask).toBeUndefined();
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
     const writeConsumer = (permissions: Record<string, unknown>) =>
       fs.writeFileSync(
         path.join(tmpDir, relPath),
@@ -139,7 +139,7 @@ describe("detectTier2JsonDrift advisory", () => {
 describe("tier2-json-drift advisory on managed JSON, never on a template", () => {
   it("advisory surfaces when the consumer's opencode.json is missing template keys", () => {
     const relPath = path.join(".opencode", "opencode.json");
-    fs.mkdirSync(path.join(tmpDir, ".opencode"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".opencode", "agents"), { recursive: true });
     // Consumer has none of the bkit-managed keys (permission / plugin / provider / mcp).
     fs.writeFileSync(path.join(tmpDir, relPath), JSON.stringify({ $schema: "x" }), "utf-8");
 

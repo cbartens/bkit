@@ -15,6 +15,7 @@ import type { PreflightFinding } from "../../checks/before/index.js";
 import { getCoreRoot, getSharedRoot } from "../../shared/package-roots.js";
 import { getInstallManifest, type IssueTracker } from "../manifest.js";
 import { CODEX_CONFIG_RELPATH } from "../codex-config.js";
+import { detectInstalledHostModules, isFileOfAbsentHost } from "../hosts.js";
 import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-allowlist.js";
 import {
   BKIT_CANONICAL_DOCS,
@@ -211,21 +212,23 @@ export interface StampedFile {
 }
 
 /** Rendered mirror dirs: every `bkit-*` file of the given extension in each is bkit's. */
-const RENDERED_MIRRORS: ReadonlyArray<[dir: string, ext: string]> = [
-  [".claude/agents", ".md"],
-  [".claude/commands", ".md"],
-  [".cursor/agents", ".md"],
-  [".cursor/commands", ".md"],
-  [".opencode/agents", ".md"],
-  [".opencode/commands", ".md"],
-  [".codex/agents", ".toml"],
-  [".agents/plugins/bkit/agents", ".md"],
+const RENDERED_MIRRORS: ReadonlyArray<[host: ModuleFlag, dir: string, ext: string]> = [
+  ["claude", ".claude/agents", ".md"],
+  ["claude", ".claude/commands", ".md"],
+  ["cursor", ".cursor/agents", ".md"],
+  ["cursor", ".cursor/commands", ".md"],
+  ["opencode", ".opencode/agents", ".md"],
+  ["opencode", ".opencode/commands", ".md"],
+  ["codex", ".codex/agents", ".toml"],
+  ["antigravity", ".agents/plugins/bkit/agents", ".md"],
 ];
 
-/** The `bkit-*` mirror files present on disk in each rendered mirror dir. */
+/** The `bkit-*` mirror files present on disk in each installed host's rendered mirror dirs. */
 function listRenderedMirrors(cwd: string): string[] {
+  const hosts = detectInstalledHostModules(cwd);
   const out: string[] = [];
-  for (const [dir, ext] of RENDERED_MIRRORS) {
+  for (const [host, dir, ext] of RENDERED_MIRRORS) {
+    if (!hosts.has(host)) continue;
     const abs = path.join(cwd, dir);
     if (!fs.existsSync(abs)) continue;
     for (const f of fs.readdirSync(abs)) {
@@ -237,7 +240,7 @@ function listRenderedMirrors(cwd: string): string[] {
 
 /**
  * Every file bkit force-renders whole into `cwd` that exists on disk: the non-markered
- * `.bkit/*.md` docs, `.bkit/allowlist.json` and the host agent/command mirrors present.
+ * `.bkit/*.md` docs, `.bkit/allowlist.json` and the installed hosts' agent/command mirrors.
  * Never an `.agents/` path, `package.json`, `.mcp.json` or a block-merged doc: the owner
  * shares those files, so their recorded hash may differ from the file. Consumer-relative.
  */
@@ -257,12 +260,13 @@ export function listRenderedOutputs(cwd: string): string[] {
 
 /**
  * Every file bkit writes into `cwd` that carries the managed-version marker: the core
- * payload (listCoreTemplateFiles), the non-JSON manifest entries of every module, and the
- * rendered mirrors present on disk (agents, commands, the codex workflow skills). JSON
- * files, including the generated `.json` entries, and the co-owned `.codex/config.toml`
- * carry none. Paths only; whether each exists is the caller's to check.
+ * payload (listCoreTemplateFiles), the non-JSON manifest entries of core and the installed
+ * hosts, and those hosts' rendered mirrors present on disk (agents, commands, workflow
+ * skills). JSON files, including the generated `.json` entries, and the co-owned
+ * `.codex/config.toml` carry none. Paths only; whether each exists is the caller's to check.
  */
 export function listStampedFiles(cwd: string): StampedFile[] {
+  const hosts = detectInstalledHostModules(cwd);
   const byPath = new Map<string, StampedFile>();
   const add = (p: string, scope: StampedFile["scope"]): void => {
     const rel = path.normalize(p);
@@ -276,6 +280,7 @@ export function listStampedFiles(cwd: string): StampedFile[] {
     if (entry.format === "json" || (entry.generated && entry.path.endsWith(".json"))) continue;
     if (entry.path === path.join(".bkit", "version")) continue;
     if (path.normalize(entry.path) === CODEX_CONFIG_RELPATH) continue;
+    if (isFileOfAbsentHost(entry.path, hosts)) continue;
     add(entry.path, entry.format === "markered-text" ? "block" : "whole");
   }
 
@@ -283,7 +288,11 @@ export function listStampedFiles(cwd: string): StampedFile[] {
   // Codex renders workflow skills into `.agents/skills/bkit-*/SKILL.md`; Antigravity renders
   // its own into the plugin `.agents/plugins/bkit/skills/bkit-*/SKILL.md`. Both stamp a
   // managed-version marker; collect each for the stale detector.
-  for (const dir of [CODEX_SKILLS_DIR, ANTIGRAVITY_SKILLS_DIR]) {
+  for (const [host, dir] of [
+    ["codex", CODEX_SKILLS_DIR],
+    ["antigravity", ANTIGRAVITY_SKILLS_DIR],
+  ] as const) {
+    if (!hosts.has(host)) continue;
     const abs = path.join(cwd, dir);
     if (!fs.existsSync(abs)) continue;
     for (const d of fs.readdirSync(abs)) {

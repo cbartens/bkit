@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// bkit-guardrails.cjs — bkit destructive-op shell gates + secret-file read gates (Google
+// Antigravity).
+//
+// Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`:
+// bkit generates the same shell detection and deny / ask tiers into all three, and the same
+// read tiers into this hook and Cursor's, at install (bkit's `core/hooks/`). Wired from
+// `.agents/plugins/bkit/hooks.json`, matcher `view_file|run_command` — Antigravity's
+// canonical tool names for file reads and shell execution.
+//
+// WHAT DIFFERS FROM THE CODEX TWIN — Antigravity's hook contract, live-verified on the agy
+// CLI (bkit's `core/hooks/antigravity-hook.js`):
+//
+//   1. ENVELOPE. stdin is `{ conversationId, toolCall: { name, args }, workspacePaths }`;
+//      the command is `args.CommandLine`.
+//   2. OUTPUT. stdout is `{ decision, reason }`. deny → `deny` (private-key reads too);
+//      ask → Antigravity's own `ask` (it prompts the human; `.env` reads too); the advisory
+//      tiers (fetch host, shell-as-edit) deny the call once with the advisory as the
+//      reason, because only a deny's reason reaches the model — the agent's retry goes
+//      through.
+//
+// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|run_command`. See
+// .bkit/providers.md § Permissions / auto-approve.
+//
+// CONTRACT — do not regress:
+//   - FAIL OPEN: one top-level catch emits a bare allow on any error.
+//   - DENY IS REAL: the deny tier returns decision "deny" and blocks every time.
+//   - PURE ENGINE: everything between the markers is a decision engine only — no stdin
+//     read, no stdout write. Add your own gates in the driver below the block.
+//
+// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every
+// `bkit install` / `bkit upgrade`.
+
+"use strict";
+
+// bkit:start
+// old block
+// bkit:end
+
+// --- Driver (yours to extend) ----------------------------------------------
+//
+// Fold in your own checks here: call bkitGuardrails(payload), combine with your own
+// decision, and call emit() exactly once. Keep the single-emit rule — two writers on
+// one stdout produce an unparseable blob and Antigravity ignores the whole thing.
+
+function emit(decision) {
+  process.stdout.write(JSON.stringify(decision));
+}
+
+try {
+  const raw = fs.readFileSync(0, "utf-8");
+  const result = raw.trim() ? bkitGuardrails(JSON.parse(raw)) : null;
+  emit(result ?? { decision: "allow" });
+} catch {
+  emit({ decision: "allow" }); // fail open — never block, never error out
+}
