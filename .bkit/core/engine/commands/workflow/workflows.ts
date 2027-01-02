@@ -870,7 +870,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
   });
 
   if (ctx.flags.noFetch !== true && state.fetched !== true) {
-    const res = runGit(ctx.cwd, ["fetch", "origin", DEV]);
+    const res = fetchDev(ctx.cwd);
     if (!res.ok) log(`git fetch origin ${DEV} failed: ${res.stderr}`);
     state.fetched = true;
     save();
