@@ -122,7 +122,7 @@ A run in a new checkout can fail before any code is written, because something i
 
 ## Architecture & Component Changes
 
-**Ledger rows:** `1403-adopt-linked-worktree-switches-main-checkout`, `1403-adopted-cloud-clone-skips-setup-script`
+**Ledger rows:** `1403-adopt-linked-worktree-switches-main-checkout`, `1403-adopted-cloud-clone-skips-setup-script`, `1403-untracked-friction-file-blocks-switch`
 
 ### Engine
 
