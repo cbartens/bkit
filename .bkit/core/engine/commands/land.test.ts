@@ -10,7 +10,7 @@ import { tierTimeouts } from "../../../../vitest.timeout-budget";
 import { requireTsx } from "../../../../vitest.tsx-bin";
 
 import { ciCommand } from "./ci/ci";
-import { runCommand } from "./lib";
+import { EXIT, runCommand } from "./lib";
 import { replayBuild } from "./workflow/branches";
 import {
   devMoved,
@@ -18,6 +18,7 @@ import {
   devRefused,
   landBackoffMs,
   landDir,
+  LandLockWait,
   pushToDev,
   withoutHooks,
 } from "./land";
@@ -939,5 +940,32 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
       noun: "ci",
       verb: "prose",
     });
+  });
+
+  it("throws LandLockWait with exit code 1 after one attempt when the landing gate waits on the tests lock", async () => {
+    const { root, remote, dir } = fixture({
+      script:
+        "fs.writeFileSync(process.env.LOCAL_STACK_LOCK_STATUS_FILE, 'lock=tests\\noutcome=gave-up\\n'); process.exit(75);",
+    });
+    const before = git(remote, "rev-parse", "dev");
+    let builds = 0;
+    const error = await pushToDev({
+      root,
+      dir,
+      build: (d) => {
+        builds++;
+        commitIn(d, "code.ts", "changed\n");
+      },
+      log: () => {},
+    }).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(LandLockWait);
+    expect(error).toMatchObject({ code: EXIT.NO });
+    expect(builds).toBe(1);
+    expect(fs.readFileSync(path.join(root, ".git", "gate-runs"), "utf8")).toBe("unit\n");
+    expect(git(remote, "rev-parse", "dev")).toBe(before);
+    expect(fs.existsSync(dir)).toBe(false);
   });
 });

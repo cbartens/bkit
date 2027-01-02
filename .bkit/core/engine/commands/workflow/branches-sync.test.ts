@@ -1,6 +1,7 @@
 // branches-sync.test.ts — `bkit branches sync`, `sync-dev` and `land`; the other verbs are in
 // branches.test.ts.
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -2346,5 +2347,211 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(r.code).toBe(17);
     expect(r.err).toContain("did not reach MERGED (state=CLOSED)");
     expect(fs.existsSync(path.join(gh.base, "updates"))).toBe(false);
+  });
+
+  /** Gate or hook shell lines that report a tests-lock wait, as the machine lock's wrapper does. */
+  const LOCK_WAIT = `printf 'lock=tests\\noutcome=gave-up\\n' > "$LOCAL_STACK_LOCK_STATUS_FILE"`;
+  /** Make `script` every landing gate on origin/dev; leaves the main checkout on dev. */
+  const gateOnDev = (repo: string, script: string) => {
+    git(repo, "checkout", "-q", "dev");
+    const scripts = { "bkit:gate:min": script, "bkit:gate:static-unit": script };
+    write(repo, "package.json", JSON.stringify({ scripts }));
+    git(repo, "commit", "-qam", "gate");
+    git(repo, "push", "-q", "origin", "dev");
+  };
+  /** Every push from `repo` runs into the held tests lock in its pre-push hook. */
+  const pushWaitsOnLock = (repo: string) =>
+    fs.writeFileSync(
+      path.join(repo, ".git", "hooks", "pre-push"),
+      `#!/bin/sh\n${LOCK_WAIT}\nexit 1\n`,
+      { mode: 0o755 },
+    );
+
+  it("returns exit 81 when the direct landing waits on the tests lock", async () => {
+    const { repo, remote } = fixture();
+    gateOnDev(repo, `${LOCK_WAIT}; exit 75`);
+    const before = sha(remote, "dev");
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL" });
+    expect(r.code, r.err).toBe(81);
+    expect(sha(remote, "dev")).toBe(before);
+    expect(git(repo, "rev-parse", "-q", "--verify", `refs/heads/feat/${FID}`).ok).toBe(true);
+  });
+
+  it("returns exit 81 when a PR-close push waits on the tests lock", async () => {
+    const first = fixture();
+    protectDev(first.remote);
+    pushWaitsOnLock(first.repo);
+    const opening = await land(
+      first.repo,
+      { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(stubBin({ gh: "exit 4" })) },
+      "--issue=12",
+      `--branch=feat/${FID}`,
+    );
+    expect(opening.code, opening.err).toBe(81);
+    expect(git(first.remote, "rev-parse", "-q", "--verify", `refs/heads/feat/${FID}`).ok).toBe(
+      false,
+    );
+
+    const second = fixture();
+    const gh = ghMergingOnRetry(squashOnRemote(second.repo));
+    pushWaitsOnLock(second.repo);
+    const merging = await land(
+      second.repo,
+      { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(gh.bin) },
+      "--pr=5",
+      `--branch=feat/${FID}`,
+    );
+    expect(merging.code, merging.err).toBe(81);
+    // The wait is the one of the push that follows the merge of dev, after one refused merge.
+    expect(read(gh.base, "n").trim()).toBe("1");
+    expect(git(second.repo, "merge-base", "--is-ancestor", "origin/dev", `feat/${FID}`).ok).toBe(
+      true,
+    );
+  });
+
+  it("returns exit 19 when removing the workflow lock throws after the landing", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "checkout", "-q", "-b", "other", "dev");
+    const lock = `docs/plans/${M}/logs/${FID}/.lock`;
+    write(repo, lock, `2027-01-01T00:00:00Z design ${FID} abcd1234\n`);
+    // A read-only folder refuses the removal; `bkit:test:file` drops root's override of it.
+    const logs = path.dirname(path.join(repo, lock));
+    fs.chmodSync(logs, 0o555);
+    try {
+      const r = await land(repo, { BKIT_RUNTIME: "LOCAL" });
+      expect(r.code, r.err).toBe(19);
+      expect(r.err).toContain("Lock removal failed");
+      expect(r.err).toContain(lock);
+      expect(r.err).not.toMatch(/\bbranches\s+land\b/);
+      expect(git(remote, "log", "-1", "--format=%s", "dev").out).toBe(DONE);
+      expect(fs.existsSync(path.join(repo, lock))).toBe(true);
+    } finally {
+      fs.chmodSync(logs, 0o755);
+    }
+  });
+
+  /** The command `branches land` prints to repeat: from its `cd` to the end of that line. */
+  const repeatOf = (err: string) => /\bcd\s.*\bbranches\s+land\b.*$/m.exec(err)?.[0];
+  /**
+   * Run `command` in a POSIX shell from another folder, with a recording stand-in as the
+   * repo's pinned `bkit`: the folder it was called in, and its arguments with
+   * `--flag value` read as `--flag=value`.
+   */
+  const runPrinted = (repo: string, command: string) => {
+    const calls = path.join(tmp("repeat"), "calls");
+    write(repo, ".git/info/exclude", "node_modules/\n");
+    write(
+      repo,
+      "node_modules/.bin/bkit",
+      `#!/bin/sh\nprintf '%s\\n' "$(pwd -P)" "$@" > "${calls}"\n`,
+    );
+    fs.chmodSync(path.join(repo, "node_modules/.bin/bkit"), 0o755);
+    const shell = spawnSync("/bin/sh", ["-c", command], {
+      cwd: tmp("elsewhere"),
+      encoding: "utf-8",
+    });
+    expect(shell.status, `${command}\n${shell.stderr}`).toBe(0);
+    const [cwd, ...args] = fs.readFileSync(calls, "utf-8").trimEnd().split("\n");
+    const flags = args
+      .join("\n")
+      .replace(/^(--[a-z-]+)\n(?!--)/gm, "$1=")
+      .split("\n")
+      .filter((a) => a !== "--json");
+    return { cwd, args: flags.sort() };
+  };
+
+  it("prints the command to repeat when nothing landed, and not on exit 18", async () => {
+    // A value only correct quoting carries through a shell.
+    const token = `it's a $HOME "lock"`;
+    const stops: [number, (repo: string, remote: string) => Record<string, string>][] = [
+      [
+        8,
+        (repo, remote) => {
+          git(repo, "checkout", "-q", "dev");
+          return { PATH: withBin(racingGit(remote, false)) };
+        },
+      ],
+      [
+        17,
+        (repo) => {
+          commit(repo, { "src/app.ts": "export {};\n" }, "code on a design branch");
+          git(repo, "checkout", "-q", "dev");
+          return {};
+        },
+      ],
+      [
+        81,
+        (repo) => {
+          gateOnDev(repo, `${LOCK_WAIT}; exit 75`);
+          return {};
+        },
+      ],
+      [
+        1,
+        (repo) => {
+          gateOnDev(repo, "exit 7");
+          return {};
+        },
+      ],
+    ];
+    for (const [code, arrange] of stops) {
+      const { repo, remote } = fixture();
+      const env = arrange(repo, remote);
+      const r = await land(
+        repo,
+        { BKIT_RUNTIME: "LOCAL", ...env },
+        "--issue=12",
+        `--branch=feat/${FID}`,
+        `--token=${token}`,
+      );
+      expect(r.code, r.err).toBe(code);
+      const command = repeatOf(r.err);
+      expect(command, `exit ${code}: ${r.err}`).toBeDefined();
+      expect(runPrinted(repo, command!), `exit ${code}`).toEqual({
+        cwd: repo,
+        args: [
+          "branches",
+          "land",
+          `--branch=feat/${FID}`,
+          `--fid=${FID}`,
+          "--issue=12",
+          `--month=${M}`,
+          `--token=${token}`,
+          "--workflow=design",
+        ].sort(),
+      });
+    }
+
+    const landed = fixture();
+    git(landed.repo, "checkout", "-q", "dev");
+    const done = await land(landed.repo, { BKIT_RUNTIME: "LOCAL" });
+    expect(done.code, done.err).toBe(0);
+    expect(done.err).not.toMatch(/\bbranches\s+land\b/);
+
+    const handed = fixture();
+    protectDev(handed.remote);
+    const mcp = await land(
+      handed.repo,
+      { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(stubBin({ gh: "exit 4" })) },
+      "--issue=12",
+      `--branch=feat/${FID}`,
+    );
+    expect(mcp.code, mcp.err).toBe(80);
+    expect(mcp.err).not.toMatch(/\bbranches\s+land\b/);
+
+    const late = fixture();
+    const merged = squashOnRemote(late.repo);
+    commit(late.repo, { [`docs/plans/${M}/logs/${FID}/late.md`]: "after the merge\n" }, "late");
+    git(late.repo, "checkout", "-q", "dev");
+    // The refused first merge needs a checkout of the branch to merge dev into.
+    ownedWorktree(late.repo);
+    const unverified = await land(
+      late.repo,
+      { BKIT_RUNTIME: "LOCAL", PATH: withBin(ghMergingOnRetry(merged).bin) },
+      "--pr=5",
+      `--branch=feat/${FID}`,
+    );
+    expect(unverified.code, unverified.err).toBe(18);
+    expect(unverified.err).not.toMatch(/\bbranches\s+land\b/);
   });
 });

@@ -2819,6 +2819,80 @@ describe("design and plan close", () => {
       );
     }
   });
+
+  /** The `**If**` / `**Else**` lines of the `Route:` under a close's `branches land` block. */
+  const landRoutes = (name: string) => {
+    const close = section(workflow(name), /Close Workflow/);
+    const landing = close.slice(close.indexOf(`"{BKIT}" branches land --workflow=${name}`));
+    return landing
+      .split(/^3\. /m)[0]!
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => /^- \*\*(?:If|Else)\*\*/.test(l));
+  };
+  /** A route whose condition, the text before `→`, names both exit 18 and exit 19. */
+  const LANDED_ROUTE = /^- \*\*If\*\* (?=[^→]*\b18\b)(?=[^→]*\b19\b)[^→]*→/;
+
+  it("design and plan route branches land exits 18 and 19 as landed with a warning", () => {
+    for (const name of ["design", "plan"]) {
+      const routes = landRoutes(name);
+      const landed = routes.filter((l) => LANDED_ROUTE.test(l));
+      expect(landed, `bkit-${name}.md routes exits 18 and 19`).toHaveLength(1);
+      expect(landed[0], name).toContain("`CANONICAL_REF`");
+      expect(landed[0], name).toContain("`origin/dev`");
+      expect(landed[0], name).toContain("`LAND_WARNING`");
+      expect(landed[0], name).not.toContain("Failure Path");
+      // Routes match from the top: the landed one must come before the catch-all.
+      expect(routes.indexOf(landed[0]!), name).toBeLessThan(
+        routes.findIndex((l) => l.startsWith("- **Else**")),
+      );
+      const final = section(workflow(name), /Close Workflow/)
+        .split("\n")
+        .find((l) => l.includes("Final return:"));
+      expect(final, `bkit-${name}.md final return`).toMatch(
+        /display `\{FINAL_RETURN\}`.*`\{LAND_WARNING\}`/,
+      );
+    }
+  });
+
+  it("design and plan carry the same landing routes and show the command to repeat on Failure Path", () => {
+    expect(landRoutes("plan")).toEqual(landRoutes("design"));
+    for (const name of ["design", "plan"]) {
+      // Exit 81 is the shared contract's: the landing names no route of its own for it.
+      const contract = workflow(name)
+        .split("\n")
+        .find((l) => l.startsWith("- **Commands:**"));
+      expect(contract, name).toContain(
+        "exit 81 → end turn, re-run block before any step **Route** is matched, its **Else** included",
+      );
+      const routes = landRoutes(name);
+      expect(
+        routes.filter((l) => /\bexit 81\b/.test(l)),
+        name,
+      ).toEqual([]);
+      const other = routes.find((l) => l.startsWith("- **Else**"));
+      expect(other, `bkit-${name}.md other exits`).toContain("**Failure Path**");
+      expect(other, `bkit-${name}.md shows the command`).toMatch(/command/i);
+      expect(other, `bkit-${name}.md shows it last`).toMatch(/final message/i);
+    }
+  });
+
+  it("design and plan accept a lock or worktree left behind after the landing", () => {
+    for (const name of ["design", "plan"]) {
+      const locks = workflow(name)
+        .split("\n")
+        .find((l) => l.startsWith("- **Locks:**"));
+      expect(locks, name).toBeDefined();
+      expect(locks, `bkit-${name}.md Locks`).not.toContain(
+        "a lock left in place → **Failure Path**",
+      );
+      expect(locks, `bkit-${name}.md Locks`).toMatch(/LAND_WARNING|warning/i);
+      const worktree = section(workflow(name), /Close Workflow/)
+        .split("\n")
+        .find((l) => l.startsWith("- [ ] Worktree removed"));
+      expect(worktree, `bkit-${name}.md worktree gate item`).toContain("`LAND_WARNING`");
+    }
+  });
 });
 
 describe("PR fallback", () => {
