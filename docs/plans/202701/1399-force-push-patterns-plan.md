@@ -167,7 +167,7 @@ No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` h
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** On Grok Build (the Cursor CLI), a force push with a Git option before `push`, such as `git -C ../x push upstream +dev`, is no longer refused by any bkit rule or hook
+- [x] **TASK 2:** On Grok Build (the Cursor CLI), a force push with a Git option before `push`, such as `git -C ../x push upstream +dev`, is no longer refused by any bkit rule or hook
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/install/shell-permissions.ts:299` · **Round:** 1
   - **READ:** `evaluateCursorShellVerdict` in `.bkit/core/engine/install/shell-permissions.ts`: how Cursor matches a `Shell(...)` row
   - **UPDATE:** `.bkit/core/engine/install/shell-permissions.test.ts`: one new test that checks each command against Claude's and Cursor's rows together, the two lists Grok Build loads. The existing tests stay unchanged, the one that expects Cursor's list to allow `git -C ../x push --force` included
@@ -183,7 +183,7 @@ No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` h
 <!-- bkit:task 2 end -->
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Claude's settings let through a `-f` force push when its output goes to `tail` or a file (`git push origin dev -f 2>&1 | tail -5`) or when another flag stands before `-f` (`git push -u -f origin dev`), which is wider than the three forms the owner accepted
+- [x] **TASK 3:** Claude's settings let through a `-f` force push when its output goes to `tail` or a file (`git push origin dev -f 2>&1 | tail -5`) or when another flag stands before `-f` (`git push -u -f origin dev`), which is wider than the three forms the owner accepted
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/install/shell-permissions.ts:286` · **Round:** 1
   - **READ:** `claudeRuleMatches` in `.bkit/core/engine/install/modules/index.integration.test.ts`: matches one row against the whole command text
   - **UPDATE:** `.bkit/core/engine/install/modules/index.integration.test.ts`: two new tests inside `describe("permissions-parity")`, which match each rendered row against the whole, unsplit command text. The first covers `git push origin dev -f 2>&1 | tail -5` and `git push origin dev -f > push.log`, the second `git push -u -f origin dev`
