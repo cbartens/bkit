@@ -332,6 +332,8 @@ const ANSWER_LETTER = /^(?:q1\s*[:.)]?\s*)?([a-z])(?:[).:]|$)/i;
 const ANSWER_STOP = /^["'`]*stop["'`]*(?:\.?$|\s+[—–-]\s)/i;
 /** `text` without the quotes, brackets and emphasis around it and its end punctuation. */
 const unwrapped = (text) => text.replace(/^[\p{Ps}\p{Pi}"'`<*]+|[\p{Pe}\p{Pf}"'`>*.,;:!?…]+$/gu, "");
+/** Whether a word is a number written without `#` or a key. */
+const isBareNumber = (word) => /^[0-9]+$/.test(unwrapped(word));
 /** A reply without the `continue` that may follow its answer. */
 const withoutContinue = (reply) => reply.replace(/\s+["'`]*continue["'`.!]*$/i, "");
 /** A branch option's line without its letter: `Use branch X — ship ships X`. */
@@ -396,11 +398,8 @@ const namesBranch = (cwd, word) => /\bfeat\//.test(word) || parsePromptBranches(
 function featureText(cwd, promptText, branch) {
     if (branch === undefined)
         return promptText;
-    const rest = promptText
-        .split(/\s+/)
-        .filter((w) => !namesBranch(cwd, w))
-        .join(" ");
-    return `${branch} ${rest}`;
+    const rest = promptText.split(/\s+/).filter((w) => !namesBranch(cwd, w));
+    return `${branch} ${rest.join(" ")}`;
 }
 /** The prompt without its `bare` branch words, except one whose removal loses an issue the prompt names. */
 function withoutBareBranches(cwd, promptText, bare, tracker) {
@@ -450,7 +449,7 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
             continue;
         }
         // A branch counts, here or on `origin`. With a tracker, a bare number names none, nor a feature.
-        const number = !inRef && tracker !== "none" && /^[0-9]+$/.test(unwrapped(raw));
+        const number = !inRef && tracker !== "none" && isBareNumber(raw);
         const branch = number ? undefined : (names.find(lookup.here) ?? names.find(lookup.has));
         if (inRef) {
             if (branch !== undefined)
@@ -627,7 +626,7 @@ async function startFromPrompt(run) {
     }
     // A number that is all a ship prompt names picks no branch and no feature id.
     const said = unwrapped(shipWords(run.promptText).join(" "));
-    const lone = workflow === "ship" && tracker !== "none" && /^[0-9]+$/.test(said);
+    const lone = workflow === "ship" && tracker !== "none" && isBareNumber(said);
     if (lone && state.issue === undefined)
         return askIssue();
     const typed = lone ? "" : run.promptText;
@@ -641,6 +640,10 @@ async function startFromPrompt(run) {
             bare.delete(name);
     const promptText = bare.size === 0 ? typed : withoutBareBranches(ctx.cwd, typed, bare, tracker);
     const namingText = featureText(ctx.cwd, promptText, state.branch);
+    // With a tracker, ship's feature search skips every number, also the one in `#N` or `issue: N`.
+    const fidText = workflow === "ship" && tracker !== "none"
+        ? namingText.replace(/[^\s#:]+/g, (w) => (isBareNumber(w) ? "" : w))
+        : namingText;
     const roots = [...new Set([git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root, root])];
     /** A bare word that starts with an issue id also names a feature by its branch alone. */
     const hasFeat = (word) => {
@@ -650,7 +653,7 @@ async function startFromPrompt(run) {
     const reading = workflow === "ship" && state.branch === undefined
         ? readShipPrompt(ctx.cwd, typed, tracker, lookup, (name) => namedFid(name, roots, hasFeat) === name || lookup.here(`feat/${name}`))
         : undefined;
-    const fidWord = reading?.fid ?? namedFid(namingText, roots, hasFeat);
+    const fidWord = reading?.fid ?? namedFid(fidText, roots, hasFeat);
     /** Drops the branch answer, so that the corrected name replies to the same question. */
     const dropBranch = () => {
         delete state.branch;
@@ -682,7 +685,7 @@ async function startFromPrompt(run) {
             if (fidWord === null)
                 checkout = recovered.ok ? "read" : "unnamed";
             // A word that only its branch makes a feature id has no feature row: it names its issue.
-            else if (issue === "" && namedFid(namingText, roots) !== fidWord)
+            else if (issue === "" && namedFid(fidText, roots) !== fidWord)
                 issue = issueIdOf(fidWord, tracker) ?? "";
         }
     }
@@ -739,12 +742,8 @@ async function startFromPrompt(run) {
         }
         delete state.unreadIssueAsk;
         save();
-        Object.assign(out, {
-            title: facts.title,
-            url: facts.url,
-            state: facts.state,
-            labels: facts.labels,
-        });
+        const { title, url, state: issueState, labels } = facts;
+        Object.assign(out, { title, url, state: issueState, labels });
     }
     Object.assign(out, { issueId: issue, ref: issueRef(issue, tracker) });
     if (issue !== "" && workflow === "build") {
@@ -773,7 +772,7 @@ async function startFromPrompt(run) {
             cwd: ctx.cwd,
             tracker,
             issue,
-            prompt: fidWord === null ? namingText : `feat/${fidWord}`,
+            prompt: fidWord === null ? fidText : `feat/${fidWord}`,
             title: facts?.title ?? "",
             workflow,
             branch: namedBranch,
