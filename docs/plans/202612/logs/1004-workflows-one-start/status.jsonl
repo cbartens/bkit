@@ -1084,3 +1084,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:16:27Z","noun":"challenge","verb":"merge","flags":["report","plan","log","round"]}
 {"type":"challenge-merge","workflow":"build","at":"2027-01-02T08:16:27Z","round":3,"trend":"closing","inGoalCounts":"7->3"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:16:42Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:19:49Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-02T08:19:49Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:34:18Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-02T08:34:18Z","by":"owner","via":"manager"}
