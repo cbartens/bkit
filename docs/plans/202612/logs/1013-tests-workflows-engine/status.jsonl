@@ -473,3 +473,18 @@
 {"type":"invocation","workflow":"build","at":"2027-01-02T09:13:38Z","id":"inv-b947b963eb5d07ee96ef175fe143505f","step":"build-challenge","number":11,"title":"Build Challenge","run":1,"statusPath":"docs/plans/202612/logs/1013-tests-workflows-engine/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:13:38Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
 {"type":"decision-ledger-append","workflow":"build","at":"2027-01-02T09:13:38Z","invocation":"inv-b947b963eb5d07ee96ef175fe143505f","step":"build-challenge","ledger":"decisions","key":"1013-loop-progress-compares-previous-round-failed-tests","ts":1798881218383}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:13:40Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:13:41Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:13:41Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T09:13:49Z","startedAt":"2027-01-02T09:13:41.302Z","endedAt":"2027-01-02T09:13:49.942Z","testMs":8640,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:13:50Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:13:50Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:14:26Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:14:26Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:17:55Z","noun":"context","verb":"provision","flags":[]}
+{"type":"invocation","workflow":"build","at":"2027-01-02T09:18:52Z","id":"inv-9a02148a197276b3b454d1fdd5906da9","step":"build-challenge","number":11,"title":"Build Challenge","run":1,"statusPath":"docs/plans/202612/logs/1013-tests-workflows-engine/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:18:53Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:18:53Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:19:05Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/3/1/comment","hash":"489ae0fee9c47a5913df1cc91d0d7cb86ec84a2bf201d82c8b6964ad7fb25116","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8303575215","at":"2027-01-02T09:19:06Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T09:19:06Z","parentSha":"5e094fc9707a2d3ef4499638f7c4903c98a535e1","artifacts":["docs/plans/202612/logs/1013-tests-workflows-engine/build-plan-verify-3-1.md"],"verdict":"PASS","attempt":1,"group":3,"failures":0,"loosened":"none"}
