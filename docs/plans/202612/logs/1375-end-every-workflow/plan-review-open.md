@@ -1,0 +1,90 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] ``docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md`: Task 4 (662-688) and Task 5 (690-712)` — No task changes the word `Stop` to `Pause` in the workflow files. Task 5 owns the new word but lists no `.bkit/core/workflows/*.md` file, and Task 4 names only the routes and the reply line.
+  - **Status:** open
+- **P1-2** [CRITICAL] ``plan-v1-draft.md`: Task 1 (596), Task 4 (680), Task 5 (694-704)` — The engine learns the word `Pause` after the tasks that use it. The shared reader, the option and the route `pause` come in Task 5, which depends on Task 4, but Task 1 (`pause`, `waitingPause`) and Task 4 (the workflows follow the route `pause`) already need them.
+  - **Status:** open
+- **P1-3** [CRITICAL] ``plan-v1-draft.md`: 475, Reuse Inventory row at 410, Task 5 (695-698)` — An automatic `Pause` would settle a question that nobody answered. The plan says `isAutomaticStop` keeps its name "because old rows are what it finds", but after Task 5 the engine writes new automatic rows as `Pause — recommended; applied without asking`.
+  - **Status:** open
+- **P1-4** [CRITICAL] ``plan-v1-draft.md`: 428, 455, Task 2 (618-619), Task 4 (673)` — The new place of the error file departs from two recorded decisions without naming them. The Failure Path writes the error text to `{SESSION_DIR}` while no log folder is held, and `auto` gets a session file too.
+  - **Status:** open
+- **P1-5** [CRITICAL] ``plan-v1-draft.md`: 234, 443, Task 4 (670, 676)` — A build that pauses with nobody there no longer records the start of the wait. Task 4 removes the second `owner-pause` write from § Decision Pause and changes the test that protects it, and `bkit workflows pause` writes only a `question-handover` row.
+  - **Status:** open
+- **P1-6** [CRITICAL] ``plan-v1-draft.md`: Task 6 (722) and Task 7 (755)` — With answer A to Q80 of #1374, the plan fails its own check. Task 6 says to remove itself and its matrix row, but Task 7 still says `DEPENDS ON: 5, 6`, and `bkit tests plan-check` refuses a dependency on a task that does not exist.
+  - **Status:** open
+- **P1-7** [CRITICAL] ``plan-v1-draft.md`: 222-237, Task 5 (696, 703), Task 7 (739)` — The sensitive-file list leaves out files that the plan changes. The session prompt asks for every file that controls a check, a guard, the word limits or a build.
+  - **Status:** open
+- **P1-8** [CRITICAL] ``plan-v1-draft.md`: 456, Task 1 (596), Task 7 (737-739)` — Group 1 leaves existing `waiting` tests red. Task 1 stops `waitingPause` from reading the handover file, but it names no change to the existing cases, and Task 7 in Group 2 is the first task that touches them.
+  - **Status:** open
+- **P1-9** [OPTIONAL] ``plan-v1-draft.md`: 437, 454` — After an owner's `Pause`, `bkit workflows waiting` can show only a title or the fallback line. The Pause Path writes `open-question.md` only when nobody could be asked, and the `owner-pause` rows hold a reason but no question.
+  - **Status:** open
+- **P1-10** [OPTIONAL] ``plan-v1-draft.md`: 443, Task 1 (595)` — The plan does not say how `pause` knows that nobody answered. The issue wants it decided from the run's rows.
+  - **Status:** open
+- **P1-11** [OPTIONAL] ``plan-v1-draft.md`: 429, 432` — The second `fail` call after a declined rescue needs `--escalate-declined`. Step 5 of the Failure Path runs `fail --post` without it.
+  - **Status:** open
+- **P1-12** [OPTIONAL] ``plan-v1-draft.md`: 426-439` — Neither path names the tracker fallback. Today's Failure Path applies the printed comment or labels through the tracker MCP when `tracker.done` or `labelsWrite.done` is false.
+  - **Status:** open
+- **P1-13** [OPTIONAL] ``plan-v1-draft.md`: 148, 428-432` — Name the flags that drop while they are not held. The edge case "failed before it had a lock or a log folder" promises a comment and a label.
+  - **Status:** open
+- **P1-14** [OPTIONAL] ``plan-v1-draft.md`: 134, 147, 168, 630` — Some promised behaviour has no test. Missing are `--no-push` for `fail` and `pause` (the issue's edge case `publish=false`), exit 5 together with a failed push, and `fail --prepare` outside a managed run, which its matrix row promises but its test name does not cover.
+  - **Status:** open
+- **P1-15** [OPTIONAL] ``plan-v1-draft.md`: 149, 201, 542` — A chat that is already running during the upgrade still calls `workflows handover`. The plan covers runs that wait, but an open chat holds the old workflow text, and its next stop calls a command that is gone.
+  - **Status:** open
+- **P1-16** [OPTIONAL] ``plan-v1-draft.md`: 258-263, 454` — Debug and ship runs that paused before the upgrade keep their question only in the old handover file. Once `waitingPause` stops reading it, `waiting` shows only the fallback line for them.
+  - **Status:** open
+- **P1-17** [OPTIONAL] ``plan-v1-draft.md`: Task 2 (617)` — An undone rebase without a marker loses its cause. `fail --prepare` leaves an existing `.rebase-failed`, but nothing says that it writes one when it undoes a rebase or merge that has none.
+  - **Status:** open
+- **P1-18** [OPTIONAL] ``plan-v1-draft.md`: 137` — One edge-case row points at the wrong step. It speaks of "a worker that skipped step 3", but in this plan the manager check is part of step 2.
+  - **Status:** open
+- **P1-19** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:692` — No task changes the word `Stop` inside the workflow files, so a paused build would run on. Task 5 makes the engine print the option `Pause` and the route `pause`, but it names no workflow file, and Task 4 names only the last steps of each question block.
+  - **Status:** open
+- **P1-20** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:134` — The new commands push unless told not to, and one no-push case and its test are missing. Today `workflows handover` pushes only with `--push`; the plan turns this round to `--no-push` and covers `publish=false` only.
+  - **Status:** open
+- **P1-21** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:596` — Task 1 breaks tests that only Task 7, in the next group, repairs. Once `waitingPause` never reads a handover file, existing cases that expect the handover text as the question, or the file as the mark of a wait, fail at Group 1's gate.
+  - **Status:** open
+- **P1-22** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:644` — Task 3 breaks the writers-table test until Task 7. `telemetry.test.ts` compares `DEFERRAL_WRITERS` with the writers table in `.bkit/core/.bkit/jsonl.md`; Task 3 changes the set in Group 1, and the hand-edited table changes in Group 2.
+  - **Status:** open
+- **P1-23** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:615` — Ship's failure record on `dev` has no planned test. Task 2 moves this landing into `fail`, and Task 4 switches `bkit-ship.md` to it in the same group, but no matrix row names it and the old landing cases move only in Task 7.
+  - **Status:** open
+- **P1-24** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:426` — The two shared paths leave out steps that today's paths have. The numbered steps do not say what happens when the engine cannot write to the tracker (`tracker.done` or `labelsWrite.done` is false), so on such a host a failed or paused run would post no comment and set no label.
+  - **Status:** open
+- **P1-25** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:615` — Two known failures on this surface are not acknowledged, and one would spread. `ship-handover-posted-with-pending-text` says that ship can post a handover that still holds `PENDING` text, and its recorded fix is to refuse that in `bkit workflows fail`.
+  - **Status:** open
+- **P1-26** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:145` — Ask about an open pull request only when the call would push a feature branch. Today the lookup runs only for an abort push from a branch that is not shared; asked before every write, it could refuse with exit 80 for ship, for `dev`, for `--no-push`, for a run without a lock and for `auto`, which need no answer.
+  - **Status:** open
+- **P1-27** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:429` — Say where the run goes after the manager declines at step 2. The path has to run `fail --prepare --escalate-declined` again, so that the undo and the file list still happen, and pass `--escalate-declined` on the last `fail` too; the plan names the flag only for the last call.
+  - **Status:** open
+- **P1-28** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:617` — Keep the recorded failure cause. An undo in `--prepare` that leaves no `.rebase-failed` file would turn a rebase failure into `step-error`, and `lock-failed` from a lock that cannot be removed can no longer be recorded, because the row is now written before the release.
+  - **Status:** open
+- **P1-29** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:432` — Complete the list of refusals. `--post` without `--step-number` is refused today only after the state is written, and exit 3 is missing from step 5's list of exits, so a missing episode would be treated as a finished failure.
+  - **Status:** open
+- **P1-30** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:258` — Name what happens to debug and ship runs that already wait. Their old rows hold no `question`, and their `owner-pause` rows hold only `reason`, so `bkit workflows waiting` would say that no question is recorded.
+  - **Status:** open
+- **P1-31** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:616` — High-risk surface: the order inside `failState` and `failVerb`. All five workflows depend on it, and the lock now goes last, so an unexpected error in the middle would leave the lock held.
+  - **Status:** open
+- **P1-32** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:754` — High-risk surface: the helper rename on five hosts. The Model Overrides entry has a test, but the removal of the old helper file is only checked by hand in Task 7.
+  - **Status:** open
+- **P1-33** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:595` — High-risk surface: the exact list of omitted output fields. `text-omit-audit.test.ts` holds an exact map per command, so a `pause` command that hides a field in text output breaks it.
+  - **Status:** open
+- **P1-34** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:95` — No test covers the lock release when the comment fails. The fifth success criterion says each ending releases the lock "even when the push or the comment fails", but every matrix row and planned test covers only the failed push.
+  - **Status:** open
+- **P1-35** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:133` — Three edge cases have a build task but no verification. The plan has no matrix row or planned test for: `--no-push` keeping the record in the kept worktree, for `fail` and for `pause`; a lock that cannot be removed (exit 5, everything else done, and the message naming a failed push too); and `pause` stopping with exit 80 before any write when the open pull request is unknown.
+  - **Status:** open
+- **P1-36** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:327` — The checks on `--question-file` are in no task and no test. `Security & Privacy` promises that the file must be a regular file in the run's session folder, and that its text is cleaned before it is stored or posted to the issue.
+  - **Status:** open
+- **P1-37** [CRITICAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:234` — Two check files the tasks change are missing from the sensitive-file list. Task 5 changes `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` and Task 7 changes `.bkit/core/engine/audits/templates/cloud-ctx-step.integration.test.ts`.
+  - **Status:** open
+- **P1-38** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:596` — Task 1 breaks existing `waiting` tests and does not name them. It stops `waitingPause` from reading the handover file, but `workflows.test.ts` still expects the question and the `handover` field from that file.
+  - **Status:** open
+- **P1-39** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:652` — Task 3 renames a harvest heading that a stored report also holds. `Abort handovers` appears three times in `five-hosts-stats.md`, which the harvest test reads.
+  - **Status:** open
+- **P1-40** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:702` — Task 5 names only two of the test files that hold the old word. `decisions.test.ts`, `open-decision.test.ts`, `review.integration.test.ts`, `summary.test.ts`, `plans.test.ts` and `workflows.test.ts` also use `Stop` options or answers.
+  - **Status:** open
+- **P1-41** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:755` — Removing Task 6 leaves a broken dependency. With answer A to Q80 the plan removes Task 6 and its matrix row, but Task 7 still says `DEPENDS ON: 5, 6`.
+  - **Status:** open
+- **P1-42** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:596` — No test covers how `waiting` treats a build paused for its plan. Task 1 says such a build is not reported as waiting, but only `planPause` in `status resume` is tested.
+  - **Status:** open
+- **P1-43** [OPTIONAL] `docs/plans/202612/logs/1375-end-every-workflow/plan-v1-draft.md:319` — The "Fold in" recommendation has no question the owner can answer. The debug step number (5 against 6) is recommended for this plan and joins only by the owner's decision, but no open question asks for it.
+  - **Status:** open

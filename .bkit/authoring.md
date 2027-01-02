@@ -1,6 +1,6 @@
 # Authoring Rules
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
 > **Purpose:** How to write the files bkit's agents read (prompts, workflows, doc templates and docs) so that every model bkit runs on follows them the same way.
@@ -45,10 +45,10 @@ One prompt text runs on every model bkit pins. `bkit install` renders the same s
 <!-- prettier-ignore -->
 | Tier | Host | Models |
 | --- | --- | --- |
-| 1 | Claude | Anthropic Claude Opus 5.5 and Claude Sonnet 5.5 |
-| 1 | Codex | OpenAI GPT-6.3 Astra, GPT-6 Astra and GPT-6.1 Sol |
+| 1 | Claude | Anthropic Claude Opus 5.6 and Claude Sonnet 5.6 |
+| 1 | Codex | OpenAI GPT-6.3 Astra and GPT-6.2 Sol |
 | 1 | Antigravity | Google Gemini 4 Neon and Gemini 4 Carbon |
-| 2 | Cursor | Cursor Composer 2.5 and xAI Grok 4.5 |
+| 2 | Cursor | Cursor Composer 2.5 and xAI Grok 4.7 |
 | 2 | OpenCode, Ollama | DeepSeek V4.1 Flash, with a tier-1 model on the key gates |
 
 Tier 1 is where bkit runs day to day, on each maker's latest models. Tier 2 takes over when a subscription runs out. Which agent runs on which model, and at what effort, is in `.bkit/prompts.md` § Models.
@@ -269,7 +269,7 @@ Every prompt and workflow has the same parts, in this order:
 <!-- prettier-ignore -->
 | Part | Holds | In `bkit-design-spike.md` |
 | --- | --- | --- |
-| Frontmatter | Name, description, model, effort, tools, turn cap (`.bkit/prompts.md`) | `model: claude-opus-5-5`, `maxTurns`, … |
+| Frontmatter | Name, description, model, effort, tools, turn cap (`.bkit/prompts.md`) | `model: claude-opus-5-6`, `maxTurns`, … |
 | `**Role:**`, `**Scope:**` | Who the agent is and what it covers | "Senior engineer settling a design's load-bearing unknowns with throwaway probe code." |
 | `**Protocol:**` | How to work through any bkit file | `**Rules file:**`, `**Order:**`, `**No improv:**` |
 | `**Contract:**` | This agent's job: inputs, outputs, mandate, limits | `**Read / Update / Create:**`, `**Mandate:**`, `**No commits:**`, `**Throwaway only:**`, `**Probe size:**`, … |
@@ -307,7 +307,7 @@ Every prompt and workflow has the same parts, in this order:
     | `{VAR}` | The orchestrator, before it uses or passes on the text | `docs/plans/{YYYYMM}/{FID}-plan.md` |
     | `$VAR` | Bash, when the block runs. Assign it in the same fenced block, because shell state does not carry from one block to the next. | `VERDICT="{VERDICT}"`, then `$VERDICT` |
     | `{lower words}` | The agent writing the output, as it writes | `BLOCKED — TASK {n}: {title} — {reason}` |
-    | `{{VAR}}` | `bkit install` | `<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->` |
+    | `{{VAR}}` | `bkit install` | `<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->` |
     | `{lower.dotted}` | A config key read from `package.json` | `{bkit.workflows.plan.tasks}` |
     | `<shape>` | Nobody: it describes a value's type inside an output template | `<integer >= 0>` |
     | `[…]` | The agent filling a template or output section. The bracket says what goes there. | `[The problem or feature, and why it is needed. Initially set to PENDING.]` |
@@ -403,7 +403,7 @@ This section applies to `.bkit/core/prompts/*.md`. § Prompts and Workflows appl
 - **Role line:** `**Role:**` and the frontmatter `description:` give a seniority title and the job, nothing more.
   - Why: The role sets the standard of work, and the Process sets the work. Keeping the role generic keeps every behaviour in one place.
   - Parallel siblings share the seniority title, and each one's lens (the angle it takes) lives in its Process. Siblings that differ only by model have identical Role lines.
-  - Example (`bkit-build-challenge-2.md` § Role): "Veteran security researcher probing diffs for auth holes, exploits and data exposure."
+  - Example (`bkit-build-challenge-2.md` § Role): "Veteran reviewer checking the project's own diffs for auth holes, unsafe input and data exposure before they ship."
 
 - **Process steps:** Number the steps in the order they run, with one action per step and its conditions as sub-bullets.
   - Why: The model works top to bottom. A numbered list is a checklist it can track and a reviewer can audit.
@@ -641,12 +641,11 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
 - **Gate items:** End each step with `### 🔒 Gate {n} — {step name}` and `- [ ]` items that each remind, in general words, of one thing the step did, never restating a detail.
   - Why: The details are still in the orchestrator's context, and `bkit steps finish` and `bkit steps gate` already checked the mechanical ones. A restated detail makes the orchestrator check it a second time and goes stale when the step changes (`.bkit/workflows.md` § Gates).
   - A step with no number, such as **Loop Question**, ends with `### 🔒 Gate — {step name}`.
-  - Example (`bkit-ship.md` § Gate — Confirm Assumed Items): each item names what the step did, with the command that did it. Which items count as assumed, and how to ask, stay in the step.
+  - Example (`bkit-ship.md` § Gate — List and Defer Assumed Items): each item names what the step did, with the command that did it. Which items count as assumed, and how to report and defer them, stay in the step.
     ```markdown
     - [ ] Assumed items listed (`decisions pending`)
-    - [ ] Asked in the session, never headless
-    - [ ] Confirmations and rejections written (`decisions apply --by=owner`)
-    - [ ] Each unconfirmed item deferred (`decisions pending --defer`)
+    - [ ] Every item reported, nobody asked
+    - [ ] Each item deferred (`decisions pending --defer`)
     ```
 
 - **Human questions:** Only the orchestrator asks the owner, in the session, never through a subagent, using the host's question tool when available and permitted in the current session, with plain text in chat as the fallback.
@@ -664,10 +663,10 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     ```
   - Number questions from `Q1`, and letter options `A)`, `B)`, `C)` in order, one option per line.
   - **Plain English:** Say what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
-  - Run each open question through `Decision order`. Answer facts (step 3) with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
+  - Run each open question through `Decision order`. Answer facts with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
   - `Default if unanswered:` takes one phrase from this closed set, and joins two with `; `: `the run waits for you`, `taken as A when nobody can be asked`, `the run stops when nobody can be asked`, `the plan assumes A`, `the plan stops at Gate 1 until you answer`, `the design assumes A`, `written as a needs-decision deferral`.
   - A point that never has a recommendation drops the "yes" half of the question and of the reply line.
-  - The recommendation names the `Decision order` step that decided (`step 6 (goal: {goal}): {why}` when a goal decided). A question no step decides (a hard blocker) has `Recommended: none — no step decides: {why}` in place of a recommendation, and "yes" never answers it.
+  - The recommendation names the `Decision order` step that decided (`step {n} (goal: {goal}): {why}` when a goal decided). A question no step decides (a hard blocker) has `Recommended: none — no step decides: {why}` in place of a recommendation, and "yes" never answers it.
   - The stop option reads `Stop — the run ends here with a handover; the next run resumes here` mid-run, and `Stop — nothing changes; the run can be started again` at Step 1.
   - End each message once with the reply line, naming what "stop" does at that point: `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
   - When a round has 3 or more questions, add `Or say "one by one" and I'll ask them one at a time.` The "one by one" route counts as the one turn or pause it replaces, and follows the count of questions asked in the message.
@@ -734,7 +733,7 @@ Each row is one practice: what each tier-1 maker's current guide says about it, 
 | --- | --- | --- | --- | --- |
 | Forceful wording and capitals | Turn aggressive, all-caps wording into a plain instruction, because current models over-apply it. Claude guide: a rule with no exceptions belongs in a hook or a deny rule, because the model decides each time whether a written line applies. | Ask permission only for destructive or irreversible steps. Astra post: a strongly worded boundary makes Astra stop work you wanted done. Family guide: replace blanket "always ask" rules with a clear line between steps that go ahead and steps that need approval. | Avoid unnecessary or overly persuasive language. | **Capitals only for invariants**. The five harms that rule names are bkit's own reading. They sit close to OpenAI's line between steps that need permission and steps that do not. Capitals tell the reader which rules are invariants. A hook or deny rule is what makes one hold every time. |
 | Bold | Not covered. | Not covered. | Not covered. | Bold marks structure only (§ Notation). This is bkit's own reading, on the same reasoning as capitals. |
-| Repeated or conflicting instructions | Remove over-prompting written for older models. | Astra is more sensitive than earlier models to instructions in skills and in files such as `AGENTS.md`. Audit them for conflicting guidance, because Astra pauses on a conflict. The owner's instructions win over a skill's. Family guide: keep prompts, skills and repository instructions consistent about what to deliver, what the model may do alone and what counts as done. | Not covered. | **Say it once**, **Shared wording**. |
+| Repeated or conflicting instructions | Remove over-prompting written for older models. Opus 5.6: remove old style rules, such as dropping grammar for brevity. | Astra is more sensitive than earlier models to instructions in skills and in files such as `AGENTS.md`. Audit them for conflicting guidance, because Astra pauses on a conflict. The owner's instructions win over a skill's. Family guide: keep prompts, skills and repository instructions consistent about what to deliver, what the model may do alone and what counts as done. | Not covered. | **Say it once**, **Shared wording**. |
 | One text for several models | Skills guide: test with every model the text runs on, and aim for instructions that work on all of them, because what works for a larger model may need more detail for a smaller one. | Astra post: guidance that helps a smaller model may hold Astra back, so consider which models read it. | Not covered. | **Write for every model**. Anthropic and OpenAI agree. |
 | What to write down | Claude guide: write down only what the model cannot find by reading the repo, and leave out file layout and architecture. Skills guide: the model already knows a lot, so add only the context it lacks. | Codex guide: a short, accurate `AGENTS.md` beats a long file of vague rules, and a new rule follows a repeated mistake. Astra post: point to a doc for the case it serves, not before every edit. | Antigravity CLI: the rules file holds directory standards, style, test commands and deprecations. | **Only what a model can't find**. Anthropic and OpenAI agree, and Google's list fits the rule. |
 | Terms | Skills guide: choose one term for each thing and use it throughout. | Not covered. | Not covered. | **Plain, complete sentences**: one name for one thing. |
@@ -745,9 +744,9 @@ Each row is one practice: what each tier-1 maker's current guide says about it, 
 | Say what to do, or name what to avoid | Say what to do, not what to avoid. Sonnet 5: a generic ban moves the model to another fixed default, so name the alternative. Opus 5.5: name the specific patterns to avoid. | The writing guidance names specific things to avoid, such as stock phrases and closing summaries. | Constraints may say what to do and what not to do. | **Say what to do**: the positive form by default, and a ban only where the model has a default it falls back to, named exactly, with its alternative. |
 | Judgement calls | Sonnet 5: replace a vague threshold such as "important" with a concrete one. | Say when to ask, delegate and test, and how much. Family guide: name the choices the model may make alone, such as how to organise a summary, and the ones it must check first, such as a change of scope. | Define ambiguous terms. | **Decision rules for judgement calls**. |
 | Reasons | Give the motivation behind an instruction. | Astra post: state a fact the model can reason from in place of a rule, such as that the local tests use disposable fixtures and have no production access. | Give the model context. | **Reasons where the edge is not obvious**. Spending reasons only where an edge is unclear is bkit's own reading, a trade-off against length. |
-| When the work is done, and when to stop early | Opus 5.5: an unattended run stops after a progress update, so name the stops you want. Sonnet 5.5: keep working until everything asked is done, stop only when blocked or before a risky step, and add nothing unasked. Asked for ideas or a plan, it can start building, so say when to stop at the plan. Claude guide: before a run goes unattended, make sure it knows what done looks like. | Carry work to completion unless a step is destructive or irreversible, and ask for approval only once a concrete, reviewable result is ready. Astra asks for clarification where earlier models would make assumptions. Astra post: define completion before starting, say where exploration stops, and keep a required stop for review only where the decision is needed, because each one pulls the model toward stopping early. Family guide: say what done includes, such as making the change, running it, inspecting the result and fixing failures. Codex guide: every prompt states its goal and when it is done. | Argon guide: set measurable goals up front, let the model run to completion, and pause before irreversible steps. | **Done condition and stops**. All three agree. |
+| When the work is done, and when to stop early | Opus 5.5: an unattended run stops after a progress update, so name the stops you want. Sonnet 5.5: keep working until everything asked is done, stop only when blocked or before a risky step, and add nothing unasked. Asked for ideas or a plan, it can start building, so say when to stop at the plan. Opus 5.6: it can pause over a minor side effect, or treat a warning from another agent as a rule, so say which steps need approval. Sonnet 5.6: say to finish the whole task and make the smallest change that does it. Claude guide: before a run goes unattended, make sure it knows what done looks like. | Carry work to completion unless a step is destructive or irreversible, and ask for approval only once a concrete, reviewable result is ready. Astra asks for clarification where earlier models would make assumptions. Astra post: define completion before starting, say where exploration stops, and keep a required stop for review only where the decision is needed, because each one pulls the model toward stopping early. Family guide: say what done includes, such as making the change, running it, inspecting the result and fixing failures. Codex guide: every prompt states its goal and when it is done. | Argon guide: set measurable goals up front, let the model run to completion, and pause before irreversible steps. | **Done condition and stops**. All three agree. |
 | Checking the work | Opus 5: remove general "verify" and "double-check" lines, because they cause over-checking. Sonnet 5.5: at `low` effort, a short verification paragraph helps. Claude guide: give the model a check to run, such as a test or a typecheck, because a "keep going" line causes over-work instead. Skills guide: run the validator, fix what it reports, and repeat. | Test in proportion. Skip tests that mirror the implementation of a reversible, low-impact change. Codex guide: give the build and test commands, and say how to verify the work. | Argon guide: give the model a way to check its work, such as a test suite, logs, a script or a target that passes or fails. Antigravity CLI: give the agent a local way to verify its work. | **Concrete checks**. All three accept a named check. Anthropic's two pages differ only on whether a general line helps, so bkit leaves general lines out. |
-| Reasoning and depth | Effort sets depth, so remove "think carefully" lines. Opus 5.5 and Sonnet 5.5: a prompt that asks for the model's reasoning in the answer gets refused. Claude guide: "think hard" is ordinary text and does not raise the effort setting. | Family guide: choose the reasoning effort for each task: `low` for routine edits, `medium` for judgement such as planning, `high` for hard debugging and careful review. Reasoning page: asking the model to think step by step or explain its reasoning is unnecessary. Codex guide: start Astra at its lowest effort, `low`, then raise effort for complex changes and debugging. | The model need not be asked to outline its plan or reasoning. Argon page: `thinking_level` sets depth. | **Effort sets depth**. All three agree. |
+| Reasoning and depth | Effort sets depth, so remove "think carefully" lines. The 5.5 and 5.6 models: a prompt that asks for the model's reasoning in the answer can be refused. Opus 5.6: a level does not mean the same amount of thinking as on Opus 5.5. Claude guide: "think hard" is ordinary text and does not raise the effort setting. | Family guide: choose the reasoning effort for each task: `low` for routine edits, `medium` for judgement such as planning, `high` for hard debugging and careful review. Reasoning page: asking the model to think step by step or explain its reasoning is unnecessary. Codex guide: start Astra at its lowest effort, `low`, then raise effort for complex changes and debugging. | The model need not be asked to outline its plan or reasoning. Argon page: `thinking_level` sets depth. | **Effort sets depth**. All three agree. |
 | Review findings | Opus 5 and Sonnet 5: a line such as "only report high-severity issues" is followed literally, so ask for every issue with its severity and confidence, and filter in a separate pass. | Not covered. | Not covered. | § Prompts Only, **Reviewers report every finding**. |
 | Scope of an instruction | Sonnet 5: the model applies an instruction only to what it names, so state the scope, as in "every section, not just the first one". | The sample prompt asks the model to infer intent. Astra post: overly specific guidance can now hinder results. | Define ambiguous terms. | **Plain, complete sentences**: state the scope with `each` or `every`. A literal reader needs it, and it costs an intent reader nothing. |
 | Structure | Separate the parts of a prompt with consistently named XML tags. `CLAUDE.md` page: group instructions under Markdown headings and bullets. Subagents page: a subagent sees none of the conversation, so a rule it needs goes in its own prompt. | Prompting page: Markdown headings and lists mark the sections of a prompt. Astra post: make a root document a minimal router to supporting docs. | Use one delimiter style, XML or Markdown, consistently. Put constraints, role and output format first. | **These files are their own template**, **Header blocks**. bkit uses Markdown headings and bold labels, which all three makers accept. A prompt stays self-contained. The router shape fits `AGENTS.md` and `CLAUDE.md`, which point to `.agents/rules.md`. |
@@ -758,7 +757,9 @@ These are the guides read, each with the page name the table uses. Re-read every
 
 - Anthropic:
   - Main guide: [Prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices).
-  - `Opus 5.5:` [Prompting Claude Opus 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5).
+  - `Opus 5.6:` [Prompting Claude Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6).
+  - `Sonnet 5.6:` [Prompting Claude Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6).
+  - `Opus 5.5:` [Prompting Claude Opus 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5), which the Opus 5.6 page builds on.
   - `Sonnet 5.5:` [Prompting Claude Sonnet 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5).
   - `Opus 5:` [Prompting Claude Opus 5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5), which the Opus 5.5 page builds on.
   - `Sonnet 5:` [Prompting Claude Sonnet 5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5), which the Sonnet 5.5 page builds on.

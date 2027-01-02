@@ -15,7 +15,6 @@ import {
   detectGitignoreBlockDuplicates,
   detectPlaywrightReporterHostile,
   detectOpencodeSubstringFetchGrants,
-  detectCloudBootstrapFingerprintMissing,
   redactUrlParts,
   MARKERED_TEXT_DRIFT_PATHS,
   JSON_DRIFT_PATHS,
@@ -429,45 +428,6 @@ describe("detectOpencodeSubstringFetchGrants", () => {
     const before = fs.readFileSync(abs, "utf-8");
     expect(detectOpencodeSubstringFetchGrants(tmpDir)).not.toBeNull();
     expect(fs.readFileSync(abs, "utf-8")).toBe(before);
-  });
-});
-
-describe("detectCloudBootstrapFingerprintMissing", () => {
-  const BOOTSTRAP_REL = path.join(".claude", "hooks", "bkit-cloud-bootstrap.sh");
-
-  function writeBootstrap(body: string): void {
-    const abs = path.join(tmpDir, BOOTSTRAP_REL);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, body, "utf-8");
-  }
-
-  it("reports an adopted bootstrap that never reads BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
-    // A bootstrap copied from the pre-fingerprint template: the trust check, no compare.
-    writeBootstrap(
-      "#!/usr/bin/env bash\nset -euo pipefail\ncat >/dev/null\n" +
-        'if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then exit 0; fi\n' +
-        "pnpm install --frozen-lockfile\n",
-    );
-    const f = detectCloudBootstrapFingerprintMissing(tmpDir);
-    expect(f).not.toBeNull();
-    expect(f?.id).toBe("cloud-bootstrap-fingerprint-missing");
-    expect(f?.detect).toContain(BOOTSTRAP_REL);
-    expect(f?.detect).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(f?.action).toContain(".bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh");
-  });
-
-  it("accepts a customised bootstrap that reads the variable", () => {
-    // Rewritten, not byte-equal to the template, but it compares the variable itself.
-    writeBootstrap(
-      "#!/usr/bin/env bash\nmy_custom_setup() { :; }\n" +
-        'if [ "${BKIT_CLOUD_ALLOWLIST_FINGERPRINT:-}" = "$(my_stamp)" ]; then echo same; fi\n',
-    );
-    expect(detectCloudBootstrapFingerprintMissing(tmpDir)).toBeNull();
-  });
-
-  it("stays silent when no bootstrap is adopted", () => {
-    expect(fs.existsSync(path.join(tmpDir, BOOTSTRAP_REL))).toBe(false);
-    expect(detectCloudBootstrapFingerprintMissing(tmpDir)).toBeNull();
   });
 });
 

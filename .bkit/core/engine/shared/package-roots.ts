@@ -1,11 +1,12 @@
 // shared/package-roots.ts — resolves the bkit package root and the roots under it
 // (core, shared, templates) from wherever the engine runs.
-// Imports allowed: node:path, node:url, node:fs, node:child_process only.
+// Imports allowed: node:path, node:url, node:fs, node:child_process, ../ledgers/telemetry only.
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitReadEnv } from "../ledgers/telemetry.js";
 
 // ---------------------------------------------------------------------------
 // ENGINE_SUBPATH — the package-relative sub-path that contains bkit's engine
@@ -72,7 +73,7 @@ export function isBkitOwnRepo(cwd: string, pkgRoot: string = getPkgRoot()): bool
   const res = spawnSync(
     "git",
     ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
-    { cwd: realCwd, encoding: "utf-8", env, stdio: ["ignore", "pipe", "ignore"] },
+    { cwd: realCwd, encoding: "utf-8", env: gitReadEnv(env), stdio: ["ignore", "pipe", "ignore"] },
   );
   if (res.status !== 0 || typeof res.stdout !== "string") return false;
   const [top, common] = res.stdout.trim().split("\n");

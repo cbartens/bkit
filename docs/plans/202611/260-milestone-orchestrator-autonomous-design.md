@@ -10,6 +10,10 @@ Verdict: PASS
 
 # Design: `/bkit-manage <issue>` — a manager session that drives a parent issue and its sub-issues to closed
 
+> **Delivery scope, 23 December 2026.** [#1347 — Feature: Coordinate milestone workstreams with /bkit-manage](https://github.com/cbartens/bkit/issues/1347) owns the feature outcomes. Its [workstream review](https://github.com/cbartens/bkit/issues/1347#issuecomment-8012542954) maps the original design to delivery issues and gaps. P-5 installs the workflow independently. P-6 adds managed local publication once local support is ready.
+>
+> Throughout this design, `bkit manage` commands, their record formats and custom coordination mechanisms are candidates for [#1352 — Assess whether bkit needs a manage CLI command family](https://github.com/cbartens/bkit/issues/1352). The investigation may recommend extending existing commands or adding none. Prefer engine checks for deterministic work and native host tools for coordination. Preserve the acceptance outcomes, including durable reports, verified decisions, missed-wake recovery and continued independent work. The [current feature decisions](https://github.com/cbartens/bkit/issues/1347#later-decisions-and-implementation-boundaries) govern where earlier mechanics differ.
+
 ## Related Issues
 
 - #924 — Let every workflow land on local dev without pushing (open); design `docs/plans/202611/924-every-workflow-land-design.md`
@@ -29,7 +33,8 @@ Verdict: PASS
 - #753 — Managed agents (open)
 - #1069 — Live desktop-app checks (open); P-1 of this design
 - #1072 — Per-workflow host allow-list (closed as not planned under decision `260-manage-runs-on-every-host`, D15)
-- #1073 — `/bkit-manage` with PR landing (open); P-5 of this design
+- [#1073 — Prepare and install /bkit-manage across all five hosts](https://github.com/cbartens/bkit/issues/1073) (P-5)
+- [#1074 — Local landing and batch push for managed runs](https://github.com/cbartens/bkit/issues/1074) (P-6)
 
 `related-issues.md` recorded `Search unavailable.` (the GitHub MCP returned 401). The list above comes from `gh search issues` and `gh issue view` run on 2026-11-19. The #924 chain (#849, #936, #937) and its titles come from the design spike's `gh issue view` read on 2026-11-19 (`design-spike.md` § Evidence C2).
 
@@ -44,8 +49,8 @@ The owner starts a manager session on a host bkit supports (Components / Flows �
 ### Success Criteria
 
 1. The opening round asks only questions that `docs/decisions.jsonl`, the issue comments and `.agents/rules.md` § Project Goals do not already answer, ranked by how many builds each blocks; issues with nothing to ask start before the owner replies.
-2. After any context reset, the manager carries on from its run records alone (`bkit manage state`); no issue is lost or started twice.
-3. Every step with one right answer is a `bkit manage <verb>` or an extended existing command; every deviation (a free-form worker, a worker not cleared or replaced between commands) has an issue comment saying why.
+2. After a context reset, the manager continues from run records alone without losing or starting an issue twice.
+3. Use engine commands for decisions with one correct answer wherever practical. Explain each deviation on the issue, including a free-form worker or a worker retained between phases.
 4. No landing reaches `dev` without the review checklist, and the engine refuses to record an assumed accept of a HIGH finding or an unfixable MEDIUM one; every answer a worker receives is recorded as the owner's or the manager's, never confused.
 5. Pushes carry as many landed issues as the manager judges safe; each report shows one progress line counted over issues, plus a finish range that narrows as issues land.
 
@@ -56,12 +61,12 @@ The owner starts a manager session on a host bkit supports (Components / Flows �
 - The manager session dies, is cleared or is replaced: the latest report's "last alive" and "next report by" times show it to the owner, and a new manager session takes the run over with `bkit manage kickoff --resume` without starting any issue twice.
 - Another session commits or edits in the main checkout during a landing or push: the landing or push stops, lists the foreign paths and commits, and leaves them untouched; a push never publishes a commit the run did not land without the owner's yes.
 - A landing changes files that running builds depend on: the landing's diff is compared with each running build's changed files and step before its next go message.
-- A gate is red only on tests already recorded as flaky (`docs/failures.jsonl`, `category: testing`): it is re-run once, and an engine-gap failure does not count toward "two failed runs, then park".
+- A failed push stops the batch on the first failure. Preserve local `dev` and record the affected deliveries.
 - Clearing or archiving a worker fails, or no clean workers are left: the manager carries on in the same worker, records why, asks the owner for the number of workers the due list prints at the fixed points, and names each session it could not archive by its title.
 - A large issue is next in the queue and the owner has not said yes to its three-sentence end state: it waits, and other issues go first.
-- A worker is refused a command by its permission mode or a hook: it reports the exact command, the refusal reaches the owner in the next report with the worker's session title, and the manager neither tries another route nor changes a permission.
+- A command refusal stays in effect. Report the worker and the action needed without publishing command text. Only the private guard log holds redacted retry details. The inbox carries a reference until review.
 - A running build is stuck on a defect that another issue fixes: the build is held, the fix is proven on a copy of the held build's plan and rows, landed, and the build is woken.
-- The repo lands locally or through PRs: one landing model is chosen at kickoff and used for the whole run; PR landing is used until the whole local-landing chain (#849, #936, #937, #938) and #924 P4's `bkit fids parse --range` are on `dev`.
+- Use the authorised landing model throughout the run. Stop if the required support is missing. Availability alone cannot authorise a different route.
 - The manager's turn would end with work in flight and no live watcher: the turn is refused until a watcher runs.
 
 ### Process Sketch
@@ -89,9 +94,9 @@ The owner starts a manager session on a host bkit supports (Components / Flows �
 | Third answerer | Live `#1193` status row shapes in `.bkit/core/engine/ledgers/status.ts` (`DecisionAnswerRow` with `by`, `assumed`, `step`, `goal`; `owner-answer.by`; `DIRECTED_ROW_TYPES` with `by`, `via`, `words`; reserved `manage-*` prefix) and `bkit decisions apply --by=headless\|owner\|rerun`. | `EXTEND` | Planned WS-5 adds `bkit decisions apply --by=manager` writing `decision-answer` (`by: manager`, `assumed: true`, `#1180` `step`, `goal`) with the refusal rules in D5 and planned `via` / `words` validation on `owner-answer` and `DecisionAnswerRow`. Every ask point across workflows follows `.bkit/workflows.md` § Managed-run ask-point authority (D34). |
 | Where each pause option leads | `DECISION_ROUTES` in `.bkit/core/engine/commands/workflow/step-table.ts`; the `decisions route` command proposed in #1001. | `EXTEND` | One lookup function over `DECISION_ROUTES`, shared by #1001's command and `manage`. No second route table. |
 | "Please confirm" list | `bkit decisions pending`. | `EXTEND` | Run over every child FID. |
-| Test slots | Machine `tests` lock template `scripts/ci/bkit-machine-lock.sh` (copy-and-own, `local_stack_lock_holder` as a sourced function) and `BKIT_TEST_SLOTS` (§ Tests lock). The engine reads only the give-up status file (`lib.ts:170-173`); an unwired repository takes no lock. | `EXTEND` | The lock stays the slot authority. The template gains a `holders` subcommand whose I/O contract is recorded in `.bkit/templates.md`; `manage` reads holders through it. An unwired repository or a copy without the subcommand falls back to `BKIT_TEST_SLOTS` (D8). |
+| Test slots | `scripts/ci/bkit-machine-lock.sh queue --json` | `REUSE` | Read holders and waiters from the same queue (D8). |
 | Landing one issue | `/bkit-ship` in PR mode today. Local landing is the #924 design (`docs/plans/202611/924-every-workflow-land-design.md`), split into #936 (publish mode and start base), #937 (local landing target, `landDirect` on the local target, `advanceLocalDev` stops `edited-files` / `occupied`), #938 (ship and debug local) and P4 (batch-push support), with #849 first. | `EXTEND` | The #924 design is the landing contract. `manage land-check` runs only the checks ship does not do; the landing itself is ship. |
-| Batch push | `bkit branches push --mode=dev` (`branches.ts:922-990`), `bkit ci min-push`, the pre-push hook, #924 P4 (`bkit fids parse --range`, absent today: exit 2). | `EXTEND` | `manage push` adds the foreign-commit check, the bookkeeping landing and the child-issue closes around them. It supersedes the #924 design's non-goal of a batch-push command for managed runs only (D35). |
+| Batch push | `bkit branches push --mode=dev` (`branches.ts:922-990`), `bkit ci min-push`, the pre-push hook, #924 P4 (`bkit fids parse --range`, absent today: exit 2). | `EXTEND` | Check for foreign commits and land bookkeeping before publication. Track pending commits independently of issue closure. |
 | Bookkeeping commits | `bkit ledgers append`, `bkit ledgers commit`. | `EXTEND` | The manager's rows land as one bookkeeping commit per push batch. |
 | Hard limits | `.bkit/core/hooks/guardrails-deny.js` (force push denied), `guardrails-tiers.js` (`--no-verify`, `reset --hard`, secret reads asked), `gateguard-engine.js` (edit hook), `.bkit/shared/.claude/settings.json` deny / ask lists. | `EXTEND` | A managed-run tier that turns the named ask rules into denies and adds `main` / release refs, forced worktree or branch removal and hand edits of ledger files, active while the run-active marker exists, whatever the heartbeat age (D12). |
 | Never idle, re-read after a reset | `.bkit/shared/.claude/settings.json` `SessionStart` and `PreCompact` hooks; no `Stop` hook today. Every entry is wrapped `test -f … && node … \|\| true`, so a hook blocks only through JSON on stdout. The spike showed a wrapped `Stop` hook blocks through `{"decision":"block"}` once per stop (`stop_hook_active`), and a `SessionStart` hook on `compact` / `resume` injects context with `CLAUDE_CODE_SESSION_ID` equal to the stdin `session_id`, on the Code tab's `2.1.325` binary run headless (`design-spike.md` C4, C6). In the v6.3 manager session (Code tab, 2026-11-17 to 2026-11-19, 52.5 hours) bkit's command hooks ran: `SessionStart` on `compact` for 38 of 39 context summaries, its context reaching the model, plus one non-blocking hook error; `PreToolUse` 374 times. The `Stop` event fired 391 times for the app's own two callback hooks. No `resume` source and no bkit `Stop` hook were seen there. | `EXTEND` | A `Stop` entry, a `SessionStart` compact / resume entry and a `SessionEnd` entry, all inert unless the session is the registered manager. |
@@ -104,7 +109,6 @@ The owner starts a manager session on a host bkit supports (Components / Flows �
 | Flaky identities | The push gate's JUnit report (`BKIT_TEST_REPORT`, `junit.ts`); `failures.jsonl` testing rows carry no test identity field today; #1052 owns that scope. | `EXTEND` | The re-run takes test identities from the JUnit report and matches them against #1052's test identity field (D40). |
 | Report comments | `bkit issues comment` (§ Comment Lifecycle). | `EXTEND` | A report is always a new comment, never an edit of a progress comment (owner decision). |
 | Issue mentions | `bkit issues fetch`. | `EXTEND` | `manage mention` prints `#N — title (URL)` from the tracker. |
-| Flaky re-run | `failures.jsonl` rows with `category: testing` (§ Categories); #1052. | `EXTEND` | One check, "every red test is a recorded flaky test", shared with #1052's scope. |
 | Per-host install | `renderClaudeAgentsCommands` in `.bkit/core/engine/install/modules/claude.ts`; the per-host renderers in `opencode.ts`, `codex.ts`. No per-workflow host filter exists. | `EXTEND` | `/bkit-manage` is one more workflow source that these renderers render for every host; no per-workflow host filter is added (D15, D57). |
 | Host and local check | `bkit runtime` classify (`runtime.ts`, `CLAUDE_CODE_REMOTE`). | `EXTEND` | Adds each host's preflight signal where the host table records one: `CLAUDE_CODE_ENTRYPOINT` for the Claude desktop app, seen as `claude-desktop` in this session (see Risks). |
 | Closing tasks | `bkit-audit-deferrals.md`, `bkit-audit-testing.md`, `@bkit-utility-update-deferrals`, `@bkit-utility-update-roadmap`, `/bkit-debug`. | `EXTEND` | Each closing task runs an existing template, agent or workflow. |
@@ -162,7 +166,7 @@ Components and boundaries:
   - A manager-session hook event refreshes the heartbeat, as every `manage` verb does (D17).
   - Each refusal line carries the `[bkit-guardrails]` prefix, the parent FID and issue, the manager's last-alive time and the command that ends the run (`bkit manage end`).
 - **Logging and counters** (`EXTEND`). `bkit manage` logs on stderr as `[bkit-manage]`; the hook tier logs as `[bkit-guardrails]` (D30).
-- **Docs changed with the build.** `docs/observability.md` (§ Signals, § Alerts, § Log Format with a `[bkit-manage]` section and its grep patterns), `.bkit/workflows.md` § Concurrency lock (manage liveness) and § Tests lock (holders), `.bkit/templates.md` (the machine-lock `holders` subcommand), `.bkit/providers.md`, `.bkit/prompts.md` § Orchestrators, `.bkit/cli.md`, and a recovery section in `DETAILS.md` (take over a run, end or abandon a run, supersede a bad row, orphaned workers and the manager's worktree, comments not posting).
+- **Docs changed with the build.** `docs/observability.md` (§ Signals, § Alerts, § Log Format with a `[bkit-manage]` section and its grep patterns), `.bkit/workflows.md` § Concurrency lock (manage liveness) and § Tests lock (holders), `.bkit/providers.md`, `.bkit/prompts.md` § Orchestrators, `.bkit/cli.md`, and a recovery section in `DETAILS.md` (take over a run, end or abandon a run, supersede a bad row, orphaned workers and the manager's worktree, comments not posting).
 - **Tracker adapter** (`EXTEND`). Children read, `Size` / `Priority` field read, new-comment reports, mentions. Reads stay authoritative; writes stay best-effort (§ Tracker Writes Are Best-Effort).
 - **Install** (`EXTEND`). Every host renders the `/bkit-manage` file through its existing renderer, with no per-workflow host allow-list (D15). `.bkit/providers.md` keeps the host table, which tells the manager which tool to use on each host and gates nothing (D57).
 
@@ -196,10 +200,9 @@ How this fits model-independent orchestrators (#905, issue open question 3): #90
 | `manage-go` | `at` | `worker`, `fid`, `slot` (tests-lock holder name, or `estimated` in an unwired repo), `after` (landing sha it was checked against) | `manage go`, written before the manager sends the go message |
 | `manage-landed` | `fid` | `fid`, `sha`, `size`, `lane`, `startedAt`, `landedAt` | `manage record --landed`, which reads the sha from the child's own log, never from the manager's copy |
 | `manage-pushed` | range | `from`, `to`, `fids[]`, `result` | `manage push` |
-| `manage-issue-closed` | `fid` | `fid`, `issue`, `result` (`closed` \| `failed`) | `manage push`, after a green push |
+| `manage-issue-closed` | `fid` | `fid`, `issue`, `result` (`closed` \| `failed`) | Ship, when delivered code merges into `dev` |
 | `manage-parked` | `fid` | `fid`, `why`, `ownerDecision`, `failedRuns` | `manage record --parked` |
 | `manage-report` | `id` | `id`, `url` (or `null` while unposted), `reason` (`push` \| `questions` \| `parked` \| `stopped` \| `end`), `lastAlive`, `nextReportBy` | `manage report` (intent, `url: null`), then `manage report --posted` |
-| `manage-flaky-rerun` | `at` | `push` (range), `tests[]` (identities), `first`, `second` (results) | `manage push` |
 | `manage-stop-overridden` | `at` | `refusals` (count), `inFlight` (what was in flight) | the `Stop` hook, through `bkit manage record` |
 | `manage-void` | `line` | `line` (number), `hash` (of the voided line), `why`, `by` (`manager` \| `owner`) | `manage record --void`; the fold skips the named line |
 | `manage-rules` | `version` | `version`, `change` | `manage record --rules` |
@@ -245,7 +248,7 @@ Verb names are indicative; the plan fixes them, named for what each does (decisi
 | 7 | Answer workers | Planned WS-5 `decisions apply --by=manager` (writing live `#1193` `decision-answer` with `by: manager`, `assumed: true`, `#1180` `step`, `goal`) for Group 2 decision pauses, live `#1193` `owner-answer` (`by: manager`) and `directed-*` (`by` / `via` / `words`) for other Group 2 ask points per `.bkit/workflows.md` § Managed-run ask-point authority (D34); `decisions pending` over every child for the "please confirm" list; each option printed with the step it leads to. | Take the recommendation, the smallest safe assumption, or park. |
 | 8 | Review before landing | `manage review`: the checklist with paths filled in (summary, review reports, new ledger rows, the diff); says when the manager's own read is the only bug review (a build whose challenge was skipped as small), and flags diffs touching workflow or prompt files for the `.bkit/core/.bkit/authoring.md` density check (D60). | The read itself, plus verifying `.bkit/core/.bkit/authoring.md` compliance and dense, token-efficient wording without losing meaning on every workflow or prompt change. |
 | 9 | Land one at a time | `manage land-check` (foreign edits and commits, the landing diff against each running build's changed files and step, checklist done, word ceiling), then `/bkit-ship` in a worker. | Whether a running build may go on after a landing touched its inputs. |
-| 10 | Push in batches | `manage push`: foreign-commit check, `ci min-push`, the bookkeeping landing, `branches push` under a tests slot, flaky re-run once (D40), then the close of each child issue in the batch. | When to push (Q12). |
+| 10 | Push in batches | Check for foreign commits, run `ci min-push`, land bookkeeping and run `branches push` under a test slot. Stop at the first failure (D40). | When to push (Q12). |
 | 11 | Tracker true | `manage mention`, `manage file` (refuses without `manage-permission`; never adds `bkit:auto`), `issues comment`. | Wording of comments. |
 | 12 | Word ceiling | `land-check` runs the ceiling check when the repo declares the script; `pnpm bkit:text:ceiling update` stays Group 4 owner-only (`docs/decisions.jsonl`, refused by the guard tier in every agent session during a run), while `pnpm bkit:text:ceiling lower` runs when wording shrinks (D60). | Verify `.bkit/core/.bkit/authoring.md` compliance and dense wording without losing meaning; never recommend forcing word-neutral edits by trimming equal filler when genuine feature or enhancement wording adds words — route valid ceiling growth to the owner's interactive `pnpm bkit:text:ceiling update`. |
 | 13 | Talk to the owner | `manage report`: report text from the records, with the health line and pending plan-review counts read from `bkit plans unreviewed` (structured output / global `--json`); `manage progress`: progress line and estimate. | The plain-English framing of each question. |
@@ -314,7 +317,7 @@ STALE-BRIEF worker-01 rules=v2 current=v3
 - `WORKER-UNBOUND` and `WORKER-GONE` come from `manage worker --reconcile`.
 - `WORKER-UNBOUND`, `ARCHIVE-REFUSED` and `WORKER-GONE` each also write a `.bkit/friction.jsonl` row keyed by the behaviour and the host; the `WAKE-UNANSWERED` detector (a watcher exit with no manager activity after it) writes the row for the wake (D59).
 - `UNPOSTED` lists `manage-report` and `manage-deviation` rows with a `null` URL; the manager retries each on every wake through `bkit issues comment --post`, whose posted-once dedupe stops a second post.
-- `UNCLOSED` lists pushed children whose issue close failed; it is retried the same way.
+- `UNCLOSED` lists merged deliveries whose issue close failed; it is retried the same way.
 - `GUARD-OFF` fires when a `manage-run` is open but `active` is missing or the hook tier reports it cannot load.
 - `NEEDS-TYPED-PROMPT` fires when a send returns `Not delivered: this session keeps answering other sessions`; the manager posts a report asking the owner to type one line.
 
@@ -382,7 +385,7 @@ The manager holds the workflow lock on `PARENT_FID`, so a worker's `/bkit-*` run
   - `[bkit-manage] report unposted`;
   - `[bkit-manage] watch exit {reason}` (`worker-line`, `slot-free`, `due-item`, `timeout`, `watcher-error`);
   - `[bkit-guardrails] managed run {PARENT_FID} refused`.
-- **Counters.** `manage close` and `manage end` write `counter` rows to `.bkit/stats.jsonl`: context resets survived, rejected worker lines, assumptions, deviations, flaky re-runs, push reds, parked issues, takeovers, stop overrides, landings per lane, refused commands and watcher exits per reason.
+- **Counters.** `manage close` and `manage end` write `counter` rows to `.bkit/stats.jsonl`: context resets survived, rejected worker lines, assumptions, deviations, push reds, parked issues, takeovers, stop overrides, landings per lane, refused commands and watcher exits per reason.
 - **Command journal.** The read-only and high-frequency verbs (`state`, `watch`, `say`, `hear`, `progress`) write no `engine-call` rows, so the parent log does not grow by hundreds of rows a day. The plan reads the journal seam in `.bkit/core/engine/ledgers/journal.ts` before building this.
 - **Completeness.** `bkit completeness check` and the CI status-hole sweep skip `manage` runs, which have no numbered steps; the write validation and the lenient fold in Data Model check them instead.
 - **Docs & downstream attribution readers (WS-5 / WS-14 handoff).** `docs/observability.md` § Signals gains the `manage-*` rows, the due list, the heartbeat, the guard state, the report comments, `private.jsonl` and `HEARD-REJECTED`; § Alerts gains the report triggers, `GUARD-OFF` and a stale "next report by". Before live managed-run metrics are treated as accurate, WS-5 and WS-14 update `.bkit/core/engine/ledgers/status.ts` (`via` / `words` validation on `owner-answer` and `DecisionAnswerRow`), `summary.ts` (`## Decisions Taken Without You` displaying `by` / `via`), `bkit-harvest.mjs` and `commands/workflow/status.ts` (separating manager-answered pauses from owner waits and `human-confirm` friction), and `docs/observability.md`.
@@ -390,10 +393,10 @@ The manager holds the workflow lock on `PARENT_FID`, so a worker's `/bkit-*` run
 ### Flow: land and push
 
 1. A build finishes; the due list shows `REVIEW`; the manager reads what `manage review` lists, then the diff.
-2. `manage land-check` passes → the manager briefs a worker with `/bkit-ship` in the run's landing model (`publish=false` for local, or PR mode); ship prints the landed sha and writes it in the child's log; `manage record --landed` copies it from there.
+2. Verify the reviewed commit and run `/bkit-ship` through the authorised route. On merge into `dev`, record the landed commit, apply `bkit:merged`, close the delivery issue and verify Done. Track failed closes as `UNCLOSED`.
 3. After each landing, the due list shows every running build whose changed files or step the landing touched; the manager judges each before its next `GO`.
-4. At a push: `manage push` lists commits on local `dev` missing from `origin/dev`; any commit not named by a `manage-landed` row or the run's bookkeeping stops the push and is listed (see Risks); otherwise it runs `ci min-push`, lands the bookkeeping commit from the manager's worktree through the local landing target (`landDirect`), takes a tests slot and runs `branches push`. A red hook made only of recorded flaky tests is re-run once and audited (D40); any other red stops, is reported, and local `dev` is never rewritten.
-5. After a green push, `manage push` closes each child issue in the batch through the tracker adapter (a local ship leaves it open with `bkit:merged`), writes a `manage-issue-closed` row per child and lists any failure as `UNCLOSED`.
+4. Before publishing a local batch, list commits missing from `origin/dev`. Stop on any foreign commit. Run `ci min-push`, land the bookkeeping commit through `landDirect` and run `branches push` under a test slot.
+5. Stop at the first failed push and preserve the unpublished range. Reopen only issues affected by defects found during publication or CI.
 6. `manage-pushed` and a report comment follow (Q7).
 7. In PR mode each landing is its own PR merge, ship closes its issue as today, and the manager's bookkeeping lands with `bkit branches land` at each report point.
 
@@ -442,7 +445,7 @@ For a running build stuck on a defect that another child fixes, or a landing tha
 
 ### Reports (Q7, issue open question 9)
 
-A new comment on the parent at each push batch, whenever a batch of questions waits for the owner, when an issue is parked, and at run end; the link goes in chat. Each report: the progress line (with "last alive" and "next report by"), one health line, landed (each with its lane), parked and why, open questions in the owner-question shape, each refused command with the worker's session title, the number of workers needed, sessions to archive by title, issues filed, every assumption (with who made it: manager or headless) and deviation with its comment link, and the count of flaky re-runs. In a repository that declares the word-ceiling script, the health line also carries the word counts against the ceiling. A possible weakness appears only as "told to the owner privately"; its text lives in `private.jsonl` and in chat. `manage report` never reads `private.jsonl`, so no report can carry its text.
+A new comment on the parent at each push batch, whenever a batch of questions waits for the owner, when an issue is parked, and at run end; the link goes in chat. Each report: the progress line (with "last alive" and "next report by"), one health line, landed (each with its lane), parked and why, open questions in the owner-question shape, each refusal without command text with the worker's session title, the number of workers needed, sessions to archive by title, issues filed, every assumption (with who made it: manager or headless) and deviation with its comment link. In a repository that declares the word-ceiling script, the health line also carries the word counts against the ceiling. A possible weakness appears only as "told to the owner privately"; its text lives in `private.jsonl` and in chat. `manage report` never reads `private.jsonl`, so no report can carry its text.
 
 Triggers that fire in the same manager turn fold into one comment. The health line is derived on read:
 
@@ -468,8 +471,8 @@ Run once, when every child is landed or parked, before the last push: `bkit-audi
 | D5. Third answerer = planned WS-5 `bkit decisions apply --by=manager`, writing a live `#1193` `decision-answer` row (`DecisionAnswerRow` with `by: manager`, `assumed: true`, `#1180` `step`, and any deciding `goal`) in `status.jsonl` per `.bkit/workflows.md` § Managed-run ask-point authority. It refuses `Accept` on every Group 4 hard blocker (`Recommended: none`, `UNPROVEN`, `CHECK_HARM`, `UNSETTLED`), every challenge item whose plan meta line says `Severity: HIGH` or `CRITICAL` or `Fixable: false`, and every verify gap; `Fix now` stays allowed on Group 2 items. | Inline manager-prose dash-parsing in `open-decision.ts`; a separate manager assumption row type; adding `severity` and `fixable` fields to `decisions compose` items; a manager-only decision format; the manager writes `Decision:` lines by hand. | Live `#1193` `DecisionAnswerRow` (`by`, `assumed`, `step`, `goal`) in `.bkit/core/engine/ledgers/status.ts` is the single structured home for decision provenance, so `decisions pending`, `summary.ts`, and ship's confirm list read `by` directly without scraping inline prose or duplicating a parallel assumption row. The refusal reads markers that exist today (`Recommended: none` for hard blockers, the challenge meta line parsed in `challenge.ts:95-180`); verify gaps have no severity, so the refusal fails closed on them. `Fix now` stays allowed because its fix task keeps the run from closing green. |
 | D6. Each pause option prints the step it leads to, from one lookup over `DECISION_ROUTES`, shared with #1001's `decisions route`. | The manager reads the workflow text; a second route table in `manage`. | The v6.3 run overrode a Stop with Try again and looped; #1001 already names `DECISION_ROUTES` as the only route table. |
 | D7. Worker reports are engine-written (`manage say`, into `inbox.jsonl`) and engine-recorded (`manage hear`, from `inbox.jsonl`); a malformed line is recorded as rejected and shown first in the due list. | Free text read by the manager. | A question lost to a typo stalls an issue silently; the fixed one-line form is the input's step 6. |
-| D8. The machine `tests` lock is the slot authority; `manage go` hands out go messages against its holders, read through a `holders` subcommand of the copy-and-own `scripts/ci/bkit-machine-lock.sh` (one holder per line: name and since), whose I/O contract is recorded in `.bkit/templates.md`. An unwired repository, or a copy without the subcommand, counts `BKIT_TEST_SLOTS` minus unfinished `manage-go` rows, labelled `estimated`, with an advisory. | A manager-side slot counter as the authority; the engine reading the lock directory's layout. | Two schedulers disagree under load; the lock already spans builds, resumes and the push hook across repositories. The engine reads only the give-up status file today (`lib.ts:170-173`); a script subcommand is the `Stack-agnostic` way to expose a copy-and-own tool, and the layout belongs to the consumer's copy. |
-| D9. Landing = `/bkit-ship` in a worker, against the #924 design as the landing contract; kickoff picks one landing model for the run: local only when #849, #936, #937, #938 and #924 P4's `bkit fids parse --range` are all on `dev`, else PR. | A `manage land` adapter that holds the chores until #938 (ideate-2 A); wait for #938; a contract restated here for #938 alone. | The spike showed #938 is blocked by #936 and #937, which depend on #849, all open (`design-spike.md` C2); before #937, `branches land` publishes design and plan closes to `origin/dev`, so a local run would split local `dev` from `origin/dev`. Without P4's range read (`fids parse --range` exits 2 today) a batch push has no per-FID CI mapping. Q10 settles landing through ship. PR mode works today; the build order is D56. An adapter would be a second landing implementation (`Improve over duplicate`). |
+| D8. Read holders and waiters from `scripts/ci/bkit-machine-lock.sh queue --json`. Report unavailable queue data as unknown. | Add a second reader or a separate scheduler. | The existing machine lock controls slots across repositories. |
+| D9. A worker runs `/bkit-ship` using the authorised publication mode. Verify the local prerequisites in WS-17 before a local run. | Fall back automatically to a pull request. | Permission for local work does not grant permission to publish. |
 | D10. The batch push is `bkit branches push` of local `dev` (a plain push), preceded by a check that every commit on local `dev` missing from `origin/dev` is the run's own landing or bookkeeping; any other commit stops the push and is listed. | Replay the run's commits through `land.ts` (ideate-2 open friction); push whatever local `dev` holds. | `land.ts` states that local `dev` commits missing from `origin/dev` are never pushed as they stand. Replaying would leave local `dev` diverged from `origin/dev`; pushing everything would publish other sessions' work. The check keeps the `land.ts` rule without a second push path. D9's local-only-after-the-chain rule keeps every child landing local, so the plain push stays a fast-forward. |
 | D11. The manager's rows and ledger appends live in its worktree and land as one bookkeeping commit per push batch through the local landing target (`landDirect`), plus the final close; in PR mode they land with `bkit branches land` at each report point. | Queue rows in the outbox and append them in the main checkout after the push. | Nothing is ever written into the main checkout's `docs/` during a push, so the v6.3 queue-and-flush rule needs no code. The local target is the #924 design's named route onto local `dev`. |
 | D12. Hard limits = a managed-run tier in the shared guardrails hooks, active for every agent tool call in the clone while `active` exists, whatever the heartbeat age: deny pushes or ref updates naming `main` or a release tag, any force (`--force`, `--force-with-lease`, `+refspec`), `--no-verify` and `commit -n`, `git worktree remove --force`, `git branch -D`, edits to `*.jsonl` ledgers outside `bkit ledgers append`, `bkit:text:ceiling update`, `bkit decisions apply --by=owner`, `bkit manage end` outside the registered manager, the app tool that changes a session's permission mode (`mcp__ccd_session_mgmt__set_session_permission_mode`, D49), and the credential reads the ask tier already names. Argv-parsed, as `guardrails-deny.js` already does. An unreadable `active` keeps the tier on. Only `manage close` or `manage end` removes `active` (before WS-7 ships stale-`active` diagnostics in `guardrails-tiers.js`, an operator hitting an unexpected `--by=owner` refusal clears any stale `<git-common>/bkit-outbox/manage/*/active` marker once no live manager is running). | Rules scoped to registered session ids (ideate-2 A); a pass the owner gives one session from his terminal; global settings deny; brief text; turning the tier off on a stale heartbeat. | Clone-wide covers every worker with no registration step, and the owner chose it over registered sessions only: an agent session he runs beside the manager is bound too, so a release or a `--no-verify` commit during a run goes through his terminal or waits for `manage end`. Hooks bind agent tool calls only, so the owner's own terminal is unaffected. A pass would be one more way for the tier to be off. A global deny would bind every session outside a run, and `--no-verify` needs a hook anyway. A heartbeat goes stale exactly when the manager has died while workers still run, so a tier keyed on it would fail open then, against Q19 ("Hard limits stay hard"); the owner's `manage end` is the release instead. |
@@ -495,12 +498,12 @@ Run once, when every child is landed or parked, before the last push: `bkit-audi
 | D32. The due list shows `STALLED worker-NN #N quiet={min} step={step}` when a bound child has written no status row and changed no file in its worktree or its outbox folder for 2100 s, neither waits for nor holds the tests lock, and is not held (D50). | React only to worker lines and status changes; the lock's 1800 s on status rows alone. | A dead session, a refused permission or a gate killed at the tests-lock hold limit sends no line. A long helper or gate writes files and no status row, and a build queued for a test slot writes neither, so status rows alone raise false alarms. The v6.3 manager's watcher measured quiet by file changes in the worktree and the outbox folder, and ran its limit at 35 minutes for most builds (50 for the largest) after starting at 25. |
 | D33. `manage-report` and `manage-deviation` allow `url` / `comment` `null`; `UNPOSTED` retries on each wake through `bkit issues comment --post`; the text is also printed in chat. | Treat a failed post as posted; drop the row. | Tracker writes are best-effort, and the GitHub MCP returned 401 in this design run. Criterion 3 needs every deviation on the issue; the posted-once dedupe makes the retry safe. |
 | D34. Every ask point is classified in `.bkit/workflows.md` § Managed-run ask-point authority (`1` Already covered, `2` Manager may answer, `3` Standing permission, `4` Owner only, with `#1164` appending a 7th `One-time pass` column; Q1=A puts `rule:commit-only-your-files` and `workflow:debug.foreign-path` in Group 2 escalating foreign human edits to the owner; Q2=A puts `workflow:startup.pre-status` in Group 2 with WS-14 retrospective `by: manager` attribution and orphan `{SESSION_DIR}/owner-answer.md` guard). Every Group 2 manager answer is recorded as assumed via live `#1193` rows (`decision-answer` with `by: manager`, `assumed: true`, `#1180` `step`, `goal` via planned WS-5 `decisions apply --by=manager`; `owner-answer` with `by: manager`; `directed-*` with `by`, `via: manager`, verbatim `words` when relaying owner replies). Group 4 points — including Ship's Confirm Assumed Items, `TEST EXCEPTION`, hard blockers, `Sensitive files`, and `bkit:text:ceiling update` — stay owner-only, and while `active` exists the engine refuses `decisions apply --by=owner` in every agent session. | Extend `decisions apply` to every workflow; keep separate manager answer and assumption row types; let the manager answer Group 4 stops. | Live `#1193` status rows keep one attribution schema across the engine without parallel answer or assumption row types. Ship's confirm step writes `--by=owner --confirm`, so a manager reply there would become the owner's acceptance in `docs/decisions.jsonl`, against Q19 ("a worker/watcher/app message is never the owner's approval"). The refusal makes that impossible; the owner confirms from his own terminal with the line the report prints. |
-| D35. `manage push` is a batch-push command for managed runs only, superseding the #924 design's non-goal "a bkit batch-push command" (`715-no-batch-publish-verb`) for that scope; the build appends a `docs/decisions.jsonl` row that records the narrower scope. | Leave every push to the owner, as the #924 design does. | The owner's newer answers settle it: Q12 makes a wave a push batch sized by the manager, and the input requires "the manager doing every push". Outside a managed run the earlier decision stands. |
+| D35. The manager coordinates authorised batch publication through existing checks. A dedicated command remains undecided. | Require a separate `manage push` command. | The run needs safe publication and recovery regardless of interface. |
 | D36. `manage watch` polls every 60 s, exits only when the due list would gain an item (an item is its kind and its subject, never its printed values), exits `watcher-error` on a crash, refuses to start while `watch.pid` names a live process carrying this run's token, and times out after 7200 s. | Four exit reasons; a bare pid file; a 600 s time limit; an exit on every child status row. | A crashed watcher must wake the manager so it is restarted; pids are reused, so the run token tells a live watcher from an unrelated process. The v6.3 manager ran its watcher on a 120-minute limit for about 38 hours: every time-limit exit arrived within 3 minutes of the limit while builds ran, and no build was stranded. A 600 s limit over the same 52.5 hours would add up to 315 wakes that find nothing, and an exit on every status row would add hundreds per build. |
 | D37. Acceptance: the manager-answer edge case now cites live `#1193` `decision-answer` (`by: manager`, `assumed: true`, `#1180` `step`, `goal`) and `owner-answer` (`by: manager`) rows per `.bkit/workflows.md` § Managed-run ask-point authority, and states that no agent session can record an owner answer during a run. | Draft wording `assumed, by the manager` or inline dash-parsed prose. | D5 and D34: live `#1193` status rows carry structured `by` / `step` / `goal` fields directly. |
 | D38. Acceptance: added the edge case "the manager session dies and a new session takes over"; the landing edge case now uses PR landing until the whole #924 chain and P4's range read are on `dev`. | Draft without a takeover outcome; PR landing "whenever ship offers no local mode". | D26 and D28 give the owner a visible outcome for a dead manager; D9 follows the spike's chain evidence. |
 | D39. Cleanup: `manage close` and `manage end` remove `active` and `watch.pid`; `private.jsonl` stays until the owner confirms he read it; the `feat/{PARENT_FID}` worktree and branch go through the existing guarded worktree cleanup once the last bookkeeping commit is on `origin/dev`. | Leave the files and worktree for the owner. | A finished run would otherwise leave a clone-wide guard marker and a stale worktree. |
-| D40. The flaky re-run takes failing test identities from the push gate's JUnit report (`BKIT_TEST_REPORT`), re-runs only when every one matches a `failures.jsonl` testing row by #1052's test identity field, and writes a `manage-flaky-rerun` row with both results; the report lists the count. | Re-run on any red; re-run without a record. | Without identities the re-run becomes a way to retry real failures (#1052); the row makes each re-run auditable. |
+| D40. Stop on the first failed push and report the affected range. | Automatically retry a presumed flaky failure. | A failed batch needs diagnosis before another publication attempt. |
 | D41. The parent issue's own work is filed as a sub-issue (with the Q5 permission), because the manager's lock on `PARENT_FID` refuses a worker's `/bkit-*` run on that FID. | Run the parent's work under its own FID. | One lock per FID; the refusal is the existing exit 8. |
 | D42. In a repository that has adopted `scripts/ci/bkit-test-awake.mjs`, `manage state` prints the watcher's launch line through it, so idle sleep is held off while a watcher runs. The preflight warns when the wrapper is absent, and always says that a closed lid or a manual sleep stops the run. | A new sleep hold in the engine; the manager calls the desktop app's keep-awake tool on each turn; no hold. | The wrapper exists and already holds off sleep for test gates (`Improve over duplicate`). The app's tool with `until: session_idle` lapses after about 5 idle minutes, and a manager turn can be 2 hours away. The v6.3 session called that tool once and no watcher ran late, so sleep is not an observed failure on that machine; the hold costs one prefix on one launch line. |
 | D43. Every child runs a full `/bkit-*` workflow in a worker (`build`, `plan`, `design` or `debug`), landed by `/bkit-ship`; the manager picks the lane (Components / Flows § Lanes). A free-form worker stays a commented deviation (criterion 3). | A `light` lane of fewer steps, as a composed run of shipped subagents outside the workflow or as a route inside `/bkit-build` for managed runs only; an engine rule that sets the lightest lane a child may take. | The owner's decision. The second review round found that a composed run leans on build at every step: the test writer, the code writer and both reviewers read build's plan file and briefs, and the engine calls take only `--workflow=build` with build's step names (the round-2 reports in this design's logs). It would rebuild build beside the workflow (`Improve over duplicate`). With four full workflows there is no lighter lane for an engine rule to bound, and the owner rejected an engine that owns the loop. |
@@ -516,7 +519,7 @@ Run once, when every child is landed or parked, before the last push: `bkit-audi
 | D53. A turn that an app note about a worker session starts runs `manage state` once and ends when nothing is due. The briefing's first line names the rules version, the command file to re-read and the session tools to load again. | Treat every wake as a full review of the run. | Of the 441 manager turns in the v6.3 session, 211 were started by app notes that a session had finished a turn (158M input tokens read in all), and 39 followed a context summary at about 40 model calls each. A reset drops the workflow text and the schemas of tools loaded on demand. |
 | D54. The v6.3 manager session stands as the observation for three spike claims: a worker's message wakes a manager that is idle apart from its watcher (C3), a background task's end wakes the manager while workers run (C8), and a day of exchanges does not pause messaging (C9). The live checks that remain are a bkit `Stop` hook's block in the Code tab (C5, still a gate), the `SessionStart` `resume` source with its session-id match (C7) and what notifies the owner. | Keep all five as owner-run checks, two of them gates. | 28 watcher-started turns, 115 message-started turns and 0 `Not delivered` in 52.5 hours on the Code tab are more than the single check WS-1 would have run. They are one run on one machine, so `manage-run` records the app version and `DETAILS.md` lists each fact with its date (Risks). |
 | D55. Acceptance: the narrative names the full workflows and the end-state yes; edge cases added for a large issue with no yes, a refused command, a held build, and sessions the app would not archive. | The reviewed acceptance text without them. | D43, D47, D49, D50 and D52 each add an outcome the owner will see. |
-| D56. Build order: P-1 to P-3 start at once. P-5 starts only when #849, #936, #937, #938 and #924 P4's `bkit fids parse --range` are on `dev`, and P-6 follows it directly, so the first managed run lands on local `dev` and pushes in batches. Kickoff still picks the landing model per run (D9). | Build P-5 at once and land through PRs until the chain is built; a landing command of `/bkit-manage`'s own. | The owner chose local landing first. A PR per issue costs a CI run per landing; the v6.3 run landed on local `dev` and pushed in batches. Q10 settles landing through ship; its "nothing is blocked" does not set the build order. A landing command of its own would be a second landing implementation. |
+| D56. P-5 installs the workflow on every host using existing capabilities. P-6 depends on P-5 and the local landing and batch support listed in WS-17. | Delay installation until every landing route and proposed engine command exists. | Installation can be verified independently. The run follows the authorised publication route and stops if that route is unavailable. |
 | D57. `/bkit-manage` ships to every host bkit supports from the start, not to the Claude desktop app only (decision `260-manage-runs-on-every-host`). The host table (Components / Flows § Hosts) says how each host starts, stops and lists worker sessions and how it wakes the manager; it tells the manager which tool to use on each host and gates nothing. No live check gates a host, no host allow-list is built (D15), the preflight refuses no host for missing from the table (D16), and each `Not established` cell stays an unknown the manager meets in use. The worker side (`bkit manage say` and the run's `inbox.jsonl`) works on every host from the start. #1069 (P-1) stays: its results choose between two ways of building the session hooks. | Keep Claude desktop only (Q3, 2026-11-19); add Antigravity alone as a second host in its own sub-issue; list each host only after a live check of start, stop, list and wake, with a host allow-list naming the hosts that passed. | The owner's answers of 2026-12-04, replacing Q3: "Yes, all hosts", then "Yes, record it" to every host shipping, with failures found in use through friction rows (D59). The owner already runs managers on Antigravity `/swarm` (#260 field notes 120 and 121), and the 2026-11-25 feasibility note on #260 found that Antigravity's main gap had closed. |
 | D58. A worker's line in the run's `inbox.jsonl` is the report; the host's own message only wakes the manager (decision `260-worker-line-file-is-the-report`). `bkit manage say` writes each line to `<git-common>/bkit-outbox/manage/{PARENT_FID}/inbox.jsonl`; `manage hear`, the due list and `manage watch` read it from the file. | Keep D27 as first written: the message is the report and `inbox.jsonl` a backup copy for the watcher. | The owner's answer of 2026-12-04. A message that is held, dropped or refused loses no report, and a worker reports through a bkit command rather than through one host's tool, which is the piece of the manager that works on every host (D57). |
 | D59. Each of the four host behaviours has an engine detector that writes a `.bkit/friction.jsonl` row when the behaviour fails on a host (decision `260-host-failures-write-friction`): start → `WORKER-UNBOUND` (a worker that never binds), stop → `ARCHIVE-REFUSED` (a refused or failed archive), list → `WORKER-GONE` (a listed worker that is missing, or a missing one that is listed), wake → `WAKE-UNANSWERED` (a watcher exit with no manager activity after it; a detector to be built). The row is keyed by the behaviour and the host (for example `manage-wake-missed-antigravity`), so a repeat on the same host raises the row's confidence and recurrence count instead of adding a row, and the harvest banks the rows from every repository centrally. The detector writes the row; the agent does not. | An instruction in the workflow file telling the agent to write a friction row; live checks of each host before it is listed. | The owner's answer of 2026-12-04 ("Yes, record it", after "once we run this on hosts if something is meant to work but does not / it needs to write a friction.jsonl entry and that way we discover over time"). The host's session tools are model tool calls, not bkit commands, so the engine's automatic `tool-failure` row never sees these failures. `Checks over instructions`: a sentence asking the agent to write the row would be an instruction where a check belongs. |
@@ -652,7 +655,7 @@ Risks and assumptions:
 - **D35 narrows an earlier owner decision.** The #924 design keeps a batch-push command out of scope (`715-no-batch-publish-verb`); this design adds one for managed runs only, on the owner's newer Q12 answer. The build records the narrower scope in `docs/decisions.jsonl`.
 - **An owner `/clear` changes the session id.** The manager-only hooks then go inert until `manage kickoff --resume` re-registers the session; `DETAILS.md` records this.
 - **A batch of local landings widens the damage of one bad landing.** A defect the push hook finds sits under every later landing in the batch. `manage push` stops at the first red, reports it and never rewrites local `dev`; batch size stays the manager's judgement (Q12).
-- **Machine load.** About three builds at once is the measured limit; the flaky re-run must take only recorded flaky tests as input, or it becomes a way to retry real failures (#1052). It depends on #1052's test identity field on `failures.jsonl` testing rows; until that exists, no red counts as flaky and every red stops the push (D40).
+- **Machine load.** Use the machine queue to distinguish a wait for capacity from a failed check.
 - **Step 14 has no evidence yet.** No wave ended in the v6.3 run; the closing tasks are restartable from `manage-closing` rows, and the first real run's end is their test.
 - **Workers waiting on a question count as working for ever.** The app then never wakes the manager on its own; the watcher is the only wake-up, which is why D13 makes it a check.
 
@@ -780,19 +783,7 @@ The decision-record boundary: provenance of every answer (owner, manager, headle
 
 ### WS-6: Test-slot holders
 
-#### Scope
-
-- A `holders` subcommand on the copy-and-own `.bkit/templates/scripts/ci/bkit-machine-lock.sh` (one holder per line: name and since), its I/O contract in `.bkit/templates.md`, and bkit's own adopted copy under `scripts/ci/` refreshed in the same change.
-- An engine reader for that subcommand that reports "unwired" or "no subcommand" instead of guessing (D8).
-- Docs in the same change: `.bkit/workflows.md` § Tests lock (holders).
-
-#### Requires
-
-[]
-
-#### Rationale
-
-The consumer-owned template boundary: a copy-and-own script change with its own rollout (consumers re-adopt the copy), and the slot authority for every later go message.
+Read the existing machine queue (D8). A worker waiting for a test slot is still active. No separate command is required.
 
 ### WS-7: Managed-run guard tier
 
@@ -884,7 +875,7 @@ The run-start and scheduling boundary: everything the opening round and the queu
 
 #### Scope
 
-- `manage report` (intent row with `url: null`, then `--posted`): text from the records, the triggers of Q7 folded per turn, the health line (heartbeat, guard, watcher pid, tests-lock holders, landed-unpushed, oldest open question), landed, parked and why, open questions in the owner-question shape, issues filed, every assumption with who made it, deviations with links, flaky re-run count, refused commands with the session's title, the number of workers needed, the sessions to archive by title, word counts on the health line when the repo declares the ceiling script, and the "please confirm" list with the `bkit decisions apply --by=owner …` line to run. Never reads `private.jsonl`.
+- `manage report` (intent row with `url: null`, then `--posted`): text from the records, the triggers of Q7 folded per turn, the health line (heartbeat, guard, watcher pid, tests-lock holders, landed-unpushed, oldest open question), landed, parked and why, open questions in the owner-question shape, issues filed, every assumption with who made it, deviations with links, refusals without command text with the session's title, the number of workers needed, the sessions to archive by title, word counts on the health line when the repo declares the ceiling script, and the "please confirm" list with the `bkit decisions apply --by=owner …` line to run. Never reads `private.jsonl`.
 - `UNPOSTED` for `manage-report` and `manage-deviation` rows, retried on each wake through `bkit issues comment --post`, text also printed in chat (D33); the `REPORT` due item.
 - `manage progress`: the ten-cell bar over issues (`landed + parked` over `children`), capped at 99% until close, "last alive" and "next report by" (D28).
 - The estimate inside `manage.ts` (D14, open question "How the finish time is estimated"): measured `manage-landed` durations per size, else build `outcome` rows bucketed by `plan.total.tasks`, else the seed-table constant; divided by slots, floored at the longest blocked-by chain, labelled with its source; `manager-sized` for children without a tracker size.
@@ -927,7 +918,7 @@ The landing boundary in the mode that works today: review, the pre-landing check
 
 - `manage close`: the closing tasks once every child is landed or parked (`bkit-audit-deferrals.md`, `bkit-audit-testing.md` with mock-only children routed to `/bkit-debug`, `@bkit-utility-update-roadmap`), each restartable from `manage-closing` rows; the final report; parent close only when every child is closed; refusal of a green close while an open fix task is owed; `manage-run` `closed`.
 - `manage end`: `manage-run` `abandoned` with a reason, final report, run only on an owner answer recorded as a live `#1193` `owner-answer` (`by: owner`, verbatim `words`) or `directed-*` (`by: owner`, `via: manager`, `words`) row (or from the owner's terminal).
-- Both: run counters as `counter` rows in `.bkit/stats.jsonl` (context resets survived, rejected lines, assumptions, deviations, flaky re-runs, push reds, parked, takeovers, stop overrides), removal of `active` and `watch.pid`, lock release (D26, D30, D39).
+- Both: run counters as `counter` rows in `.bkit/stats.jsonl` (context resets survived, rejected lines, assumptions, deviations, push reds, parked, takeovers, stop overrides), removal of `active` and `watch.pid`, lock release (D26, D30, D39).
 - `manage end --private-read` deleting `private.jsonl`; removal of `feat/{PARENT_FID}` through the existing guarded worktree cleanup once the last bookkeeping commit is on `origin/dev`.
 - Docs in the same change: `docs/observability.md` § Signals for counters.
 
@@ -962,20 +953,18 @@ The existing-workflow boundary: these edits touch the five phase workflows a wor
 
 #### Scope
 
-- `.bkit/core/workflows/bkit-manage.md`, rendered for every host (D15, D57): the loop stated once ("run `bkit manage state`, act on each due item, keep a watcher running"), one decision rule per kind of due item, each host's start, stop, list and wake tools from the host table, the owner-question shape, brief prose, deviation commenting, the D60 workflow/prompt review rule (verify `.bkit/core/.bkit/authoring.md` compliance and dense wording without losing meaning on every workflow or prompt review and landing, never recommend word-neutral filler trimming, route valid ceiling growth to the owner's interactive `pnpm bkit:text:ceiling update`, and run `pnpm bkit:text:ceiling lower` when wording shrinks), `notify_when_idle` as an extra wake source in the Claude desktop app, the `manage state` first-call rule, the rule for a turn started by an app session note (run `manage state`; with nothing due, end the turn with no other call, D53), and read-only helpers on a cheaper model for the first read of the issues.
-- `.bkit/workflows.md` catalog entry; `.bkit/core/.bkit/prompts.md` § Orchestrators row for `/bkit-manage` (Fable at `high`, launch line) and the corrected "Fable, by hand" row after probing the live model list (Documentation Warnings).
-- The host table in `.bkit/providers.md` (Components / Flows § Hosts): the Antigravity, Codex, OpenCode and Cursor rows beside the Claude desktop row WS-1 records, with `Not established` for each behaviour no source records (D57).
-- `DETAILS.md` recovery section (take over, end or abandon, supersede a bad row, orphaned workers and the manager's worktree, comments not posting) and the measured facts of each host with dates.
-- `.bkit/core/.bkit/` doc sources only, then the session-end `upgrade` re-render.
-- The single owner question for Group 4 owner-only `pnpm bkit:text:ceiling update` once the build's text is final (open question recommended A).
+- Adapt the settled manager prompt in `.bkit/core/workflows/bkit-manage.md`. Render one copy per host with only its own instructions. The top-level chat leads the run through native tools and available commands.
+- Read the current handover and pending work before acting. Use the active marker, worker rules, full phase workflows and existing review and approval routes. On a wake with no work due, end the turn (D53). Apply the workflow review and text ceiling rules (D60).
+- Register the workflow in the router, catalogue, model registry and installer. Document host capabilities, startup, recovery and any limitations. Regenerate installed copies from the sources.
+- Test rendering, header size, install and upgrade on all five hosts. Exercise prep and reviewed delivery. Record real progress and host limits without introducing a host allow-list.
 
 #### Requires
 
-[WS-1, WS-7, WS-8, WS-9, WS-10, WS-11, WS-12, WS-13, WS-14]
+[]
 
 #### Rationale
 
-The judgement layer: written last, against verbs and due items that exist, so it names real commands and stays short.
+The workflow can ship with existing commands. The feature retains the remaining operational guarantees and the tests that establish them.
 
 ### WS-17: Local landing and batch push
 
@@ -983,19 +972,17 @@ The judgement layer: written last, against verbs and due items that exist, so it
 
 - The kickoff probe that picks local landing only when #849, #936, #937, #938 and #924 P4's `bkit fids parse --range` are on `dev` (D9, D56).
 - The `publish=false` token in every child brief of a local-landing run, so design and plan closes land through #937's local target and ship squashes onto local `dev`.
-- `manage push` (D10, D35): the foreign-commit check (any local `dev` commit missing from `origin/dev` and not named by a `manage-landed` row or bookkeeping stops the push and is listed; open question recommended A), `ci min-push`, the bookkeeping commit from the manager's worktree through `landDirect`, `branches push` under a tests slot, stop at the first red without rewriting local `dev`, the close of each child issue after a green push (`manage-issue-closed`, `UNCLOSED`), `manage-pushed` and a report.
-- The flaky re-run (D40): identities from the JUnit report (`BKIT_TEST_REPORT`) matched against #1052's test identity field on `failures.jsonl` testing rows, re-run once, `manage-flaky-rerun`; until #1052's field exists no red counts as flaky.
-- `LANDED-UNPUSHED` due item; the final push after WS-13's closing tasks.
-- A `docs/decisions.jsonl` row recording D35's narrower scope against `715-no-batch-publish-verb`.
-- Docs in the same change: `docs/observability.md` `push stopped: foreign commit` pattern, `.bkit/cli.md`.
+- Close each delivery issue when its code merges into local `dev`. Apply `bkit:merged`, verify Done and track pending publication separately.
+- Before batch publication, check for foreign commits, run the required checks and preserve the batch record. Stop at the first failure without automatic retry. Reopen affected issues if push checks or CI expose defects.
+- Verify cleanup, final publication and restart through [#1074 — Local landing and batch push for managed runs](https://github.com/cbartens/bkit/issues/1074). Evaluate the proposed `manage push` interface separately.
 
 #### Requires
 
-[WS-6, WS-9, WS-10, WS-11, WS-12, WS-13]
+[P-5] and the local landing prerequisites in the kickoff check above.
 
 #### Rationale
 
-The landing-model boundary: everything that exists only in local mode depends on five open issues outside this design (#849, #936, #937, #938, #924 P4) plus #1052, and switches on at kickoff only when they are on `dev`.
+The local route depends on the repository’s landing and publishing support. Installing the workflow does not.
 
 ## Suggested Plans
 
@@ -1027,11 +1014,11 @@ The tracker adapter lists a parent's sub-issues on GitHub, Linear and Jira (Jira
 
 []
 
-### P-3: Machine-lock `holders` subcommand
+### P-3: Reuse the machine queue
 
 #### Deliverable
 
-The copy-and-own `bkit-machine-lock.sh` template and bkit's own copy gain `holders`, with its I/O contract in `.bkit/templates.md` and an engine reader that reports an unwired or older copy.
+Use `queue --json` for holders and waiters. [#1071 — Machine-lock `holders` subcommand](https://github.com/cbartens/bkit/issues/1071) closed as not planned.
 
 #### Covers
 
@@ -1041,25 +1028,25 @@ The copy-and-own `bkit-machine-lock.sh` template and bkit's own copy gain `holde
 
 []
 
-### P-5: `/bkit-manage` with PR landing
+### P-5: Prepare and install /bkit-manage across all five hosts
 
 #### Deliverable
 
-A working `/bkit-manage <issue>` on every host bkit supports (the Claude desktop app first) that drives a parent and its sub-issues to closed with PR landing, with each worker report written to `inbox.jsonl` and the host's message used only to wake the manager: the `manage` noun and run records, liveness and takeover, the manager answerer, the managed-run guard tier, the manager session hooks, worker coordination and the watcher, the host-failure friction rows (D59), preflight, kickoff and queue, reports, progress and estimate, review and landing check, close and end, the phase-workflow ask points, the workflow file and its operator docs. It starts once #849, #936, #937, #938 and #924 P4 are on `dev` (D56).
+One shared workflow source, host-specific installed copies, routing, model selection, operator guidance and verified runs using existing tools. See [#1073 — Prepare and install /bkit-manage across all five hosts](https://github.com/cbartens/bkit/issues/1073). The remaining workstreams stay with the feature and their linked issues.
 
 #### Covers
 
-[WS-2, WS-3, WS-5, WS-7, WS-8, WS-9, WS-10, WS-11, WS-12, WS-13, WS-14, WS-16]
+[WS-16]
 
 #### Requires
 
-[P-1, P-2, P-3]
+[]
 
 ### P-6: Local landing and batch push for managed runs
 
 #### Deliverable
 
-Managed runs land each issue on local `dev` and push in manager-sized batches with the foreign-commit check, bookkeeping landing, child-issue closes and the audited flaky re-run, switched on at kickoff once #849, #936, #937, #938 and #924 P4 are on `dev` (the flaky re-run stays inert until #1052's test identity field exists).
+Managed runs land reviewed code on local `dev`, close each delivery issue at merge and publish batches with foreign-commit checks. Track unpublished commits through restart and stop on the first failed push.
 
 #### Covers
 
@@ -1067,4 +1054,4 @@ Managed runs land each issue on local `dev` and push in manager-sized batches wi
 
 #### Requires
 
-[P-3, P-5]
+[P-5] and the local landing prerequisites in WS-17.

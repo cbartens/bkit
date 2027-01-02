@@ -1,5 +1,6 @@
 {
   "ignores": [
+    "**/.git/**",
     "**/dist/**",
     "**/coverage/**",
     "**/node_modules/**",
@@ -9,6 +10,7 @@
     "**/.agents/skills/**",
     "**/.claude/skills/**",
     "**/.cursor/skills/**",
+    "docs/plans/**/spike/**",
     "**/.bkit/templates/**"
   ],
   "plugins": {

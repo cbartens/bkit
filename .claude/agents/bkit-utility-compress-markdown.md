@@ -2,7 +2,7 @@
 name: bkit-utility-compress-markdown
 description: Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.
 effort: medium
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools:
   - Read
   - Grep
@@ -13,7 +13,7 @@ permissionMode: acceptEdits
 maxTurns: 100
 autoCompactWindow: 400000
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.
 **Scope:** The input or the session prompt sets the scope.

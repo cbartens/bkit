@@ -1,34 +1,50 @@
-# Cloud agent environments — Claude on the web + Codex Cloud + Cursor Cloud Agents + OpenCode
+# Cloud agent environments — Claude on the web, Codex Cloud, Cursor Cloud Agents, Antigravity Remote Agents and OpenCode
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
-> **Purpose:** The canonical reference for Claude on the web (mobile / web), Codex Cloud, Cursor Cloud Agents and OpenCode cloud runners. Environments do not depend on the tracker: every generated `<host>/bkit-cloud.md` carries the same env block (`BKIT_GH_TOKEN` plus whatever `.envrc` resolves, tracker keys included) for any tracker. Any agent pairs with any wired tracker: Claude, OpenCode and Codex dispatch from one unified `bkit-cloud.yml` (one agent per run), and Cursor uses its native triggers. Codex Cloud tasks have no bkit dispatch, so you launch those runs by hand (§ Cloud-agent support matrix).
+> **Purpose:** The canonical reference for Claude on the web, Codex Cloud, Cursor Cloud Agents, Antigravity Remote Agents and OpenCode cloud runners. Install writes one setup file per installed host, which holds the steps and the scripts, and one keys file beside it (§ Generated setup files). This file holds what the setup files leave out. Environments do not depend on the tracker. Claude, OpenCode and Codex runs dispatch from one unified `bkit-cloud.yml` (one agent per run), and Cursor uses its native triggers. You start Codex Cloud and Antigravity sessions by hand (§ Cloud-agent support matrix).
 >
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - This file ships to every project that installs bkit. Describe the current setup only.
 > - Leave out internal labels, such as tracker issue numbers, ledger keys and review-finding ids, and leave out project history. Decisions go in `docs/decisions.jsonl`, and incidents go in `docs/knowledge.jsonl`.
-> - Claude's environment config lives in the Claude app, and Cursor's lives in `.cursor/` in the repo. Both have an in-repo SessionStart guard.
-> - Update this file when any of the three clouds' pre-installed toolchain or default allowlist changes. The sources are `code.claude.com/docs/en/claude-code-on-the-web`, `cursor.com/docs/cloud-agent/setup` and `learn.chatgpt.com/docs/environments/cloud-environments`.
+> - Do not repeat a setup step, a tool version or a dashboard label here: change the host's template (`.bkit/core/engine/install/cloud-env.ts` and `.bkit/shared/`), which every generated setup file renders from.
+> - Update this file when a host's pre-installed tools or default network changes (§ Sources).
 
-## Scope
+## Generated setup files
 
-> **Host-delta matrix:** `.bkit/providers.md` § Runtime environment (cloud agents) is the canonical home for what differs between Claude and Cursor cloud agents. This file holds the paste-in setup recipe, the alignment guarantees, the pattern for sharing across repos, and the caveats.
+Open the setup file for your host and follow it from top to bottom. It covers the environment, the setup or install script, network access, the keys, the final check and how to update. An agent that can control a browser where you are signed in can do most of it: each setup file opens with the message to paste to the agent and the steps that stay yours, such as pasting the keys.
+
+<!-- prettier-ignore -->
+| Host | Setup file | Written by |
+| --- | --- | --- |
+| **Claude on the web** | `.claude/bkit-cloud.md` | `bkit install --claude` |
+| **Codex Cloud** | `.codex/bkit-cloud.md` | `bkit install --codex` |
+| **Cursor Cloud Agents** | `.cursor/bkit-cloud.md` | `bkit install --cursor` |
+| **Antigravity Remote Agents** | `.agents/plugins/bkit/bkit-cloud.md` | `bkit install --antigravity` |
+
+- The setup file holds no key. The keys are in `.env.bkit-cloud` in the same folder, under `# Needed` and `# Optional`. NEVER commit that file, and paste from it yourself, so that no agent reads it.
+- Both files are gitignored and chmod 600. Every install and upgrade writes them again, and uninstalling the host deletes them.
+- **If** git does not ignore the keys file → bkit does not write it, and names the fix.
+- The keys come from the env files that `.envrc` loads (§ Tokens by session type), and they are the same for every tracker.
+- What differs between the hosts is in `.bkit/providers.md` § Runtime environment (cloud agents).
+
+**Environment IDs:** Record each environment's ID in `package.json` as `bkit.cloud.environments.claude`, `.codex` or `.cursor`. All three are optional strings, and an ID is not a secret. The host's setup file says where to find it. Install and upgrade keep them, and uninstalling a host removes its ID. No bkit command reads them.
 
 ## Cloud-agent support matrix (read first)
 
-Every agent works with any wired tracker (GitHub, Linear or Jira), and the environments (`<host>/bkit-cloud.md`) work with any tracker. Install refuses only tracker `none`. Pick the row for the agent you run:
+Every agent works with any wired tracker (GitHub, Linear or Jira). Install refuses only tracker `none`. Pick the row for the agent you run:
 
 <!-- prettier-ignore -->
 | Agent (the agent, not the editor) | Ways to launch a cloud agent | not supported |
 | --- | --- | --- |
-| **Claude** (terminal — any IDE host) | **A)** Claude iOS / desktop app → Claude-on-web env (`.claude/hooks/bkit-cloud-bootstrap.sh` + the env defined in `claude.ai/code`) · **B)** manual `workflow_dispatch` on `bkit-cloud.yml` (pick phase + issue) · **C)** GitHub CI pass / fail → `bkit-cloud.yml` claude job · **D)** `@claude` mention on a GitHub issue / PR (needs `/install-github-app`, the base requirement for `cloud=claude`) | none |
+| **Claude** (terminal — any IDE host) | **A)** Claude iOS / desktop app → Claude-on-web env (`.claude/bkit-cloud.md`) · **B)** manual `workflow_dispatch` on `bkit-cloud.yml` (pick phase + issue) · **C)** GitHub CI pass / fail → `bkit-cloud.yml` claude job · **D)** `@claude` mention on a GitHub issue / PR (needs `/install-github-app`, the base requirement for `cloud=claude`) | none |
 | **Codex** (Codex Cloud and GitHub runner) | **A)** ChatGPT Codex → task on the env from `.codex/bkit-cloud.md` (manual; no bkit dispatch) · **B)** manual `workflow_dispatch` on `bkit-cloud.yml` (pick phase + issue) · **C)** CI pass / fail → `bkit-cloud.yml` codex job (`openai/codex-action`; requires the `BKIT_OPENAI_API_KEY` secret; install with `--auto=codex --codex`) | Codex Cloud tasks started by bkit |
 | **Cursor** (native agent) | **A)** Cursor's built-in cloud-agent launch · **B)** Cursor's GitHub integration on PR events (CI pass / fail) · **C)** tracker integration (Cursor's Linear integration) | bkit-triggered runner jobs |
-| **OpenCode** (GitHub runner) | **A)** manual `workflow_dispatch` on `bkit-cloud.yml` (pick phase + issue) · **B)** GitHub CI pass / fail → `bkit-cloud.yml` OpenCode job (requires one provider `BKIT_` secret: `BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY` or `BKIT_OLLAMA_API_KEY`) · **C)** reactive `/oc` comment handler (self-installed, not bkit's: § Reactive comment handlers) | none |
-| **Antigravity** (native agent) | **A)** Antigravity's own Remote Agents (manual; no bkit dispatch): pick the **Remote** runtime in the Antigravity App, run `agy --remote-agent` in the CLI, or start one at `antigravity.google.com`. The session runs in a Google-managed cloud environment, needs a Google AI Pro or Ultra personal account, and loads the repo's `AGENTS.md` and `.agents/skills`. bkit ships no Antigravity cloud environment file, and its hooks in `.agents/plugins/bkit/` are not confirmed to run there | bkit-triggered runner jobs (`--auto=` has no `antigravity` value, and `bkit-cloud.yml` has no Antigravity job) |
+| **OpenCode** (GitHub runner) | **A)** manual `workflow_dispatch` on `bkit-cloud.yml` (pick phase + issue) · **B)** GitHub CI pass / fail → `bkit-cloud.yml` OpenCode job (requires the installed provider's `BKIT_` secret) · **C)** reactive `/oc` comment handler (self-installed, not bkit's: § Reactive comment handlers) | none |
+| **Antigravity** (native agent) | **A)** Antigravity Remote Agents (manual; no bkit dispatch): a conversation in the project from `.agents/plugins/bkit/bkit-cloud.md`, started at `antigravity.google.com`, in the Antigravity App or with `agy --remote-agent`. GitHub repos need a personal Google Account (Free, Google AI Plus, Pro or Ultra) | bkit-triggered runner jobs (`--auto=` has no `antigravity` value, and `bkit-cloud.yml` has no Antigravity job) |
 
 **Unified file — one agent per run:** Claude, OpenCode and Codex share one `bkit-cloud.yml`. A `context` job resolves the phase once and its `Select agent job` step reads `bkit.cloud.agent` from `package.json`. Only the job that names the recorded agent starts, and only when its `BKIT_` credential is set: the claude job on `BKIT_ANTHROPIC_API_KEY` or the federation variables, the opencode job on one provider `BKIT_` key, and the codex job on `BKIT_OPENAI_API_KEY`. A credential set for another agent is ignored, and the log names it. Cursor is separate: it has no GitHub Action and uses its native triggers.
 
@@ -49,103 +65,69 @@ You maintain these files, not bkit. `opencode.yml` hardcodes a `model:` and a pr
 ## What lives where (orient first)
 
 <!-- prettier-ignore -->
-| Configuration | Lives in the repo (bkit-managed) | Lives in the online dashboard (manual, one-time) |
+| Host | Lives in the repo | Lives in the host's settings (manual) |
 | --- | --- | --- |
-| **Claude on the web** | `.claude/hooks/bkit-preflight.sh` (tracker opt-in guard) + `.claude/hooks/bkit-cloud-bootstrap.sh` (per-session install — copy-and-own template, adopt it from `.bkit/templates/`) | `claude.ai/code` → environment selector → **+ Add environment**: name, **setup script** (paste from § Setup script), **environment variables** (paste block from `.claude/bkit-cloud.md`), **network access** (`Custom`, list from the same doc) |
-| **Codex Cloud** | `.codex/hooks.json` + `.codex/hooks/*` (unproven in cloud tasks — § Codex Cloud) + `.agents/skills/bkit-*` | ChatGPT → **Settings > Codex Cloud > Environments** → **Create environment**: repo, **Install script**, **Environment variables**, **Internet access** — all pasted from `.codex/bkit-cloud.md` |
-| **Cursor Cloud Agents** | `.cursor/Dockerfile` + `.cursor/environment.json` (`install` / `start` / `terminals[]` / `env`), both copied from bkit's templates and owned by the repo, + `.cursor/hooks.json` (wires preflight `failClosed: true`) + `.cursor/hooks/bkit-preflight.sh` (Linear guard) | Cloud Agents dashboard (`cursor.com/dashboard/cloud-agents`) → your environment → **Secrets** tab, as **Runtime Secret**s: paste block from `.cursor/bkit-cloud.md`. (The integration injects `LINEAR_ISSUE_ID` / `GITHUB_ISSUE_ID` per session, so don't hardcode them.) |
+| **Claude on the web** | `.claude/hooks/bkit-preflight.sh` (tracker opt-in guard) + `.claude/hooks/bkit-cloud-bootstrap.sh` (per-session install: a template you copy from `.bkit/templates/` and own) | Setup script, environment variables, network access |
+| **Codex Cloud** | `.codex/hooks.json` + `.codex/hooks/*` + `.agents/skills/bkit-*` | Install script, environment variables, network access |
+| **Cursor Cloud Agents** | `.cursor/Dockerfile` + `.cursor/environment.json` (both copied from bkit's templates and owned by the repo), `.cursor/hooks.json` + `.cursor/hooks/bkit-preflight.sh` (tracker opt-in guard) | One saved environment that points at `.cursor/environment.json`, its secrets, network access |
+| **Antigravity Remote Agents** | `.agents/plugins/bkit/` + `.agents/skills/` | Setup script, environment variables, permission preset |
 
-**Rule of thumb:** env vars and auth tokens go in the online dashboard, out of git. Scripts, the Dockerfile and install hooks go in the repo.
+**Rule of thumb:** keys go in the host's settings, out of git. Scripts the repo can hold, the Dockerfile and hooks go in the repo.
 
 **Alignment guarantees bkit enforces:**
 
-- Both clouds run the same Node (24.21.0, sha256-checked, from nodejs.org): the web setup script and `.cursor/Dockerfile` carry the identical `NODE_VERSION` + `NODE_SHA256` pair.
-- Both clouds have the same vale version (3.9.1) pre-installed.
-- Both get pnpm through corepack. The web setup script pre-warms the pnpm version in your `package.json` `packageManager`, and `.cursor/Dockerfile` pre-warms its `PNPM_VERSION` build argument. Inside the repo, corepack resolves the repo's own `packageManager` either way, so one setup script serves any pnpm pin, and the pre-warmed version only warms the cache.
-- Both have the gh CLI. The web setup script installs a pinned, sha256-checked binary (`GH_VERSION`, downloaded from a `github.com` release the same way as vale), and the GitHub-Actions runner ships with it pre-installed. Auth is shared through `bkit-cloud-bootstrap.sh`, which runs `gh auth login --with-token` with `BKIT_GH_TOKEN` and skips it when `GITHUB_TOKEN` already authenticates on the runner.
-- Both use the same opt-in guard pattern, keyed on the opt-in label `bkit:auto` and wrapped in `<!-- bkit:start --> ... <!-- bkit:end -->` (bkit-managed in consumer repos). The label is `bkit:auto` on both trackers.
+- Every host gets the same Node, and a vale, gh and jq from the same pins where its image has none. Each download is checked against its sha256. The pins have one home, `.bkit/shared/.claude/bkit-cloud.md` § Setup script: the Codex and Antigravity scripts copy that part at install, and `.bkit/templates/.cursor/Dockerfile` carries the same pins. An upgrade brings new pins, and the final check in each setup file prints the versions to expect.
+- Every host gets pnpm through corepack. The scripts prepare the version in your `package.json` `packageManager`, and `.cursor/Dockerfile` prepares its `PNPM_VERSION` build argument. Inside the repo, corepack uses the repo's own `packageManager` either way.
+- `gh` signs in with `BKIT_GH_TOKEN` through `gh auth login --with-token`: from `.claude/hooks/bkit-cloud-bootstrap.sh` on Claude, and from the pasted script on Codex and Antigravity. On Cursor nothing runs it, so run it in the session when `gh` needs it. The Claude hook skips it when `GITHUB_TOKEN` already authenticates on a GitHub Actions runner.
+- The Claude and Cursor tracker guards check the same opt-in label, `bkit:auto`, on every tracker.
 
 ## Background
 
-Both clouds run Ubuntu 24.04 (4 vCPU / 16 GB RAM / 30 GB disk class). What comes pre-installed differs:
+Claude's machines run Ubuntu 24.04 with 4 vCPUs, 16 GB of RAM and 30 GB of disk:
 
 <!-- prettier-ignore -->
-| Pre-installed | Claude on the web | Cursor Cloud Agents (after bkit Dockerfile) |
+| Tool | Claude's image | What bkit adds |
 | --- | --- | --- |
-| Node | 20 + 22 — setup script adds 24 (checksum-pinned, into `/usr/local`, first on `PATH`) | 24 (template default, checksum-pinned; match your `engines.node` / `.nvmrc`) |
-| Package manager | pnpm + bun (latest) | pnpm (corepack-pinned in `.cursor/Dockerfile`; each repo's `packageManager` honored in-repo) |
-| Python | Yes + ruff | Yes (system `python3` only) |
-| Databases | Postgres 16, Redis 7 | Not installed (add to Dockerfile if needed) |
-| Docker | Yes (host engine) | N/A — we are inside Docker |
-| Utilities | git, jq, ripgrep | git, jq |
-| `gh` CLI | Not pre-installed: the setup script adds it | Added via Dockerfile (pinned release tarball, sha256-checked) |
-| `vale` | Not pre-installed: the setup script adds 3.9.1 | Added via Dockerfile (3.9.1) |
-| Playwright | Not pre-installed | Not installed (commented example in the consumer section of `.cursor/Dockerfile`) |
+| Node | 22 (default) and 24 | Pinned 24, first on `PATH` |
+| `gh`, jq | Yes | Nothing: the script keeps the image's version |
+| pnpm | Yes | The version in `packageManager` |
+| `vale` | No | Pinned |
+| Python | Yes, with uv and ruff | Cursor's Dockerfile adds the system `python3` |
+| Databases | Postgres 16, Redis 7, not running | None: add your own |
+| Docker | Yes | None |
 
-Customisation comes in two halves:
+Installation comes in two halves:
 
-- **Cloud-side install** (one-time, cached): Claude uses the setup script in the app, and Cursor uses `.cursor/Dockerfile`.
-- **Repo-side install** (per-session, lockfile-aware): Claude uses `.claude/hooks/bkit-cloud-bootstrap.sh`, and Cursor uses the `install` field of `.cursor/environment.json`.
+- **Tools** (saved with the machine): the Claude and Codex scripts, and `.cursor/Dockerfile`. Antigravity saves no machine, so its script runs in every new conversation.
+- **Repo dependencies**: `.claude/hooks/bkit-cloud-bootstrap.sh` on Claude (each session), the `install` field of `.cursor/environment.json` on Cursor, and the end of the script on Codex and Antigravity.
 
-**Failed provision recipes:** Every host runs each `context-fetch:provision` recipe on its own. The Claude setup script and the Codex install script run them inline, and the Claude session hook and the Cursor `install` run them through `bkit context provision`. A failing recipe never fails setup. Setup names it, with its last error line, in the setup log and in the closing `cloud setup done` line, and lists it in `.bkit/.unavailable`, one `<name>: <reason>` line per recipe. The file is removed when no recipe fails. The Claude session hook prints that file into the session's context, and `.agents/rules.md` § Cloud setup gaps tells every agent to read it.
+**Failed provision recipes:** Every host runs each `context-fetch:provision` recipe on its own. The Claude, Codex and Antigravity scripts run them inline, and the Claude session hook and the Cursor `install` run them through `bkit context provision`. A failing recipe never fails setup. Setup names it, with its last error line, in the setup log and in the closing `cloud setup done` line, and lists it in `.bkit/.unavailable`, one `<name>: <reason>` line per recipe. The file is removed when no recipe fails. The Claude session hook prints that file into the session's context, and `.agents/rules.md` § Cloud setup gaps tells every agent to read it.
+
+**Network access:** Every host's network is open, as on a local machine: **Full** on Claude, **Allow unrestricted internet access** on Codex, **Allow all sites** on Cursor. Antigravity documents no domain setting. bkit's guard, not the host, checks domains: it refuses a `curl` or `wget` to a domain off `.bkit/allowlist.json` once, and the identical retry runs (`.bkit/providers.md` § Network allowlist). Where a host does not run bkit's hooks, as in Codex Cloud, no check happens; keep the network open there too.
 
 # Claude on the web
 
-> [!TIP]
-> **No manual copy needed.** `bkit install --claude` writes `.claude/bkit-cloud.md`: this recipe, with the repo's env-var values resolved from `.envrc`. Variables that file `unset`s are dropped, and `BKIT_ANTHROPIC_API_KEY` is left out to protect subscription billing. Open the file and paste each block into the Claude app. The file is gitignored because it holds real secrets, and it regenerates on every install and upgrade. The reference below documents each field it fills.
-
-## Where config lives
-
-Open `claude.ai/code` → environment selector → **+ Add environment**. It has three surfaces: the setup script (bash, run as root, once, then snapshotted), environment variables (`.env` format, plaintext, visible to anyone with edit access) and network access (`None` / `Trusted` / `Full` / `Custom`).
+Setup steps: `.claude/bkit-cloud.md`.
 
 ## In-repo side
 
 - `.claude/hooks/bkit-preflight.sh` — the tracker opt-in guard plus the rules-read advisory, as one JSON document (`.bkit/providers.md` § Rules-read advisory). When the tracker issue ID env var is unset, as in an IDE session, it prints the advisory alone and exits 0. On Claude a non-zero exit is informational only, because `SessionStart` cannot block. The agent reads the `HARD STOP` text from `additionalContext`.
-- `.claude/hooks/bkit-cloud-bootstrap.sh` — when `CLAUDE_CODE_REMOTE=true`, runs `pnpm install --frozen-lockfile` and `vale sync`, then gh auth, then context-fetch CLI provisioning through the just-installed bkit (`bkit context provision`). When bkit is missing, it skips provisioning with a loud log line. A failed recipe's `.bkit/.unavailable` line goes to stdout, and so into the session's context. Locally the hook does nothing. It also compares the `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` env var with the `fingerprint` in `.bkit/allowlist.json` and warns when the variable is unset, malformed or different, or when the expected fingerprint is unavailable, then continues. Each warning is also printed as one line on stdout, so it reaches the session's context; a malformed value is never printed. A match is an operator assertion, so the deployed dashboard list stays unverified. `bkit check` reports `cloud-bootstrap-fingerprint-missing` when an adopted copy never reads the variable.
-- Both are registered in `.claude/settings.json` under `hooks.SessionStart`.
+- `.claude/hooks/bkit-cloud-bootstrap.sh` — when `CLAUDE_CODE_REMOTE=true`, runs `pnpm install --frozen-lockfile` and `vale sync`, then gh auth, then context-fetch CLI provisioning through the just-installed bkit (`bkit context provision`). When bkit is missing, it skips provisioning with a loud log line. Its provisioning warnings go to stdout and so into the session's context. Locally the hook does nothing.
+- Both are registered in `.claude/settings.json` under `hooks.SessionStart`. They ship with the repo, so do not paste them into the app.
 
-These ship with the repo. Do not paste them into the app.
-
-## What to paste into the Claude app
-
-### Name
-
-Name the environment after the repo: one environment per repo keeps secrets isolated (§ Sharing across repos). The setup script is identical across repos.
-
-The setup-script body, the network policy and bkit's baseline token name (`BKIT_GH_TOKEN`) are identical across repos, and only the values change. The rest of the env-vars box is this repo's own, copied from the env-var files that `.envrc` follows (§ Tokens by session type).
+## What the setup file fills in
 
 ### Network access
 
-Always choose `Custom`, because the rendered list carries bkit's own shipped hosts (trackers, registries, agent and provider APIs, and the search host a `context=web` block calls) whether or not the repo declares anything:
-
-1. Select **Custom**.
-2. Tick **Also include default list of common package managers**. It extends the trusted defaults (package registries, GitHub, cloud SDKs) and never replaces them.
-3. Paste the domains bkit renders into `.claude/bkit-cloud.md` § Network access into **Allowed domains**.
-4. Set `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` in the environment's variables to the "Allowlist fingerprint" printed under that list. The same value is the `fingerprint` in `.bkit/allowlist.json`. After any `allowed-domains` change, run `bkit upgrade`, re-paste the list and update the variable.
-
-The fingerprint covers the whole pasted list, consumer `allowed-domains` included. Every cloud's dashboard list (Claude, Cursor and Codex) is an unverified operator assertion: bkit cannot read it, so a matching stamp proves only that you copied the current value. Each host's setup compares `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` with its pasted-list fingerprint in `.bkit/allowlist.json` (`fingerprint` on Claude, `widenedFingerprint` on Cursor and Codex) and warns without blocking when the variable is unset, malformed or stale.
-
-Declare only what bkit cannot see: the log-backend and API hosts that the implicit CLI blocks reach (`vercel` / `gcloud`), plus the app's production and preview / dev domains. Declare apex domains only. `bkit install` expands each one to `<domain>` + `*.<domain>` and unions them with the derived set. Under `Trusted` those hosts are unreachable, so a cloud `/bkit-debug` gets no runtime logs and e2e tests can't reach the deployment.
-
-A repo with no `allowed-domains` block still needs `Custom`, because `Trusted` does not reach bkit's own tracker MCP, provider catalog or search hosts. Ticking **Also include default list of common package managers** keeps npm, the vale tarball on `objects.githubusercontent.com`, Docker Hub and PyPI. Raise the setting to `Full` only for open-internet tasks.
+The file uses **Full**, so a session reaches any domain and there is no list to paste. Declare your app and log-backend domains in `allowed-domains` (`.agents/context.md` § Allowed domains), so that the guard does not refuse the first call to them.
 
 ### Setup script
 
-`bkit install` generates a copy-paste-ready setup script into `.claude/bkit-cloud.md` § Setup script. It is resolved for this repo, with the cache-bust line, the base-tool installs and any `context-fetch:provision` recipes. Paste that, not a hand-copied snippet, because a stale copy drifts: a hard-pinned pnpm can seed a version known to break the `bkit` download, and `apt install gh` is unreliable because gh is not in the default repos.
+Paste the script from the file, not a hand-copied snippet, because a stale copy drifts.
 
-What the script does, and why it is split from the in-repo hook:
-
-- **`# cache-bust <date>-<n>`** is the first line the generator writes, and `bkit install` / `bkit upgrade` re-stamp it. The snapshot is keyed on the setup script's exact text, so the line's only job is to change. A new date, or a bumped same-day counter, forces a fresh snapshot on the next paste. That re-pulls any unpinned tool a `context-fetch:provision` recipe installs, and picks up base-image drift, even when the rest of the script is byte-identical. Leave the line in place, and do not edit it by hand.
-- **Base tools (Node, vale, gh, jq)** install once into the snapshot from upstream releases. Each is pinned to a version and checked with `sha256sum -c` before it is unpacked or made executable. The `# renovate:` comment above each `*_VERSION` lets Renovate bump the pin.
-  - Node 24 comes from the nodejs.org `linux-x64` tarball into `/usr/local`, and `/usr/local/bin` is prepended to `PATH` so corepack and every later step run on it. bkit needs Node >=24, and the image ships 20 + 22.
-  - `gh` comes from the `cli/cli` release tarball, not `apt`.
-  - `jq` is installed because `curl`-based context-fetch blocks pipe through it.
-  - The Node, gh and vale pins match `.cursor/Dockerfile`.
-  - These are binaries the cloud lacks but a laptop has, so they belong here, not in a repo-level hook.
-- **pnpm corepack pre-warm** seeds one pnpm into the snapshot: `corepack enable && corepack prepare pnpm@<version> --activate`, with the version read from your `package.json` `packageManager`. With no `packageManager` pin, the line is a bare `corepack enable`. Inside the repo, corepack resolves the repo's `packageManager` and fetches it if it differs, so one setup script serves any pnpm pin. The pre-warm only warms the cache.
-- `pnpm install` and `vale sync` are not here. They belong in `.claude/hooks/bkit-cloud-bootstrap.sh`, so a resumed session picks up a drifted lockfile or styles, and each repo installs its own deps.
-
-Keep the total runtime under ~5 minutes, or the snapshot won't build.
+- **`# cache-bust <date>-<n>`** is the first line, and `bkit install` / `bkit upgrade` stamp it again. Claude saves the finished machine and reuses it until the script or the network access changes, or for roughly two days. A new stamp forces a fresh machine on the next paste, which picks up any unpinned tool a `context-fetch:provision` recipe installs. Do not edit the line by hand.
+- Changing the environment variables or an in-repo hook does not run the script again.
+- `pnpm install` and `vale sync` are not in the script. They belong in `.claude/hooks/bkit-cloud-bootstrap.sh`, so a resumed session picks up a changed lockfile or styles.
 
 #### Workspace trust + auto-mode config
 
@@ -156,7 +138,7 @@ The setup script writes both of these on the host side, after the `jq` install:
 <!-- prettier-ignore -->
 | Written | Where | Why setup script |
 | --- | --- | --- |
-| `projects[<repo path>].hasTrustDialogAccepted = true` | `~/.claude.json` | Settings resolve before `SessionStart`, so a hook is too late, and `.claude/` is a protected path, so an in-session write is refused. The setup script runs as root, before the clone and before Claude, and is snapshotted. |
+| `projects[<repo path>].hasTrustDialogAccepted = true` | `~/.claude.json` | Settings resolve before `SessionStart`, so a hook is too late, and `.claude/` is a protected path, so an in-session write is refused. The setup script runs as root before Claude, and its result is saved with the machine. |
 | `autoMode.environment` — `"$defaults"` first, `Host containment` entry, network-allowlist hosts | `~/.claude/settings.json` | The classifier reads `autoMode` from user / managed settings only, never from `.claude/settings.json` / `.claude/settings.local.json`, so it cannot ship in the repo. |
 
 Both writes merge with `jq` and never clobber. `autoMode.environment` is seeded with `//=`, so a consumer's list is never overwritten. If `"$defaults"` is omitted, the whole built-in list for that section is discarded, `Trusted repo` included, so the renderer always emits it.
@@ -169,26 +151,9 @@ Auto mode drops a blanket `Bash(*)` on entry, while narrow rows survive, so clou
 
 ### Environment variables
 
-The minimum:
+`BKIT_GH_TOKEN` is the minimum on every host. Tracker keys (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`) join the keys file whenever `.envrc` resolves them.
 
-```
-BKIT_GH_TOKEN=<PAT — fine-grained for one owner, classic across owners; see permissions below>
-```
-
-Tracker keys (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`) join the block whenever `.envrc` resolves them, so the block is the same for every tracker. Set `BKIT_GH_TOKEN` for the GitHub MCP, and authenticate `gh` with `gh auth login --with-token` in the bootstrap hook, because env vars are not visible during the setup script (see § Notes).
-
-Optional, for context-fetch:
-
-- You need these only if you use `.agents/context.md` blocks, for example ones copied from `.bkit/templates/context/`.
-- The tokens below are examples. Set whatever operator creds your enabled blocks need.
-- They are cloud-dashboard entries, not `.bkit/.env` entries, because that file is for bkit / agent tooling only.
-- Non-secret selectors (`VERCEL_SCOPE` / `SUPABASE_PROJECT_ID`) are committed in the copied block, so cloud agents inherit them without a dashboard entry.
-- The CLIs install from each block's `context-fetch:provision` sibling.
-
-```
-VERCEL_TOKEN=<Vercel access token — https://vercel.com/account/settings/tokens>
-SUPABASE_ACCESS_TOKEN=<Supabase Management API token — https://supabase.com/dashboard/account/tokens>
-```
+Context-fetch blocks in `.agents/context.md` can need operator tokens of their own, for example `VERCEL_TOKEN` or `SUPABASE_ACCESS_TOKEN`. Keep those out of `.bkit/.env`, which is for bkit and agent tooling only. Each block's CLI installs from its `context-fetch:provision` sibling.
 
 #### `BKIT_GH_TOKEN` — token permissions
 
@@ -220,9 +185,8 @@ SUPABASE_ACCESS_TOKEN=<Supabase Management API token — https://supabase.com/da
 
 #### Notes
 
-- The Claude app warns "don't add secrets", because env vars are visible to anyone with edit rights. On a personal account that is just you. Treat a team account as low-trust.
+- Everyone who uses the environment can read its variables. On a personal environment that is just you. Treat a shared environment as low-trust.
 - For earlier auto-compaction, set `autoCompactWindow` in the committed `.claude/settings.json` (`.bkit/providers.md` § Context compaction). It applies to cloud sessions as-is, with no env var.
-- **Env vars set in the Claude app are not visible inside the setup script.** They are injected only after Claude starts, so they reach `SessionStart` hooks and the interactive shell, not the snapshot build. A tool that needs a token to bootstrap would have to inline it, which is the leak you want to avoid. Today that is avoided, because vale / gh / corepack don't need auth.
 
 ## Tokens by session type
 
@@ -236,18 +200,13 @@ Token management by session type:
   direnv allow
   ```
 
-- **Cloud sessions** (Claude on the web, Codex Cloud, Cursor Cloud Agents) — `.bkit/.env` is absent in cloud containers. Set the same names (`BKIT_GH_TOKEN`, `BKIT_LINEAR_API_KEY`) in each host's dashboard:
-  - Claude app → environment selector → Environment variables.
-  - Cursor Cloud Agents dashboard (`cursor.com/dashboard/cloud-agents`) → your environment → **Secrets** tab (as **Runtime Secret**s).
-  - ChatGPT → **Settings > Codex Cloud > Environments** → **Environment variables**.
+- **Cloud sessions** — `.bkit/.env` is absent in cloud machines. Set the same names in the host's settings, from the lines under `# Needed` in its keys file (§ Generated setup files).
 
-  Each host's generated `<host>/bkit-cloud.md` is the paste-ready block.
+**Beyond bkit tokens:** bkit fills the keys file from the env files that `.envrc` loads (for example `.bkit/.env`, then the app's `.env.local`):
 
-**Beyond bkit tokens:** Fill in the rest from the env-var files that the repo's `.envrc` sources (for example `.bkit/.env`, then the app's `.env.local`). Don't hand-pick from memory. Copy from those files, following `.envrc`:
-
-- **Drop every var `.envrc` `unset`s.** These are kept out of the repo shell on purpose (for example prod cache creds that flip unit tests off the mock branch, or a project ref that mis-names the local stack), and they have no place in the cloud env.
-- **Skip session-hijacking keys — notably `BKIT_ANTHROPIC_API_KEY`.** It redirects Claude model calls onto API-key billing instead of the subscription. The same goes for any var that re-points the agent's own auth.
-- **Values, not selectors.** Non-secret selectors (`VERCEL_SCOPE`, `SUPABASE_PROJECT_ID`, …) stay committed in the repo (§ observability / MCP blocks) and get no dashboard entry.
+- **Every var `.envrc` `unset`s is dropped.** These are kept out of the repo shell on purpose (for example prod cache creds that flip unit tests off the mock branch, or a project ref that mis-names the local stack), and they have no place in the cloud env.
+- **Session-hijacking keys are dropped, notably `BKIT_ANTHROPIC_API_KEY`.** It redirects Claude model calls onto API-key billing instead of the subscription. Do not add any other var that re-points the agent's own auth.
+- **Values, not selectors.** Non-secret selectors (`VERCEL_SCOPE`, `SUPABASE_PROJECT_ID`, …) stay committed in the repo and get no dashboard entry.
 
 ## MCP issue-tracker integration
 
@@ -287,49 +246,13 @@ bkit wires the chosen tracker's MCP server (`bkit.tracker.default`) into `.mcp.j
 - **Linear:** Claude asks you to authorize in the browser on first use, and keeps the token in Claude's secret store. No further action is needed.
 - **Jira:** Claude substitutes `${BKIT_JIRA_API_KEY}` from the environment at session start. If it is unset or a classic token, every Jira call fails.
 
-**`gh auth login` is required for the gh CLI surface** (PR creation, branch ops, git push). Locally, gh uses the keyring, so do not export `GH_TOKEN` from `.bkit/.env`. In cloud / headless sessions, `bkit-cloud-bootstrap.sh` runs `printf '%s' "$BKIT_GH_TOKEN" | gh auth login --with-token` at SessionStart, so there is no manual step. The `bkit runtime detect` gh probe guards that step, and it does nothing on an Actions runner, where `GITHUB_TOKEN` authenticates. The same PAT value is fine. The different env-var name keeps the local `gh` on the keyring.
+**`gh auth login` is required for the gh CLI surface** (PR creation, branch ops, git push). Locally, gh uses the keyring, so do not export `GH_TOKEN` from `.bkit/.env`. In cloud sessions, bkit's setup signs `gh` in on every host except Cursor (§ What lives where). On Claude, the `bkit runtime detect` gh probe guards that step, and it does nothing on an Actions runner, where `GITHUB_TOKEN` authenticates. The same PAT value is fine. The different env-var name keeps the local `gh` on the keyring.
 
-**Cloud sessions** (Claude on the web, Codex Cloud, Cursor Cloud Agents): The GitHub MCP reads `BKIT_GH_TOKEN`, and the Jira MCP reads `BKIT_JIRA_API_KEY`, from the dashboard env vars. The Linear MCP runs OAuth on first touch, the same as locally. Jira has no cloud dispatch, so a manually launched session reaches Jira once `BKIT_JIRA_API_KEY` is set.
-
-## After saving the Claude env
-
-1. Trigger a session: run `claude --remote "echo ready"` from the repo, or tap the environment in the iOS app.
-2. The first session is slow (setup script + snapshot). Later sessions start from the snapshot.
-3. Verify in the session: `vale --version && gh --version && pnpm -v && which corepack`.
-4. Verify workspace trust on the discovered root. `true` means the `allow` rows apply, and `MISSING` means the clone path differs from the baked one (§ Workspace trust + auto-mode config):
-
-   ```bash
-   jq -r --arg p "$(git rev-parse --show-toplevel)" \
-     '.projects[$p].hasTrustDialogAccepted // "MISSING"' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
-   ```
-
-5. The snapshot rebuilds when the setup-script body changes, the allowed-hosts list changes, or the ~7-day TTL expires. Editing env vars or in-repo hook scripts does not invalidate the snapshot.
-6. **Force rebuild without semantic changes**: run `bkit install` or `bkit upgrade`, which re-stamps the `# cache-bust` line, then paste the new setup script.
+**Cloud sessions:** The GitHub MCP reads `BKIT_GH_TOKEN`, and the Jira MCP reads `BKIT_JIRA_API_KEY`, from the dashboard env vars. The Linear MCP runs OAuth on first touch, the same as locally. Jira has no cloud dispatch, so a manually launched session reaches Jira once `BKIT_JIRA_API_KEY` is set.
 
 # Codex Cloud
 
-> [!TIP]
-> **Nothing to hand-assemble.** `bkit install --codex` writes `.codex/bkit-cloud.md`, the
-> twin of `.claude/bkit-cloud.md`: the install script, the env block resolved from `.envrc` (the same
-> block as the other hosts, for any tracker) and the network list. The file is gitignored and chmod 600 because it holds real
-> secrets. It regenerates on every install / upgrade, and `bkit uninstall --codex` deletes it.
-
-## What to paste
-
-ChatGPT → **Settings > Codex Cloud > Environments** → **Create environment** → pick the repo → name it after the repo (one env per repo, § Sharing across repos):
-
-<!-- prettier-ignore -->
-| Field | Paste from `.codex/bkit-cloud.md` |
-| --- | --- |
-| **Install script** | § Install script — Claude setup script's pinned toolchain (Node, vale, gh, jq; sliced from the Claude template at install, never a second copy of the pins), corepack pnpm, context-fetch provision recipes, then `pnpm install --frozen-lockfile`, `vale sync` (if `.vale.ini`), non-blocking `gh auth login --with-token` from `BKIT_GH_TOKEN`, and a non-blocking compare of `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` against `widenedFingerprint` in `.bkit/allowlist.json` |
-| **Environment variables** | § Environment variables — `.env` block (**Paste your .env or type a key**), plus `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` set to the "Allowlist fingerprint" printed under § Network access |
-| **Internet access** | § Network access — keep **Enable package manager domains**, paste the list into **Additional allowed domains** (`*.` entries untested on Codex: its docs list exact hosts, and a root domain also allows `www`), and set `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` to the fingerprint printed under it. **Enable all public internet access** = open egress |
-
-## Env vars vs network secrets
-
-- **Environment variables** reach every program as-is, so put every bkit token here (MCP servers, `gh`, `pnpm` and bkit read the process env).
-- **Network secrets** (Key / Value / **Allowed domains**): Programs see a placeholder. The proxy substitutes the real value only on requests to allowed domains, during setup and tasks. This fits a token used only in HTTP headers to known hosts, and breaks any token a program reads directly (`gh auth login --with-token`).
-- **Personal vault** shares a secret across **All environments** or **Selected environments**, for a token several repos reuse.
+Setup steps: `.codex/bkit-cloud.md`. The points below are the ones that file leaves out.
 
 ## Test slots
 
@@ -340,35 +263,41 @@ The tests lock treats a Codex Cloud task as a local run, because no runtime mark
 
 ## Hooks in cloud tasks
 
-Repo skills (`.agents/skills/bkit-*`, `$bkit-design`) load in cloud tasks. Codex's cloud docs do not say whether `.codex/hooks.json` runs there, so GateGuard, ReadGuard, guardrails and the rules advisory are unproven in cloud tasks. Review cloud diffs as unguarded. Locally they fire only once the `.codex/` layer is trusted (`.bkit/providers.md` § Codex CLI — three deviations).
+Repo skills (`.agents/skills/bkit-*`, `$bkit-design`) load in cloud tasks. bkit's agent hooks do not run there: a cloud task does not run the hooks in `.codex/hooks.json`, and the machine policy file under `/etc/codex` needs root access, which the task's user `agent` does not have. Review every cloud diff as unguarded. Locally the hooks fire only once the `.codex/` layer is trusted (`.bkit/providers.md` § Codex CLI — three deviations).
+
+# Antigravity Remote Agents
+
+Setup steps: `.agents/plugins/bkit/bkit-cloud.md`.
+
+- Remote Agents load `AGENTS.md`, `GEMINI.md` and `.agents/skills`, which holds the `bkit-*` workflow skills. They do not load the repo's plugins, which hold bkit's agent hooks, so review every cloud diff as unguarded.
+- With the **Request Review** preset, an agent's commands cannot reach the network. A `/bkit-*` workflow needs **Turbo**.
+- The Setup script runs as the user `antigravity`, whose `sudo` asks for no password. A single repo is cloned to `~/{owner}/{repo}`. The script prints a `WARNING` line for whatever it had to leave out, and its output is in `~/env-setup.log`.
 
 # Cursor Cloud Agents
 
-> Cursor calls these **Cloud Agents**. Secrets live in the **Secrets tab** of the Cloud
-> Agents dashboard (`cursor.com/dashboard/cloud-agents`). The webhook field is
-> `is_background_agent`. This doc uses "Cloud Agents" throughout.
-
-> [!TIP]
-> **No manual copy needed for the dashboard secrets.** `bkit install --cursor` writes
-> `.cursor/bkit-cloud.md`, the twin of `.claude/bkit-cloud.md`, with the Cursor secrets block
-> resolved from `.envrc` (the same block as the Claude side, for any tracker). Open it, then in the
-> Cloud Agents dashboard (`cursor.com/dashboard/cloud-agents`) → your environment → **Secrets**
-> tab, add each entry as a **Runtime Secret** (loaded as an env var, redacted from the agent's transcript).
-> The file is gitignored because it holds real secrets, and it regenerates on every install/upgrade. The toolchain
-> half is the committed `.cursor/Dockerfile` + `.cursor/environment.json`, with nothing to
-> paste. It has the same tools, at the same versions, as the Claude setup script.
+Setup steps: `.cursor/bkit-cloud.md`. Cursor's docs call the product Grok Build. The hook payload field is `is_background_agent`.
 
 ## Where config lives
 
-Everything lives in the repo under `.cursor/`. bkit ships canonical content for all four files:
+The build files and hooks live in the repo under `.cursor/`. The saved environment, its secrets and its network access live in the dashboard. bkit ships canonical content for all four files:
 
 <!-- prettier-ignore -->
 | File | Role | bkit ownership |
 | --- | --- | --- |
-| `.cursor/Dockerfile` | Cloud image — vale + gh + Node 24 (template default) + pnpm (corepack-pinned); Node, gh and vale are version-pinned and sha256-checked; browsers etc. added by the consumer | Template: copy from `.bkit/templates/.cursor/Dockerfile`; yours after |
-| `.cursor/environment.json` | Build pointer + per-snapshot `install` hook (`pnpm install --frozen-lockfile` + `vale sync` if `.vale.ini` + `pnpm exec bkit context provision`) | Template: copy from `.bkit/templates/.cursor/environment.json`; yours after |
+| `.cursor/Dockerfile` | Cloud image — vale + gh + Node 24 (template default) + pnpm (corepack-pinned); Node, gh and vale are version-pinned and sha256-checked; links in `~/.local/bin` make agent shells use the pinned Node; browsers etc. added by the consumer | Template: copy from `.bkit/templates/.cursor/Dockerfile`; yours after |
+| `.cursor/environment.json` | Build pointer + `install` command, run in each Build (puts `/usr/local/bin` first on `PATH`, so that pnpm runs on the image's pinned Node and not on Cursor's own + writes the `.bkit/.runtime-cursor` marker + `pnpm install --frozen-lockfile` + `vale sync` if `.vale.ini` + `pnpm exec bkit context provision`) | Template: copy from `.bkit/templates/.cursor/environment.json`; yours after |
 | `.cursor/hooks.json` | Wires `sessionStart` → `bkit-preflight.sh` (`failClosed: true`) | Tier 2 contained JSON |
 | `.cursor/hooks/bkit-preflight.sh` | Tracker opt-in guard — `bkit:auto` label + non-terminal status — plus the rules-read advisory (`.bkit/providers.md` § Rules-read advisory). IDE session → the advisory alone, exit 0 | Tier 2 contained (bkit:start / end markers) |
+
+## What Cursor changes on the machine
+
+Cursor adds its own tools in `/exec-daemon` when the machine starts, and sets `PATH` itself, so an `ENV PATH` line in the Dockerfile has no effect on the agent.
+
+- **Node in agent shells:** `~/.local/bin` comes first, then `/exec-daemon` with Cursor's own Node, then `/usr/local/bin`. The Dockerfile links the pinned `node`, `npm` and `npx` into `~/.local/bin`, so plain `node` is the pinned one.
+- **Node in hooks:** `/exec-daemon` comes first, so the commands in `.cursor/hooks.json` run on Cursor's own Node. bkit's hooks work on Node 22 and later.
+- **`gh`:** Cursor replaces `/usr/local/bin/gh` with a link to its own copy, so the version differs from the Dockerfile's pin.
+- **MCP servers:** Cloud Agents do not load the repo's `.cursor/mcp.json`. They use the servers set up in the dashboard, so Serena is missing even when a provision recipe installs it. Use text search there.
+- **Cloud marker:** The `install` command writes `.bkit/.runtime-cursor` into the checkout, and the Build keeps it. `bkit runtime detect` reads it as `CLOUD_CURSOR`. Local Cursor does not run `install`, so a local session stays `LOCAL`.
 
 ## How GitHub dispatch works
 
@@ -378,10 +307,10 @@ GitHub dispatch uses the Cursor Automations "Pull request label changed" trigger
 
 **Trigger flow:**
 
-1. `bkit-build` writes `bkit:auto` as a static PR label (the opt-in marker). The matching GitHub issue must also carry `bkit:auto`. `.cursor/hooks/bkit-preflight.sh` checks it when a background session starts and blocks that session when the label is absent. Removing the label later does not stop a session that is already running.
+1. `bkit-build` writes `bkit:auto` as a static PR label (the opt-in marker). The matching GitHub issue must also carry `bkit:auto`. Nothing in the Cursor session checks it (§ Session guard per tracker), so the label filter of the Automation is the only gate.
 2. The workflow adds the phase label (`bkit:design`, `bkit:plan`, `bkit:build`, `bkit:debug`, `bkit:ship`) to the PR. Cursor reads the label for workflow dispatch.
 3. Cursor Automations fires on "Pull request label changed" → spawns a Background Agent session against the repo. The Automation's prompt must contain `bkit-auto`, because `AGENTS.md` routes only a `bkit-{command}` prompt, and `.bkit/router.md` reads the phase from the issue's labels.
-4. `sessionStart` fires `bkit-preflight.sh`. With `failClosed: true`, a non-zero exit hard-stops the agent.
+4. The agent starts with no session-start check (§ Session guard per tracker).
 5. `GITHUB_ISSUE_ID` is injected from the PR body metadata marker `<!-- bkit:issue=#NNN -->`, which the router extracts at dispatch time.
 
 **Constraint:** `/bkit-design` and `/bkit-plan` have no PR, so on Cursor cloud with the GitHub tracker they are local-IDE-only. Run them locally through Claude or the Cursor IDE.
@@ -400,10 +329,12 @@ BKIT_GH_TOKEN=<PAT — fine-grained for one owner, classic across owners; same p
 
 1. Comment `@cursor bkit-auto ISSUE-NNN` (phase from the issue's labels) or `@cursor /bkit-design ISSUE-NNN`, which is Cursor's standard Linear integration. Assigning the issue to **Cursor** alone starts no workflow, because its prompt names no `bkit-{command}`.
 2. The Cursor webhook → a background agent against the repo, with `is_background_agent: true` and `LINEAR_ISSUE_ID` set.
-3. `sessionStart` fires `bkit-preflight.sh`. With `failClosed: true`, a non-zero exit hard-stops the agent before work.
-4. Preflight skips IDE sessions (`is_background_agent !== true`), so the local Cursor IDE is unaffected.
+3. The agent starts with no session-start check (§ Session guard per tracker).
 
 ## Session guard per tracker
+
+> [!WARNING]
+> Cursor Cloud Agents do not run `sessionStart` hooks (<https://docs.grok.com/build/agents-window/hooks>). On Cursor cloud this guard and the rules-read advisory do not run, and no session is blocked. The hooks that check each command and edit do run.
 
 `.cursor/hooks/bkit-preflight.sh` (Cursor background sessions) and `.claude/hooks/bkit-preflight.sh` (Claude sessions that carry `GITHUB_ISSUE_ID`) share one tracker part, `preflight-tracker.sh`. It checks once, at session start, whether the issue lost `bkit:auto` or is finished, judged by the tracker's state category (the `terminal` fact of `bkit issues fetch`), not by a state name. On Cursor a failed check blocks the session (`failClosed` in `.cursor/hooks.json`). On Claude a SessionStart hook cannot block, so the hook prints a HARD STOP instruction into the agent's context and the agent decides whether to obey:
 
@@ -411,7 +342,7 @@ BKIT_GH_TOKEN=<PAT — fine-grained for one owner, classic across owners; same p
 - **Linear:** the issue's labels and state type (`completed` or `canceled` is finished). Needs `BKIT_LINEAR_API_KEY`.
 - **Jira:** the issue's labels and status category (`Done` is finished). Needs `BKIT_JIRA_API_KEY`. On Cursor, the guard hard-stops when the `bkit` binary is not present at `sessionStart`.
 
-A session that carries no issue id is unguarded: the guard prints a line saying so and exits 0. A `GITHUB_ISSUE_ID` that is not digits only, and a `bkit.tracker.default` that names no tracker bkit knows (for example `GitHub`), fail the guard; `bkit check` reports the unknown name as `tracker-setup-unknown`. Codex, OpenCode and Antigravity ship no `bkit-preflight.sh` tracker guard: all three deliver the rules-read advisory through their own `bkit-rules.*` hook, `bkit-cloud.yml` runs gate in the `bkit_gate` job before starting Codex or OpenCode, OpenCode has no `SessionStart` hook event, Codex Cloud hooks are unproven (§ Codex Cloud → Hooks in cloud tasks), and Antigravity Remote Agents have no bkit dispatch.
+A session that carries no issue id is unguarded: the guard prints a line saying so and exits 0. A `GITHUB_ISSUE_ID` that is not digits only, and a `bkit.tracker.default` that names no tracker bkit knows (for example `GitHub`), fail the guard; `bkit check` reports the unknown name as `tracker-setup-unknown`. Codex, OpenCode and Antigravity ship no `bkit-preflight.sh` tracker guard: all three deliver the rules-read advisory through their own `bkit-rules.*` hook, `bkit-cloud.yml` runs gate in the `bkit_gate` job before starting Codex or OpenCode, OpenCode has no `SessionStart` hook event, Codex Cloud runs no agent hooks (§ Hooks in cloud tasks), and Antigravity Remote Agents have no bkit dispatch.
 
 **What removing `bkit:auto` stops:**
 
@@ -419,7 +350,7 @@ A session that carries no issue id is unguarded: the guard prints a line saying 
 | Place | Effect |
 | --- | --- |
 | `bkit_gate` job in `.github/workflows/bkit-cloud.yml` | Stops. It reads the labels before an agent job starts and starts nothing when `bkit:auto` is absent (`label-absent`). |
-| Session-start hook (`.cursor/hooks/bkit-preflight.sh`) | Cursor background sessions: blocks the session at start. |
+| Session-start hook (`.cursor/hooks/bkit-preflight.sh`) | Nothing: Cursor Cloud Agents do not run it. |
 | Session-start hook (`.claude/hooks/bkit-preflight.sh`) | Advises only: the agent is told to stop and can ignore it. |
 | Build Step 16 and debug Step 11, last sub-step | Stops nothing: the label is re-read after the push, when the run is finished, and the final message says the label was removed. |
 | `/bkit-auto` | Never reads the label. |
@@ -432,41 +363,12 @@ These paths are built and covered by recorded-reply or fixture tests, and have n
 
 - Linear and Jira router dispatch (the `context` job label read, not yet verified live).
 - The codex router job (`openai/codex-action` dispatch with `BKIT_OPENAI_API_KEY`, not yet verified live).
-- The Cursor Jira guard, with the `bkit` binary present at `sessionStart` (not yet verified live).
-
-## Required env vars (Cursor side)
-
-Set these in the Cloud Agents dashboard (`cursor.com/dashboard/cloud-agents` → your environment → **Secrets** tab) as **Runtime Secret**s (loaded as env vars, redacted from the agent's transcript), not in `.cursor/environment.json`:
-
-```
-BKIT_GH_TOKEN=<PAT — fine-grained for one owner, classic across owners; same permissions as the Claude side>
-```
-
-Add every tracker key `.envrc` resolves. Under Linear that is `BKIT_LINEAR_API_KEY` (a Linear personal API key, because `bkit-preflight.sh` calls the GraphQL API). The Cursor / Linear integration injects `LINEAR_ISSUE_ID` per session, so do not hardcode it.
-
-Optional, for context-fetch:
-
-- You need these only if you use `.agents/context.md` blocks, for example ones copied from `.bkit/templates/context/`.
-- The tokens below are examples. Set whatever operator creds your enabled blocks need.
-- They are cloud-dashboard entries, not `.bkit/.env` entries, because that file is for bkit / agent tooling only.
-- Non-secret selectors (`VERCEL_SCOPE` / `SUPABASE_PROJECT_ID`) are committed in the copied block, so cloud agents inherit them without a dashboard entry.
-- The CLIs install from each block's `context-fetch:provision` sibling.
-
-```
-VERCEL_TOKEN=<Vercel access token — https://vercel.com/account/settings/tokens>
-SUPABASE_ACCESS_TOKEN=<Supabase Management API token — https://supabase.com/dashboard/account/tokens>
-```
-
-## Network access (Cursor side)
-
-Cloud Agents get network access by default. Egress is configurable in the dashboard → **Security**: **Allow all** / **Default + allowlist** / **Allowlist only**, at user / environment / team scope. This is the analogue of Claude's `Trusted` / `Custom`. `.cursor/bkit-cloud.md` § Network access lists bkit's derived hosts exactly, and each declared `allowed-domains` entry as the domain plus its `*.` wildcard, like the Claude side, so the subdomains a declared CLI or API calls (`api.vercel.com` under `vercel.com`) are reachable. A declared shared hosting platform (`vercel.app`, `supabase.co`, the rest of `MULTI_TENANT_APEXES` in `.bkit/core/engine/shared/egress.ts`) is widened too, with a note: its wildcard reaches every tenant on the platform, the exfiltration path Cursor's docs warn about. To narrow it, declare the exact hosts you call there instead (`myapp.vercel.app`, `logging.googleapis.com`). Set `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` in the environment's variables (Secrets tab) to the "Allowlist fingerprint" printed under that list (the `widenedFingerprint` in `.bkit/allowlist.json`). On background-agent sessions, `.cursor/hooks/bkit-preflight.sh` compares the two and warns on stderr without blocking when the variable is unset, malformed or stale.
 
 ## After modifying `.cursor/*`
 
-1. Run `pnpm install && pnpm bkit install` to regenerate the mirrors.
-2. Commit the changes.
-3. **The first Cursor session after Dockerfile changes is slow**, because the image rebuilds. Later sessions reuse the cached layers.
-4. Verify in the session: `vale --version && gh --version && pnpm -v && python3 --version`.
+1. For the two hook files, run `pnpm install && pnpm bkit install` to regenerate the mirrors.
+2. Commit the changes and get them onto the default branch, because Cursor reads `.cursor/environment.json` there.
+3. Follow `.cursor/bkit-cloud.md` § Update the environment.
 
 # Sharing across repos
 
@@ -479,20 +381,16 @@ Each repo gets its own Claude environment, named after the repo. The reason is s
 Shared across repos (copy, don't re-derive), non-secret only:
 
 - **Setup script** — generic binaries only (Node, vale, gh, jq, pnpm via corepack). The repo-specific install is left to the committed `bkit-cloud-bootstrap.sh` (lockfile → `pnpm install`, `.vale.ini` → `vale sync`). One body fits every repo.
-- **bkit baseline token name** (`BKIT_GH_TOKEN`) + **network policy** (`Custom`) — the same everywhere, while the values differ. The repo's other env vars are not shared. Copy them from the repo's own env files, following `.envrc`: drop the `unset`s and skip `BKIT_ANTHROPIC_API_KEY` (§ Tokens by session type).
+- **bkit baseline token name** (`BKIT_GH_TOKEN`) + **network level** (**Full**) — the same everywhere, while the values differ. The repo's other env vars are not shared (§ Tokens by session type).
 - **Non-secret selectors** (`VERCEL_SCOPE`, `SUPABASE_PROJECT_ID`) stay committed in the repo (§ Tokens by session type), never in the dashboard.
 
-## Codex — one environment per repo
+## Codex and Antigravity — one environment per repo
 
-The rule is the same as for Claude: a per-repo environment with per-repo secrets. The install script is identical across repos, because the repo-specific steps guard themselves on `pnpm-lock.yaml` / `.vale.ini`. For a token shared on purpose, use the **Personal vault** scoped to **Selected environments**, not a mega-scoped PAT.
+The rule is the same as for Claude: a per-repo environment (on Antigravity, a project) with per-repo secrets. The install script is identical across repos, because the repo-specific steps guard themselves on `pnpm-lock.yaml` / `.vale.ini`. For a token shared on purpose on Codex, use the **Personal vault** limited to the environments you choose, not a mega-scoped PAT.
 
-## Cursor — byte-identical Dockerfile
+## Cursor — one environment per repo
 
-Cursor resolves the environment in this order: (1) `.cursor/environment.json` in the repo, (2) a personal saved environment in the Cursor account, (3) a team saved environment. Three sharing patterns exist:
-
-1. **In-repo copy (bkit default).** Each consumer repo carries `.cursor/Dockerfile` + `.cursor/environment.json`, copied from bkit's templates and owned by the repo. Cursor environments are functionally equivalent across consumers, and bkit ships base-toolchain updates as template changes the consumer adopts.
-2. **Personal saved environment (cross-repo).** Don't commit `.cursor/environment.json`. Configure a single environment in the Cursor account dashboard, and Cursor falls back to it for any session. Like any cross-repo environment, it holds one secret set for all repos. Prefer the per-repo default (#1) when repos have distinct secrets.
-3. **Multi-repo environment.** Cursor binds one environment to multiple repos cloned into the same agent VM. This allows cross-repo work, but the agent sees all selected repos, which is a different security boundary.
+Cursor uses the first match in this order: (1) a personal saved environment, (2) a team saved environment, (3) `.cursor/environment.json` in the repo. bkit uses exactly one saved environment per repo, which points at the committed file, so the pick is never a guess and the secrets stay with the repo. An environment that covers several repos gives the agent every one of them, and all their secrets.
 
 When bkit's reference Dockerfile changes (for example a vale bump):
 
@@ -505,10 +403,8 @@ When bkit's reference Dockerfile changes (for example a vale bump):
 1. Run `pnpm bkit install`. bkit-managed toolchain updates land in the written payload.
    - `.claude/hooks/bkit-cloud-bootstrap.sh` is a copy-and-own template. When `bkit upgrade` lists that path, diff your copy against `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` and merge what you want.
    - `.cursor/Dockerfile` is your copy of a template. Diff it against `.bkit/templates/.cursor/Dockerfile` when `bkit upgrade` lists that path.
-2. Set the `.cursor/bkit-cloud.md` block as **Runtime Secret**s in the Cloud Agents dashboard (`cursor.com/dashboard/cloud-agents` → your environment → **Secrets** tab).
-3. Add a Claude environment named after the repo at `claude.ai/code`, and paste the recipe from § Claude on the web (one environment per repo, because secrets are per-repo).
-   Codex: do the same at **Settings > Codex Cloud > Environments**, pasted from `.codex/bkit-cloud.md` (§ Codex Cloud).
-4. Customise `.cursor/Dockerfile` Node version (`NODE_VERSION` + `NODE_SHA256`) / Playwright / extra system deps. Keep the `bkit toolchain` section as the template ships it, so a template diff stays readable.
+2. Set up one environment for each cloud host you use, from its setup file (§ Generated setup files).
+3. Customise `.cursor/Dockerfile` Node version (`NODE_VERSION` + `NODE_SHA256`) / Playwright / extra system deps. Keep the `bkit toolchain` section as the template ships it, so a template diff stays readable.
 
 # Post-CI auto-routing
 
@@ -523,7 +419,7 @@ The routing logic lives in a single bkit-managed slash-command orchestrator (`.b
 | --- | --- | --- |
 | **Claude** | `.github/workflows/bkit-cloud.yml` — `claude` job (opt-in via `bkit install --auto=claude`; any wired tracker). Two-tier gate: (1) free tier — job `if: contains(head_commit.message, 'bkit [auto route]')` (zero runner minutes for non-opted-in commits); (2) cheap tier — the `context` job reads the issue's labels through `bkit issues fetch` on the tracker the repo records and re-checks `bkit:auto` (live kill switch); then dispatches `claude-code-action` as the Claude GitHub App (OIDC, `id-token: write`). | Claude credential: GitHub repo secret `BKIT_ANTHROPIC_API_KEY` (the same name `.bkit/.env` uses) or keyless federation repo variables (§ Claude — workload identity federation). Claude GitHub App required (`/install-github-app`). The linked tracker issue must carry `bkit:auto`. |
 | **Cursor** | Nothing — Cursor cloud agents have native triggers. | Cursor → Cloud Agents dashboard → Triggers → + Add trigger. Event: CI workflow completion on `feat/**` branches. Prompt (paste literally, no edits): `/bkit-auto $CI_STATUS $PR_NUMBER`. Concurrency: latest-supersedes. |
-| **OpenCode** | Same `.github/workflows/bkit-cloud.yml` — `opencode` job (opt-in via `bkit install --auto=opencode`; any wired tracker). Same two-tier gate (same file, separate job). Dispatches via `opencode run "/bkit-auto $PHASE $ARG"`. No `id-token: write` — no OIDC; uses `github.token` for repo ops. | GitHub repo secret: the installed provider's `BKIT_` key (`BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY` or `BKIT_OLLAMA_API_KEY`). Provider model committed in `.opencode/opencode.json`. The linked tracker issue must carry `bkit:auto`. |
+| **OpenCode** | Same `.github/workflows/bkit-cloud.yml` — `opencode` job (opt-in via `bkit install --auto=opencode`; any wired tracker). Same two-tier gate (same file, separate job). Dispatches via `opencode run "/bkit-auto $PHASE $ARG"`. No `id-token: write` — no OIDC; uses `github.token` for repo ops. | GitHub repo secret: the installed provider's `BKIT_` key. Provider model committed in `.opencode/opencode.json`. The linked tracker issue must carry `bkit:auto`. |
 | **Codex** | Same `.github/workflows/bkit-cloud.yml` — `codex` job (opt-in via `bkit install --auto=codex --codex`; any wired tracker). Same two-tier gate (same file, separate job). Dispatches `/bkit-auto $PHASE $ARG` through `openai/codex-action` with `sandbox: danger-full-access` (the runner is the sandbox) and a codex-home that trusts the workspace. | GitHub repo secret: `BKIT_OPENAI_API_KEY`. The linked tracker issue must carry `bkit:auto`. |
 
 **Why the dashboard prompt never needs re-pasting:** Cursor substitutes `$CI_STATUS` and `$PR_NUMBER` from the event payload at dispatch, so the pasted string is generic and timeless. When bkit's routing logic evolves, only the mirrored `.cursor/commands/bkit-auto.md` changes, and the dashboard stays untouched.
@@ -550,7 +446,7 @@ Flip the setting on both the org and the repo before the first router run. Other
 | --- | --- | --- | --- |
 | `BKIT_ANTHROPIC_API_KEY` secret | `claude` | `claude-code-action` authenticates against Anthropic. | API key with Claude access. Omit when using federation. |
 | `ANTHROPIC_FEDERATION_RULE_ID` + `ANTHROPIC_ORGANIZATION_ID` variables | `claude` | Keyless alternative: the action trades the job's GitHub OIDC token for a short-lived Claude API token. | IDs, not secrets — repo **variables**. Optional `ANTHROPIC_SERVICE_ACCOUNT_ID` / `ANTHROPIC_WORKSPACE_ID`. § Claude — workload identity federation. |
-| `BKIT_OPENCODE_API_KEY` / `BKIT_OPENROUTER_API_KEY` / `BKIT_OLLAMA_API_KEY` secret | `opencode` | The job passes each provider key under its own name, so the `.opencode/opencode.json` `{env:VAR}` reference resolves whichever provider is installed. | Set the key of the provider you configured. |
+| The installed provider's key as a secret: `BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY`, `BKIT_OLLAMA_API_KEY`, `BKIT_ANTHROPIC_API_KEY`, `BKIT_OPENAI_API_KEY` or `BKIT_GOOGLE_API_KEY` | `opencode` | The job passes the key under its own name, so the `{env:VAR}` reference in `.opencode/opencode.json` resolves. | The last three count only when that vendor is `bkit.providers.opencode.default`, because the `claude` and `codex` jobs use two of them. |
 | `BKIT_OPENAI_API_KEY` secret | `codex` | `openai/codex-action` authenticates against OpenAI. | OpenAI API key. |
 | `BKIT_LINEAR_API_KEY` secret | `context`, agent jobs | The label read and the agent's tracker verbs under `bkit.tracker.default` = `linear`. | Linear API key; step-scoped, never job-wide. |
 | `BKIT_JIRA_API_KEY` secret | `context`, agent jobs | Same, under `bkit.tracker.default` = `jira` (Jira needs the key only; site and email come from `package.json`). | Jira API token; step-scoped. |
@@ -572,13 +468,15 @@ The tracker keys are read at step scope, never job-wide. The workflow grants `id
 <!-- prettier-ignore -->
 | Verdict / reason | Cause | Action |
 | --- | --- | --- |
-| `pass` | The issue carries `bkit:auto`. | None. |
+| `pass` | The issue carries `bkit:auto` (and any `bkit:question` wait has a matching owner answer). | None. |
+| `waiting` | The issue carries `bkit:question` with no matching owner answer. | Answer the open question on the decision/handover and re-trigger. |
 | `label-absent` | The issue lost `bkit:auto` (kill switch). | Re-add the label to resume. |
 | `no-issue` | No tracker issue is recorded for the run. | Link the issue (`bkit:fid=` marker or branch FID). |
 | `no-agent` | `bkit.cloud.agent` names no router job, or its credential is missing; the `jobs` column names the missing secret. | Set the named `BKIT_` secret, or run `bkit install --auto=<agent>`. |
 | `unreadable` `bkit-unavailable` | `node_modules/.bin/bkit` is absent: the lockfile install failed. | Fix the install step. |
 | `unreadable` `reason=auth` | The tracker refused the read; the line names the secret (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY` or `GH_TOKEN`) and whether it is set. | Rotate or set that secret. |
 | `unreadable` `reason=<other>` / `exit-<N>` / `output-unparseable` | Service down, issue not found, or output the router cannot parse. | Re-run once the tracker answers. |
+| `unreadable` `reason=waiting-exit-<N>` / `waiting-unparseable` | The issue carries `bkit:question`, and `bkit workflows waiting` failed (for example, no feature id or no run status in the PR head) or printed output the router cannot parse. | Check that the PR head holds the run's `status.jsonl`, then re-run. |
 
 The codex job writes a `### bkit-cloud codex` summary row: the action outcome, commits and comments landed since it started (`-` when unknown).
 
@@ -618,9 +516,20 @@ The slash command body is already in the checked-out repo (mirrored to `.claude/
 | `dev` (post-merge) | no-op — the merge already happened | → `/bkit-debug {FID}` (capped) |
 | `main` | manual only | manual only |
 
+**Open-question wait and cross-phase resume (`bkit:question`):** When the issue carries `bkit:question`, `bkit_gate` calls `bkit workflows waiting --phase="$PHASE" --issue="$ISSUE" --fid="$FID" --check-answered --json` from the `dev` checkout against `pr-head`.
+
+- With no matching owner answer (CI has no managed-run `active` marker, so manager answers and `why: rerun` rows do not settle a wait in CI), `bkit_gate` logs `waiting`, writes the summary row, skips dispatch (`skip=true`) and exits green.
+- When a matching owner answer permits continuation of a waiting build on `feat/**`, either CI conclusion (`success` selecting ship or `failure` selecting debug) resumes `build` with the issue as `arg` and the full `{FID}`, leaving the saved run and step intact.
+- When the answered wait on `feat/**` belongs to `debug` or `ship`, either CI conclusion resumes that workflow, with the PR number as `arg`.
+- **Open PR:** `workflows handover` never pushes to a branch with an open PR, so the wait of a `ship` run, or of a `debug` run on a PR, reaches the issue comment but not the branch. The gate then logs `waiting` until someone runs the workflow in a live session, which asks the question again.
+- **Protected files in debug:** an approval counts only in the session that got it. A later headless run stops at the same question, because its new diagnosis may propose another change.
+- On `dev`, an answered wait lets the gate pass and never changes the phase, so a failed CI run still starts `/bkit-debug {FID}`.
+- After agent success in all three runner jobs (`run`, `opencode` and `codex`), `bkit workflows waiting --summary-file="$GITHUB_STEP_SUMMARY"` checks the feature worktree for a new open question. An unresolved wait appends `### Waiting on open question` to the job summary and exits 1 (job ends red) while `status.jsonl` stays `IN_PROGRESS` with no `workflow-failed` row. Actual agent failures skip that check and stay red on their own error.
+- **Host limits:** Cursor runs through its native Automations rather than `bkit-cloud.yml`, and Antigravity has no cloud runner job in `bkit-cloud.yml`.
+
 **Build still running (`feat/**`):** Before dispatch, read the branch's `docs/plans/*/logs/{FID}/status.jsonl` from `origin`:
 
-- A `build` `workflow-started` row with no later `workflow-done` / `workflow-failed`, and the newest build row < 30 min old → `/bkit-build` owns the branch → no-op.
+- A `build` `workflow-started` row with no later `workflow-done` / `workflow-failed`, and the newest build row < 30 min old → `/bkit-build` owns the branch → no-op, unless `bkit_gate` confirmed a released, owner-answered build wait (`WAIT_RESUMED=true`).
 - The newest build row >= 30 min old → abandoned → dispatch.
 - No file, or an unreadable one → dispatch.
 
@@ -642,7 +551,7 @@ Skip conditions emit a single GitHub-comment no-op line and exit 0. Only real fa
 ## Operating notes
 
 - **Loop bound (pre-merge `feat/**`):** `/bkit-debug` enforces `bkit.workflows.debug.fix` and `.soak` `maxAttempts` internally, counted within each active run (each new run starts fresh). The router never counts attempts. Once a run's fix attempts are used up, debug switches to soak. Once its soak attempts are used up, the Loop Question handles the limit (with `ask` false or headless, it records `Stop` and ends in a handover).
-- **Loop bound (`dev`):** The cap is `bkit.workflows.debug.fix.maxAttempts` + `bkit.workflows.debug.soak.maxAttempts` (2 + 2 by default) distinct failed CI SHAs per `{FID}`, all-time. Every debug run makes at least one attempt, so more dispatches could never run one.
+- **Loop bound (`dev`):** The cap is `bkit.workflows.debug.fix.maxAttempts` + `bkit.workflows.debug.soak.maxAttempts` (3 + 3 by default) distinct failed CI SHAs per `{FID}`, all-time. Every debug run makes at least one attempt, so more dispatches could never run one.
   - The router reads both values from `package.json` with `jq`, because bkit is not installed at that point. It falls back to 2 for a missing or bad value, as the engine does.
   - This is the surface that needs a cross-session cap. `/bkit-debug` adopts `dev` in place, so its fix push re-reds `dev` CI and re-triggers this same router.
   - The ctx step of `bkit-cloud.yml`'s `context` job checks and writes the cap immediately before dispatch, so a run that could not record its own attempts is still bounded.
@@ -653,23 +562,23 @@ Skip conditions emit a single GitHub-comment no-op line and exit 0. Only real fa
 - **`bkit-auto-dev` is one concurrency group for all FIDs.** GHA resolves `concurrency.group` from the trigger-payload context before the ctx step derives the `{FID}`, so the group cannot be keyed on it. When two different FIDs fail `dev` CI near-simultaneously, the newer pending run replaces the older, different FID's pending run. The stale-run guard detects it (its head SHA no longer matches the most-recent-completed `dev` CI run) and writes a `dev-dispatch-dropped` row to the job summary plus a `::warning::`, rather than discarding it silently. The row goes to the job summary, not a committed `status.jsonl`, because this branch is reached only when `dev` has already advanced. Committing the row would usually be a non-fast-forward, and the row would be lost in exactly the case it records.
 - **Both clouds together:** Nothing stops Claude + Cursor from dispatching against the same PR, and they would race. Pick one IDE per repo as the auto-router. The recommendation is Claude via GHA, which is runner-resident and Anthropic-maintained. Leave Cursor for ad-hoc Linear-dispatch work.
 
-# Caveats (both clouds)
+# Caveats
 
-- **No secrets store yet (Claude).** Env vars and the setup-script body are plaintext in the Claude app. Rotate PATs regularly.
-- **Env vars do not reach Claude setup script.** Auth at snapshot-build time would have to be inlined, which is the leak you want to avoid. Design around it: put public binaries in the setup script, and leave auth-bearing work to the SessionStart hook.
-- **Cache invalidation is body-based (Claude).** Editing the env-vars block or the repo-side hook scripts doesn't trigger a rebuild. To force one, run `bkit install` or `bkit upgrade`, which re-stamps the `# cache-bust` line, then paste the new setup script.
-- **Husky runs on `pnpm install`** (repos that adopted the `.husky/*` templates). `prepare` registers git hooks during install. The pre-commit hook (`bkit:gate:format` → `lint-staged`) runs when the agent commits. The `slop-scan` devDep reaches PATH through `node_modules/.bin`. The `vale` system binary comes from the setup script (Claude) or the Dockerfile (Cursor).
+- **Keys are readable (Claude).** Everyone who uses the environment can read its variables. **Network secrets** hide a value, and they do not fit a token that a program reads itself. Rotate PATs regularly.
+- **`gh pr` and `gh issue` are refused (Claude).** By Anthropic's docs, the proxy answers every GitHub GraphQL request with a 403, whatever token you set. That covers `gh pr`, `gh issue` and Projects v2. `gh api repos/{owner}/{repo}/...` works.
+- **Husky runs on `pnpm install`** (repos that adopted the `.husky/*` templates). `prepare` registers git hooks during install. The pre-commit hook (`bkit:gate:format` → `lint-staged`) runs when the agent commits. The `slop-scan` devDep reaches PATH through `node_modules/.bin`. The `vale` system binary comes from the host's setup script, or the Dockerfile on Cursor.
 - **Bun proxy issues (Claude).** Bun has known proxy issues with the cloud security proxy. bkit uses pnpm, so it is unaffected. Flag this for bun consumers.
 - **Custom base image not supported (Claude).** The escape hatch is `docker compose` sidecars. The bkit stack does not need it today.
 - **Cursor image cache layer-based.** Reorder `RUN` lines carefully, because a frequently-changing line above a slow one invalidates the cache below it.
 - **GitHub App vs `/web-setup` (Claude).** Auto-fix PRs require the GitHub App. `/web-setup` (syncs the `gh` token to the Claude account) is enough for clone + push, but not for auto-fix.
 - **IP allowlists** on org GitHub / Anthropic accounts block cloud sessions. Contact support to exempt managed infra.
-- **Hooks unproven (Codex Cloud).** Cloud tasks have no documented hook support, so there is no GateGuard / guardrails guarantee there (§ Codex Cloud → Hooks in cloud tasks).
+- **No agent hooks (Codex Cloud).** GateGuard and the guardrails do not run there (§ Hooks in cloud tasks).
+- **No agent hooks (Antigravity Remote Agents).** GateGuard and the guardrails do not run there (§ Antigravity Remote Agents).
 
 # Sources
 
-- Anthropic docs: <https://code.claude.com/docs/en/claude-code-on-the-web>
+- Claude on the web: <https://code.claude.com/docs/en/claude-code-on-the-web>, <https://code.claude.com/docs/en/cloud-environments>
 - Codex Cloud environments: <https://learn.chatgpt.com/docs/environments/cloud-environments>
-- Cursor Cloud Agents: <https://cursor.com/docs/cloud-agent/setup>
-- Zenn article on Claude env-var / setup-script gotcha: <https://zenn.dev/harieshokunin/articles/b1064354319ce2?locale=en>
+- Cursor Cloud Agents: <https://docs.grok.com/build/agents-window/cloud-agent/setup>
+- Antigravity Remote Agents: <https://antigravity.google/docs/remote-agents>
 - Managed Agents environments (separate product, similar shape): <https://platform.claude.com/docs/en/managed-agents/environments>

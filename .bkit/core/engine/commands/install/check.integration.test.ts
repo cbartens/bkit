@@ -921,24 +921,6 @@ describe("Scenario: bkit check stale-marker gate is branch-scoped (#256)", () =>
   });
 });
 
-describe("cloud bootstrap fingerprint compare — adoption signal", () => {
-  it("bkit check reports a stale adopted cloud bootstrap with the template block to copy", () => {
-    // A bootstrap adopted before the fingerprint compare existed: it never reads the variable.
-    const hook = path.join(tmpDir, ".claude", "hooks", "bkit-cloud-bootstrap.sh");
-    fs.mkdirSync(path.dirname(hook), { recursive: true });
-    fs.writeFileSync(
-      hook,
-      "#!/usr/bin/env bash\nset -euo pipefail\ncat >/dev/null\nexit 0\n",
-      "utf-8",
-    );
-    const r = runBkit(["check"]);
-    const out = combinedOutput(r);
-    expect(out, out).toContain("cloud-bootstrap-fingerprint-missing");
-    expect(out).toContain(".claude/hooks/bkit-cloud-bootstrap.sh");
-    expect(out).toContain(".bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh");
-  });
-});
-
 describe("bkit.providers.autoCompactWindow — check drift summary and upgrade sync", () => {
   const listBkitMd = (dir: string) =>
     fs.readdirSync(dir).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
@@ -976,14 +958,14 @@ describe("bkit.providers.autoCompactWindow — check drift summary and upgrade s
       expect(afterCheck.status, combinedOutput(afterCheck)).toBe(0);
 
       const claudeAgents = listBkitMd(path.join(tmpDir, ".claude", "agents"));
-      expect(claudeAgents).toHaveLength(40);
+      expect(claudeAgents).toHaveLength(43);
       for (const f of claudeAgents) {
         const text = fs.readFileSync(path.join(tmpDir, ".claude", "agents", f), "utf-8");
         expect(text, f).toContain("autoCompactWindow: 250000\n---");
       }
 
       const agyAgents = listBkitMd(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"));
-      expect(agyAgents).toHaveLength(40);
+      expect(agyAgents).toHaveLength(43);
       for (const f of agyAgents) {
         const text = fs.readFileSync(
           path.join(tmpDir, ".agents", "plugins", "bkit", "agents", f),
@@ -1004,7 +986,7 @@ describe("bkit.providers.autoCompactWindow — check drift summary and upgrade s
       pkg.bkit = {
         autoCompactWindow: 250000,
         workflows: {
-          minFreeGb: 20,
+          minFreeGb: 25,
           maxLoadPerCore: 3,
           worktree: { copy: ["apps/web/.env.local"], install: false },
           tasks: { maxPerGroup: 4 },
@@ -1019,7 +1001,7 @@ describe("bkit.providers.autoCompactWindow — check drift summary and upgrade s
       expect(bkit).toMatchObject({
         providers: { autoCompactWindow: 250000 },
         workflows: {
-          worktrees: { minFreeGb: 20, copy: ["apps/web/.env.local"], install: false },
+          worktrees: { minFreeGb: 25, copy: ["apps/web/.env.local"], install: false },
           plan: { tasks: { maxPerGroup: 4 } },
         },
         testing: { maxLoadPerCore: 3 },

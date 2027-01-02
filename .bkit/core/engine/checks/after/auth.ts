@@ -105,11 +105,11 @@ export function detectGhSecret(secretName: string): TokenPresence {
 
 /**
  * Build the consolidated cloud-secrets checklist advisory. Fires when the consumer's
- * repo has bkit-cloud.yml installed OR a `.claude/`, `.cursor/` or `.codex/` install
- * present — each indicates cloud-side agent use. Lists one location per trigger present:
- * GitHub Actions for the router, plus each installed host's cloud dashboard with its
- * generated paste doc. Never depends on the issue tracker: every host's env block is the
- * same tracker-independent set (install/cloud-env.ts).
+ * repo has bkit-cloud.yml installed OR a `.claude/`, `.cursor/`, `.codex/` or Antigravity
+ * plugin install present — each indicates cloud-side agent use. Lists one location per trigger
+ * present: GitHub Actions for the router, plus each installed host's cloud dashboard with its
+ * generated guide and keys file. With a host present, the agent route comes first. Never
+ * depends on the issue tracker: every host gets the same keys (install/cloud-env.ts).
  *
  * Returns null when none of the trigger paths exist.
  */
@@ -118,15 +118,19 @@ export function buildCloudDashboardsAdvisory(cwd: string): PreflightFinding | nu
   const hosts: Array<[string, string]> = [
     [
       ".cursor",
-      "**Cursor Cloud Agents**: open `https://cursor.com/dashboard/cloud-agents` → your environment → **Secrets** tab. Add each secret as a **Runtime Secret** (loaded as an env var, redacted from the agent's transcript). Cursor reads `.cursor/Dockerfile` + `.cursor/environment.json` from the repo but secrets come from this dashboard only; the resolved paste-ready values are in `.cursor/bkit-cloud.md` (gitignored).",
+      "**Cursor Cloud Agents**: open `https://cursor.com/dashboard/cloud-agents` → **Secrets** → **New secret**. Add each line under `# Needed` in `.cursor/.env.bkit-cloud` as a **Runtime secret**, which programs read as an env var and the agent's transcript hides. The network setting is in `.cursor/bkit-cloud.md`. The tools come from `.cursor/Dockerfile` and `.cursor/environment.json` in the repo; secrets come from this dashboard only.",
     ],
     [
       ".claude",
-      "**Claude Code (web)**: open `https://claude.ai/code` → environment selector → your environment → **Environment variables**. Paste the block from `.claude/bkit-cloud.md` (gitignored), which also carries the setup script and network list. Claude reads both from the dashboard, NOT from the repo, so changes here do not require a commit.",
+      "**Claude Code (web)**: open `https://claude.ai/code` → environment selector → your environment → **Environment variables**. Paste the lines under `# Needed` in `.claude/.env.bkit-cloud`. The setup script and the network access to choose are in `.claude/bkit-cloud.md`. Claude reads all three from the environment, NOT from the repo, so changes here do not require a commit.",
     ],
     [
       ".codex",
-      "**Codex Cloud**: open ChatGPT → **Settings > Codex Cloud > Environments** → your environment → **Environment variables**. Paste the block from `.codex/bkit-cloud.md` (gitignored), which also carries the install script and allowed domains.",
+      "**Codex Cloud**: open ChatGPT → **Settings > Codex Cloud > Environments** → your environment → **Environment variables**. Paste the lines under `# Needed` in `.codex/.env.bkit-cloud`. The install script, the `NODE_USE_ENV_PROXY` variable and the network access to choose are in `.codex/bkit-cloud.md`.",
+    ],
+    [
+      ".agents/plugins/bkit",
+      "**Antigravity Remote Agents**: open `https://antigravity.google.com` → your project → **Project Settings > Environment** → **+ Add variable**. Paste the lines under `# Needed` in `.agents/plugins/bkit/.env.bkit-cloud`. The setup script is in `.agents/plugins/bkit/bkit-cloud.md`.",
     ],
   ];
   const present = hosts.filter(([dir]) => fs.existsSync(path.join(cwd, dir)));
@@ -160,6 +164,9 @@ export function buildCloudDashboardsAdvisory(cwd: string): PreflightFinding | nu
     detect:
       "The secrets bkit's cloud integration uses must also be set in each cloud location you use. Bkit cannot verify dashboard state — surface the checklist so you don't ship a half-configured cloud setup.",
     action:
+      (present.length === 0
+        ? ""
+        : "An agent on this machine that can control a browser where you are signed in can do the dashboard setup. Ask it to follow the `bkit-cloud.md` named below for your host, never to open the `.env.bkit-cloud` beside it, and to stop where the keys go: paste the keys yourself. Both files are gitignored.\n\n") +
       "Set each secret in the required locations:\n\n" +
       sections.map((s, i) => `${i + 1}. ${s}\n\n`).join("") +
       "**Context-fetch (`/bkit-debug` in the cloud):** if you run the debug workflow in these cloud agents, the observability creds your `.agents/context.md` context-fetch blocks use (e.g. `VERCEL_TOKEN`, `SUPABASE_ACCESS_TOKEN`) must ALSO be set in the same dashboards above — non-interactively, since headless agents cannot `vercel login`. These are operator/observability READ creds, not app-runtime secrets. Commit the non-secret selectors (team scope / project ref / `--environment`) in your copied block so they need no dashboard entry. The CLIs those blocks call install automatically in the cloud from each block's `context-fetch:provision` sibling — no manual setup.\n\n" +

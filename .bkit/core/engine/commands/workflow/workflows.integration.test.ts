@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { runCommand } from "../lib";
+import { detectInvalidAskSettings } from "../../checks/before/repo";
 import { COMMANDS } from "../registry";
 
 const CLI = path.resolve(__dirname, "../../cli.ts");
@@ -660,7 +661,7 @@ function planReviewPauseMarkdown(): string {
 }
 
 describe("plan review reminders real-CLI integration", () => {
-  it("bkit plans summary on a converted plan with missing sections emits not in this plan and review command", () => {
+  it("the posted plan summary comment holds no owner-answer command and no decision file path", () => {
     const { cwd, home } = gitRepo("bkit-plans-summary-");
     const fid = "909-converted";
     const month = "202612";
@@ -707,7 +708,12 @@ describe("plan review reminders real-CLI integration", () => {
     expect(res.json?.reviewed).toBe(false);
     expect(res.json?.checkFirst).toEqual(["Assumes converted plans omit review sections."]);
     expect(res.json?.comment).toContain("not in this plan");
-    expect(res.json?.comment).toContain(`bkit decisions apply --by=owner --file="${decisionFile}"`);
+    expect(res.json?.comment).toContain(
+      "**Record your review:** run `bkit plans unreviewed` for the ready command",
+    );
+    expect(res.json?.comment).not.toContain("decisions apply");
+    expect(res.json?.comment).not.toContain(decisionFile);
+    expect(res.json?.comment).not.toContain(cwd);
   });
 
   it("headless PLAN_REVIEW pause appears in decisions pending and tips and clears after owner apply", () => {
@@ -722,7 +728,14 @@ describe("plan review reminders real-CLI integration", () => {
     write(
       cwd,
       statusFile,
-      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: at(),
+          limits: { "build.plan": { ask: false, max: 1 } },
+        },
+      ]),
     );
     write(cwd, decisionFile, planReviewPauseMarkdown());
 
@@ -732,7 +745,7 @@ describe("plan review reminders real-CLI integration", () => {
     const applied = runCliJson(cwd, home, [
       "decisions",
       "apply",
-      "--by=headless",
+      "--by=worker",
       "--point=build.plan",
       `--file=${decisionFile}`,
     ]);
@@ -865,7 +878,14 @@ describe("plan review reminders real-CLI integration", () => {
     write(
       wtAbs,
       statusFile,
-      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: at(),
+          limits: { "build.plan": { ask: false, max: 1 } },
+        },
+      ]),
     );
     write(wtAbs, decisionFile, planReviewPauseMarkdown());
 
@@ -875,7 +895,7 @@ describe("plan review reminders real-CLI integration", () => {
     const applied = runCliJson(wtAbs, home, [
       "decisions",
       "apply",
-      "--by=headless",
+      "--by=worker",
       "--point=build.plan",
       `--file=${decisionFile}`,
     ]);
@@ -927,7 +947,14 @@ describe("plan review reminders real-CLI integration", () => {
     write(
       wtAbs,
       statusFile,
-      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: at(),
+          limits: { "build.plan": { ask: false, max: 1 } },
+        },
+      ]),
     );
     write(wtAbs, decisionFile, planReviewPauseMarkdown());
 
@@ -937,7 +964,7 @@ describe("plan review reminders real-CLI integration", () => {
     const applied = runCliJson(wtAbs, home, [
       "decisions",
       "apply",
-      "--by=headless",
+      "--by=worker",
       "--point=build.plan",
       `--file=${decisionFile}`,
     ]);
@@ -953,7 +980,8 @@ describe("plan review reminders real-CLI integration", () => {
     });
     expect(parsed.status).toBe(0);
     const argv = parsed.stdout.trimEnd().split("\n");
-    expect(argv[0]).toBe("bkit");
+    expect(path.isAbsolute(argv[0]!), argv[0]).toBe(true);
+    expect(path.basename(argv[0]!)).toBe("bkit");
 
     const confirmed = runCliJson(cwd, home, argv.slice(1));
     expect(confirmed.code, confirmed.stderr).toBe(0);
@@ -1245,5 +1273,456 @@ describe("workflows start", () => {
 
     expect(brief.code, brief.stderr).toBe(0);
     expect(brief.json).toMatchObject({ group: 1, tasks: [1, 2] });
+  });
+});
+
+describe("plan ask settings real-CLI integration", () => {
+  const fid = "1335-plan-ask";
+  const month = "202612";
+  const logDir = `docs/plans/${month}/logs/${fid}`;
+  const statusPath = `${logDir}/status.jsonl`;
+  const attended = { BKIT_RUNTIME: "LOCAL" };
+
+  const cli = (
+    cwd: string,
+    home: string,
+    args: string[],
+    env: Record<string, string> = attended,
+  ) => {
+    const res = spawnSync(requireTsx(), [CLI, ...args, "--json"], {
+      cwd,
+      env: { ...cliEnv(home), ...env },
+      encoding: "utf-8",
+    });
+    const out = (res.stdout ?? "").trim();
+    return {
+      code: res.status ?? -1,
+      stdout: res.stdout ?? "",
+      stderr: res.stderr ?? "",
+      json: out.startsWith("{") ? (JSON.parse(out) as Record<string, any>) : null,
+    };
+  };
+
+  const setPackage = (
+    cwd: string,
+    build: Record<string, unknown>,
+    ship?: Record<string, unknown>,
+  ) =>
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        name: "plan-ask-fixture",
+        private: true,
+        bkit: {
+          tracker: { default: "none" },
+          workflows: { build, ...(ship === undefined ? {} : { ship }) },
+        },
+      }),
+    );
+
+  const startedRow = (workflow: string, limits: Record<string, unknown>, day = "01") => ({
+    type: "workflow-started",
+    workflow,
+    at: `2026-12-${day}T00:00:00Z`,
+    limits,
+  });
+
+  const maxOf = (cwd: string, home: string, extra: string[] = [], env?: Record<string, string>) =>
+    cli(
+      cwd,
+      home,
+      [
+        "counters",
+        "max",
+        "--point=build.plan",
+        `--file=${statusPath}`,
+        "--workflow=build",
+        ...extra,
+      ],
+      env,
+    );
+
+  it("plan max preserves legacy and ask-only frozen booleans", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-frozen-");
+    // The saved boolean wins in each shape even though the package says the opposite.
+    for (const [limits, packageAsk, expected] of [
+      [{ "build.plan": { ask: false, max: 1 } }, true, false],
+      [{ "build.plan": { ask: true, max: 1 } }, false, true],
+      [{ "build.plan": { ask: false } }, true, false],
+      [{ "build.plan": { ask: true } }, false, true],
+    ] as const) {
+      setPackage(cwd, { plan: { ask: packageAsk, maxAttempts: 7 } });
+      write(cwd, statusPath, jsonl([startedRow("build", limits)]));
+      const res = maxOf(cwd, home);
+      expect(res.code, res.stderr).toBe(0);
+      expect(res.json).toMatchObject({ ask: expected, limitsFrom: "run" });
+      for (const key of ["value", "max", "allowance", "grants"])
+        expect(res.json, key).not.toHaveProperty(key);
+    }
+  });
+
+  it("all-points max emits ask-only plan alongside numeric loop allowances", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-all-");
+    setPackage(
+      cwd,
+      { plan: { ask: true, maxAttempts: 9 }, verify: { ask: false, maxAttempts: 3 } },
+      { merge: { ask: false, maxAttempts: 4 } },
+    );
+    const all = cli(cwd, home, ["counters", "max"]);
+    expect(all.code, all.stderr).toBe(0);
+    const points = all.json?.points as Record<string, Record<string, unknown>>;
+    expect(points["build.plan"]).toEqual({ ask: true });
+    expect(points["build.verify"]).toEqual({ ask: false, max: 3 });
+    expect(points["design.grill"]).toEqual({ ask: true, max: 6 });
+    expect(points["ship.merge"]).toEqual({ ask: false, max: 4 });
+
+    // ship.merge as the ship run froze it: allowance, grants and ask come from the status file.
+    write(
+      cwd,
+      statusPath,
+      jsonl([
+        startedRow("ship", { "ship.merge": { ask: true, max: 3 } }),
+        {
+          type: "allowance-granted",
+          workflow: "ship",
+          point: "ship.merge",
+          at: "2026-12-01T00:10:00Z",
+        },
+      ]),
+    );
+    const merge = cli(cwd, home, [
+      "counters",
+      "max",
+      "--point=ship.merge",
+      `--file=${statusPath}`,
+      "--workflow=ship",
+    ]);
+    expect(merge.code, merge.stderr).toBe(0);
+    expect(merge.json).toMatchObject({
+      value: 6,
+      ask: true,
+      limitsFrom: "run",
+      grants: 1,
+      allowance: 3,
+    });
+  });
+
+  it("numeric route and grant reject ask-only plan without allowance writes", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-reject-");
+    setPackage(cwd, { plan: { ask: true } });
+    write(cwd, statusPath, jsonl([startedRow("build", { "build.plan": { ask: true } })]));
+    const before = fs.readFileSync(path.join(cwd, statusPath));
+    const common = ["--name=PLAN_ATTEMPT", "--value=1", "--point=build.plan"];
+    const inRun = [`--file=${statusPath}`, "--workflow=build"];
+    for (const args of [
+      ["counters", "route", ...common, ...inRun, "--continue=next", "--exceeded=stop"],
+      ["counters", "route", ...common, "--continue=next", "--exceeded=stop"],
+      ["counters", "grant", ...common, ...inRun],
+    ]) {
+      const res = cli(cwd, home, args);
+      expect(res.code, args.join(" ")).toBe(2);
+      expect(res.stdout).not.toMatch(/"(exceeded|granted|next)"/);
+      expect(fs.readFileSync(path.join(cwd, statusPath)).equals(before)).toBe(true);
+    }
+    expect(read(cwd, statusPath)).not.toContain("allowance-granted");
+  });
+
+  it("malformed plan ask advisory prints ask-only default and ignores retired limit", () => {
+    const { cwd } = gitRepo("bkit-plan-ask-advisory-");
+    setPackage(cwd, { plan: { ask: "yes", maxAttempts: "many" } });
+    const finding = detectInvalidAskSettings(cwd);
+    expect(finding?.id).toBe("bkit-ask-settings-invalid");
+    expect(finding?.detect).toContain("bkit.workflows.build.plan.ask");
+    expect(finding?.detect).not.toContain("maxAttempts");
+    expect(finding?.action).toContain('`bkit.workflows.build.plan` (default `{ "ask": true }`)');
+    expect(`${finding?.detect} ${finding?.action}`).not.toMatch(/maxAttempts|undefined/);
+  });
+
+  it("valid plan ask with invalid retired limit emits no finding", () => {
+    const { cwd } = gitRepo("bkit-plan-ask-retired-");
+    setPackage(cwd, { plan: { ask: false, maxAttempts: "many" } });
+    expect(detectInvalidAskSettings(cwd)).toBeNull();
+    setPackage(cwd, { plan: { ask: true, maxAttempts: 0 } });
+    expect(detectInvalidAskSettings(cwd)).toBeNull();
+  });
+
+  it("plan counters read new old-run and old-package ask values", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-read-");
+    // Old package key, no run: the ask is read and no retry allowance is printed.
+    for (const ask of [true, false]) {
+      setPackage(cwd, { plan: { ask, maxAttempts: 5 } });
+      const res = cli(cwd, home, ["counters", "max", "--point=build.plan"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(res.json).toMatchObject({ ask, limitsFrom: "package.json" });
+      expect(res.json).not.toHaveProperty("value");
+      expect(res.json).not.toHaveProperty("allowance");
+    }
+    // A run started now keeps its ask after the package changes.
+    setPackage(cwd, { plan: { ask: false } });
+    write(cwd, statusPath, "");
+    const start = cli(cwd, home, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${fid}`,
+      `--month=${month}`,
+    ]);
+    expect(start.code, start.stderr).toBe(0);
+    fs.rmSync(String((start.json?.lock as { path?: string } | undefined)?.path), { force: true });
+    setPackage(cwd, { plan: { ask: true } });
+    const frozen = maxOf(cwd, home);
+    expect(frozen.json).toMatchObject({ ask: false, limitsFrom: "run" });
+    expect(frozen.json).not.toHaveProperty("value");
+    // A legacy row that saved max 1 still gives its ask.
+    write(cwd, statusPath, jsonl([startedRow("build", { "build.plan": { ask: false, max: 1 } })]));
+    const legacy = maxOf(cwd, home);
+    expect(legacy.json).toMatchObject({ ask: false, limitsFrom: "run" });
+    expect(legacy.json).not.toHaveProperty("value");
+  });
+
+  it("new and resumed plan runs freeze ask independently of package edits and headless override", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-resume-");
+    const start = () => {
+      const res = cli(cwd, home, [
+        "workflows",
+        "start",
+        "--workflow=build",
+        `--fid=${fid}`,
+        `--month=${month}`,
+      ]);
+      fs.rmSync(String((res.json?.lock as { path?: string } | undefined)?.path), { force: true });
+      return res;
+    };
+    const rows = () =>
+      read(cwd, statusPath)
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => JSON.parse(l) as Record<string, any>);
+
+    // New run: the row holds ask only, even with a retired limit in the package.
+    setPackage(cwd, { plan: { ask: false, maxAttempts: 5 } });
+    write(cwd, statusPath, "");
+    const first = start();
+    expect(first.code, first.stderr).toBe(0);
+    expect(first.json).toMatchObject({ resumed: false });
+    const begun = rows().find((r) => r.type === "workflow-started");
+    expect(begun?.limits?.["build.plan"]).toEqual({ ask: false });
+
+    // Resume after the package flips: no new row, the saved ask stays.
+    setPackage(cwd, { plan: { ask: true } });
+    const savedStart = rows().filter((r) => r.type === "workflow-started");
+    expect(savedStart).toHaveLength(1);
+    const second = start();
+    expect(second.json).toMatchObject({ resumed: true });
+    // A resume may append a session row; the saved workflow-started row stays as it was.
+    expect(rows().filter((r) => r.type === "workflow-started")).toEqual(savedStart);
+    expect(savedStart[0]?.limits?.["build.plan"]).toEqual({ ask: false });
+    expect(maxOf(cwd, home).json).toMatchObject({ ask: false, limitsFrom: "run" });
+
+    // A resumed legacy row keeps its saved ask against the package too.
+    write(cwd, statusPath, jsonl([startedRow("build", { "build.plan": { ask: true, max: 1 } })]));
+    setPackage(cwd, { plan: { ask: false } });
+    const legacyStart = rows().filter((r) => r.type === "workflow-started");
+    expect(legacyStart).toHaveLength(1);
+    expect(start().json).toMatchObject({ resumed: true });
+    expect(rows().filter((r) => r.type === "workflow-started")).toEqual(legacyStart);
+    expect(maxOf(cwd, home).json).toMatchObject({ ask: true });
+
+    // Headless never asks, whatever the run saved.
+    const headless = maxOf(cwd, home, [], { BKIT_RUNTIME: "GITHUB_ACTION" });
+    expect(headless.json).toMatchObject({ ask: false });
+  });
+
+  it("owner Accept on PLAN_REVIEW carries listed CI change across build steps and resume while blocking unlisted edits", () => {
+    const { cwd, home } = gitRepo("bkit-1155-plan-review-");
+    const runFid = "1155-ci";
+    const runMonth = "202612";
+    const planFile = `docs/plans/${runMonth}/${runFid}-plan.md`;
+    const logDir = `docs/plans/${runMonth}/logs/${runFid}`;
+    const statusFile = `${logDir}/status.jsonl`;
+    const decisionFile = `${logDir}/build-decision-1-1.md`;
+
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        name: "demo",
+        private: true,
+        bkit: {
+          tracker: { default: "none" },
+          workflows: { build: { plan: { ask: false } } },
+        },
+      }),
+    );
+
+    write(
+      cwd,
+      planFile,
+      [
+        "# CI Cache Plan",
+        "",
+        "### Narrative",
+        "Add caching to the CI workflow.",
+        "",
+        "## Breaking Changes & Naming Review",
+        "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+        "",
+        "### Human Confirmation",
+        "- [ ] **Breaking Changes confirmed**",
+        "",
+        "## Agent Execution Runbook",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: CI",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Update CI workflow",
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+        "",
+      ].join("\n"),
+    );
+
+    const started = runCliJson(cwd, home, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${runFid}`,
+      `--month=${runMonth}`,
+    ]);
+    expect(started.code, started.stderr).toBe(0);
+    fs.rmSync(String((started.json?.lock as { path?: string } | undefined)?.path), { force: true });
+
+    // Step 4: plans summary surfaces unticked Sensitive-file changes.
+    const summaryBefore = runCliJson(cwd, home, [
+      "plans",
+      "summary",
+      `--plan=${planFile}`,
+      `--status=${statusFile}`,
+      `--decision-file=${decisionFile}`,
+    ]);
+    expect(summaryBefore.code, summaryBefore.stderr).toBe(0);
+    expect(summaryBefore.json?.reviewed).toBe(false);
+    expect(summaryBefore.json?.sensitiveConfirmed).toBe(false);
+    expect(summaryBefore.json?.sensitiveChanges).toContain(".github/workflows/ci.yml");
+    expect(summaryBefore.json?.sensitiveChanges).toContain("add cache step");
+
+    // Step 4 PLAN_REVIEW pause listing the sensitive-file change.
+    const sensitivePauseText = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      "Pause step: 4",
+      `Plan: ${planFile}`,
+      "",
+      "**Q1 — Plan review:** Sensitive-file changes: `.github/workflows/ci.yml` — add cache step. Choosing Accept approves those listed edits. Accept the plan?",
+      "A) Accept — the plan is built and the listed sensitive-file changes are approved",
+      "B) Stop — the run ends here with a handover; the next run resumes here",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+      "",
+    ].join("\n");
+    write(cwd, decisionFile, sensitivePauseText);
+    expect(runCliJson(cwd, home, ["decisions", "counts", `--decision=${decisionFile}`]).code).toBe(
+      0,
+    );
+
+    // Worker auto-accept must be refused even with build.plan.ask = false.
+    const workerAttempt = runCliJson(cwd, home, [
+      "decisions",
+      "apply",
+      "--by=worker",
+      "--point=build.plan",
+      `--file=${decisionFile}`,
+    ]);
+    expect(workerAttempt.code).not.toBe(0);
+    expect(workerAttempt.json?.hardBlockers).toEqual([1]);
+    expect(workerAttempt.json?.applied).toEqual([]);
+
+    // Owner records Accept on PLAN_REVIEW.
+    const ownerApply = runCliJson(cwd, home, [
+      "decisions",
+      "apply",
+      "--by=owner",
+      `--file=${decisionFile}`,
+      "--answer=Q1=A",
+    ]);
+    expect(ownerApply.code, ownerApply.stderr).toBe(0);
+
+    // Steps 7/9/14 read verified owner-approved sensitive-file changes.
+    const answers = runCliJson(cwd, home, ["decisions", "answers", `--file=${decisionFile}`]);
+    expect(answers.code, answers.stderr).toBe(0);
+    expect(answers.json?.status).toBe("DECIDED");
+    expect(answers.json?.approvedSensitive).toContain(".github/workflows/ci.yml");
+    expect(answers.json?.approvedSensitive).toContain("add cache step");
+    expect(answers.json?.approvedSensitive).not.toContain(".github/workflows/release.yml");
+
+    // Resume preserves owner PLAN_REVIEW approval without mutating the unticked checkbox.
+    const resumed = runCliJson(cwd, home, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${runFid}`,
+      `--month=${runMonth}`,
+    ]);
+    expect(resumed.code, resumed.stderr).toBe(0);
+    expect(resumed.json?.resumed).toBe(true);
+    fs.rmSync(String((resumed.json?.lock as { path?: string } | undefined)?.path), { force: true });
+
+    const summaryAfter = runCliJson(cwd, home, [
+      "plans",
+      "summary",
+      `--plan=${planFile}`,
+      `--status=${statusFile}`,
+      `--decision-file=${decisionFile}`,
+    ]);
+    expect(summaryAfter.code, summaryAfter.stderr).toBe(0);
+    expect(summaryAfter.json?.reviewed).toBe(true);
+    expect(summaryAfter.json?.sensitiveConfirmed).toBe(false);
+
+    const answersAfterResume = runCliJson(cwd, home, [
+      "decisions",
+      "answers",
+      `--file=${decisionFile}`,
+    ]);
+    expect(answersAfterResume.code, answersAfterResume.stderr).toBe(0);
+    expect(answersAfterResume.json?.approvedSensitive).toBe(answers.json?.approvedSensitive);
+
+    // Generic PLAN_REVIEW omitting listed sensitive changes is refused and never authorizes sensitive edits.
+    const genericFile = `${logDir}/build-decision-1-2.md`;
+    write(cwd, genericFile, planReviewPauseMarkdown());
+    expect(runCliJson(cwd, home, ["decisions", "counts", `--decision=${genericFile}`]).code).toBe(
+      0,
+    );
+    const genericApply = runCliJson(cwd, home, [
+      "decisions",
+      "apply",
+      "--by=owner",
+      `--file=${genericFile}`,
+      "--answer=Q1=A",
+    ]);
+    expect(genericApply.code).toBe(6);
+    expect(genericApply.json?.problem).toContain("unticked Sensitive-file changes");
+    const genericAnswers = runCliJson(cwd, home, ["decisions", "answers", `--file=${genericFile}`]);
+    expect(genericAnswers.code, genericAnswers.stderr).toBe(0);
+    expect(genericAnswers.json?.approvedSensitive).toBeFalsy();
+
+    // Preserved ticked-checkbox route continues to report sensitiveConfirmed = true.
+    const tickedPlanFile = `docs/plans/${runMonth}/${runFid}-ticked-plan.md`;
+    write(
+      cwd,
+      tickedPlanFile,
+      read(cwd, planFile).replace(
+        "- [ ] **Breaking Changes confirmed**",
+        "- [x] **Breaking Changes confirmed**",
+      ),
+    );
+    const tickedSummary = runCliJson(cwd, home, [
+      "plans",
+      "summary",
+      `--plan=${tickedPlanFile}`,
+      `--status=${statusFile}`,
+    ]);
+    expect(tickedSummary.code, tickedSummary.stderr).toBe(0);
+    expect(tickedSummary.json?.sensitiveConfirmed).toBe(true);
+    expect(tickedSummary.json?.sensitiveChanges).toContain(".github/workflows/ci.yml");
   });
 });

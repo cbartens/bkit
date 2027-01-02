@@ -7,7 +7,8 @@
 // copies. Refuses "get around / get past" wordings, and "forged" / "smuggled" in engine
 // sources. Each failure names `file:line`. It never reads `.bkit/instructions.md` as prose,
 // because its `retired` blocks keep the old wording on purpose; the register is read only
-// for the one retired rule id.
+// for the one retired rule id. It also refuses agent prompts that ask for a running record of
+// reasoning.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -156,6 +157,11 @@ const UNTRUSTED_FENCE_EXEMPT: Exemption[] = [
     why: "untrusted-content fence text, about injected input",
   },
   {
+    rel: `${CORE}/engine/commands/workflow/scrub-secrets.ts`,
+    line: /forged|smuggl/i,
+    why: "untrusted-content fence text, about injected input",
+  },
+  {
     rel: `${CORE}/engine/commands/workflow/summary.ts`,
     line: /forged|smuggl/i,
     why: "untrusted-content fence text, about injected input",
@@ -276,6 +282,65 @@ function sectionText(lines: string[], start: RegExp): string {
   return (end < 0 ? rest : rest.slice(0, end)).join("\n");
 }
 
+/** Wording that asks an agent for a running record of its reasoning. */
+const REASONING_RECORD: RegExp[] = [
+  /\bReAct\b/,
+  /^#{1,6} Reason\s*$/,
+  /\b(record|keep|log)\b.*\b(every|each|all) hypothes[ie]s\b/i,
+  /\brunning record\b/i,
+];
+
+function reasoningRecordHits(sources: Source[]): string[] {
+  return REASONING_RECORD.flatMap((p) => findHits(sources, p));
+}
+
+describe("agent prompts ask for evidence, not reasoning", () => {
+  const PR = `${CORE}/prompts`;
+  const DIAGNOSE = `${PR}/bkit-debug-failure-diagnose.md`;
+
+  it("agent prompts ask for checks and evidence, not a running record of reasoning", () => {
+    const refused = [
+      "[Append-only ReAct blocks, one per hypothesis.]",
+      "#### Reason",
+      "11. Record every hypothesis in **Create**, dismissed ones included:",
+      "Keep a running record as you go.",
+    ];
+    expect(reasoningRecordHits([{ rel: "refused.md", lines: refused }])).toHaveLength(
+      refused.length,
+    );
+    const prompts = mdIn(PR).map((rel) => ({ rel, lines: readLines(rel) }));
+    expect(prompts.map((s) => s.rel)).toContain(DIAGNOSE);
+    expect(reasoningRecordHits(prompts)).toEqual([]);
+
+    const diagnose = readLines(DIAGNOSE);
+    expect(diagnose.filter((l) => /^## /.test(l)).at(-1)).toBe("## Causes Checked");
+    const report = sectionText(diagnose, /^## Causes Checked$/);
+    expect(report).toMatch(/^### Cause \{N\}/m);
+    for (const heading of ["Check", "Evidence", "Result"]) {
+      expect(report).toMatch(new RegExp(`^#### ${heading}$`, "m"));
+    }
+    const process = diagnose.slice(
+      diagnose.indexOf("**Process:**"),
+      diagnose.indexOf("**Output format:**"),
+    );
+    expect(process.join("\n")).toMatch(/inconclusive/i);
+    expect(diagnose.join("\n")).not.toContain("`Hypotheses`");
+  });
+
+  it("a short explanation of a verdict is allowed", () => {
+    const allowed = [
+      "## Mode Reasoning",
+      "## Verdict Reasoning",
+      "Record a one-line reason in `Mode Reasoning`.",
+      "Refuted hypotheses must remain. Do not delete them.",
+    ];
+    expect(reasoningRecordHits([{ rel: "allowed.md", lines: allowed }])).toEqual([]);
+    const diagnose = readLines(DIAGNOSE);
+    expect(diagnose).toContain("## Mode Reasoning");
+    expect(reasoningRecordHits([{ rel: DIAGNOSE, lines: diagnose }])).toEqual([]);
+  });
+});
+
 describe("design and plan sources follow the Decision order", () => {
   const WF = `${CORE}/workflows`;
   const PR = `${CORE}/prompts`;
@@ -356,8 +421,8 @@ describe("design and plan sources follow the Decision order", () => {
     );
     expect(departures.some((l) => both(l, /CRITICAL/, /\bkey\b/i))).toBe(true);
     expect(
-      departures.some((l) => both(l, /open question/i, /owner|architecture|technology/i)),
-      "an owner, architecture or technology departure needs an open question",
+      departures.some((l) => both(l, /open question/i, /owner/i, /recorded-decision/i)),
+      "an owner or recorded-decision departure needs an open question",
     ).toBe(true);
   });
 
@@ -440,8 +505,8 @@ describe("debug readers and the ledger corrector respect owner decisions", () =>
       "the decision append carries the deciding step and goal",
     ).toBe(true);
     expect(
-      remediate.some((l) => both(l, /\bowner\b/i, /depart/i, /open/i)),
-      "a departure from an owner decision stays open",
+      remediate.some((l) => both(l, /depart\w* from a recorded decision/i, /open/i)),
+      "a departure from a recorded decision stays open",
     ).toBe(true);
   });
 });

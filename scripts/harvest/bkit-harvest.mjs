@@ -94,8 +94,9 @@
  *            time.totalMinutes only
  *   owner    waitBeforeMinutes (since the folder's previous run's last row; null for its first),
  *            total {stops, minutes}, stops [{minutes, open, reason}]: one stop per `owner-pause`
- *            up to the next `owner-answer`, a pause inside an open stop joining it; an open stop
- *            has null minutes
+ *            up to the next `owner-answer`, or to the next `decision-answer` by the owner or the
+ *            manager that is not an automatic re-run, whichever comes first; a pause inside an
+ *            open stop joins it; an open stop has null minutes
  *   usage    {total, main, agents}, each {turns, tokens}: the sum of the `usage.byRun` entries
  *            of the chats that worked on it; null when none did or one has no split
  *   lines    build and debug runs: total {added, deleted, changed, files}, code, tests, docs
@@ -1135,7 +1136,7 @@ const TASK_START = /^(\s*)- \[[ xX]\] \*\*(?:Task \d+|T\d+)\b/;
  * `.bkit/core/engine/commands/workflow/plan-blocks.ts`; a test holds them equal.
  */
 export const PLAN_MARKER = /^\s*<!--\s*bkit:(group|task)\s+(\d+)\s+(start|end)\s*-->\s*$/;
-export const PLAN_FENCE = /^\s*(`{3,}|~{3,})/;
+export const PLAN_FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 /** A reconciled challenge finding: a heading whose first severity word is the finding's. */
 const FINDING_HEADING = /^#{3,4} [^\n]*?\b(CRITICAL|HIGH|MEDIUM|LOW)\b/gm;
 const msOf = (iso) => (typeof iso === "string" ? Date.parse(iso) : NaN);
@@ -1210,11 +1211,19 @@ export function planGroups(text) {
   let fence = null;
   let group = null;
   let task = null;
-  for (const line of text.split("\n")) {
-    const mark = PLAN_FENCE.exec(line)?.[1];
-    if (mark !== undefined && (fence === null || mark.startsWith(fence))) {
-      fence = fence === null ? mark : null;
-      continue;
+  for (const line of text.split(/\r?\n/)) {
+    const fm = PLAN_FENCE.exec(line);
+    const mark = fm?.[1];
+    if (mark !== undefined) {
+      if (fence === null) {
+        if (!(mark[0] === "`" && fm[2].includes("`"))) {
+          fence = mark;
+          continue;
+        }
+      } else if (mark.startsWith(fence) && fm[2].trim() === "") {
+        fence = null;
+        continue;
+      }
     }
     if (fence !== null) continue;
     const m = PLAN_MARKER.exec(line);
@@ -1446,10 +1455,11 @@ const runSessions = (run) =>
   uniq(run.rows.filter((r) => r.type === "session" && r.session).map((r) => r.session));
 
 /**
- * The owner's waits in a run, from its `owner-pause` / `owner-answer` rows. A stop runs from a
- * pause to the next answer; a pause while a stop is open is the same stop. A stop still open
- * has `minutes: null`. `waitBeforeMinutes` = time since the folder's previous run's last row,
- * null for the folder's first run.
+ * The owner's waits in a run. A stop runs from an `owner-pause` row to the next `owner-answer`,
+ * or to the next `decision-answer` by the owner or the manager that is not an automatic re-run,
+ * whichever comes first; a pause while a stop is open is the same stop. A stop still open has
+ * `minutes: null`. `waitBeforeMinutes` = time since the folder's previous run's last row, null
+ * for the folder's first run.
  */
 export function ownerBlock(run, prev) {
   const failedAt = run.end?.type === "workflow-failed" ? msOf(run.end.at) : undefined;
@@ -2352,6 +2362,57 @@ export function validateTotals(row) {
     );
   const f = b?.challenge?.findings;
   if (f) same("build.challenge.findings.total", f.total, f.CRITICAL + f.HIGH + f.MEDIUM + f.LOW);
+  const tp = b?.testProof;
+  if (tp !== undefined) {
+    const REPLAY_SKIP_REASONS = new Set([
+      "file-missing",
+      "script-undeclared",
+      "no-safe-base",
+      "worktree-install-off",
+      "adopt-mode",
+      "shared-stack",
+      "install-failed",
+      "replay-budget-exceeded",
+      "replay-timeout",
+      "lock-refused",
+      "wait-budget-exceeded",
+    ]);
+    if (!tp || typeof tp !== "object" || Array.isArray(tp)) {
+      problems.push("build.testProof must be an object");
+    } else {
+      for (const k of [
+        "unprovenInput",
+        "replayAttempted",
+        "replayRed",
+        "replayRejectedFloor",
+        "verdictReplayProven",
+        "verdictHistoryEquivalent",
+        "verdictOwnerRequired",
+        "reviewerErrors",
+        "hashDriftRefusals",
+        "managerVerifiedClosures",
+        "ownerWaivers",
+      ]) {
+        const v = tp[k];
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+          problems.push(`build.testProof.${k} must be a non-negative integer`);
+        }
+      }
+      const skipped = tp.replaySkippedByReason;
+      if (!skipped || typeof skipped !== "object" || Array.isArray(skipped)) {
+        problems.push("build.testProof.replaySkippedByReason must be an object");
+      } else {
+        for (const [reason, count] of Object.entries(skipped)) {
+          if (!REPLAY_SKIP_REASONS.has(reason)) {
+            problems.push(`build.testProof.replaySkippedByReason has unknown key: ${reason}`);
+          }
+          if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+            problems.push(`build.testProof.replaySkippedByReason.${reason} must be a non-negative integer`);
+          }
+        }
+      }
+    }
+  }
 
   return problems.length ? { ok: false, reason: problems[0] } : { ok: true };
 }
@@ -3551,7 +3612,7 @@ export function renderReport(ledgerRows, names, now = Date.now(), logDirs = new 
   out.push(
     "### Tokens and owner waits per run\n\n" +
       "The last 30 runs. **Tokens read, M**: the run's own model calls in the chats that worked on it, each call counted by its own time (`-` = a chat without that split, or a host that records no call times). " +
-      "**Owner stops**: waits for the owner's answers, from the run's `owner-pause` / `owner-answer` rows (`+ open` = still waiting). **Wait before**: minutes since the feature's previous run ended.\n",
+      "**Owner stops**: waits for the owner's answers, from the run's `owner-pause` row to the next `owner-answer`, or to the next `decision-answer` by the owner or the manager that is not an automatic re-run, whichever comes first (`+ open` = still waiting). **Wait before**: minutes since the feature's previous run ended.\n",
   );
   const mOf = (u) => (u ? M(u.tokens.read) : "-");
   out.push(
@@ -3658,6 +3719,84 @@ export function renderReport(ledgerRows, names, now = Date.now(), logDirs = new 
         }),
     ),
   );
+
+  const testProofRows = outcomes.filter((r) => r.build?.testProof);
+  if (testProofRows.length > 0) {
+    const totals = {
+      runs: testProofRows.length,
+      unprovenInput: 0,
+      replayAttempted: 0,
+      replayRed: 0,
+      replayRejectedFloor: 0,
+      verdictReplayProven: 0,
+      verdictHistoryEquivalent: 0,
+      verdictOwnerRequired: 0,
+      reviewerErrors: 0,
+      hashDriftRefusals: 0,
+      managerVerifiedClosures: 0,
+      ownerWaivers: 0,
+      skipped: {},
+    };
+    for (const r of testProofRows) {
+      const tp = r.build.testProof;
+      totals.unprovenInput += tp.unprovenInput ?? 0;
+      totals.replayAttempted += tp.replayAttempted ?? 0;
+      totals.replayRed += tp.replayRed ?? 0;
+      totals.replayRejectedFloor += tp.replayRejectedFloor ?? 0;
+      totals.verdictReplayProven += tp.verdictReplayProven ?? 0;
+      totals.verdictHistoryEquivalent += tp.verdictHistoryEquivalent ?? 0;
+      totals.verdictOwnerRequired += tp.verdictOwnerRequired ?? 0;
+      totals.reviewerErrors += tp.reviewerErrors ?? 0;
+      totals.hashDriftRefusals += tp.hashDriftRefusals ?? 0;
+      totals.managerVerifiedClosures += tp.managerVerifiedClosures ?? 0;
+      totals.ownerWaivers += tp.ownerWaivers ?? 0;
+      for (const [reason, count] of Object.entries(tp.replaySkippedByReason ?? {})) {
+        totals.skipped[reason] = (totals.skipped[reason] ?? 0) + count;
+      }
+    }
+    const skipSummary =
+      Object.entries(totals.skipped)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(", ") || "-";
+    out.push("### Test proof\n");
+    out.push(
+      table(
+        [
+          "Runs",
+          "Unproven",
+          "Attempted",
+          "Red",
+          "Rejected floor",
+          "Replay proven",
+          "History equivalent",
+          "Owner required",
+          "Reviewer errors",
+          "Hash drift refusals",
+          "Manager closures",
+          "Owner waivers",
+          "Skipped by reason",
+        ],
+        [
+          [
+            totals.runs,
+            totals.unprovenInput,
+            totals.replayAttempted,
+            totals.replayRed,
+            totals.replayRejectedFloor,
+            totals.verdictReplayProven,
+            totals.verdictHistoryEquivalent,
+            totals.verdictOwnerRequired,
+            totals.reviewerErrors,
+            totals.hashDriftRefusals,
+            totals.managerVerifiedClosures,
+            totals.ownerWaivers,
+            skipSummary,
+          ],
+        ],
+      ),
+    );
+  }
 
   out.push(
     "### Plan shape\n\n" +
@@ -4108,6 +4247,9 @@ async function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   process.exitCode = await main();
 }

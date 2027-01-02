@@ -3274,6 +3274,72 @@ describe("queryLedger — canonical winners before filtering", () => {
   });
 });
 
+describe("queryLedger — word search over current rows", () => {
+  const line = (key: string, ts: number, summary: string, status?: string) =>
+    JSON.stringify(decisionEvent(key, { ts, summary, ...(status ? { status } : {}) }));
+  const keysOf = (raw: string, filter: { terms: string; status?: string }) =>
+    queryLedger(raw, filter).rows.map((r) => r.key);
+
+  it("ranks current rows by how many search words they hold, newest first on a tie", () => {
+    const raw = [
+      line("two-old", 1000, "zebra walrus"),
+      line("none", 2000, "unrelated"),
+      line("three", 3000, "zebra walrus otter"),
+      line("two-new", 4000, "walrus otter"),
+      line("one", 5000, "zebra only"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus otter" })).toEqual(["three", "two-new", "two-old"]);
+  });
+
+  it("needs two of several search words, or the sole word", () => {
+    const raw = [
+      line("one-of-three", 1000, "zebra only"),
+      line("two-of-three", 2000, "Zebra and Walrus"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus otter" })).toEqual(["two-of-three"]);
+    expect(keysOf(raw, { terms: "ZEBRA" })).toEqual(["two-of-three", "one-of-three"]);
+    // A repeated word is one word, so it still matches on its own.
+    expect(keysOf(raw, { terms: "zebra zebra" })).toEqual(["two-of-three", "one-of-three"]);
+  });
+
+  it("finds a key by the words of an older version and returns only its current row", () => {
+    const raw = [
+      line("renamed", 1000, "zebra walrus"),
+      line("other", 2000, "unrelated"),
+      line("renamed", 3000, "a later wording"),
+    ].join("\n");
+
+    const found = queryLedger(raw, { terms: "zebra walrus" });
+    expect(found.rows).toHaveLength(1);
+    expect(found.rows[0]).toMatchObject({ key: "renamed", ts: 3000, summary: "a later wording" });
+  });
+
+  it("ranks a key by its best version, not its current one", () => {
+    const raw = [
+      line("strong-once", 1000, "zebra walrus otter"),
+      line("strong-once", 2000, "zebra walrus"),
+      line("middling", 3000, "walrus otter"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus otter" })).toEqual(["strong-once", "middling"]);
+  });
+
+  it("judges status on the current row of a matched key", () => {
+    const raw = [
+      line("retired", 1000, "zebra walrus", "ACTIVE"),
+      line("revived", 2000, "zebra walrus", "SUPERSEDED"),
+      line("unmatched", 3000, "unrelated", "ACTIVE"),
+      line("retired", 4000, "a later wording", "SUPERSEDED"),
+      line("revived", 5000, "a later wording", "ACTIVE"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus", status: "ACTIVE" })).toEqual(["revived"]);
+    expect(keysOf(raw, { terms: "zebra walrus", status: "SUPERSEDED" })).toEqual(["retired"]);
+  });
+});
+
 describe("queryLedger — status default for rows with no status", () => {
   it("a friction, deferral or failure winner with no status matches the OPEN filter", () => {
     const row = (kind: string, key: string, extra: Row = {}) =>
@@ -3642,14 +3708,15 @@ describe("decision rows: decided provenance", () => {
   it("optional decided provenance validates its new fields without requiring a legacy backfill", () => {
     const row = (d: unknown) => validate(decisionEvent("k", { by: subagent, decided: d }));
     expect(row({ by: "agent", step: 1 }).ok).toBe(true);
-    expect(row({ by: "agent", step: 6, goal: "Fewer tokens" }).ok).toBe(true);
-    for (const step of [0, 7, 2.5, "3", null, -1]) {
+    expect(row({ by: "agent", step: 4, goal: "Fewer tokens" }).ok).toBe(true);
+    expect(row({ by: "agent", step: 7 }).ok).toBe(true);
+    for (const step of [0, 8, 2.5, "3", null, -1]) {
       const r = row({ by: "agent", step });
       expect(r.ok, `step ${JSON.stringify(step)}`).toBe(false);
       expect(r.reason, `step ${JSON.stringify(step)}`).toContain("decided.step");
     }
     for (const goal of ["", 4, null, ["a"]]) {
-      const r = row({ by: "agent", step: 6, goal });
+      const r = row({ by: "agent", step: 4, goal });
       expect(r.ok, `goal ${JSON.stringify(goal)}`).toBe(false);
       expect(r.reason, `goal ${JSON.stringify(goal)}`).toContain("decided.goal");
     }
@@ -4263,5 +4330,48 @@ describe("outcome.unsticks", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("validates outcome.build.testProof counters and rejects unknown replaySkippedByReason keys", () => {
+    const validTestProof = {
+      unprovenInput: 3,
+      replayAttempted: 2,
+      replayRed: 1,
+      replayRejectedFloor: 1,
+      replaySkippedByReason: { "shared-stack": 1 },
+      verdictReplayProven: 1,
+      verdictHistoryEquivalent: 1,
+      verdictOwnerRequired: 0,
+      reviewerErrors: 0,
+      hashDriftRefusals: 0,
+      managerVerifiedClosures: 0,
+      ownerWaivers: 0,
+    };
+
+    expect(validate(outcomeEvent({ build: { testProof: validTestProof } })).ok).toBe(true);
+
+    const badSkipKey = validate(
+      outcomeEvent({
+        build: {
+          testProof: {
+            ...validTestProof,
+            replaySkippedByReason: { "unknown-skip-reason": 1 },
+          },
+        },
+      }),
+    );
+    expect(badSkipKey.ok).toBe(false);
+
+    const badNegative = validate(
+      outcomeEvent({
+        build: {
+          testProof: {
+            ...validTestProof,
+            replayRed: -1,
+          },
+        },
+      }),
+    );
+    expect(badNegative.ok).toBe(false);
   });
 });

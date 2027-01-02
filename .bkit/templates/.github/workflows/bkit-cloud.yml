@@ -13,7 +13,9 @@ name: bkit-cloud
 #     is the only router job that starts, and only when its credential is set:
 #     claude: BKIT_ANTHROPIC_API_KEY secret, or both ANTHROPIC_FEDERATION_RULE_ID and
 #     ANTHROPIC_ORGANIZATION_ID repo variables; opencode: any of BKIT_OPENCODE_API_KEY /
-#     BKIT_OPENROUTER_API_KEY / BKIT_OLLAMA_API_KEY; codex: BKIT_OPENAI_API_KEY.
+#     BKIT_OPENROUTER_API_KEY / BKIT_OLLAMA_API_KEY, or on a direct provider that vendor's
+#     key (BKIT_ANTHROPIC_API_KEY / BKIT_OPENAI_API_KEY / BKIT_GOOGLE_API_KEY);
+#     codex: BKIT_OPENAI_API_KEY.
 #   - No credential-presence fallback: another agent's secret never starts a job. A missing
 #     credential or an unrecorded agent starts nothing (zero billable runner minutes).
 #
@@ -32,8 +34,7 @@ name: bkit-cloud
 #     ANTHROPIC_ORGANIZATION_ID repo variables (+ optional ANTHROPIC_SERVICE_ACCOUNT_ID /
 #     ANTHROPIC_WORKSPACE_ID) from a Claude Console federation rule. A set
 #     BKIT_ANTHROPIC_API_KEY secret wins over federation — delete it when switching.
-# Required secrets (opencode job): one of BKIT_OPENCODE_API_KEY / BKIT_OPENROUTER_API_KEY /
-#   BKIT_OLLAMA_API_KEY (the provider the committed .opencode/opencode.json references).
+# Required secret (opencode job): the key the committed .opencode/opencode.json references.
 # Required tracker label on the issue: `bkit:auto` (opt-in) for the CI-driven path.
 # Docs: bkit's cloud.md § Post-CI auto-routing.
 
@@ -130,12 +131,15 @@ jobs:
       agent: ${{ steps.select.outputs.agent }}
       claude: ${{ steps.select.outputs.claude }}
       opencode: ${{ steps.select.outputs.opencode }}
+      opencode_vendor: ${{ steps.select.outputs.opencode_vendor }}
       codex: ${{ steps.select.outputs.codex }}
       dispatched: ${{ steps.select.outputs.dispatched }}
       ignored: ${{ steps.select.outputs.ignored }}
       skip: ${{ steps.ctx.outputs.skip }}
       phase: ${{ steps.ctx.outputs.phase }}
       arg: ${{ steps.ctx.outputs.arg }}
+      issue: ${{ steps.ctx.outputs.issue }}
+      fid: ${{ steps.ctx.outputs.fid }}
     steps:
       # With no router credential set, nothing below runs (no counter row, no checkout).
       # Which single job starts is decided by `Select agent job` after checkout.
@@ -149,6 +153,7 @@ jobs:
           BKIT_OPENROUTER_API_KEY: ${{ secrets.BKIT_OPENROUTER_API_KEY }}
           BKIT_OLLAMA_API_KEY: ${{ secrets.BKIT_OLLAMA_API_KEY }}
           BKIT_OPENAI_API_KEY: ${{ secrets.BKIT_OPENAI_API_KEY }}
+          BKIT_GOOGLE_API_KEY: ${{ secrets.BKIT_GOOGLE_API_KEY }}
         run: |
           enabled=false
           if [ -n "$BKIT_ANTHROPIC_API_KEY" ]; then
@@ -162,10 +167,10 @@ jobs:
           else
             echo "::notice::Neither the BKIT_ANTHROPIC_API_KEY secret nor the ANTHROPIC_FEDERATION_RULE_ID + ANTHROPIC_ORGANIZATION_ID repo variables are set — claude job no-op."
           fi
-          if [ -n "$BKIT_OPENCODE_API_KEY" ] || [ -n "$BKIT_OPENROUTER_API_KEY" ] || [ -n "$BKIT_OLLAMA_API_KEY" ]; then
+          if [ -n "$BKIT_OPENCODE_API_KEY" ] || [ -n "$BKIT_OPENROUTER_API_KEY" ] || [ -n "$BKIT_OLLAMA_API_KEY" ] || [ -n "$BKIT_GOOGLE_API_KEY" ]; then
             enabled=true
           else
-            echo "::notice::None of BKIT_OPENCODE_API_KEY, BKIT_OPENROUTER_API_KEY, BKIT_OLLAMA_API_KEY is set — opencode job no-op."
+            echo "::notice::None of BKIT_OPENCODE_API_KEY, BKIT_OPENROUTER_API_KEY, BKIT_OLLAMA_API_KEY, BKIT_GOOGLE_API_KEY is set — opencode job no-op, unless its provider is anthropic or openai."
           fi
           if [ -n "$BKIT_OPENAI_API_KEY" ]; then
             enabled=true
@@ -238,6 +243,7 @@ jobs:
           BKIT_OPENROUTER_API_KEY: ${{ secrets.BKIT_OPENROUTER_API_KEY }}
           BKIT_OLLAMA_API_KEY: ${{ secrets.BKIT_OLLAMA_API_KEY }}
           BKIT_OPENAI_API_KEY: ${{ secrets.BKIT_OPENAI_API_KEY }}
+          BKIT_GOOGLE_API_KEY: ${{ secrets.BKIT_GOOGLE_API_KEY }}
           HEAD_DIR: pr-head
         run: |
           # Routing config (`bkit.cloud.agent`) comes from the `dev` checkout (workspace root), never
@@ -254,8 +260,19 @@ jobs:
           missing=""
           have_claude=false
           if [ -n "$BKIT_ANTHROPIC_API_KEY" ] || { [ -n "$ANTHROPIC_FEDERATION_RULE_ID" ] && [ -n "$ANTHROPIC_ORGANIZATION_ID" ]; }; then have_claude=true; fi
+          # A direct vendor's key may belong to the claude or codex job, so it counts only when
+          # that vendor is the recorded OpenCode provider.
+          opencode_provider=$(jq -r '.bkit.providers.opencode.default // empty | strings' package.json 2>/dev/null || true)
+          case "$opencode_provider" in
+            anthropic) vendor_key=BKIT_ANTHROPIC_API_KEY ;;
+            openai) vendor_key=BKIT_OPENAI_API_KEY ;;
+            google) vendor_key=BKIT_GOOGLE_API_KEY ;;
+            *) vendor_key="" opencode_provider="" ;;
+          esac
           have_opencode=false
-          if [ -n "$BKIT_OPENCODE_API_KEY" ] || [ -n "$BKIT_OPENROUTER_API_KEY" ] || [ -n "$BKIT_OLLAMA_API_KEY" ]; then have_opencode=true; fi
+          if [ -n "$vendor_key" ]; then
+            if [ -n "${!vendor_key}" ]; then have_opencode=true; fi
+          elif [ -n "$BKIT_OPENCODE_API_KEY" ] || [ -n "$BKIT_OPENROUTER_API_KEY" ] || [ -n "$BKIT_OLLAMA_API_KEY" ]; then have_opencode=true; fi
           have_codex=false
           if [ -n "$BKIT_OPENAI_API_KEY" ]; then have_codex=true; fi
           case "$AGENT" in
@@ -265,7 +282,7 @@ jobs:
               ;;
             opencode)
               if [ "$have_opencode" = true ]; then opencode=true; dispatched=opencode
-              else missing="one of BKIT_OPENCODE_API_KEY, BKIT_OPENROUTER_API_KEY, BKIT_OLLAMA_API_KEY"; fi
+              else missing="${vendor_key:-one of BKIT_OPENCODE_API_KEY, BKIT_OPENROUTER_API_KEY, BKIT_OLLAMA_API_KEY}"; fi
               ;;
             codex)
               if [ "$have_codex" = true ]; then codex=true; dispatched=codex
@@ -291,6 +308,7 @@ jobs:
             echo "agent=$AGENT"
             echo "claude=$claude"
             echo "opencode=$opencode"
+            echo "opencode_vendor=$opencode_provider"
             echo "codex=$codex"
             echo "dispatched=$dispatched"
             echo "ignored=$ignored"
@@ -338,11 +356,18 @@ jobs:
             fi
           fi
           bkit_cli() { (cd "$HEAD_DIR" && "$BKIT_BIN" "$@"); }
+          WAIT_RESUMED=false
+          ISSUE=""
+          FID=""
           if [ "$EVENT" = "workflow_dispatch" ]; then
             # Dispatched: phase + issue come straight from inputs.
             PHASE="$IN_PHASE"
             ARG="$IN_ISSUE"
-            FID="$IN_ISSUE"
+            if [[ "$IN_ISSUE" =~ ^#?[0-9]+$ || "$IN_ISSUE" =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]]; then
+              ISSUE="${IN_ISSUE#\#}"
+            else
+              FID="$IN_ISSUE"
+            fi
           else
             # CI-driven: success -> ship, failure -> debug; route by branch + conclusion.
             case "$CONCLUSION" in
@@ -454,7 +479,7 @@ jobs:
               bkit_gate_secret() {
                 case "$1" in
                   claude) printf '%s' "BKIT_ANTHROPIC_API_KEY" ;;
-                  opencode) printf '%s' "one of BKIT_OPENCODE_API_KEY, BKIT_OPENROUTER_API_KEY, BKIT_OLLAMA_API_KEY" ;;
+                  opencode) printf '%s' "the OpenCode provider's BKIT_ key" ;;
                   codex) printf '%s' "BKIT_OPENAI_API_KEY" ;;
                 esac
               }
@@ -527,6 +552,43 @@ jobs:
                 echo "::notice::[bkit-cloud] gate: no-agent — $jobs; no agent starts."
                 bkit_gate_row no-agent "bkit:auto present, no agent job selected"
                 return 1
+              fi
+              if printf '%s' "$reply" | jq -e '.labels | index("bkit:question") != null' > /dev/null 2>&1; then
+                local wait_rc=0 wait_reply="" wait_waiting="" wait_answered="" wait_wf=""
+                wait_reply=$(bkit_cli workflows waiting --phase="$PHASE" --issue="$gate_issue" --fid="$FID" --check-answered --json 2>/dev/null) || wait_rc=$?
+                if [ "$wait_rc" -ne 0 ]; then
+                  echo "::warning::[bkit-cloud] gate: unreadable (reason=waiting-exit-$wait_rc) — bkit workflows waiting failed; no agent starts."
+                  bkit_gate_row unreadable "reason=waiting-exit-$wait_rc"
+                  return 1
+                fi
+                if ! printf '%s' "$wait_reply" | jq -e '(.waiting | type == "boolean") and (.answered | type == "boolean")' > /dev/null 2>&1; then
+                  echo "::warning::[bkit-cloud] gate: unreadable (reason=waiting-unparseable) — bkit workflows waiting printed unreadable JSON; no agent starts."
+                  bkit_gate_row unreadable "reason=waiting-unparseable"
+                  return 1
+                fi
+                wait_waiting=$(printf '%s' "$wait_reply" | jq -r '.waiting')
+                wait_answered=$(printf '%s' "$wait_reply" | jq -r '.answered')
+                wait_wf=$(printf '%s' "$wait_reply" | jq -r '.workflow // empty')
+                if [ "$wait_waiting" = "true" ] || [ "$wait_answered" != "true" ]; then
+                  echo "::notice::[bkit-cloud] gate: waiting — issue $gate_issue carries bkit:question with no matching answer; no agent starts."
+                  bkit_gate_row waiting "bkit:question open on the issue"
+                  return 1
+                fi
+                if [ "${BRANCH:-}" != "dev" ]; then
+                  case "$wait_wf" in
+                    build)
+                      PHASE=build
+                      ARG="$gate_issue"
+                      WAIT_RESUMED=true
+                      ;;
+                    debug | ship)
+                      PHASE="$wait_wf"
+                      ;;
+                  esac
+                fi
+                echo "::notice::[bkit-cloud] gate: pass — issue $gate_issue carries bkit:auto (resuming answered $wait_wf wait)."
+                bkit_gate_row pass "bkit:auto present (answered $wait_wf wait)"
+                return 0
               fi
               echo "::notice::[bkit-cloud] gate: pass — issue $gate_issue carries bkit:auto."
               bkit_gate_row pass "bkit:auto present"
@@ -658,15 +720,19 @@ jobs:
               # running" = the branch's status.jsonl has a build workflow-started
               # with no later workflow-done / workflow-failed AND its newest build
               # row is under 30 min old (the lock-staleness window — older means
-              # abandoned). Unreadable status fails open: dispatch.
-              git fetch -q origin "$BRANCH" 2>/dev/null || true
-              BUILD_STATUS=$(git ls-tree -r --name-only "origin/$BRANCH" -- docs/plans 2>/dev/null | grep -E "/logs/$FID/status\.jsonl$" | sort | tail -1 || true)
-              if [ -n "$BUILD_STATUS" ]; then
-                BUILD_AGE=$(git show "origin/$BRANCH:$BUILD_STATUS" 2>/dev/null | jq -rs '[.[] | select(.workflow=="build")] | sort_by(.at) as $r | ($r | map(select(.type=="workflow-started" or .type=="workflow-done" or .type=="workflow-failed")) | last | .type) as $t | if $t=="workflow-started" then (now - ($r | last | .at | fromdateiso8601) | floor) else empty end' 2>/dev/null || true)
-                if [ -n "$BUILD_AGE" ] && [ "$BUILD_AGE" -lt 1800 ]; then
-                  echo "::notice::Build for $FID still running on $BRANCH (last row ${BUILD_AGE}s ago) — no-op exit; the build owns the branch."
-                  echo "skip=true" >> "$GITHUB_OUTPUT"
-                  exit 0
+              # abandoned). A confirmed, answered handover with its lock released
+              # (WAIT_RESUMED=true) can resume within the window. Unreadable status
+              # fails open: dispatch.
+              if [ "$WAIT_RESUMED" != "true" ]; then
+                git fetch -q origin "$BRANCH" 2>/dev/null || true
+                BUILD_STATUS=$(git ls-tree -r --name-only "origin/$BRANCH" -- docs/plans 2>/dev/null | grep -E "/logs/$FID/status\.jsonl$" | sort | tail -1 || true)
+                if [ -n "$BUILD_STATUS" ]; then
+                  BUILD_AGE=$(git show "origin/$BRANCH:$BUILD_STATUS" 2>/dev/null | jq -rs '[.[] | select(.workflow=="build")] | sort_by(.at) as $r | ($r | map(select(.type=="workflow-started" or .type=="workflow-done" or .type=="workflow-failed")) | last | .type) as $t | if $t=="workflow-started" then (now - ($r | last | .at | fromdateiso8601) | floor) else empty end' 2>/dev/null || true)
+                  if [ -n "$BUILD_AGE" ] && [ "$BUILD_AGE" -lt 1800 ]; then
+                    echo "::notice::Build for $FID still running on $BRANCH (last row ${BUILD_AGE}s ago) — no-op exit; the build owns the branch."
+                    echo "skip=true" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
                 fi
               fi
 
@@ -687,6 +753,8 @@ jobs:
             echo "skip=false"
             echo "phase=$PHASE"
             echo "arg=$ARG"
+            echo "issue=${ISSUE:-}"
+            echo "fid=${FID:-}"
           } >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
@@ -764,6 +832,21 @@ jobs:
           BKIT_LINEAR_API_KEY: ${{ secrets.BKIT_LINEAR_API_KEY }}
           BKIT_JIRA_API_KEY: ${{ secrets.BKIT_JIRA_API_KEY }}
 
+      - name: Fail if waiting on open question
+        env:
+          BKIT_PHASE: ${{ needs.context.outputs.phase }}
+          BKIT_ARG: ${{ needs.context.outputs.arg }}
+          BKIT_ISSUE: ${{ needs.context.outputs.issue }}
+          BKIT_FID: ${{ needs.context.outputs.fid }}
+        run: |
+          BKIT_BIN="${GITHUB_WORKSPACE:-$PWD}/node_modules/.bin/bkit"
+          if [ ! -x "$BKIT_BIN" ]; then BKIT_BIN="bkit"; fi
+          set -- workflows waiting --phase="$BKIT_PHASE" --arg="$BKIT_ARG"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then set -- "$@" --summary-file="$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$BKIT_ISSUE" ]; then set -- "$@" --issue="$BKIT_ISSUE"; fi
+          if [ -n "$BKIT_FID" ]; then set -- "$@" --fid="$BKIT_FID"; fi
+          "$BKIT_BIN" "$@"
+
   # ---------------------------------------------------------------------------
   # opencode job — dispatch via `opencode run` CLI (a provider BKIT_ secret required).
   # Runs only when `Select agent job` chose opencode and the context job resolved a phase.
@@ -824,6 +907,10 @@ jobs:
           BKIT_OPENCODE_API_KEY: ${{ secrets.BKIT_OPENCODE_API_KEY }}
           BKIT_OPENROUTER_API_KEY: ${{ secrets.BKIT_OPENROUTER_API_KEY }}
           BKIT_OLLAMA_API_KEY: ${{ secrets.BKIT_OLLAMA_API_KEY }}
+          # A direct vendor's key reaches this job only when that vendor is the provider.
+          BKIT_ANTHROPIC_API_KEY: ${{ needs.context.outputs.opencode_vendor == 'anthropic' && secrets.BKIT_ANTHROPIC_API_KEY || '' }}
+          BKIT_OPENAI_API_KEY: ${{ needs.context.outputs.opencode_vendor == 'openai' && secrets.BKIT_OPENAI_API_KEY || '' }}
+          BKIT_GOOGLE_API_KEY: ${{ needs.context.outputs.opencode_vendor == 'google' && secrets.BKIT_GOOGLE_API_KEY || '' }}
           BKIT_LINEAR_API_KEY: ${{ secrets.BKIT_LINEAR_API_KEY }}
           BKIT_JIRA_API_KEY: ${{ secrets.BKIT_JIRA_API_KEY }}
           # Pass phase/arg via env to avoid ${{ }} expansion in run: shell string (injection guard).
@@ -831,6 +918,21 @@ jobs:
           BKIT_ARG: ${{ needs.context.outputs.arg }}
         run: |
           opencode run "/bkit-auto $BKIT_PHASE $BKIT_ARG"
+
+      - name: Fail if waiting on open question
+        env:
+          BKIT_PHASE: ${{ needs.context.outputs.phase }}
+          BKIT_ARG: ${{ needs.context.outputs.arg }}
+          BKIT_ISSUE: ${{ needs.context.outputs.issue }}
+          BKIT_FID: ${{ needs.context.outputs.fid }}
+        run: |
+          BKIT_BIN="${GITHUB_WORKSPACE:-$PWD}/node_modules/.bin/bkit"
+          if [ ! -x "$BKIT_BIN" ]; then BKIT_BIN="bkit"; fi
+          set -- workflows waiting --phase="$BKIT_PHASE" --arg="$BKIT_ARG"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then set -- "$@" --summary-file="$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$BKIT_ISSUE" ]; then set -- "$@" --issue="$BKIT_ISSUE"; fi
+          if [ -n "$BKIT_FID" ]; then set -- "$@" --fid="$BKIT_FID"; fi
+          "$BKIT_BIN" "$@"
 
   # ---------------------------------------------------------------------------
   # codex job — dispatch via openai/codex-action (BKIT_OPENAI_API_KEY required).
@@ -918,6 +1020,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BKIT_LINEAR_API_KEY: ${{ secrets.BKIT_LINEAR_API_KEY }}
           BKIT_JIRA_API_KEY: ${{ secrets.BKIT_JIRA_API_KEY }}
+
+      - name: Fail if waiting on open question
+        env:
+          BKIT_PHASE: ${{ needs.context.outputs.phase }}
+          BKIT_ARG: ${{ needs.context.outputs.arg }}
+          BKIT_ISSUE: ${{ needs.context.outputs.issue }}
+          BKIT_FID: ${{ needs.context.outputs.fid }}
+        run: |
+          BKIT_BIN="${GITHUB_WORKSPACE:-$PWD}/node_modules/.bin/bkit"
+          if [ ! -x "$BKIT_BIN" ]; then BKIT_BIN="bkit"; fi
+          set -- workflows waiting --phase="$BKIT_PHASE" --arg="$BKIT_ARG"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then set -- "$@" --summary-file="$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$BKIT_ISSUE" ]; then set -- "$@" --issue="$BKIT_ISSUE"; fi
+          if [ -n "$BKIT_FID" ]; then set -- "$@" --fid="$BKIT_FID"; fi
+          "$BKIT_BIN" "$@"
 
       - name: Codex run summary
         if: always()

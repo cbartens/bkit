@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { localLimit } from "../../../../../vitest.timeout-budget";
 import { LOCK_STATUS_FILE_ENV } from "../lib";
 import {
   appendTestSpan,
@@ -29,6 +30,15 @@ const tmp = () => {
   return dir;
 };
 
+/**
+ * Whether `pid` still runs. A killed process stays listed as a zombie (state `Z`) until its parent
+ * reaps it, and in a container whose first process never does, that is for good.
+ */
+const isRunning = (pid: number): boolean =>
+  /^[^Z]/.test(
+    spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf-8" }).stdout.trim(),
+  );
+
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -51,6 +61,28 @@ describe("parseJunit", () => {
       classname: null,
       file: null,
     });
+  });
+});
+
+describe("caseLabel", () => {
+  it("caseLabel names the suite of a node test and leaves a test outside a suite alone", () => {
+    const label = (attributes: string) =>
+      caseLabel(parseJunit(report(`<testcase name="deep" ${attributes}/>`))[0]!);
+    const file = "/repo/a.test.mjs";
+
+    expect(label(`classname="other suite" file="${file}"`)).toBe(`${file} > other suite > deep`);
+    // `node --test` joins nested suites with a dot.
+    expect(label(`classname="outer.inner" file="${file}"`)).toBe(`${file} > outer.inner > deep`);
+
+    // `node --test` writes `test` for a test outside a suite.
+    expect(label(`classname="test" file="${file}"`)).toBe(`${file} > deep`);
+    expect(label(`classname="${file}" file="${file}"`)).toBe(`${file} > deep`);
+    expect(label(`classname="" file="${file}"`)).toBe(`${file} > deep`);
+    expect(label(`file="${file}"`)).toBe(`${file} > deep`);
+    expect(label('classname="a.bats"')).toBe("a.bats > deep");
+    expect(label("")).toBe("deep");
+    // A relative path with a class name, as the lint report writes it.
+    expect(label('classname="lint" file="src/edited.ts"')).toBe("src/edited.ts > deep");
   });
 });
 
@@ -1038,5 +1070,80 @@ describe("runTestFile", () => {
       holder: expect.stringContaining("waited 0 s"),
     });
     expect(fs.readFileSync(log, "utf-8")).toContain("waited 0 s");
+  });
+
+  it("terminates timed-out runTestFile process group and maps timeout and load-high waitMs cleanly", () => {
+    const dir = tmp();
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    const childPidFile = path.join(dir, "child.pid");
+    const runner = path.join(bin, "pnpm");
+    fs.writeFileSync(
+      runner,
+      [
+        "#!/bin/sh",
+        // Far longer than the limit below, so only the group stop can end it in time.
+        `node -e 'setTimeout(() => {}, 60000)' &`,
+        `echo $! > "${childPidFile}"`,
+        "wait",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 0 } } }),
+    );
+    const log = path.join(dir, "logs", "timeout.log");
+    const base: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${String(process.env.PATH)}`,
+      BKIT_RUNTIME: "LOCAL",
+    };
+    delete base.CI;
+    delete base[BKIT_LOAD_CHECKED];
+
+    const timed = runTestFile(dir, "tests/slow.test.ts", log, {
+      base,
+      budgetS: 0,
+      // Always spent in full: long enough for a busy machine to start the script and write the pid.
+      timeoutMs: localLimit(1_500),
+    });
+    expect(timed.timedOut).toBe(true);
+    expect(timed.exitCode).toBe(124);
+    const childPid = Number(fs.readFileSync(childPidFile, "utf-8").trim());
+    expect(Number.isFinite(childPid)).toBe(true);
+    // This test's own process is the known hit that shows `ps` works here.
+    expect(isRunning(process.pid)).toBe(true);
+    expect(isRunning(childPid)).toBe(false);
+
+    // High-load wait populates waitMs on lockStatus and lockWaitMs on the return value.
+    const loadDir = tmp();
+    fs.writeFileSync(
+      path.join(loadDir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 0.000001 } } }),
+    );
+    const loadLog = path.join(loadDir, "logs", "load.log");
+    const loadBase: NodeJS.ProcessEnv = {
+      ...process.env,
+      BKIT_RUNTIME: "LOCAL",
+      BKIT_LOCK_WAIT_S: "1",
+    };
+    delete loadBase.CI;
+    delete loadBase[BKIT_LOAD_CHECKED];
+    delete loadBase.LOCAL_STACK_LOCK_WAIT_S;
+
+    const loaded = runTestFile(loadDir, "tests/a.test.ts", loadLog, {
+      base: loadBase,
+      budgetS: 1,
+    });
+    expect(loaded.exitCode).toBe(75);
+    expect(loaded.waitedS).toBeGreaterThanOrEqual(1);
+    const expectedWaitMs = Math.round(loaded.waitedS * 1000);
+    expect(loaded.lockStatus).toMatchObject({
+      lock: "tests",
+      outcome: "load-high",
+      waitMs: expectedWaitMs,
+    });
+    expect(loaded.lockWaitMs).toBe(expectedWaitMs);
   });
 });

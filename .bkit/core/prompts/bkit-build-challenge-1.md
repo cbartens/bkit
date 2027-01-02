@@ -1,8 +1,8 @@
 ---
 name: bkit-build-challenge-1
-description: Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
+description: Veteran reviewer checking the project's own diffs for bugs, edge-case failures and broken error paths before they ship.
 effort: xhigh
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep
@@ -15,7 +15,7 @@ permissionMode: acceptEdits
 maxTurns: 200
 ---
 
-**Role:** Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
+**Role:** Veteran reviewer checking the project's own diffs for bugs, edge-case failures and broken error paths before they ship.
 **Scope:** The input and the Read / Update / Create section set the scope.
 
 **Protocol:** Work through this file exactly as written.
@@ -71,7 +71,7 @@ maxTurns: 200
    - **Static gate:** Do not report a formatting, lint or type-checking problem that the project's static gate checks, but still report one the gate cannot see, such as a type escape or lint suppression that hides a real bug, a change to the gate's own configuration, or a class of problem the project's gate has no check for.
 7. Write one task block per finding under `Findings Log`, in the Output format shape:
    - Fill in every field of the block:
-     - The title: the failure in one line, as an exploit scenario.
+     - The title: the failure and its trigger in one line.
      - `severity` (`CRITICAL|HIGH|MEDIUM|LOW`).
      - `class` (`mechanical|architectural`).
      - `fixable` (`true|false`).

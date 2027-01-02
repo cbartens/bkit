@@ -6,11 +6,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  egressFingerprint,
-  resolveNetworkAllowlist,
-  resolveWidenedNetworkAllowlist,
-} from "./cloud-env.js";
+import { resolveNetworkAllowlist } from "./cloud-env.js";
 import { readBkitVersion } from "./version-file.js";
 import type { WriteSet } from "./write.js";
 
@@ -20,26 +16,9 @@ export const NETWORK_ALLOWLIST_RELPATH = path.join(".bkit", "allowlist.json");
 /** Where the cursor module wrote the allowlist up to 5.2.4 (migrated away). */
 export const RETIRED_NETWORK_ALLOWLIST_RELPATH = path.join(".cursor", "allowlist.json");
 
-/**
- * The allowlist file body: `{ domains, fingerprint, widenedFingerprint }` — `domains` is
- * apex + `*.` wildcard per base, sorted; `fingerprint` is the 8-hex stamp of that list
- * (Claude cloud bootstrap); `widenedFingerprint` is the 8-hex stamp of the exact-hosts
- * plus widened consumer-domains list (Cursor sessionStart hook and Codex Install script).
- */
+/** The allowlist file body: `domains` is apex + `*.` wildcard per base, sorted. */
 export function renderNetworkAllowlist(cwd: string): string {
-  const domains = resolveNetworkAllowlist(cwd);
-  const widened = resolveWidenedNetworkAllowlist(cwd);
-  return (
-    JSON.stringify(
-      {
-        domains,
-        fingerprint: egressFingerprint(domains),
-        widenedFingerprint: egressFingerprint(widened),
-      },
-      null,
-      2,
-    ) + "\n"
-  );
+  return JSON.stringify({ domains: resolveNetworkAllowlist(cwd) }, null, 2) + "\n";
 }
 
 /**

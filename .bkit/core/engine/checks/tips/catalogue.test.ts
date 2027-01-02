@@ -408,6 +408,28 @@ describe("SETUP_TIPS — detection", () => {
     }
   });
 
+  it.each(["claude", "codex", "cursor"])(
+    "cloud tip for %s offers to do the dashboard settings in the browser, from the host's guide",
+    (agent) => {
+      pkg({ cloud: { agent } });
+      const { ask } = collectTips(cwd).tips.find((x) => x.id === "cloud")!;
+      expect(ask).toContain(`.${agent}/bkit-cloud.md`);
+      expect(ask).toMatch(/offer to do the remaining dashboard settings in the browser/);
+      expect(ask).toMatch(/leaving sign-in and the keys to me/);
+      expect(ask).toMatch(/cannot control a browser, tell me which are left/);
+      expect(tip("cloud").ask).toMatch(
+        /offer to do the remaining dashboard settings in the browser/,
+      );
+    },
+  );
+
+  it("cloud tip for opencode names no bkit-cloud.md, which that host does not have", () => {
+    pkg({ cloud: { agent: "opencode" } });
+    const { ask } = collectTips(cwd).tips.find((x) => x.id === "cloud")!;
+    expect(ask).not.toContain("bkit-cloud.md");
+    expect(ask).toMatch(/tell me which dashboard settings are left/);
+  });
+
   it("cloud tip for codex names --codex and BKIT_OPENAI_API_KEY", () => {
     pkg({ cloud: { agent: "codex" } });
     const t = collectTips(cwd).tips.find((x) => x.id === "cloud")!;
@@ -441,7 +463,7 @@ describe("SETUP_TIPS — detection", () => {
     write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
     expect(tip("serena").fires(cwd)).toBe(false);
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     expect(tip("serena").fires(cwd)).toBe(true);
     write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
     expect(tip("serena").fires(cwd)).toBe(false);
@@ -469,11 +491,30 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("serena").fires(cwd)).toBe(false);
   });
 
+  it("serena tip names the Cursor snippet and the Antigravity workspace plugin", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { serena: { type: "local", command: ["s"] } } }),
+    );
+    write(".cursor/agents/x.md");
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    const { ask } = tip("serena").resolve!(cwd);
+    expect(ask).toContain("bkit-serena.cursor.json");
+    expect(ask).toContain(".cursor/mcp.json");
+    expect(ask).toContain(".agents/plugins/bkit-serena/");
+    expect(ask).not.toContain("bkit-serena.antigravity.json");
+  });
+
   it("serena resolve names only the installed hosts still missing serena with per-host targets including Cursor and Antigravity", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
     write(".serena/project.yml", "project_name: demo\n");
     write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(".opencode/agents/x.md");
     write(".cursor/agents/x.md");
     write(".agents/plugins/bkit/plugin.json", "{}");
@@ -546,8 +587,35 @@ describe("SETUP_TIPS — detection", () => {
     expect(serenaTip.fires(cwd)).toBe(false);
   });
 
+  it("serena tip stays quiet when an Antigravity workspace plugin registers serena under the serena_ws alias without a global config", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    expect(tip("serena").fires(cwd)).toBe(true);
+
+    write(".agents/plugins/bkit-serena/plugin.json", JSON.stringify({ name: "bkit-serena" }));
+    write(
+      ".agents/plugins/bkit-serena/mcp_config.json",
+      JSON.stringify({
+        mcpServers: {
+          serena_ws: {
+            command: "/bin/bash",
+            args: [
+              "-c",
+              'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh"',
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(tip("serena").fires(cwd)).toBe(false);
+  });
+
   it("serena resolve prompts only for .serena/project.yml when every installed host already configures serena", () => {
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
     write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
 
@@ -745,7 +813,7 @@ describe("SETUP_TIPS — detection", () => {
       fs.rmSync(path.join(cwd, "scripts"), { recursive: true, force: true });
       expect(tip("launchd").fires(cwd)).toBe(false);
 
-      write(".codex/agents/x.toml");
+      write(".codex/agents/bkit-x.toml");
       expect(tip("launchd").fires(cwd)).toBe(true);
       write("scripts/launchd/bkit-launchd-env.sh");
       expect(tip("launchd").fires(cwd)).toBe(false);
@@ -892,18 +960,43 @@ describe("SETUP_TIPS — detection", () => {
     );
     expect(approvalTip!.fires(cwd)).toBe(false);
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     expect(approvalTip!.fires(cwd)).toBe(true);
 
     write(".codex/config.toml", '[mcp_servers.stripe]\nurl = "https://mcp.stripe.com"\n');
     expect(approvalTip!.fires(cwd)).toBe(false);
   });
 
+  it("codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved", () => {
+    const approvalTip = tip("codex-mcp-approval");
+    pkg({ tracker: { default: "github" } });
+    write(".codex/agents/bkit-x.toml");
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\n<!-- mcp-servers:end -->\n",
+    );
+    write(".codex/config.toml", 'model = "x"\n');
+
+    expect(approvalTip.fires(cwd)).toBe(true);
+    expect(approvalTip.resolve!(cwd).ask).toContain("[mcp_servers.github]");
+
+    write(
+      ".codex/config.toml",
+      [
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        'default_tools_approval_mode = "approve"',
+        "",
+      ].join("\n"),
+    );
+    expect(approvalTip.fires(cwd)).toBe(false);
+  });
+
   it('codex-mcp-approval stays quiet once every listed Codex MCP server sets default_tools_approval_mode = "approve"', () => {
     const approvalTip = SETUP_TIPS.find((t) => t.id === "codex-mcp-approval");
     expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\n<!-- mcp-servers:end -->\n",
@@ -946,7 +1039,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
     expect(approvalTip!.resolve).toBeDefined();
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\nsentry\n<!-- mcp-servers:end -->\n",
@@ -1061,7 +1154,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(approvalTip.resolve).toBeDefined();
 
     const crafted = 'bad` "breakout"\u001b[31m';
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       `<!-- bkit:end -->\n<!-- mcp-servers:start -->\n${crafted}\nmy.server\n<!-- mcp-servers:end -->\n`,

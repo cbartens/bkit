@@ -2,26 +2,31 @@
 
 ## Technologies Identified
 
-- Markdown agent prompts, workflows and plan templates (shared rule text)
-- TypeScript (engine and instruction-sync tool)
-- Vitest (unit and integration tests)
-- Node.js and pnpm (build and sync commands)
-- JSON Lines ledgers
+- TypeScript (`.bkit/core/engine/commands/workflow/*.ts`, `.bkit/core/engine/audits/workflows/*.ts`)
+- Node.js / ESM & `tsx` (`node dist/cli.js`, `pnpm tsx .bkit/core/engine/cli.ts upgrade`)
+- Vitest (unit and integration tests: `plans.test.ts`, `decisions.test.ts`, `sensitive-files.test.ts`, `workflows.integration.test.ts`)
+- pnpm (`pnpm build`, `pnpm instructions:sync`, `pnpm bkit:*`)
+- Vale prose linting (`pnpm bkit:lint:prose` on edited workflow, prompt, and doc Markdown files)
 
 ## Already Installed
 
-- `.agents/skills/typescript-advanced-types`
-- `.agents/skills/vitest`
-- `.agents/skills/bash-scripting`
-- `.agents/skills/test-driven-development`
-- `.agents/skills/verification-before-completion`
-- `.agents/skills/systematic-debugging`
-- `.agents/skills/writing-skills`
+- `.agents/skills/typescript-advanced-types/`
+- `.agents/skills/node/`
+- `.agents/skills/vitest/`
+- `.agents/skills/pnpm/`
+- `.agents/skills/fix/` (Vale lint-fix skill)
+- `.agents/skills/setup/` (Vale setup skill)
+- `.agents/skills/test-driven-development/`
+- `.agents/skills/verification-before-completion/`
 
 ## Newly Installed
 
-None
+None.
+
+## Skills by Group
+
+- Group 1: `.agents/skills/typescript-advanced-types/SKILL.md`, `.agents/skills/node/SKILL.md`, `.agents/skills/vitest/SKILL.md`, `.agents/skills/pnpm/SKILL.md`, `.agents/skills/fix/SKILL.md`, `.agents/skills/test-driven-development/SKILL.md`, `.agents/skills/verification-before-completion/SKILL.md`
 
 ## Not Found
 
-None. Every technology is covered by an installed skill or needs none (Markdown, JSON Lines, Node and pnpm are project tooling that no skill search was needed for). No `npx skills find` search was run, as no gap existed.
+None.

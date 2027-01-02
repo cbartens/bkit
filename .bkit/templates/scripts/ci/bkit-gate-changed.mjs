@@ -65,6 +65,7 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -392,6 +393,44 @@ function run(stage, cmd, args, env = process.env) {
   return res.status ?? 1;
 }
 
+/** The modification time of each JUnit report under `reportDir` that holds a failing case. */
+function failingReports(reportDir) {
+  const found = new Map();
+  if (!reportDir || !fs.existsSync(reportDir)) return found;
+  for (const name of fs.readdirSync(reportDir, { recursive: true })) {
+    if (!name.endsWith(".xml")) continue;
+    const file = path.join(reportDir, name);
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    if (stat?.isFile() && /<(?:failure|error)\b/.test(fs.readFileSync(file, "utf-8")))
+      found.set(file, stat.mtimeNs);
+  }
+  return found;
+}
+
+/**
+ * Returns `stage(name, code)`, called right after each stage runs: a non-zero code adds `name` to
+ * `failed` and, when the stage wrote no failing case into `reportDir`, writes one that names it.
+ * A stage you add therefore reports its failure by going through `stage`.
+ */
+function stageRecorder(reportDir, failed) {
+  let seen = failingReports(reportDir);
+  return (name, code) => {
+    if (code !== 0) {
+      failed.push(name);
+      const reported = [...failingReports(reportDir)].some(
+        ([file, time]) => seen.get(file) !== time,
+      );
+      if (!reported)
+        writeStaticJunit(
+          reportDir,
+          `stage-${name.replace(/[^\w.-]/g, "-")}`,
+          buildStaticJunitXml(name, [], { exitCode: code }),
+        );
+    }
+    seen = failingReports(reportDir);
+  };
+}
+
 /**
  * Run a static stage (lint, format, typecheck) and emit per-file JUnit XML into `$BKIT_TEST_REPORT_DIR`
  * when set, labelling every failing file with its rule(s) and scope-entry reason.
@@ -473,13 +512,82 @@ function testsNaming(changed) {
   const res = spawnSync(
     "git",
     ["grep", "-l", "-F", "--untracked", ...needles.flatMap((n) => ["-e", n]), "--", ...TEST_GLOBS],
-    { cwd: ROOT, encoding: "utf-8" },
+    { cwd: ROOT, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
   );
-  if (res.status !== 0 && res.status !== 1) {
-    console.error(`[bkit:gate:changed] named: git grep failed — ${res.stderr.trim()}`);
+  if (res.error || (res.status !== 0 && res.status !== 1)) {
+    const cause = res.stderr?.trim() || res.error?.message;
+    console.error(`[bkit:gate:changed] named: git grep failed — ${cause}`);
     return null;
   }
   return res.stdout.split("\n").filter((f) => f !== "" && fs.existsSync(path.join(ROOT, f)));
+}
+
+/**
+ * Repo-relative test files the Vitest JSON report at `report` shows only as passed, each with its
+ * number of passed entries (one per project that ran it). A missing or unreadable report shows
+ * none, so `named` runs every file.
+ */
+function passedTestFiles(report) {
+  const none = (why) => {
+    console.error(`[bkit:gate:changed] related: ${why}, so named leaves no file out`);
+    return new Map();
+  };
+  if (!fs.existsSync(report)) return none("no JSON report");
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(report, "utf-8"));
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return none(`unreadable JSON report (${err.message})`);
+  }
+  if (!Array.isArray(parsed?.testResults)) return none("the JSON report lists no files");
+  const passed = countFiles(
+    parsed.testResults.filter((result) => result?.status === "passed").map((result) => result.name),
+  );
+  for (const result of parsed.testResults)
+    if (result?.status !== "passed") passed.delete(normalizeRelPath(result?.name));
+  return passed;
+}
+
+/** How often each file occurs in `names`, keyed by repo-relative path. */
+function countFiles(names) {
+  const counts = new Map();
+  for (const name of names) {
+    const file = normalizeRelPath(name);
+    counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The files of `passed` among `tests` that every project including them passed: the report holds at
+ * least as many passed entries as `vitest list` prints. Without a readable list, none.
+ */
+function passedInEveryProject(tests, passed) {
+  const candidates = tests.filter((f) => passed.has(f));
+  if (candidates.length === 0) return new Set();
+  // `--json` stays last: Vitest reads a path after it as the file to write the list to.
+  const res = spawnSync(bin("vitest"), ["list", "--filesOnly", ...candidates, "--json"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  let listed;
+  if (res.status === 0) {
+    try {
+      listed = JSON.parse(res.stdout);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+    }
+  }
+  if (!Array.isArray(listed)) {
+    console.error(
+      "[bkit:gate:changed] related: vitest list failed or is unreadable, so named leaves no file out",
+    );
+    return new Set();
+  }
+  const included = countFiles(listed.map((entry) => entry?.file));
+  return new Set(candidates.filter((f) => passed.get(f) >= included.get(f)));
 }
 
 function runCli() {
@@ -491,6 +599,8 @@ function runCli() {
     ? [`--maxWorkers=${process.env.BKIT_TEST_WORKERS}`]
     : [];
   const reportDir = process.env.BKIT_TEST_REPORT_DIR || "";
+  // Added only with a report folder. `--reporter` replaces the configured reporters, so a repo whose
+  // Vitest config names other reporters names them here too.
   const junitArgs = (label) =>
     reportDir
       ? [
@@ -501,9 +611,7 @@ function runCli() {
       : [];
 
   const failed = [];
-  const stage = (name, code) => {
-    if (code !== 0) failed.push(name);
-  };
+  const stage = stageRecorder(reportDir, failed);
 
   // ---------------------------------------------------------------------------
   // 2. Test batches (one invocation per runner and package, never per file)
@@ -511,23 +619,31 @@ function runCli() {
   if (widensToFullUnit) {
     stage("unit", run("unit", bin("vitest"), ["run", ...workerArgs, ...junitArgs("vitest-unit")]));
   } else {
-    stage(
+    // With a report folder, `related` also writes the JSON report that says which files passed.
+    const report = reportDir
+      ? path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-related-")), "related.json")
+      : null;
+    const code = run("related", bin("vitest"), [
       "related",
-      run("related", bin("vitest"), [
-        "related",
-        "--run",
-        "--passWithNoTests",
-        ...workerArgs,
-        ...junitArgs("vitest-related"),
-        ...files,
-      ]),
-    );
+      "--run",
+      "--passWithNoTests",
+      ...workerArgs,
+      ...junitArgs("vitest-related"),
+      ...(report ? ["--reporter=json", `--outputFile.json=${report}`] : []),
+      ...files,
+    ]);
+    // Without a report folder, or after a failed run, `named` leaves no file out.
+    const passed = report && code === 0 ? passedTestFiles(report) : new Map();
+    if (report) fs.rmSync(path.dirname(report), { recursive: true, force: true });
+    stage("related", code);
 
     const isTest = (f) => TEST_GLOBS.some((g) => f.endsWith(g.slice(1)));
     const named = testsNaming(files);
     if (named === null) stage("named", 1);
     else {
-      const tests = [...new Set([...named, ...files.filter(isTest)])].sort();
+      const all = [...new Set([...named, ...files.filter(isTest)])].sort();
+      const done = passedInEveryProject(all, passed);
+      const tests = all.filter((f) => !done.has(f));
       if (tests.length > 0) {
         stage(
           "named",
@@ -629,6 +745,9 @@ function runCli() {
   console.log("\n[bkit:gate:changed] every stage passed");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   runCli();
 }

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCommand } from "../lib";
 import { EXIT_BASE_MAIN, EXIT_BASE_NOT_DEV, prBody, prMarker, prsCommand } from "./prs";
@@ -950,6 +950,167 @@ describe("bkit prs merge ship retry", () => {
     expect(["integrate", "revalidate"]).not.toContain(wrongScope.json?.route);
     expect(wrongScope.err).toMatch(/scope|repository|ownerRepo/i);
     expect(gh.calls()).toEqual([]);
+  });
+});
+
+describe("bkit prs merge ship retry next route", () => {
+  const pinned = "a".repeat(40);
+  const moved = "b".repeat(40);
+  beforeEach(() => {
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const open = (extra: Record<string, unknown> = {}) =>
+    pr({ headRefOid: pinned, mergeable: "MERGEABLE", ...extra });
+  /** The PR reads as `open`, then as `after` once the merge ran; `refused` fails the merge. */
+  function attempt(after: Record<string, unknown>, refused = true) {
+    for (const file of ["view-exit", "merge-exit", "view-after.json"]) {
+      fs.rmSync(path.join(fake, file), { force: true });
+    }
+    gh.view(open());
+    gh.viewAfterMerge(open(after));
+    if (refused) gh.exit("merge", 1);
+  }
+  const revalidating = { headRefOid: moved };
+  const integrating = { mergeable: "CONFLICTING" };
+
+  const row = (type: string, extra: Record<string, unknown> = {}) => ({
+    type,
+    workflow: "ship",
+    at: "2026-10-02T00:10:00Z",
+    ...extra,
+  });
+  const mergeRow = row("step-done", {
+    step: "ship-merge-pr",
+    status: "DONE",
+    parentSha: "p",
+    artifacts: [],
+  });
+  const refusalRow = row("ship-gate-refusal", { exitCode: 10 });
+  const grantRow = row("allowance-granted", { point: "ship.merge" });
+  /** A ship status log: an earlier run's arrivals, then this run with its frozen limit and rows. */
+  function mergeLog(max: number, rows: object[] = [], ask = true) {
+    const all = [
+      row("workflow-started", { at: "2026-10-01T00:00:00Z" }),
+      { ...mergeRow, at: "2026-10-01T00:10:00Z" },
+      { ...refusalRow, at: "2026-10-01T00:20:00Z" },
+      row("workflow-started", {
+        at: "2026-10-02T00:00:00Z",
+        limits: { "ship.merge": { ask, max } },
+      }),
+      ...rows,
+    ];
+    return statusLog(all);
+  }
+  const shipMerge = (file: string, ...extra: string[]) =>
+    run(repo(), [
+      "prs",
+      "merge",
+      "--number=7",
+      `--match-head=${pinned}`,
+      "--subject=feat(12-x): ship",
+      "--expect-merged",
+      "--ship-retry",
+      `--file=${file}`,
+      ...extra,
+    ]);
+
+  it("prs merge --ship-retry --file emits next and limitNext for merged, revalidate, integrate, ask, and failure", async () => {
+    const merged = { next: "merged", nextStep: null, limitNext: null };
+    attempt({ state: "MERGED", mergeCommit: { oid: "s" } }, false);
+    let r = await shipMerge(mergeLog(3));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject(merged);
+    // A used-up limit never turns a landed merge into a question, whatever the exit code.
+    attempt({ state: "MERGED", baseRefName: "main", mergeCommit: { oid: "s" } }, false);
+    r = await shipMerge(mergeLog(0, [refusalRow]));
+    expect(r.code).toBe(EXIT_BASE_NOT_DEV);
+    expect(r.json).toMatchObject(merged);
+
+    const within = { nextStep: null, limitNext: null, mergeRounds: 1, mergeMax: 3, mergeAsk: true };
+    for (const [code, after, next] of [
+      [9, revalidating, "step-9"],
+      [10, integrating, "step-3"],
+    ] as const) {
+      attempt(after);
+      r = await shipMerge(mergeLog(3));
+      expect(r.code, r.err).toBe(code);
+      expect(r.json).toMatchObject({ next, ...within });
+
+      for (const ask of [true, false]) {
+        attempt(after);
+        r = await shipMerge(mergeLog(1, [refusalRow], ask));
+        expect(r.code, r.err).toBe(code);
+        expect(r.json).toMatchObject({
+          next: "ask",
+          limitNext: next,
+          nextStep: null,
+          mergeRounds: 2,
+          mergeMax: 1,
+          mergeAsk: ask,
+        });
+      }
+    }
+
+    attempt({});
+    r = await shipMerge(mergeLog(3));
+    expect(r.code, r.err).toBe(7);
+    expect(r.json).toMatchObject({ route: "stop", next: "failure", nextStep: null });
+  });
+
+  it("prs merge --ship-retry counts the pending attempt and allowance-granted rows against ship.merge", async () => {
+    for (const [after, next] of [
+      [revalidating, "step-9"],
+      [integrating, "step-3"],
+    ] as const) {
+      attempt(after);
+      let r = await shipMerge(mergeLog(2, [mergeRow]));
+      expect(r.json).toMatchObject({ next, mergeRounds: 2, mergeMax: 2 });
+
+      attempt(after);
+      r = await shipMerge(mergeLog(2, [mergeRow, refusalRow]));
+      expect(r.json).toMatchObject({ next: "ask", limitNext: next, mergeRounds: 3, mergeMax: 2 });
+
+      attempt(after);
+      r = await shipMerge(mergeLog(2, [mergeRow, refusalRow, grantRow]));
+      expect(r.json).toMatchObject({ next, limitNext: null, mergeRounds: 3, mergeMax: 4 });
+    }
+  });
+
+  it("prs merge --ship-retry prints reconcileRequired and gate-refusal on revalidate, and next null on exit 80", async () => {
+    const reconcile = { reconcileRequired: true, revalidateReason: "gate-refusal" };
+    attempt(revalidating);
+    let r = await shipMerge(mergeLog(3));
+    expect(r.json).toMatchObject({ next: "step-9", ...reconcile });
+    attempt(revalidating);
+    r = await shipMerge(mergeLog(1, [refusalRow]));
+    expect(r.json).toMatchObject({ next: "ask", limitNext: "step-9", ...reconcile });
+
+    const unavailable = async (result: ReturnType<typeof run>) => {
+      const got = await result;
+      expect(got.code, got.err).toBe(80);
+      expect(got.json).toMatchObject({ next: null });
+    };
+    attempt({});
+    gh.exit("view", 4);
+    await unavailable(shipMerge(mergeLog(3)));
+    // Without --subject the title lookup returns before any merge is tried.
+    await unavailable(
+      run(repo(), [
+        "prs",
+        "merge",
+        "--number=7",
+        `--match-head=${pinned}`,
+        "--ship-retry",
+        `--file=${mergeLog(3)}`,
+      ]),
+    );
+    attempt({});
+    gh.exit("merge", 4);
+    await unavailable(shipMerge(mergeLog(3)));
   });
 });
 

@@ -275,8 +275,8 @@ describe("runStatus — read-only host/provider status", () => {
 
   it("runStatus summarizes codex agent model pins from toml", () => {
     const dir = path.join(cwd, ".codex", "agents");
-    writeTomlAgent("bkit-a.toml", "gpt-6.1-sol");
-    writeTomlAgent("bkit-b.toml", "gpt-6.1-sol");
+    writeTomlAgent("bkit-a.toml", "gpt-6.2-sol");
+    writeTomlAgent("bkit-b.toml", "gpt-6.2-sol");
     writeTomlAgent("bkit-c.toml", "gpt-6.1-mini");
     // Only the `developer_instructions` text names a model here: no pin to count.
     writeTomlAgent("bkit-d.toml", null);
@@ -285,7 +285,7 @@ describe("runStatus — read-only host/provider status", () => {
     runStatus(cwd, "[bkit]");
     const o = out();
     expect(o).toContain(
-      "codex:   INSTALLED  (provider: openai / models: gpt-6.1-sol (2 agents), gpt-6.1-mini (1 agent))",
+      "codex:   INSTALLED  (provider: openai / models: gpt-6.2-sol (2 agents), gpt-6.1-mini (1 agent))",
     );
     expect(o).not.toContain("ignored-model");
     expect(o).not.toContain("md-ignored");
@@ -330,6 +330,53 @@ describe("readOpencodeModelPins / formatOpencodeModelPins", () => {
 
   it("returns [] when .opencode/agents/ is absent", () => {
     expect(readOpencodeModelPins(path.join(os.tmpdir(), "bkit-no-such-dir-xyz"))).toEqual([]);
+  });
+});
+
+describe("runDoctor — .bkit/.env keys", () => {
+  let originalCwd: string;
+  let cwd: string;
+  let logSpy: MockInstance<typeof console.log>;
+
+  beforeEach(() => {
+    originalCwd = process.cwd();
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-doctor-env-"));
+    process.chdir(cwd);
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "test-pkg" }), "utf-8");
+    fs.mkdirSync(path.join(cwd, ".bkit"));
+    logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    execFileSync.mockImplementation(() => {
+      throw new Error("gh unavailable");
+    });
+    spawnSync.mockReturnValue({ status: 1, stdout: "", stderr: "" });
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    process.chdir(originalCwd);
+    fs.rmSync(cwd, { recursive: true, force: true });
+    execSync.mockReset();
+    execFileSync.mockReset();
+    spawnSync.mockReset();
+  });
+
+  const doctorOutput = async (env: string): Promise<string> => {
+    fs.writeFileSync(path.join(cwd, ".bkit", ".env"), env, "utf-8");
+    await runDoctor(new Set(), null);
+    return logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+  };
+
+  it("names a key whose quote never closes, never its value", async () => {
+    const out = await doctorOutput('BKIT_TEST_OPEN="s3cret\n');
+    expect(out).toMatch(/quote[^\n]*BKIT_TEST_OPEN/);
+    expect(out).not.toContain("s3cret");
+    expect(out).not.toContain("GUI-isolation");
+  });
+
+  it("does not count a comment in place of a value as a set key", async () => {
+    const out = await doctorOutput("BKIT_TEST_BLANK= # fill in\nBKIT_TEST_SET=x # note\n");
+    expect(out).toContain("BKIT_TEST_SET");
+    expect(out).not.toContain("BKIT_TEST_BLANK");
   });
 });
 
@@ -465,7 +512,7 @@ describe("runDoctor — antigravity host diagnostics", () => {
 
     logSpy.mockClear();
     fs.unlinkSync(path.join(cwd, ".codex", "hooks.json"));
-    fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), 'model = "gpt-6.1-sol"\n', "utf-8");
+    fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), 'model = "gpt-6.2-sol"\n', "utf-8");
     mockWhich({});
     await expect(runDoctor(new Set(), null)).resolves.toBeUndefined();
     const configOnlyOut = out();

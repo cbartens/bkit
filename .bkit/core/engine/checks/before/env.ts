@@ -26,7 +26,7 @@ const TRACKER_TOKENS: Partial<Record<IssueTracker, { key: string; description: s
 };
 
 /** The token names `tracker` needs, `BKIT_GH_TOKEN` first. */
-function tokenKeys(tracker: IssueTracker): string[] {
+export function tokenKeys(tracker: IssueTracker): string[] {
   const own = TRACKER_TOKENS[tracker];
   return own ? ["BKIT_GH_TOKEN", own.key] : ["BKIT_GH_TOKEN"];
 }

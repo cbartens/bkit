@@ -8,10 +8,282 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import type { Step } from "../../ledgers/status";
-import { continuedByOwner, formatEscalateOwnerQuestion, loopProgress, loopTrend } from "./counters";
+import {
+  continuedByOwner,
+  formatEscalateOwnerQuestion,
+  loopProgress,
+  loopTrend,
+  routeShipMergeAttempt,
+} from "./counters";
 import { ASK_POINTS } from "../../shared/settings";
+import { sourceChangedSinceVerify } from "./open-decision";
 
 const dirs: string[] = [];
+async function planProgressMatrix(holistic: boolean) {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-plan-progress-")));
+  dirs.push(cwd);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  const logs = path.join(cwd, "docs/plans/202610/logs/1-x");
+  fs.mkdirSync(logs, { recursive: true });
+  const plan = path.join(cwd, "docs/plans/202610/1-x-plan.md");
+  const original = "# Plan\n- [ ] **TASK 1:** Fix\n  - **DONE WHEN:** old criterion\n";
+  fs.writeFileSync(plan, original);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const first = git("rev-parse", "HEAD");
+  const check = holistic ? "build-plan-verify-holistic" : "build-plan-verify";
+  const fix = holistic ? "build-plan-gaps-remediate-holistic" : "build-plan-gaps-remediate";
+  const file = path.join(logs, "status.jsonl");
+  for (const [kind, count, trend] of [
+    ["substantive", 2, "closing"],
+    ["same", 5, "stuck"],
+    ["higher", 7, "worse"],
+    ["tick", 2, "stuck"],
+    ["other", 2, "stuck"],
+    ["latest", 2, "stuck"],
+    ["unknown", 2, "closing"],
+    ["scope", 2, "unknown"],
+  ] as const) {
+    git("checkout", first, "--", "docs/plans/202610/1-x-plan.md");
+    fs.writeFileSync(
+      plan,
+      kind === "tick"
+        ? original.replace("[ ]", "[x]")
+        : kind === "other"
+          ? original
+          : original.replace("old criterion", `criterion ${kind}`),
+    );
+    if (kind === "other")
+      fs.writeFileSync(path.join(cwd, "docs/plans/202610/2-other-plan.md"), "other fix\n");
+    git("add", "docs/plans/202610");
+    git("commit", "-qm", kind, "--allow-empty");
+    const last = git("rev-parse", "HEAD");
+    const rows = [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", check, "2026-10-01T00:01:00Z", {
+        failures: 5,
+        parentSha: kind === "unknown" ? "abcdefabcdef" : first,
+        group: holistic ? undefined : 1,
+        scope: kind === "scope" ? "other" : "same",
+        attempt: 1,
+      }),
+      done("build", check, "2026-10-01T00:02:00Z", {
+        failures: count,
+        parentSha: last,
+        group: holistic ? undefined : 1,
+        scope: "same",
+        attempt: 2,
+      }),
+    ];
+    if (kind === "latest")
+      rows.push(
+        done("build", check, "2026-10-01T00:03:00Z", {
+          failures: count,
+          parentSha: last,
+          group: holistic ? undefined : 1,
+          scope: "same",
+          attempt: 3,
+        }),
+      );
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    git("add", "docs/plans/202610/logs/1-x/status.jsonl");
+    git("commit", "-qm", `record ${kind} verification`);
+    const direct = loopProgress(file, cwd, "build", check, fix, holistic ? undefined : 1);
+    expect(direct.trend, kind).toBe(trend);
+    expect(direct.codeChanged, kind).toBe(
+      kind === "unknown" || kind === "scope" ? null : kind === "substantive",
+    );
+    expect(sourceChangedSinceVerify(file, cwd, holistic ? null : 1), kind).toBe(false);
+    const testRows = rows.map((row) => ({ ...row, step: "build-run-tests" }));
+    const testFile = path.join(logs, "tests-status.jsonl");
+    fs.writeFileSync(testFile, testRows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    expect(
+      loopProgress(
+        testFile,
+        cwd,
+        "build",
+        "build-run-tests",
+        "build-plan-tasks",
+        holistic ? undefined : 1,
+      ).codeChanged,
+      kind,
+    ).toBe(kind === "unknown" || kind === "scope" ? null : false);
+    const group = holistic ? [] : ["--group=1"];
+    const progress = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${file}`,
+        "--workflow=build",
+        `--check=${check}`,
+        `--fix=${fix}`,
+        ...group,
+      ],
+      cwd,
+    );
+    expect(progress.code, progress.err).toBe(0);
+    expect(progress.json.trend, kind).toBe(trend);
+    fs.writeFileSync(
+      path.join(logs, "decision.md"),
+      `Question: ${holistic ? "HOLISTIC" : "VERIFY"}_GAPS\nFrom: ${holistic ? "holistic" : "verify"}\nGroup: 1\n`,
+    );
+    const decision = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${path.join(logs, "decision.md")}`,
+        `--file=${file}`,
+        `--loop=${holistic ? "holistic" : "verify"}`,
+        "--attempt=2",
+        "--max=2",
+        ...group,
+      ],
+      cwd,
+    );
+    expect(decision.code, decision.err).toBe(0);
+    const countRows = fs
+      .readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      countRows.filter((row) => row.type === "decision-counts").at(-1).loop.progress.trend,
+      kind,
+    ).toBe(trend);
+    expect(decision.json.show.join("\n"), kind).toContain(`Trend: ${trend}`);
+  }
+}
+
+it("loopProgress reports trend closing when a plan-only fix reduces verify failures", async () => {
+  await expect(planProgressMatrix(false)).resolves.toBeUndefined();
+});
+
+it("loopProgress counts only substantive current-plan fixes for holistic progress", async () => {
+  await expect(planProgressMatrix(true)).resolves.toBeUndefined();
+});
+
+it("loopProgress counts substantive current-plan fixes in a nested subdirectory checkout", async () => {
+  const repoRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sub-plan-")));
+  dirs.push(repoRoot);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  const subCwd = path.join(repoRoot, "packages/app");
+  const logs = path.join(subCwd, "docs/plans/202610/logs/1-x");
+  fs.mkdirSync(logs, { recursive: true });
+  const plan = path.join(subCwd, "docs/plans/202610/1-x-plan.md");
+  const original = "# Plan\n- [ ] **TASK 1:** Fix\n  - **DONE WHEN:** old criterion\n";
+  fs.writeFileSync(plan, original);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const first = git("rev-parse", "HEAD");
+
+  fs.writeFileSync(plan, original.replace("old criterion", "updated criterion"));
+  git("add", "-A");
+  git("commit", "-qm", "substantive plan fix");
+  const last = git("rev-parse", "HEAD");
+
+  const file = path.join(logs, "status.jsonl");
+  const rows = [
+    started("build", "2026-10-01T00:00:00Z"),
+    done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+      failures: 5,
+      parentSha: first,
+      group: 1,
+      scope: "same",
+      attempt: 1,
+    }),
+    done("build", "build-plan-verify", "2026-10-01T00:02:00Z", {
+      failures: 2,
+      parentSha: last,
+      group: 1,
+      scope: "same",
+      attempt: 2,
+    }),
+  ];
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-qm", "record verify rounds");
+
+  const direct = loopProgress(
+    file,
+    subCwd,
+    "build",
+    "build-plan-verify",
+    "build-plan-gaps-remediate",
+    1,
+  );
+  expect(direct.codeChanged).toBe(true);
+  expect(direct.trend).toBe("closing");
+
+  const progress = await run(
+    [
+      "counters",
+      "progress",
+      `--file=${file}`,
+      "--workflow=build",
+      "--check=build-plan-verify",
+      "--fix=build-plan-gaps-remediate",
+      "--group=1",
+    ],
+    subCwd,
+  );
+  expect(progress.code, progress.err).toBe(0);
+  expect(progress.json.codeChanged).toBe(true);
+  expect(progress.json.trend).toBe("closing");
+
+  // Tick-only control in the same nested subdirectory checkout stays stuck.
+  git("checkout", first, "--", "packages/app/docs/plans/202610/1-x-plan.md");
+  fs.writeFileSync(plan, original.replace("[ ]", "[x]"));
+  git("add", "-A");
+  git("commit", "-qm", "tick only");
+  const tickSha = git("rev-parse", "HEAD");
+  const tickRows = [
+    started("build", "2026-10-01T00:00:00Z"),
+    done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+      failures: 5,
+      parentSha: first,
+      group: 1,
+      scope: "same",
+      attempt: 1,
+    }),
+    done("build", "build-plan-verify", "2026-10-01T00:02:00Z", {
+      failures: 2,
+      parentSha: tickSha,
+      group: 1,
+      scope: "same",
+      attempt: 2,
+    }),
+  ];
+  fs.writeFileSync(file, tickRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-qm", "record tick-only verify rounds");
+
+  const tickDirect = loopProgress(
+    file,
+    subCwd,
+    "build",
+    "build-plan-verify",
+    "build-plan-gaps-remediate",
+    1,
+  );
+  expect(tickDirect.codeChanged).toBe(false);
+  expect(tickDirect.trend).toBe("stuck");
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -71,6 +343,787 @@ const derive = (file: string, step: string, position: string, ...extra: string[]
     `--position=${position}`,
     ...extra,
   ]);
+
+const tierLoops = [
+  {
+    loop: "verify",
+    workflow: "build",
+    check: "build-plan-verify",
+    fix: "build-plan-gaps-remediate",
+    tierStep: "build-plan-gaps-remediate",
+    roundStep: "build-plan-gaps-remediate",
+    agent: "bkit-build-plan-gaps-remediate",
+    gate: "build-group-gate",
+    group: 1,
+  },
+  {
+    loop: "holistic",
+    workflow: "build",
+    check: "build-plan-verify-holistic",
+    fix: "build-plan-gaps-remediate-holistic",
+    tierStep: "build-plan-gaps-remediate-holistic",
+    roundStep: "build-plan-gaps-remediate-holistic",
+    agent: "bkit-build-plan-gaps-remediate",
+    gate: "build-holistic-gate",
+  },
+  {
+    loop: "tests",
+    workflow: "build",
+    check: "build-run-tests",
+    fix: "build-failure-diagnose",
+    tierStep: "build-failure-diagnose",
+    roundStep: "build-failure-remediate",
+    agent: "bkit-debug-failure-diagnose",
+  },
+  {
+    loop: "fix",
+    workflow: "debug",
+    check: "debug-run-tests",
+    fix: "debug-failure-remediate",
+    tierStep: "debug-failure-diagnose",
+    roundStep: "debug-failure-remediate",
+    agent: "bkit-debug-failure-diagnose",
+  },
+] as const;
+
+function tierFixture(item: (typeof tierLoops)[number], max = 3) {
+  const cwd = pkgDir({});
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    if (result.status !== 0 || result.error)
+      throw new Error(result.error?.message ?? result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  git("config", "user.name", "test");
+  git("config", "user.email", "test@example.invalid");
+  let tick = 0;
+  const at = () => new Date(Date.UTC(2026, 11, 1, 0, 0, tick++)).toISOString();
+  const point = `${item.workflow}.${item.loop}`;
+  const rows: object[] = [
+    { ...started(item.workflow, at()), limits: { [point]: { ask: true, max } } },
+  ];
+  const file = path.join(cwd, "status.jsonl");
+  const group = "group" in item ? { group: item.group } : {};
+  const testStep =
+    "gate" in item ? `${item.gate}${"group" in item ? `-${item.group}` : ""}` : item.check;
+  let attempt = 0;
+  const save = () =>
+    fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const check = (failures: number | undefined, names?: string[], scope = "unit") => {
+    attempt++;
+    fs.writeFileSync(path.join(cwd, "source.ts"), `export const round = ${attempt};\n`);
+    git("add", "source.ts");
+    git("commit", "-qm", `round ${attempt}`);
+    rows.push({
+      type: "test-run",
+      workflow: item.workflow,
+      step: testStep,
+      at: at(),
+      attempt,
+      run: 1,
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: failures ?? null,
+      scope,
+      log: "fixture.log",
+      failedTests: names ?? [`round-${attempt}`],
+    });
+    rows.push(
+      done(item.workflow, item.check, at(), {
+        attempt,
+        ...group,
+        failures: "gate" in item && failures !== undefined ? 0 : failures,
+        scope,
+        parentSha: git("rev-parse", "HEAD"),
+        verdict: "CONCERNS",
+      }),
+    );
+    save();
+  };
+  const fixed = (tier: "normal" | "raised") => {
+    rows.push(done(item.workflow, item.tierStep, at(), { attempt, ...group, tier }));
+    if (item.roundStep !== item.tierStep)
+      rows.push(done(item.workflow, item.roundStep, at(), { attempt, ...group }));
+    save();
+  };
+  const progress = () =>
+    run(
+      [
+        "counters",
+        "progress",
+        `--file=${file}`,
+        `--workflow=${item.workflow}`,
+        `--loop=${item.loop}`,
+        ...("gate" in item ? [`--gate=${item.gate}`] : []),
+        ...("group" in item ? [`--group=${item.group}`] : []),
+      ],
+      cwd,
+    );
+  const restart = () => {
+    rows.push(finished(item.workflow, at()), {
+      ...started(item.workflow, at()),
+      limits: { [point]: { ask: true, max } },
+    });
+    attempt = 0;
+    save();
+  };
+  return { cwd, file, rows, at, save, check, fixed, progress, point, group, testStep, restart };
+}
+
+describe("fix-loop tier selection", () => {
+  it("counters progress sums build-group-gate failures with loop verify and preserves legacy check/fix including build-failure-remediate", async () => {
+    const verify = tierFixture(tierLoops[0]);
+    verify.check(3);
+    Object.assign(verify.rows.at(-1)!, { failures: 1 });
+    verify.fixed("normal");
+    verify.check(2);
+    Object.assign(verify.rows.at(-1)!, { failures: 2 });
+    verify.save();
+    const loop = await verify.progress();
+    expect(loop.code).toBe(0);
+    expect(loop.json).toMatchObject({
+      counts: "4 → 4",
+      gateCounts: "3 → 2",
+      rowTrend: "stuck",
+      tier: "raised",
+      agent: "bkit-build-plan-gaps-remediate-raised",
+      repeatTests: [],
+    });
+    expect(
+      loop.json.rounds.map((round: { failures: number; gateFailures: number }) => [
+        round.failures,
+        round.gateFailures,
+      ]),
+    ).toEqual([
+      [4, 3],
+      [4, 2],
+    ]);
+    const legacy = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${verify.file}`,
+        "--workflow=build",
+        "--check=build-plan-verify",
+        "--fix=build-plan-gaps-remediate",
+        "--group=1",
+        "--gate=build-group-gate",
+      ],
+      verify.cwd,
+    );
+    expect(legacy.code).toBe(0);
+    expect(legacy.json).toEqual(loop.json);
+
+    const tests = tierFixture(tierLoops[2]);
+    tests.check(4);
+    tests.fixed("normal");
+    tests.check(4);
+    const remediate = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${tests.file}`,
+        "--workflow=build",
+        "--check=build-run-tests",
+        "--fix=build-failure-remediate",
+      ],
+      tests.cwd,
+    );
+    expect(remediate.code).toBe(0);
+    expect(remediate.json).toMatchObject({
+      counts: "4 → 4",
+      rowTrend: "stuck",
+      tier: "raised",
+      agent: "bkit-debug-failure-diagnose-raised",
+      repeatTests: [],
+    });
+  });
+
+  it("counters progress carries a prior raise only into matching owner-granted rounds after the limit", async () => {
+    for (const item of tierLoops) {
+      const f = tierFixture(item, 2);
+      f.check(4);
+      f.fixed("normal");
+      f.check(4);
+      f.fixed("raised");
+      f.check(1);
+      expect((await f.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        alreadyRaised: true,
+        repeatTests: [],
+        agent: item.agent,
+      });
+      f.rows.push({
+        type: "allowance-granted",
+        workflow: item.workflow,
+        point: f.point,
+        ...f.group,
+        value: 2,
+        at: f.at(),
+      });
+      f.save();
+      expect((await f.progress()).json).toMatchObject({
+        tier: "raised",
+        rowTrend: "closing",
+        alreadyRaised: true,
+        repeatTests: [],
+        agent: `${item.agent}-raised`,
+      });
+      f.fixed("raised");
+      f.check(1);
+      f.fixed("normal");
+      expect((await f.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        agent: item.agent,
+      });
+      const blocked = await run(
+        [
+          "counters",
+          "route",
+          "--name=next fix",
+          `--file=${f.file}`,
+          `--workflow=${item.workflow}`,
+          `--point=${f.point}`,
+          `--of=${item.roundStep}:next`,
+          ...Object.entries(f.group).map(([key, value]) => `--${key}=${value}`),
+        ],
+        f.cwd,
+      );
+      expect(blocked.code).toBe(1);
+      expect(blocked.json).toMatchObject({ value: 5, max: 4, exceeded: true });
+
+      const unraised = tierFixture(item, 2);
+      unraised.check(4);
+      unraised.fixed("normal");
+      unraised.check(3);
+      unraised.fixed("normal");
+      unraised.check(1);
+      unraised.rows.push({
+        type: "allowance-granted",
+        workflow: item.workflow,
+        point: unraised.point,
+        ...unraised.group,
+        value: 2,
+        at: unraised.at(),
+      });
+      unraised.save();
+      expect((await unraised.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        alreadyRaised: false,
+        agent: item.agent,
+      });
+
+      f.restart();
+      f.check(4);
+      f.fixed("normal");
+      f.check(1);
+      expect((await f.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        alreadyRaised: false,
+        repeatTests: [],
+        agent: item.agent,
+      });
+    }
+
+    const grouped = tierFixture(tierLoops[0], 2);
+    grouped.rows.push(
+      done("build", "build-plan-gaps-remediate", grouped.at(), { group: 2, tier: "raised" }),
+      {
+        type: "allowance-granted",
+        workflow: "build",
+        point: "build.verify",
+        group: 2,
+        value: 2,
+        at: grouped.at(),
+      },
+    );
+    grouped.check(4);
+    grouped.fixed("normal");
+    grouped.check(1);
+    expect((await grouped.progress()).json).toMatchObject({
+      tier: "normal",
+      alreadyRaised: false,
+      agent: tierLoops[0].agent,
+    });
+
+    const holistic = tierFixture(tierLoops[1], 2);
+    holistic.check(4);
+    holistic.fixed("normal");
+    holistic.check(4);
+    holistic.fixed("raised");
+    holistic.rows.push({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.holistic",
+      value: 2,
+      at: holistic.at(),
+    });
+    holistic.check(0);
+    Object.assign(holistic.rows.at(-2)!, { verdict: "PASS", failures: 0, failedTests: [] });
+    Object.assign(holistic.rows.at(-1)!, { verdict: "PASS", failures: 0 });
+    holistic.save();
+    holistic.check(1);
+    expect((await holistic.progress()).json).toMatchObject({
+      tier: "normal",
+      rowTrend: null,
+      alreadyRaised: false,
+      repeatTests: [],
+      agent: tierLoops[1].agent,
+    });
+  });
+
+  it("counters progress raises on repeats during closing or unknown after round one", async () => {
+    for (const item of tierLoops) {
+      for (const scenario of [
+        { failures: 1, trend: "closing" },
+        { failures: undefined, trend: "unknown" },
+      ]) {
+        const f = tierFixture(item);
+        f.rows.push({
+          type: "test-run",
+          workflow: item.workflow,
+          step: f.testStep,
+          at: f.at(),
+          attempt: 0,
+          run: 1,
+          verdict: "FAIL",
+          exitCode: 1,
+          failures: 1,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests: ["recurring"],
+        });
+        f.check(4, ["recurring"]);
+        expect((await f.progress()).json).toMatchObject({
+          rowTrend: null,
+          tier: "normal",
+          agent: item.agent,
+        });
+        f.fixed("normal");
+        f.check(scenario.failures, ["recurring"]);
+        const repeated = await f.progress();
+        expect(repeated.code).toBe(0);
+        expect(repeated.json).toMatchObject({
+          rowTrend: scenario.trend,
+          repeatTests: ["recurring"],
+          tier: "raised",
+          agent: `${item.agent}-raised`,
+        });
+        f.fixed("raised");
+        f.check(undefined, ["new-failure"], "integration");
+        expect((await f.progress()).json).toMatchObject({
+          rowTrend: "unknown",
+          repeatTests: [],
+          alreadyRaised: true,
+          tier: "normal",
+          agent: item.agent,
+        });
+      }
+    }
+  });
+
+  it("counters progress returns to normal after 4 → 4 → 1 failures without repeats on ordinary rounds", async () => {
+    for (const item of tierLoops) {
+      const f = tierFixture(item);
+      f.check(4);
+      expect((await f.progress()).json).toMatchObject({ tier: "normal", agent: item.agent });
+      f.fixed("normal");
+      f.check(4);
+      expect((await f.progress()).json).toMatchObject({
+        tier: "raised",
+        agent: `${item.agent}-raised`,
+        rowTrend: "stuck",
+        repeatTests: [],
+      });
+      f.fixed("raised");
+      f.check(1);
+      const saved = fs.readFileSync(f.file, "utf8");
+      const ordinary = await f.progress();
+      expect(ordinary.code).toBe(0);
+      expect(ordinary.json).toMatchObject({
+        counts: "4 → 4 → 1",
+        rowTrend: "closing",
+        codeChanged: true,
+        alreadyRaised: true,
+        repeatTests: [],
+        tier: "normal",
+        agent: item.agent,
+      });
+      const resumed = await f.progress();
+      expect(resumed.json).toEqual(ordinary.json);
+      expect(fs.readFileSync(f.file, "utf8")).toBe(saved);
+      expect(saved).not.toContain('"allowance-granted"');
+    }
+  });
+
+  it("counters progress selects normal on round one and raises on stuck or worse in all four eligible loops", async () => {
+    for (const item of tierLoops) {
+      for (const { failures, trend } of [
+        { failures: 4, trend: "stuck" },
+        { failures: 5, trend: "worse" },
+      ]) {
+        const f = tierFixture(item);
+        f.check(4, ["recurring"]);
+        const first = await f.progress();
+        expect(first.code).toBe(0);
+        expect(first.json).toMatchObject({
+          rowTrend: null,
+          tier: "normal",
+          agent: item.agent,
+          alreadyRaised: false,
+        });
+        f.fixed("normal");
+        f.check(failures, ["different"]);
+        const next = await f.progress();
+        expect(next.code).toBe(0);
+        expect(next.json).toMatchObject({
+          rowTrend: trend,
+          tier: "raised",
+          agent: `${item.agent}-raised`,
+          repeatTests: [],
+        });
+      }
+    }
+  });
+
+  it("counters progress keeps holistic completedRounds active-run scoped while resetting alreadyRaised after clean PASS", async () => {
+    const holistic = tierLoops.find((item) => item.loop === "holistic")!;
+
+    // Scenario A (max = 2): 1 fix before clean PASS, then reopened loop runs 2 fixes (normal, raised),
+    // receives 1 allowance (max = 4), runs 4th active-run fix (raised), and closes on the next check.
+    // Active-run completedRounds = 4 (nextFixNumber = 5 > 4), so grantedRound must be false -> normal.
+    const cleanPass = (f: ReturnType<typeof tierFixture>) => {
+      f.rows.push(
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-holistic-gate",
+          at: f.at(),
+          attempt: 99,
+          verdict: "PASS",
+          exitCode: 0,
+          failures: 0,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests: [],
+        },
+        done("build", "build-plan-verify-holistic", f.at(), {
+          attempt: 99,
+          verdict: "PASS",
+          failures: 0,
+        }),
+      );
+      f.save();
+    };
+
+    const exhausted = tierFixture(holistic, 2);
+    exhausted.check(2);
+    exhausted.fixed("normal");
+    cleanPass(exhausted);
+    exhausted.check(4);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "normal",
+      alreadyRaised: false,
+    });
+    exhausted.fixed("normal");
+    exhausted.check(4);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "raised",
+      rowTrend: "stuck",
+      alreadyRaised: false,
+    });
+    exhausted.fixed("raised");
+    exhausted.rows.push({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.holistic",
+      value: 2,
+      at: exhausted.at(),
+    });
+    exhausted.save();
+    exhausted.check(2);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "raised",
+      rowTrend: "closing",
+      alreadyRaised: true,
+    });
+    exhausted.fixed("raised");
+    exhausted.check(1);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "normal",
+      rowTrend: "closing",
+      alreadyRaised: true,
+      agent: holistic.agent,
+    });
+
+    // Scenario B (max = 3): 1 fix before clean PASS, then reopened loop runs 2 fixes (normal, raised),
+    // hits active-run limit (3 fixes completed), receives 1 allowance (allowance = 3, max = 6),
+    // and closes on the next check. Active-run completedRounds = 3 (nextFixNumber = 4 > 3 && <= 6),
+    // so grantedRound must be true -> raised.
+    const granted = tierFixture(holistic, 3);
+    granted.check(2);
+    granted.fixed("normal");
+    cleanPass(granted);
+    granted.check(4);
+    granted.fixed("normal");
+    granted.check(4);
+    granted.fixed("raised");
+    granted.rows.push({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.holistic",
+      value: 3,
+      at: granted.at(),
+    });
+    granted.save();
+    granted.check(1);
+    expect((await granted.progress()).json).toMatchObject({
+      tier: "raised",
+      rowTrend: "closing",
+      alreadyRaised: true,
+      agent: `${holistic.agent}-raised`,
+    });
+  });
+
+  it("counters progress keeps fix round one normal with null rowTrend when prior checks ran without a fix round", async () => {
+    const debugFix = tierFixture(tierLoops.find((item) => item.loop === "fix")!);
+    debugFix.check(0, []);
+    debugFix.check(1, ["repro.test.ts::reproduces bug"]);
+    const debugRes = await debugFix.progress();
+    expect(debugRes.code, debugRes.err).toBe(0);
+    expect(debugRes.json).toMatchObject({
+      rowTrend: null,
+      tier: "normal",
+      agent: "bkit-debug-failure-diagnose",
+      alreadyRaised: false,
+    });
+
+    const verify = tierFixture(tierLoops.find((item) => item.loop === "verify")!);
+    verify.check(2, ["verify.test.ts::restored case"]);
+    verify.check(2, ["verify.test.ts::restored case"]);
+    const verifyRes = await verify.progress();
+    expect(verifyRes.code, verifyRes.err).toBe(0);
+    expect(verifyRes.json).toMatchObject({
+      rowTrend: null,
+      tier: "normal",
+      agent: "bkit-build-plan-gaps-remediate",
+      alreadyRaised: false,
+    });
+  });
+
+  it("counters progress resets repeatTests after a clean holistic PASS and honours explicit --gate in loopTier", async () => {
+    const holistic = tierLoops.find((item) => item.loop === "holistic")!;
+    const h = tierFixture(holistic);
+    h.check(2, ["pre-clean-shared-test", "pre-clean-other"]);
+    h.fixed("normal");
+    h.rows.push(
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-holistic-gate",
+        at: h.at(),
+        attempt: 99,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: "unit",
+        log: "fixture.log",
+        failedTests: [],
+      },
+      done("build", "build-plan-verify-holistic", h.at(), {
+        attempt: 99,
+        verdict: "PASS",
+        failures: 0,
+      }),
+    );
+    h.save();
+    h.check(3, ["post-clean-a", "post-clean-b", "post-clean-c"]);
+    h.fixed("normal");
+    h.check(1, ["pre-clean-shared-test"]);
+    const holisticRes = await h.progress();
+    expect(holisticRes.code, holisticRes.err).toBe(0);
+    expect(holisticRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: [],
+      tier: "normal",
+      agent: holistic.agent,
+    });
+
+    // Explicit --gate=custom-group-gate must drive repeatTests in loopTier.
+    const verify = tierLoops.find((item) => item.loop === "verify")!;
+    const explicitGate = tierFixture(verify);
+    const pushCustomGate = (attempt: number, failures: number, failedTests: string[]) => {
+      explicitGate.rows.push(
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "custom-group-gate-1",
+          at: explicitGate.at(),
+          attempt,
+          run: 1,
+          verdict: "FAIL",
+          exitCode: 1,
+          failures,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests,
+        },
+        done("build", "build-plan-verify", explicitGate.at(), {
+          attempt,
+          group: 1,
+          failures: 0,
+          verdict: "CONCERNS",
+        }),
+      );
+      explicitGate.save();
+    };
+    pushCustomGate(1, 3, ["custom-repeat", "custom-a", "custom-b"]);
+    explicitGate.rows.push(
+      done("build", "build-plan-gaps-remediate", explicitGate.at(), {
+        attempt: 1,
+        group: 1,
+        tier: "normal",
+      }),
+    );
+    pushCustomGate(2, 1, ["custom-repeat"]);
+    const explicitRes = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${explicitGate.file}`,
+        "--workflow=build",
+        "--loop=verify",
+        "--group=1",
+        "--gate=custom-group-gate",
+      ],
+      explicitGate.cwd,
+    );
+    expect(explicitRes.code, explicitRes.err).toBe(0);
+    expect(explicitRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: ["custom-repeat"],
+      tier: "raised",
+      agent: `${verify.agent}-raised`,
+    });
+
+    // Legacy --check/--fix without --gate must not read build-group-gate-1 repeatTests.
+    const omittedGate = tierFixture(verify);
+    const pushVerifyOnly = (attempt: number, failures: number) => {
+      omittedGate.rows.push(
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-group-gate-1",
+          at: omittedGate.at(),
+          attempt,
+          run: 1,
+          verdict: "FAIL",
+          exitCode: 1,
+          failures: 1,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests: ["stale-gate-repeat"],
+        },
+        done("build", "build-plan-verify", omittedGate.at(), {
+          attempt,
+          group: 1,
+          failures,
+          verdict: "CONCERNS",
+        }),
+      );
+      omittedGate.save();
+    };
+    pushVerifyOnly(1, 3);
+    omittedGate.rows.push(
+      done("build", "build-plan-gaps-remediate", omittedGate.at(), {
+        attempt: 1,
+        group: 1,
+        tier: "normal",
+      }),
+    );
+    pushVerifyOnly(2, 1);
+    const omittedRes = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${omittedGate.file}`,
+        "--workflow=build",
+        "--check=build-plan-verify",
+        "--fix=build-plan-gaps-remediate",
+        "--group=1",
+      ],
+      omittedGate.cwd,
+    );
+    expect(omittedRes.code, omittedRes.err).toBe(0);
+    expect(omittedRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: [],
+      tier: "normal",
+      agent: verify.agent,
+    });
+  });
+
+  it("counters progress resets repeatTests after a clean holistic PASS that followed a red-gate rerun", async () => {
+    const holistic = tierLoops.find((item) => item.loop === "holistic")!;
+    const h = tierFixture(holistic);
+    h.check(2, ["pre-clean-other-a", "pre-clean-other-b"]);
+    h.fixed("normal");
+    // Real Step 10 writes build-plan-verify-holistic step-done first, then build-holistic-gate
+    // test-run rows for the same attempt (a red gate run followed by a passing gate rerun).
+    h.rows.push(
+      done("build", "build-plan-verify-holistic", h.at(), {
+        attempt: 99,
+        verdict: "PASS",
+        failures: 0,
+      }),
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-holistic-gate",
+        at: h.at(),
+        attempt: 99,
+        run: 1,
+        verdict: "FAIL",
+        exitCode: 1,
+        failures: 1,
+        scope: "unit",
+        log: "fixture.log",
+        failedTests: ["pre-clean-rerun-test"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-holistic-gate",
+        at: h.at(),
+        attempt: 99,
+        run: 2,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: "unit",
+        log: "fixture.log",
+        failedTests: [],
+      },
+    );
+    h.save();
+    h.check(3, ["post-clean-a", "post-clean-b", "post-clean-c"]);
+    h.fixed("normal");
+    h.check(1, ["pre-clean-rerun-test"]);
+    const holisticRes = await h.progress();
+    expect(holisticRes.code, holisticRes.err).toBe(0);
+    expect(holisticRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: [],
+      tier: "normal",
+      agent: holistic.agent,
+    });
+  });
+});
 
 describe("bkit counters derive", () => {
   const rows = [
@@ -327,15 +1380,15 @@ describe("bkit counters route", () => {
 
   it("takes the max from an ask point with --point", async () => {
     const r = await run(
-      ["counters", "route", "--name=x", "--value=3", "--point=build.verify"],
+      ["counters", "route", "--name=x", "--value=4", "--point=build.verify"],
       pkgDir({ workflows: { build: { verify: { ask: false } } } }),
     );
     expect(r.code).toBe(1);
     expect(r.json).toEqual({
-      value: 3,
+      value: 4,
       exceeded: true,
       next: null,
-      max: 2,
+      max: 3,
       ask: false,
       limitsFrom: "package.json",
     });
@@ -452,21 +1505,24 @@ describe("bkit counters route --point", () => {
 
   const DEFAULT_MAX: Record<string, number> = {
     "design.grill": 6,
-    "build.plan": 1,
-    "build.verify": 2,
-    "build.holistic": 2,
-    "build.challenge": 2,
-    "build.tests": 2,
-    "debug.fix": 2,
-    "debug.soak": 2,
-    "ship.merge": 2,
+    "build.verify": 3,
+    "build.holistic": 3,
+    "build.challenge": 3,
+    "build.tests": 3,
+    "debug.fix": 3,
+    "debug.soak": 3,
+    "ship.merge": 3,
   };
   const DEFAULT_ASK = new Set<string>(["design.grill", "build.plan"]);
 
   it("route and max return ask false by default for non-grill points and true for design.grill", async () => {
     const cwd = pkgDir({});
-    expect(Object.keys(DEFAULT_MAX)).toEqual([...ASK_POINTS]);
-    for (const point of ASK_POINTS) {
+    expect(Object.keys(DEFAULT_MAX)).toEqual(ASK_POINTS.filter((p) => p !== "build.plan"));
+    expect((await run(["counters", "max", "--point=build.plan"], cwd)).json).toEqual({
+      ask: true,
+      limitsFrom: "package.json",
+    });
+    for (const point of Object.keys(DEFAULT_MAX)) {
       const max = DEFAULT_MAX[point]!;
       const ask = DEFAULT_ASK.has(point);
       expect((await route(String(max), point, cwd)).json).toEqual({
@@ -509,7 +1565,7 @@ describe("bkit counters route --point", () => {
 
   it("an invalid limit or ask takes its default", async () => {
     const cwd = pkgDir({ workflows: { ship: { merge: { ask: "no", maxAttempts: 0 } } } });
-    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 2, ask: false });
+    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 3, ask: false });
   });
 
   /** route over a status log whose active build run started with `start`. */
@@ -562,7 +1618,7 @@ describe("bkit counters route --point", () => {
     );
 
   it("holistic fix rounds count within the run without a reset", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { holistic: { maxAttempts: 2 } } } });
     const check = (at: string, verdict: string, failures: number) =>
       done("build", "build-plan-verify-holistic", at, { verdict, failures });
     const fix = (at: string) => done("build", "build-plan-gaps-remediate-holistic", at);
@@ -681,7 +1737,7 @@ describe("bkit counters grant", () => {
     );
 
   it("grants one more full allowance at the used-up limit, and route counts it", async () => {
-    const cwd = pkgDir({ workflows: { build: { verify: { ask: true } } } });
+    const cwd = pkgDir({ workflows: { build: { verify: { ask: true, maxAttempts: 2 } } } });
     const file = log([start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")]);
     const before = await route(file, cwd);
     expect(before.code).toBe(1);
@@ -755,7 +1811,7 @@ describe("bkit counters grant", () => {
       file: pause,
       q: 1,
       answer: "Stop — recommended; applied without asking (LOCAL)",
-      by: "headless",
+      by: "worker",
       assumed: false,
     };
     // Only the automatic Stop: nobody agreed, so nothing is granted.
@@ -836,7 +1892,7 @@ describe("bkit counters grant", () => {
   });
 
   it("a grant raises only the loop it was given for", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { verify: { maxAttempts: 2 } } } });
     const file = log([
       start,
       verify("2026-10-01T00:10:00Z"),
@@ -873,7 +1929,7 @@ describe("bkit counters grant", () => {
   });
 
   it("counts grants of the active run only, unless --all-runs", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { debug: { soak: { maxAttempts: 2 } } } });
     const file = log([
       started("debug", "2026-10-01T00:00:00Z"),
       {
@@ -1516,7 +2572,7 @@ describe("bkit counters max", () => {
     const all = (await run(["counters", "max"], cwd)).json;
     expect(Object.keys(all.points)).toEqual([...ASK_POINTS]);
     expect(all.points["debug.fix"]).toEqual({ ask: false, max: 4 });
-    expect(all.points["ship.merge"]).toEqual({ ask: false, max: 2 });
+    expect(all.points["ship.merge"]).toEqual({ ask: false, max: 3 });
   });
 
   it("refuses an unknown point", async () => {
@@ -2051,6 +3107,38 @@ describe("bkit counters progress without strategy fields", () => {
   });
 });
 
+describe("continuedByOwner — loop re-run rows", () => {
+  it("a Try again with why rerun does not count as the owner continuing", () => {
+    const pause = "build-decision-1-1.md";
+    const rows = (answer: Record<string, unknown>) => [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: pause,
+        loop: { title: "Verify", options: ["Try again", "Stop"], recommended: "Stop" },
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: pause,
+        q: 1,
+        answer: "Try again — the gate re-runs",
+        ...answer,
+      },
+    ];
+    expect(
+      continuedByOwner(log(rows({ by: "owner", why: "rerun" })), "build", "build.verify"),
+    ).toBe(false);
+    expect(
+      continuedByOwner(log(rows({ by: "manager", why: "rerun" })), "build", "build.verify"),
+    ).toBe(false);
+    expect(continuedByOwner(log(rows({ by: "owner" })), "build", "build.verify")).toBe(true);
+  });
+});
+
 describe("continuedByOwner — build.challenge UNSETTLED", () => {
   const writeUnsettled = (rows: object[], question = "UNSETTLED") => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-unsettled-"));
@@ -2513,6 +3601,119 @@ describe("bkit counters escalate and escalate grant", () => {
     expect(r.err).toContain("bkit.workflows.build.escalate");
   });
 
+  it("counters escalate at the cap names the escalate owner-pause and owner-answer rows the grant needs", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const atCap = await escalate(file, "build", cwd);
+    expect(atCap.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    // The manager recorded the wait with another reason, so the grant is refused.
+    fs.appendFileSync(
+      file,
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "decision" })}\n` +
+        `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:03:00Z", by: "owner" })}\n`,
+    );
+    const refused = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${file}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(refused.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    for (const told of [atCap.out + atCap.err, refused.out + refused.err]) {
+      expect(told).toMatch(/owner-pause\b/);
+      expect(told).toMatch(/reason=escalate\b/);
+      // `owner-answer-required` is the refusal code, not the row's name.
+      expect(told).toMatch(/owner-answer(?!-required)/);
+      expect(told).toMatch(/by=owner\b/);
+    }
+  });
+
+  const grantBuildEscalate = (file: string, cwd: string) =>
+    run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${file}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+
+  /** A build at its unstick cap of 1 whose owner allowed another attempt on the recorded rows. */
+  const ownerAllowedAtCap = () =>
+    log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+      { type: "owner-answer", workflow: "build", at: "2026-12-08T10:03:00Z", by: "owner" },
+    ]);
+
+  it("a repeated escalate grant does not tell the agent to ask the owner again", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = ownerAllowedAtCap();
+    const first = await grantBuildEscalate(file, cwd);
+    expect(first.code, first.err).toBe(0);
+
+    const repeat = await grantBuildEscalate(file, cwd);
+    expect(repeat.code).toBe(1);
+    expect(repeat.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+    expect(repeat.err).not.toMatch(/owner-pause\b/);
+    expect(repeat.err).not.toMatch(/owner-answer(?!-required)/);
+    expect(repeat.err).toMatch(/allowance\b.*\bin place\b/);
+  });
+
+  it("a headless escalate grant refusal names no rows to record", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = ownerAllowedAtCap();
+    vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
+    try {
+      const refused = await grantBuildEscalate(file, cwd);
+      expect(refused.code).toBe(1);
+      expect(refused.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+      expect(refused.err).not.toMatch(/owner-pause\b/);
+      expect(refused.err).not.toMatch(/owner-answer(?!-required)/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("counters escalate and a refused escalate grant name the stop route beside the grant", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const atCap = await escalate(file, "build", cwd);
+    expect(atCap.code).toBe(1);
+    expect(atCap.json).toMatchObject({ allowed: false, route: "ask-owner" });
+    const refused = await grantBuildEscalate(file, cwd);
+    expect(refused.code).toBe(1);
+    expect(refused.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // The logged text only: the JSON on stdout is the question, not the instruction.
+    for (const told of [atCap.err, refused.err]) {
+      expect(told).toContain("bkit workflows fail");
+      expect(told).toContain("--escalate-declined");
+      expect(told).toMatch(/\bgrant/);
+      expect(told).toMatch(/owner-pause\b.*reason=escalate\b/s);
+      expect(told).toMatch(/owner-answer(?!-required).*by=owner\b/s);
+    }
+  });
+
   it("counters grant for escalate enforces owner-only escalate pause order on build and non-build workflows and raises maxEscalate 0 by 1", async () => {
     const cwd = pkgDir({
       workflows: {
@@ -2849,7 +4050,7 @@ describe("bkit counters escalate and escalate grant", () => {
     expect(formatted).not.toContain("{option}");
     expect(formatted.split("\n")[0]).toMatch(/^\*\*Q1 — Manager unstick cap:\*\*/);
     expect(formatted.split("\n")[1]).toContain("``");
-    expect(formatted.split("\n")[3]).toContain("step 6 (goal: Runs finish unattended):");
+    expect(formatted.split("\n")[3]).toContain("step 4 (goal: Runs finish unattended):");
     expect(formatted.split("\n")[4]).toBe("Default if unanswered: the run waits for you");
     expect(formatted.split("\n")[5]).toBe(
       'Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.',
@@ -3225,5 +4426,121 @@ describe("bkit counters escalate and escalate grant", () => {
     );
     expect(rPause.code).toBe(1);
     expect(rPause.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+});
+
+describe("routeShipMergeAttempt", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const start = (extra: Record<string, unknown> = {}) => ({
+    ...started("ship", "2026-10-02T00:00:00Z"),
+    ...extra,
+  });
+  const merged = (at: string) => done("ship", "ship-merge-pr", at);
+  const refused = (at: string) => ({ type: "ship-gate-refusal", workflow: "ship", at });
+  const granted = (at: string) => ({
+    type: "allowance-granted",
+    workflow: "ship",
+    at,
+    point: "ship.merge",
+  });
+  /** Runs `counters route` for the `ship.merge` limit over `file`. */
+  const routed = (file: string, cwd: string) =>
+    run(
+      [
+        "counters",
+        "route",
+        "--name=MERGE_ATTEMPT",
+        "--of=ship-merge-pr:count",
+        "--rows=ship-gate-refusal:count",
+        `--file=${file}`,
+        "--workflow=ship",
+        "--point=ship.merge",
+      ],
+      cwd,
+    );
+
+  it("routeShipMergeAttempt matches ship.merge frozen limits, grants, extraAttempts, and headless ask suppression", async () => {
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    const cwd = pkgDir({ workflows: { ship: { merge: { ask: true, maxAttempts: 5 } } } });
+    const frozen = { limits: { "ship.merge": { ask: true, max: 2 } } };
+    // Rows of an earlier run are not this run's arrivals.
+    const earlier = [
+      started("ship", "2026-10-01T00:00:00Z"),
+      merged("2026-10-01T00:10:00Z"),
+      refused("2026-10-01T00:20:00Z"),
+      granted("2026-10-01T00:30:00Z"),
+    ];
+    const rows = [
+      ...earlier,
+      start(frozen),
+      merged("2026-10-02T00:10:00Z"),
+      refused("2026-10-02T00:20:00Z"),
+    ];
+    const within = log(rows);
+    expect(routeShipMergeAttempt({ cwd, file: within })).toEqual({
+      value: 2,
+      max: 2,
+      ask: true,
+      exceeded: false,
+    });
+    expect((await routed(within, cwd)).json).toMatchObject({
+      value: 2,
+      max: 2,
+      ask: true,
+      exceeded: false,
+    });
+    expect(routeShipMergeAttempt({ cwd, file: within, extraAttempts: 1 })).toEqual({
+      value: 3,
+      max: 2,
+      ask: true,
+      exceeded: true,
+    });
+
+    const used = log([...rows, refused("2026-10-02T00:30:00Z")]);
+    expect(routeShipMergeAttempt({ cwd, file: used })).toEqual({
+      value: 3,
+      max: 2,
+      ask: true,
+      exceeded: true,
+    });
+    expect((await routed(used, cwd)).json).toMatchObject({ value: 3, max: 2, exceeded: true });
+
+    const allowed = log([
+      ...rows,
+      refused("2026-10-02T00:30:00Z"),
+      granted("2026-10-02T00:40:00Z"),
+    ]);
+    expect(routeShipMergeAttempt({ cwd, file: allowed })).toEqual({
+      value: 3,
+      max: 4,
+      ask: true,
+      exceeded: false,
+    });
+    expect((await routed(allowed, cwd)).json).toMatchObject({ value: 3, max: 4, exceeded: false });
+
+    // No frozen limit: package.json is read live.
+    const live = log([start(), merged("2026-10-02T00:10:00Z")]);
+    expect(routeShipMergeAttempt({ cwd, file: live })).toEqual({
+      value: 1,
+      max: 5,
+      ask: true,
+      exceeded: false,
+    });
+    const off = log([start({ limits: { "ship.merge": { ask: false, max: 2 } } })]);
+    expect(routeShipMergeAttempt({ cwd, file: off, extraAttempts: 1 })).toEqual({
+      value: 1,
+      max: 2,
+      ask: false,
+      exceeded: false,
+    });
+
+    vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
+    expect(routeShipMergeAttempt({ cwd, file: used })).toEqual({
+      value: 3,
+      max: 2,
+      ask: false,
+      exceeded: true,
+    });
   });
 });

@@ -219,14 +219,21 @@ function repeatReadMessage(repeats, cwd) {
 
 /**
  * The advisory for reading `targets` again, or null when ReadGuard is off, nothing is
- * trackable, or no target repeats an earlier read of the same unchanged file by the
- * same (session, agent). Records every trackable target. Fail-open: a log write error
- * still returns the note and the process keeps the log, so a long-lived host (opencode)
- * still sees its repeats.
+ * trackable, any target is an env or private-key file, or no target repeats an earlier
+ * read of the same unchanged file by the same (session, agent). Skips the entire call
+ * without recording any target when any target is an env or private-key file: guardrails
+ * refuses the whole command, so a refused read must not count as read. Fail-open: a log
+ * write error still returns the note and the process keeps the log, so a long-lived host
+ * (opencode) still sees its repeats.
  */
 function repeatReadAdvice(targets, sessionId, agentId, cwd) {
   if (process.env.BKIT_READGUARD === "off") return null;
   if (!Array.isArray(targets) || targets.length === 0) return null;
+
+  for (const target of targets) {
+    const secret = secretFileKind(target.file);
+    if (secret === "env" || secret === "key") return null;
+  }
 
   const logFile = readLogFile(sessionId, agentId);
   const log = loadReadLog(logFile);

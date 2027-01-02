@@ -2,7 +2,7 @@
 name: bkit-ship-deferred-sweep
 description: Senior reviewer gating ships on intended-vs-actual completeness and resurfacing declared deferred work.
 effort: xhigh
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep
@@ -15,7 +15,7 @@ permissionMode: acceptEdits
 maxTurns: 200
 autoCompactWindow: 400000
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior reviewer gating ships on intended-vs-actual completeness and resurfacing declared deferred work.
 **Scope:** The input and the Read / Update / Create section set the scope.

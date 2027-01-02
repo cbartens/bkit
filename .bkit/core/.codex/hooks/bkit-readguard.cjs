@@ -17,9 +17,8 @@
 //   - ADVISORY ONLY: emits `additionalContext`, never blocks.
 //   - FAIL OPEN: one top-level catch swallows every error and exits 0.
 //   - PER AGENT: keyed by (session_id, agent_id when present). Codex tool payloads
-//     carry the parent's session_id inside subagents and no agent id, so a subagent can
-//     see the parent's reads; the note tells the agent to re-read when the earlier
-//     output is not in its context.
+//     carry the parent's session_id inside a subagent plus the subagent's own
+//     agent_id, so a subagent never inherits its parent's reads.
 //   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.
 //
 // MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.

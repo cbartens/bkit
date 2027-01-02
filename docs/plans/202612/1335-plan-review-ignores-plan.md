@@ -14,7 +14,7 @@ Verdict: PASS
 
 The build already reads its plan-review setting, but the managed authority table and ship instructions impose another owner stop. This plan aligns managed builds with that setting, makes ship report and defer all unconfirmed assumed accepts without another question, and removes only the unused plan retry count. The issue's latest comment adds unconditional report-and-land behavior for local manager landing.
 
-**Dependencies:** No prerequisite workstream or plan. The owner answered Q1–Q3 directly in the worker chat. Manager prompt publication requires separate authorization.
+**Dependencies:** No prerequisite workstream or plan. The owner answered Q1–Q3 directly in the worker chat. Manager prompt publication requires separate authorization. The plan keeps `--by=headless`; if #1300 lands first, the build follows its `--by=worker` rename.
 
 **Source:** `docs/plans/202612/logs/1335-plan-review-ignores/plan-input-1.md`. No design or canonical earlier plan exists. Invocation: `inv-0f0adfc951f576549f313f111cfefdb3`. Caps: 5 tasks and 25 tests per group; 10 tests across 3 files per task.
 
@@ -24,7 +24,8 @@ The build already reads its plan-review setting, but the managed authority table
 - #909 — Build ignores the plan's unticked human-confirmation boxes (closed) — https://github.com/cbartens/bkit/issues/909
 - #671 — Decision Pause: per-point ask and limits; headless goes ahead (closed) — https://github.com/cbartens/bkit/issues/671
 - #1153 — Who may answer each ask-the-human rule in a managed run (closed) — https://github.com/cbartens/bkit/issues/1153
-- #260 — Feature: Coordinate milestone workstreams with /bkit-manage (open) — https://github.com/cbartens/bkit/issues/260
+- #260 — Create and refine the bkit-manage prompt (open) — https://github.com/cbartens/bkit/issues/260
+- #1347 — Feature: Coordinate milestone workstreams with /bkit-manage (open) — https://github.com/cbartens/bkit/issues/1347
 - #1300 — A manager's answer can only be recorded as headless or owner (open) — https://github.com/cbartens/bkit/issues/1300
 - #1211 — Unattended runs wait on open questions instead of failing (open) — https://github.com/cbartens/bkit/issues/1211
 
@@ -36,15 +37,16 @@ I choose whether a build asks me to review its plan. The build follows that sett
 
 ### Success Criteria
 
-1. An enabled, attended build asks once about plan review; in a managed run the manager relays the question and only the owner answers.
+1. An enabled, attended build asks once about plan review; in a managed run the manager answers it by `Decision order` and `Project Goals` as a `by: manager` assumption, and asks the owner only when unsure (no recommended option, `Decision order` step 7 leaves it open, a departure from an owner decision or a scope change, or a question it cannot classify).
 2. A disabled or headless build continues with the plan recorded as unreviewed, retaining its issue summary, CONCERNS verdict and unreviewed-plan count.
-3. Ship and local manager landing never ask about assumed accepts; both report every open item, and ship writes a needs-decision deferral for each unconfirmed item before continuing through existing merge safeguards.
+3. Ship and local manager landing never ask about assumed accepts; both report every open item, and both write a needs-decision deferral for each unconfirmed item (`bkit decisions pending --defer`, with `--root=<worktree>` at local landing) before continuing through existing merge safeguards.
 4. New plan settings and run records contain ask only; resumed legacy runs and manifests with the retired key preserve the correct ask, while ship.merge settings and retries remain unchanged.
-5. A revised manual manager prompt is prepared and, after separate authorization, published on #260 and read back to verify the conditional build hold and report-only landing instructions.
+5. A revised manual manager prompt is prepared and, after separate authorization, published on #260 and read back to verify the conditional build hold and the landing instructions. The manager publishes the later version that adds the manager-answered plan review and local landing's `decisions pending --defer --root=<worktree>`; this build does not.
+6. Safety items stay owner-only in a managed run: protected-file approvals, accepting a `HIGH`, `CRITICAL` or unfixable finding or a verify gap, test exceptions and word-limit raises. Every verdict built on a manager answer reads CONCERNS, never PASS.
 
 ### Process Sketch
 
-- WHEN a managed build reaches plan review with ask enabled → THEN the worker holds and the manager relays the question to the owner.
+- WHEN a managed build reaches plan review with ask enabled → THEN the worker holds and the manager answers it by `Decision order` as a `by: manager` assumption, relaying it to the owner only when unsure.
 - WHEN a managed build reaches plan review with ask disabled → THEN it records an assumed accept and continues without owner review.
 - WHEN ship reaches unconfirmed assumed accepts → THEN it lists and defers each item and continues without another question.
 - WHEN a manager lands locally → THEN it reports all open assumed accepts and lands without holding.
@@ -98,19 +100,32 @@ I choose whether a build asks me to review its plan. The build follows that sett
 | Plan settings retain the true ask default, ignore retired limits, and still reject malformed ask through pure validation. | Unit | `.bkit/core/engine/shared/settings.test.ts` | 1 |
 | New workflow-started rows freeze plan ask only; resumed old and new rows keep their ask after package edits; headless overrides it to false. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 2 |
 | Both existing build-start assertions require exactly `{ ask: true }` for the default plan entry. All other limits stay intact. | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 2 |
-| Merge retry settings and frozen retry allowances retain their existing values and behavior. | Integration | `.bkit/core/engine/commands/workflow/counters.test.ts` | 1 |
+| The plan counter reads the saved boolean from legacy and ask-only rows even when the manifest disagrees. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 1 |
+| Existing merge retry and grant checks continue to pass unchanged. | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 1 |
 | Build summaries retain CONCERNS and unreviewed-plan listing without promising another ship question, including legacy assumed rows. | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 3 |
 | An assumed build item counts once even with a historical owner answer at ship. Neither the build count nor the ship report promises a new question. | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
 | A session ship with non-plan assumed accepts persists needs-decision deferrals without owner-pause, owner acceptance or TEST EXCEPTION; repeat listing reuses keys. | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 3 |
 | Ship with no pending items writes no deferral; a deferral failure preserves the Failure Path. | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 3 |
 | The managed authority contract retains owner-only answers when enabled, removes the retired ship question and reports all open assumptions at landing. | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 4 |
 | After separately authorized publication, the new #260 prompt comment read from GitHub contains conditional build review and report-only landing, and its returned identity and URL match the posted revision. | @live (golden) | `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-readback.md` | 5 |
-| The manifest-backed advisory for malformed plan ask prints an ask-only default and ignores an invalid retired limit. | Integration | `.bkit/core/engine/checks/before/repo.test.ts` | 1 |
-| A valid plan ask with an invalid retired limit emits no preflight finding. | Integration | `.bkit/core/engine/checks/before/repo.test.ts` | 1 |
-| All-points max returns ask-only plan fields alongside unchanged numeric loop entries. | Integration | `.bkit/core/engine/commands/workflow/counters.test.ts` | 1 |
-| Numeric route and grant reject build.plan as a usage error without numeric results or allowance writes. | Integration | `.bkit/core/engine/commands/workflow/counters.test.ts` | 1 |
+| The manifest-backed advisory for malformed plan ask prints an ask-only default and ignores an invalid retired limit. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 1 |
+| A valid plan ask with an invalid retired limit emits no preflight finding. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 1 |
+| All-points max returns ask-only plan fields alongside unchanged numeric loop entries, including the configured `ship.merge` settings. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 1 |
+| Numeric route and grant reject build.plan as a usage error without numeric results or allowance writes. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 1 |
 | The ship question-format audit requires reporting/defer and no removed confirmation choices or reply handling. | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 3 |
 | The workflow-shape audit requires checked defer before unchanged merge gates, with no owner-apply requirement. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 4 |
+| new and resumed plan runs freeze ask independently of package edits and headless override | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 6 |
+| a failed deferral keeps every item listed for the retry | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 9 |
+| a failed deferral keeps every item listed for the retry | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 14 |
+| local landing claims a deferral only where a command writes it | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 10 |
+| plan review is owner-only only when saved ask is enabled | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 11 |
+| a manager-answered item keeps the verdict at CONCERNS | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 12 |
+| the local landing deferral command runs as documented | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 15 |
+| a manager-answered plan review is recorded as the manager's and keeps the build at CONCERNS | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 16 |
+| a plan review's Accept is the manager's and names ask:build.plan | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 18 |
+| apply --by=manager records a plan review's Accept and names ask:build.plan | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 18 |
+| the engine's who-may-answer points match the authority table groups | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 18 |
+| empty pending items skip writes and deferral errors retain the failure route | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 19 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -122,10 +137,10 @@ Plan review becomes an ask-only point. For `counters max --point=build.plan`, th
 
 Ship and local manager landing stop asking about assumed accepts. The review summary, counts, CONCERNS and needs-decision deferrals remain. The owner approved these policy changes in Q2.
 
-**Sensitive-file changes:** Q2 approval covers only the exact source and generated changes listed below at `a2a84ed73340c213fe35f50b01f69722c6391519`. Stop before any additional protected edit.
+**Sensitive-file changes:** Q47 (worker Q2) approved the 54 original rows at `a2a84ed73340c213fe35f50b01f69722c6391519`. Q52 covers only the three `workflows.test.ts` expectations below. Q62 accepted `17d38048b`, including the five Task 1 cases in `workflows.integration.test.ts`. Task 1 leaves `repo.test.ts` untouched. Q72 adds only the two generated changes marked below. Q116 replaces the Q72 rules word bound with the `dev` limit at rebase.
 
 <!-- prettier-ignore -->
-| File | Exact proposed protected change |
+| File | Exact approved protected change |
 | --- | --- |
 | `.bkit/core/engine/shared/settings.ts` | Plan ask-only type/default/validation/reader; no other point's policy change. |
 | `.bkit/core/engine/commands/workflow/status.ts` | Accept saved plan boolean without max; retain other frozen-setting validation. |
@@ -135,10 +150,11 @@ Ship and local manager landing stop asking about assumed accepts. The review sum
 | `.bkit/core/engine/commands/workflow/workflows.ts` | Persist new plan ask-only settings at run start; preserve resume state. |
 | `.bkit/instructions.md` | Narrow Decide or ask shared clause and hand-delete/rewrite obsolete build/ship Local Instructions entries for the removed question, wait, reply and confirmation gate. |
 | `.bkit/core/.agents/rules.md` | Render that same clause while preserving owner-only acceptance/test exceptions. |
-| `.bkit/core/.bkit/workflows.md` | Conditional plan authority; remove ship confirmation point; report-only local landing; matched step and settings tables. |
+| `.bkit/core/.bkit/workflows.md` | Conditional plan authority; remove ship confirmation point; one landing sentence pointing to ship's list-and-defer route; matched step and settings tables. |
 | `.bkit/core/workflows/bkit-build.md` | Remove future ship-confirmation promises only. |
 | `.bkit/core/workflows/bkit-ship.md` | Remove confirm/reject question, owner-pause/answer and confirm/reject commands; list/defer every assumed item with failure checking. |
-| `package.json` | Delete only build.plan.maxAttempts; preserve ship.merge ask and maxAttempts and all scripts. |
+| `package.json` | Q135: `bkit.workflows.build.plan.maxAttempts` is deleted on `dev` by the manager in a separate commit right after the squash-landing; the build branch keeps the key. Q72 allows upgrade to copy the approved installer text about ask-only plan review into `bkit.workflows.build.comments`. Keep `bkit.workflows.build.plan.ask` true. Preserve all other settings, merge limits and scripts. |
+| `scripts/gate/bkit-text-ceiling.json` | Q72 and Q116 allow `pnpm bkit:text:ceiling lower` only for measured reductions below the `dev` limit at rebase for `rules.ceiling` (5,751 today), or below 58,512 for `workflows.ceiling`. Lower each reduced ceiling to its measured total. Preserve all reasons and the 86,042-word prompt limit. Stop on any increase or extra change. |
 | `.bkit/core/.bkit/authoring.md` | Replace stale ship confirmation gate example with listing/defer example. |
 | `.bkit/core/.bkit/README.md` | Correct operator policy. |
 | `.bkit/core/.bkit/cli.md` | Regenerate the ask-only max and numeric-only route/grant output/help contracts. |
@@ -181,14 +197,55 @@ Ship and local manager landing stop asking about assumed accepts. The review sum
 | `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt` | Review the approved workflow rendering diff, then refresh only this no-tracker baseline through the targeted existing snapshot test; rerun without update mode. |
 | `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt` | Review the approved workflow rendering diff, then refresh only this no-tracker baseline through the targeted existing snapshot test; rerun without update mode. |
 | `.bkit/version` | Update canonicalHashes only for matching already tracked `.bkit/README.md`, `.bkit/authoring.md`, `.bkit/cli.md`, `.bkit/workflows.md`, `.claude/commands/bkit-build.md`, `.claude/commands/bkit-ship.md`, `.cursor/commands/bkit-build.md`, `.cursor/commands/bkit-ship.md`, `.opencode/commands/bkit-build.md` and `.opencode/commands/bkit-ship.md` keys; preserve all other fields and keys. |
+| `.bkit/core/engine/commands/workflow/workflows.test.ts` | Q52 A at `f5b94eef40c0501637977bbb9e298e65ecb4eec9` covers only the two default plan expectations at lines 320 and 332 and the build reason at line 7134 in Tasks 2 and 3. Preserve all three test names, historical fixtures, ownership checks and merge budgets. |
 
 Stop before any generated path or change outside this exact list until the owner approves it. No CI workflow, permission setting, hook, environment, credential or branch protection change is proposed. Task 5 prepares the local manager prompt and hands publication/read-back to the separately authorized manager.
 
-**Approved addendum to Sensitive-file changes.** The owner replied `Q52 A` directly in the worker chat for `f5b94eef40c0501637977bbb9e298e65ecb4eec9`. For the later build, this approves only the two default plan expectations at lines 320 and 332 and the build reason at line 7134 in `.bkit/core/engine/commands/workflow/workflows.test.ts`, as specified in Tasks 2 and 3. Preserve all three test names, historical fixtures, ownership checks and merge budgets. The approval at `a2a84ed73340c213fe35f50b01f69722c6391519` is unchanged. Stop before any other protected edit.
+**Sensitive-file changes for Tasks 10–12 — Approved by the owner (Q159 B and Q160 A, 26 December 2026).** Tasks 10 and 11–12 (Q156 B.1 and Q157 A) make exactly the protected edits below and nothing beyond them. A ceiling change is a lowering only; a raise still goes to the owner. Tasks 9 and 13 need no protected edit beyond the approved rows above.
+
+<!-- prettier-ignore -->
+| File | Exact approved protected change | Task |
+| --- | --- | --- |
+| `.bkit/core/.bkit/workflows.md` | The local landing sentence names the command it runs, `bkit decisions pending --defer --root=<worktree>`, before the landing; the `ask:build.plan` authority row moves from Group `4` to Group `2` (manager answers by `Decision order` as a `by: manager` assumption and escalates to the owner only when unsure); the Group `2` text names the escalation cases and that a verdict built on a manager answer reads CONCERNS. | 10, 11 |
+| `docs/observability.md` | The local landing cell names `bkit decisions pending --defer --root=<worktree>`; the summary row says a verdict built on a manager answer reads CONCERNS. | 10, 12 |
+| `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | Add `local landing claims a deferral only where a command writes it`; take over `plan review is owner-only only when saved ask is enabled` so it asserts the plan review is a Group `2` manager-answered point while the safety rows stay Group `4`; set `EXPECTED_GROUP4_COUNT` to the measured count after the plan-review row moves; preserve every other check. | 10, 11 |
+| `.bkit/instructions.md` | In the `Owner-only questions` clause, remove "a plan review whose `ask` is `true`" and name the escalate-when-unsure cases (no recommended option, `Decision order` step 7 open, a departure from an owner decision or a scope change, an unclassifiable question) and the safety items (protected-file approvals, accepting a `HIGH`, `CRITICAL` or unfixable finding or a verify gap, test exceptions, word-limit raises). | 11 |
+| `.bkit/core/.agents/rules.md` | Render the same `Owner-only questions` clause through `pnpm instructions:sync`, after its no-write dry-run report (`pnpm exec tsx .bkit/core/engine/tools/instructions.ts`) shows only this change. | 11 |
+| `.agents/rules.md` | Regenerate only that clause through the instructions sync or upgrade; inspect the resulting diff. | 11 |
+| `.bkit/core/engine/commands/workflow/summary.ts` | A verdict that rests on any `decision-answer` row with `by: manager` reads CONCERNS, never PASS, and lists each such item. | 12 |
+| `.bkit/core/engine/commands/workflow/summary.test.ts` | Add the manager-answer CONCERNS regression; preserve unrelated checks. | 12 |
+| `dist/commands/workflow/summary.js` | Regenerate only the matching source change through build; inspect the resulting diff. | 12 |
+| `docs/testing.md` | Name the new and taken-over authority and summary tests in their existing coverage rows. | 10–12 |
+| `.bkit/workflows.md`, `.bkit/version` | Regenerate only the matching approved source changes through upgrade; update `canonicalHashes` only for the matching tracked keys. | 10–12 |
+| `scripts/gate/bkit-text-ceiling.json` | Lower a ceiling only to a measured reduction. A raise is a word-limit raise: the owner runs `pnpm bkit:text:ceiling update` himself. | 10–12 |
+
+**Sensitive-file changes for Task 15 — Approved by the owner ("175 B", given in the manager's chat, 26 December 2026).** Decision 6 Q1 `Fix now` approves exactly the protected edits below and nothing beyond them. The owner has not ticked the confirmation below for these rows.
+
+<!-- prettier-ignore -->
+| File | Exact approved protected change | Task |
+| --- | --- | --- |
+| `.bkit/core/.bkit/workflows.md` | In both places that name the local-landing deferral command, append `--fid=<FID> --month=<YYYYMM>` after `bkit decisions pending --defer --root=<worktree>`, and add the sentence "a non-zero exit stops the landing". | 15 |
+| `docs/observability.md` | Append `--fid=<FID> --month=<YYYYMM>` to the same command in the local landing cell, and add "a non-zero exit stops the landing". | 15 |
+| `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | Add the test `the local landing deferral command runs as documented`; preserve every other check. | 15 |
+
+**Sensitive-file changes for Task 18 — Approved by the owner ("I approve these exact code and test changes. CHECK_HARM, UNSETTLED, UNPROVEN and CHANGED_TESTS stay owner-only.", 26 December 2026, https://github.com/cbartens/bkit/issues/1300#issuecomment-8087431709).** These are exactly the edits that Task 18 makes, and nothing beyond them.
+
+<!-- prettier-ignore -->
+| File | Exact approved protected change | Task |
+| --- | --- | --- |
+| `.bkit/core/engine/shared/settings.ts` | Move `PLAN_REVIEW` from `OWNER_ONLY_QUESTIONS` to `MANAGER_ANSWER_POINTS` as `"build.plan"`. | 18 |
+| `.bkit/core/engine/commands/workflow/open-decision.ts` | `whoMayAnswer` returns the manager for a plan review's `Accept`. | 18 |
+| `dist/shared/settings.js`, `dist/commands/workflow/open-decision.js` | Regenerate only the matching source change through `pnpm build`. | 18 |
+| `.bkit/core/engine/commands/workflow/open-decision.test.ts` | Turn round `a plan review is the owner's and names ask:build.plan` (renamed `a plan review's Accept is the manager's and names ask:build.plan`). | 18 |
+| `.bkit/core/engine/commands/workflow/decisions.test.ts` | Turn round `apply --by=manager refuses a plan review and names ask:build.plan` (renamed `apply --by=manager records a plan review's Accept and names ask:build.plan`). | 18 |
+| `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | In `the engine's who-may-answer points match the authority table groups`, take `PLAN_REVIEW` out of the owner-only list. | 18 |
+| `docs/plans/202612/1300-manager-s-answer-plan.md`, `docs/data-schema.md`, `docs/testing.md`, `.bkit/core/.bkit/workflows.md` | Update #1300's plan and docs wherever they still call `build.plan` owner-only. | 18 |
+
+[check this first] Confirm the two Q72 rows against the approved limits before implementation.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** The owner approved the output-contract change and each exact protected source change; generated additions outside those changes require separate approval.
+- [x] **Breaking Changes confirmed:** I reviewed the protected changes above, including the Q62 test placement, both Q72 changes and the Q116 rules word bound. Any further protected change requires my separate approval.
 
 ## Owner answers
 
@@ -198,6 +255,33 @@ The owner replied directly in the worker chat about the reviewed plan at `a2a84e
 > Q2 A — Approve the specified policy departures and exact protected source and generated changes listed in the reviewed plan at a2a84ed73340c213fe35f50b01f69722c6391519.\
 > Q3 A — Approve ask-only plan output and rejection of numeric routing and grants for build.plan.\
 > Confirm all three human-confirmation sections. Stop before any additional protected edit. Manager prompt publication requires separate authorization.
+
+The owner answered Q116 in the manager chat on 24 Dec 2026, relayed by the manager (https://github.com/cbartens/bkit/issues/1335#issuecomment-8033360010):
+
+> Q116 - A, everything lands through bkit-ship in either local or remote mode
+
+Q116 A replaces the Q72 rules word bound, adds decisions 801 and 914 to the table below and limits Task 4's landing rule to one sentence pointing to ship's list-and-defer route.
+
+The owner answered Q142 in the manager chat on 25 Dec 2026, relayed by the manager (https://github.com/cbartens/bkit/issues/1335#issuecomment-8061762385):
+
+> Q142 A
+
+Q142 A scopes the manager prompt's landing sentence (Tasks 5 and 7) by publish mode: under `Publish: remote` builds land through `/bkit-ship`; under `Publish: local` the manager reports open assumed accepts, because `/bkit-ship` has no local mode yet.
+
+The owner answered Q156 and Q157 in the manager chat on 26 Dec 2026, relayed by the manager:
+
+> The manager should be able to use decision rules and project goals to answer and only escalate to operator if unsure\
+> These stay\
+> Ok make sure that happens\
+> Q157 A, Q156 B.1
+
+Q156 B.1 makes local landing run `bkit decisions pending --defer --root=<worktree>` before it lands (Task 10); the manager adds that command to the manager prompt and posts it as a new #260 version. Q157 A makes the manager answer ask=true points, the plan review included, by `Decision order` and `Project Goals`, escalating only when unsure, with the safety items ("These stay") kept owner-only (Tasks 11 and 12). Both replace Success Criterion 1 and Q142 A's report-only local landing line.
+
+The owner answered Q159, Q160 and Q161 in the manager chat on 26 Dec 2026, relayed by the manager:
+
+> Q159 B, Q160 A, Q161 A
+
+Q159 B (decision 5, Q2) approves Task 10's protected edits; Q160 A approves every row of **Sensitive-file changes for Tasks 10–12** as written.
 
 Q1 adopts the Acceptance Scenario above. Q2 covers the following policy changes. Q3 preserves the saved `ask` and its source without a numeric plan limit. Other points retain their own retry rules.
 
@@ -209,6 +293,9 @@ Q1 adopts the Acceptance Scenario above. Q2 covers the following policy changes.
 | `671-ask-points-hard-limits-assumed-accepts` | Its ship confirmation requirement is retired. Other ask points, hard limits and grants remain. | Report and defer without a ship question. |
 | `1136-non-grill-ask-defaults-false` | Its statement that ship still asks conflicts; its seven non-grill defaults remain, with the existing build.plan carve-out. | Change only the ship-confirmation text. |
 | `1153-managed-run-ask-point-authority` | The current table unconditionally classifies plan review and ship confirmation as owner-only asks; the folded decision describes the earlier 43-row table, not the later additions. | Make plan review conditional and remove ship confirmation without changing other rows. |
+| `801-unproven-tests-asked-once-at-end` | A headless `Accept` stays assumed "which ship asks the owner to confirm"; Task 3 removes that confirmation. Asking the owner once at Step 15 remains. | Q116 A: report and defer without asking. |
+| `914-changed-tests-asked-once-at-step-15` | A headless `Accept` stays assumed "for ship to confirm"; Task 3 removes that confirmation. The `CHANGED_TESTS` pause and owner-Accept ledger row remain. | Q116 A: report and defer without asking. |
+| `manager-answers-ask-true-points-escalates-only-when-unsure` | Replaces the enabled plan review's owner-only classification and Success Criterion 1's "only the owner answers"; the safety items stay owner-only. | Q157 A: the manager answers by `Decision order` and `Project Goals`, escalates only when unsure; a verdict built on a manager answer reads CONCERNS; local landing defers like ship (Q156 B.1). |
 
 The orchestrator records the approved policy and appends narrow revisions under the same decision keys, preserving unrelated decisions and citing the human answer. This is planning bookkeeping, not a runbook implementation task.
 
@@ -299,7 +386,7 @@ None of the template's application rows applies: no new route, database, user-in
 ### 🔒 Gate 1: Prerequisites Check
 
 - [ ] **Acceptance Scenario confirmed:** Q1 is resolved by the owner. Human review is recorded by an owner decision-answer, not an agent tick.
-- [ ] **Breaking Changes confirmed:** Exact protected-file changes are approved by the owner.
+- [ ] **Breaking Changes confirmed:** Verify the owner's confirmation of the protected list covering Q47, Q52, Q62, Q72 and Q116.
 - [ ] **Open Questions confirmed:** Q2 policy conflicts are settled by the owner.
 - [x] **Security & Privacy checked:** Owner attribution and test exceptions remain protected.
 - [x] **Reuse Inventory complete:** Every proposed capability extends an existing artifact.
@@ -348,13 +435,13 @@ Searches used scoped `rg -l` followed by capped `rg -n` and source ranges. Seren
 | Frozen plan ask and command result | `.bkit/core/engine/commands/workflow/status.ts`, `.bkit/core/engine/commands/workflow/counters.ts` | `rg -n "frozenAskSetting\|pointLimit" ` on named files; read both definitions and max handler | frozenAskSetting, pointLimit, limitOf | EXTEND | Plan ask must not depend on a numeric cap. Task 1. |
 | Install seed and run freeze | `.bkit/core/engine/install/modules/core.ts`, `.bkit/core/engine/commands/workflow/workflows.ts` | Search build.plan and askBlocks; read seed and workflow-started construction | askBlocks and existing limits map | EXTEND | Persist current ask-only shape; preserve existing settings. Task 2. |
 | Correct advisory defaults | `.bkit/core/engine/checks/before/repo.ts` | Search limitKey callers; read detectInvalidAskSettings | Current default formatter | EXTEND | Print ask-only default and ignore retired limit validation. Task 1. |
-| Conditional managed authority and landing reporting | `.bkit/core/.bkit/workflows.md`, `.bkit/instructions.md`, `.bkit/core/.agents/rules.md` | Search build.plan, ship.confirm-assumed, Decide or ask; inspect source table and shared rule variants | Existing authority table and shared clause | EXTEND | Retain owner-only real questions, remove redundant ship ask and document report-and-land. Task 4. |
+| Conditional managed authority and landing reporting | `.bkit/core/.bkit/workflows.md`, `.bkit/instructions.md`, `.bkit/core/.agents/rules.md` | Search build.plan, ship.confirm-assumed, Decide or ask; inspect source table and shared rule variants | Existing authority table and shared clause | EXTEND | Retain owner-only real questions, remove redundant ship ask and point landing to ship's list-and-defer route in one sentence. Task 4. |
 | Ship deferral and summary | `.bkit/core/workflows/bkit-ship.md`, `.bkit/core/workflows/bkit-build.md`, `.bkit/core/engine/commands/workflow/summary.ts` | Search Confirm Assumed Items, Needs your confirmation; read shipped section and stateAtBuild/choiceLine | pending --defer and existing summary paths | EXTEND | Reuse headless deferral route for every ship. Task 3. |
 | Tests and reference documentation | `.bkit/core/engine/shared/settings.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/shared/settings.test.ts` | EXTEND | Modify this existing file in Task 1; preserve unrelated contracts. |
-| Tests and reference documentation | `.bkit/core/engine/commands/workflow/counters.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/commands/workflow/counters.test.ts` | EXTEND | Modify this existing file in Task 1; preserve unrelated contracts. |
-| Tests and reference documentation | `.bkit/core/engine/checks/before/repo.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/checks/before/repo.test.ts` | EXTEND | Modify this existing file in Task 1; preserve unrelated contracts. |
+| Numeric counter regressions | `.bkit/core/engine/commands/workflow/counters.test.ts` | Checked the default limit loop and merge cases. | Existing counter assertions | EXTEND | Adjust only the obsolete numeric plan expectation in Task 1. |
+| Build and summary expectations | `.bkit/core/engine/commands/workflow/workflows.test.ts` | Matched the Q52 addendum to Tasks 2 and 3. | Two start checks and one count check | EXTEND | Change only the three approved expectations. |
 | Tests and reference documentation | `.bkit/core/engine/install/modules/core.integration.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/install/modules/core.integration.test.ts` | EXTEND | Modify this existing file in Task 2; preserve unrelated contracts. |
-| Tests and reference documentation | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | EXTEND | Modify this existing file in Task 2; preserve unrelated contracts. |
+| Workflow integration tests | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | Checked the temporary consumer, manifest, status and CLI helpers. | `repo`, `write`, `read` and `jsonl` | EXTEND | Run the Task 1 counter and advisory cases and Task 2 start and resume cases here. |
 | Existing workflow regressions | `.bkit/core/engine/commands/workflow/workflows.test.ts` | Checked the exact build limits and the mixed build and ship answer fixture | Existing start and summary tests | EXTEND | Align three expectations in Tasks 2 and 3 under Q52 A. |
 | Tests and reference documentation | `.bkit/core/engine/commands/workflow/summary.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/commands/workflow/summary.test.ts` | EXTEND | Modify this existing file in Task 3; preserve unrelated contracts. |
 | Tests and reference documentation | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | Scoped existing plan-review/ask/ship text and symbol searches; fixture helpers or indexed topic sections read; existing Vitest or doc practice retained | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | EXTEND | Modify this existing file in Task 3; preserve unrelated contracts. |
@@ -371,6 +458,7 @@ Searches used scoped `rg -l` followed by capped `rg -n` and source ranges. Seren
 | Rendered workflow baseline | `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt` | Read stale build assumed-accept wording or ship Confirm Assumed Items section; read the none-render test loop in `.bkit/core/engine/render/trackers.test.ts:408-421`; framework snapshot baseline is the current practice | Existing matching file snapshot | EXTEND | Refresh the existing generated baseline only after reviewing its approved source diff in Task 5. |
 | Rendered workflow baseline | `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt` | Read stale build assumed-accept wording or ship Confirm Assumed Items section; read the none-render test loop in `.bkit/core/engine/render/trackers.test.ts:408-421`; framework snapshot baseline is the current practice | Existing matching file snapshot | EXTEND | Refresh the existing generated baseline only after reviewing its approved source diff in Task 5. |
 | Publication ground-truth receipt | `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-readback.md` | Same source search and logs inventory; no publication receipt exists because this run posts nothing | None | NEW | Reason (a): no existing receipt for a future revision. Task 5 records the actual fetched comment identity, URL and verified content after separately authorized publication. |
+| Scratch-consumer verification receipt | `docs/plans/202612/logs/1335-plan-review-ignores/scratch-consumer-check.md` | Logs inventory for this feature; no scratch-consumer receipt exists | None | NEW | Reason (a): no existing receipt for this check. Task 8 records each command, exit code and the rows a fresh install wrote. |
 
 ## Architecture & Component Changes
 
@@ -388,23 +476,23 @@ None.
 - **[MODIFY]** `.bkit/core/engine/checks/before/repo.ts`: advisory defaults reflect the plan's ask-only object.
 - **[MODIFY]** `.bkit/core/engine/install/modules/core.ts`: seed only plan ask and correct seeded comments.
 - **[MODIFY]** `.bkit/core/engine/commands/workflow/workflows.ts`: freeze plan ask only in new runs; resume never changes frozen settings.
-- **[MODIFY]** `.bkit/core/.bkit/workflows.md`: conditional owner-only plan ask, no ship confirmation row, reporting-only landing, matching step table and settings reference.
+- **[MODIFY]** `.bkit/core/.bkit/workflows.md`: conditional owner-only plan ask, no ship confirmation row, one landing sentence pointing to ship's list-and-defer route, matching step table and settings reference.
 - **[MODIFY]** `.bkit/instructions.md`, `.bkit/core/.agents/rules.md`: narrow shared Decide or ask wording so future confirmation is optional, not a ship or landing stop. Preserve actual owner acceptance and test-exception protection.
 - **[MODIFY]** `.bkit/core/workflows/bkit-build.md`: remove the promise that ship asks later; retain its existing plan-review routing.
 - **[MODIFY]** `.bkit/core/workflows/bkit-ship.md`: replace confirmation question with listing and pending --defer, keeping nonzero failure route and merge gates.
 - **[MODIFY]** `.bkit/core/engine/commands/workflow/summary.ts`: report review and deferral state without promising another question.
 - **[MODIFY]** `.bkit/core/engine/shared/settings.test.ts`: land its Task 1 matrix cases and remove obsolete in-file assertions while preserving other behavior.
-- **[MODIFY]** `.bkit/core/engine/commands/workflow/counters.test.ts`: land its Task 1 matrix cases and remove obsolete in-file assertions while preserving other behavior.
-- **[MODIFY]** `.bkit/core/engine/checks/before/repo.test.ts`: land its Task 1 matrix cases and remove obsolete in-file assertions while preserving other behavior.
+- **[MODIFY]** `.bkit/core/engine/commands/workflow/counters.test.ts` — Adjust the default numeric loop for the ask-only plan and preserve every retry check.
+- **[MODIFY]** `.bkit/core/engine/commands/workflow/workflows.test.ts` — Limit Tasks 2 and 3 to the three assertions in the Q52 row.
 - **[MODIFY]** `.bkit/core/engine/install/modules/core.integration.test.ts`: land its Task 2 matrix cases and remove obsolete in-file assertions while preserving other behavior.
-- **[MODIFY]** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: land its Task 2 matrix cases and remove obsolete in-file assertions while preserving other behavior.
+- **[MODIFY]** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` — Use the same temporary consumer fixtures for Tasks 1 and 2.
 - **[MODIFY]** `.bkit/core/engine/commands/workflow/workflows.test.ts` (Q52 A only): maintain the existing workflow-start and summary expectations in Tasks 2 and 3.
 - **[MODIFY]** `.bkit/core/engine/commands/workflow/summary.test.ts`: land its Task 3 matrix cases and remove obsolete in-file assertions while preserving other behavior.
 - **[MODIFY]** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: land its Task 3 matrix cases and remove obsolete in-file assertions while preserving other behavior.
 - **[MODIFY]** `.bkit/core/engine/audits/workflows/question-option-format.test.ts`: land its Task 3 matrix cases and remove obsolete in-file assertions while preserving other behavior.
 - **[MODIFY]** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: land its Task 4 matrix cases and remove obsolete in-file assertions while preserving other behavior.
 - **[MODIFY]** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: land its Task 4 matrix cases and remove obsolete in-file assertions while preserving other behavior.
-- **[MODIFY]** `package.json`: remove only `bkit.workflows.build.plan.maxAttempts`.
+- **[MODIFY]** `package.json` and `scripts/gate/bkit-text-ceiling.json` within the limits in Sensitive-file changes.
 - **[MODIFY]** `.bkit/core/.bkit/README.md`, `.bkit/core/.bkit/authoring.md`, `.bkit/core/.bkit/cli.md`, `docs/testing.md`, `docs/data-schema.md`, `docs/observability.md`: align current contracts.
 - **[MODIFY, generated]** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: review the source-derived diff, refresh only its existing none-render snapshot, and rerun normally in Task 5.
 - **[MODIFY, generated]** `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt`: review the source-derived diff, refresh only its existing none-render snapshot, and rerun normally in Task 5.
@@ -437,13 +525,14 @@ No whole artifact needs RETAIN-WITH-REASON or DELETE. Task 3 updates obsolete sh
 <!-- prettier-ignore -->
 | Doc | Change required |
 | --- | --- |
-| `.bkit/core/.bkit/workflows.md` | Ask settings, authority table, landing reports, ship step table and assumed-item handling. |
+| `.bkit/core/.bkit/workflows.md` | Ask settings, authority table, landing reports, ship step table and assumed-item handling; the local landing sentence names `bkit decisions pending --defer --root=<worktree>` (Task 10); the plan review is a Group `2` manager-answered point with the escalate-when-unsure cases and the CONCERNS rule for manager answers (Task 11). |
+| `.bkit/instructions.md` → `.bkit/core/.agents/rules.md` → `.agents/rules.md` | `Owner-only questions` clause: plan review removed, escalate-when-unsure cases and safety items named (Task 11). |
 | `.bkit/core/.bkit/README.md` | Plan ask-only carve-out and ship report/defer behavior. |
 | `.bkit/core/.bkit/authoring.md` | Gate example matches listing/defer without an owner question. |
 | `.bkit/core/.bkit/cli.md` | Regenerate counters max output documentation from command metadata. |
 | `docs/testing.md` | Update the existing counter and authority coverage rows. |
 | `docs/data-schema.md` | New run limits contain plan ask without max; resumed records preserve saved ask. |
-| `docs/observability.md` | State that ship and local landing report unreviewed plans and all open assumed accepts without waiting. |
+| `docs/observability.md` | State that ship and local landing report unreviewed plans and all open assumed accepts without waiting, name local landing's `decisions pending --defer --root=<worktree>` (Task 10), and state that a verdict built on a manager answer reads CONCERNS (Task 12). |
 | `.agents/docs.md` | Existing topic paths remain; no new index row. Verify the current index still describes these docs. |
 
 Decision conflicts and deferrals are planning bookkeeping already listed in Ledger rows, not future implementation tasks.
@@ -464,7 +553,7 @@ Before source work, use the repository's instruction and contract searches: run 
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Remove the unused plan retry limit without changing loop budgets
+- [x] **TASK 1:** Remove the unused plan retry limit without changing loop budgets
   - **READ:** `docs/architecture.md`: engine and source boundaries.
   - **READ:** `docs/technology.md`: TypeScript and build conventions.
   - **READ:** `docs/security.md`: protected-file and owner authority boundaries.
@@ -476,24 +565,24 @@ Before source work, use the repository's instruction and contract searches: run 
   - **UPDATE:** `.bkit/core/engine/commands/workflow/counters.ts`: emit ask/source without numeric plan-budget fields; all-points max returns ask-only plan and numeric loop entries. Reject build.plan on route and grant with the existing usage error before numeric arithmetic or any allowance write; remove that point from their numeric-point help. Preserve numeric loop points and merge grants.
   - **UPDATE:** `.bkit/core/engine/checks/before/repo.ts`: print the ask-only default.
   - **UPDATE:** `.bkit/core/engine/shared/settings.test.ts`: replace max-1 expectations and assert pure plan validation/defaults.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/counters.test.ts`: real-file cases for old/new frozen plan asks and unchanged merge allowances; fix related broken cases.
-  - **UPDATE:** `.bkit/core/engine/checks/before/repo.test.ts`: inspect the real manifest-backed finding and action for malformed plan ask with a retired invalid limit, and no finding for a valid ask with that retired limit.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/counters.test.ts`: assert the ask-only plan default separately from the numeric loop. Keep every numeric point and the existing merge allowance and grant cases.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: use real CLI calls and status files for the three counter cases. For both advisory cases, call `detectInvalidAskSettings` on a temporary consumer with a real `package.json` and check the returned finding and action or their absence.
   - **DONE WHEN:** Plan defaults and results have no retry limit, explicit and saved asks remain correct, every Task 1 matrix behavior passes with merge retry regressions intact, all-points output preserves numeric loop fields, route/grant reject plan without writes, and the actual advisory prints only the ask default.
   - **TEST FIRST:**
     - `.bkit/core/engine/shared/settings.test.ts` `plan settings contain ask only and ignore retired maxAttempts` fails on the default retaining a plan max or validation rejecting a retired limit.
     - `.bkit/core/engine/shared/settings.test.ts` `plan validation ignores a malformed retired limit while rejecting malformed ask` fails on an invalid retired limit still being reported alongside the independently invalid ask; retain the existing malformed-ask preservation assertion.
-    - `.bkit/core/engine/commands/workflow/counters.test.ts` `plan max preserves legacy and ask-only frozen booleans` fails on a saved ask-only setting being discarded for the current package value.
-    - `.bkit/core/engine/commands/workflow/counters.test.ts` `all-points max emits ask-only plan alongside numeric loop allowances` fails on the plan retaining numeric fields or loop results losing their numeric fields.
-    - `.bkit/core/engine/commands/workflow/counters.test.ts` `numeric route and grant reject ask-only plan without allowance writes` fails on the plan entering arithmetic, reporting a continue/grant result or appending an allowance row; inspect real status bytes unchanged after each command.
-    - `.bkit/core/engine/checks/before/repo.test.ts` `malformed plan ask advisory prints ask-only default and ignores retired limit` fails on the emitted finding restoring maxAttempts or printing an undefined limit.
-    - `.bkit/core/engine/checks/before/repo.test.ts` `valid plan ask with invalid retired limit emits no finding` fails on the actual manifest-backed check reporting the retired limit.
-  - **READ:** `.bkit/core/engine/commands/workflow/counters.test.ts`: run the existing ship merge frozen allowance and grant preservation cases unchanged; they already pass and are not planned reds.
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `plan max preserves legacy and ask-only frozen booleans` fails on a saved ask-only setting being discarded for the current package value.
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `all-points max emits ask-only plan alongside numeric loop allowances` fails on the plan retaining numeric fields or a loop losing numeric fields. Check the configured `ship.merge` values here. Use a separate `--point=ship.merge` call with the ship status file and workflow to verify the frozen ask, allowance and grants.
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `numeric route and grant reject ask-only plan without allowance writes` fails on the plan entering arithmetic, reporting a continue/grant result or appending an allowance row. Require the usage error and unchanged status bytes after each command.
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `malformed plan ask advisory prints ask-only default and ignores retired limit` fails on the emitted finding restoring maxAttempts or printing an undefined limit.
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `valid plan ask with invalid retired limit emits no finding` fails on the actual manifest-backed check reporting the retired limit.
+  - **READ:** `.bkit/core/engine/commands/workflow/counters.test.ts`: run the existing merge allowance and grant cases as regression checks outside the planned red tests.
 
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Seed and freeze only the plan ask and prove the upgrade boundary
+- [x] **TASK 2:** Seed and freeze only the plan ask and prove the upgrade boundary — gaps carried by TASK 6
   - **READ:** `docs/architecture.md`: install lifecycle.
   - **READ:** `docs/technology.md`: build output.
   - **READ:** `docs/testing.md`: CLI and consumer fixture requirements.
@@ -501,13 +590,13 @@ Before source work, use the repository's instruction and contract searches: run 
   - **READ:** `docs/data-schema.md`: run state.
   - **UPDATE:** `askBlocks` in `.bkit/core/engine/install/modules/core.ts`: seed ask only for plan and align seeded build comments.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: freeze ask only for plan on new runs, without rewriting resumes.
-  - **UPDATE:** `package.json`: remove only build.plan.maxAttempts.
+  - **UPDATE:** `package.json`: verify the generated build comment against Sensitive-file changes. `bkit.workflows.build.plan.maxAttempts` is deleted on `dev` by the manager in a separate commit right after the squash-landing, under the approved Sensitive-file change; the build branch keeps the key.
   - **UPDATE:** `.bkit/core/engine/install/modules/core.integration.test.ts`: fresh real consumer seed; preserve old consumer key harmlessly and explicit ask choices.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: real CLI, package files and status journals for all three issue cases and headless behavior.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.test.ts`: under Q52 A, in `takes the lock and opens run 1 with a workflow-started row carrying HEAD` and `workflow-started freezes ask false defaults for build and debug runs`, replace only the default `"build.plan": { ask: true, max: 1 }` with `"build.plan": { ask: true }`. Keep exact equality, the lock and row checks, and all other budgets.
   - **READ:** `.bkit/core/engine/install/modules/core.integration.test.ts`: check the two fresh install expectations at lines 1287 and 1491 against `plan: { ask: true }` without `maxAttempts`. Preserve the false migration case. In the planned CLI tests, exercise both saved booleans with a real old `workflow-started` row containing `max: 1` and a new row without it. Reverse the package ask before resume and verify the saved value wins in a session. Keep headless false, obsolete package keys and merge retries covered separately.
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** Fresh install writes plan ask without maxAttempts, a new workflow-started row holds ask only, legacy and new runs keep saved ask after package edits, old package keys have no effect, and headless ask is false.
+  - **DONE WHEN:** Fresh install writes plan ask without maxAttempts, a new workflow-started row holds ask only, legacy and new runs keep saved ask after package edits, old package keys have no effect, and headless ask is false. `bkit.workflows.build.plan.maxAttempts` is deleted on `dev` by the manager in a separate commit right after the squash-landing, under the approved Sensitive-file change; the build branch keeps the key.
   - **TEST FIRST:**
     - `.bkit/core/engine/install/modules/core.integration.test.ts` `fresh install seeds plan ask without maxAttempts` fails on the installed manifest containing the retired plan key.
     - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `plan counters read new old-run and old-package ask values` fails on the real CLI losing an explicit ask or printing a plan retry allowance.
@@ -517,7 +606,7 @@ Before source work, use the repository's instruction and contract searches: run 
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Reuse ship's deferral route and remove promises of another question
+- [x] **TASK 3:** Reuse ship's deferral route and remove promises of another question
   - **READ:** `docs/architecture.md`: reporting boundaries.
   - **READ:** `docs/security.md`: owner acceptance remains explicit.
   - **READ:** `docs/testing.md`: real CLI and filesystem boundaries.
@@ -547,19 +636,20 @@ Before source work, use the repository's instruction and contract searches: run 
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Make the managed plan question conditional and landing reporting unconditional
+- [x] **TASK 4:** Make the managed plan question conditional and landing reporting unconditional
   - **READ:** `docs/architecture.md`: shared source and mirror boundaries.
   - **READ:** `docs/security.md`: owner provenance and untrusted policy text.
   - **READ:** `docs/testing.md`: markdown contract audits.
   - **READ:** `.bkit/authoring.md`: shared clauses and source authoring.
   - **UPDATE:** `.bkit/instructions.md`: narrow only the shared Decide or ask clause's implied ship/landing confirmation requirement.
   - **UPDATE:** `.bkit/core/.agents/rules.md`: sync the approved shared clause.
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: plan asks only when saved ask is true and not headless; only the owner answers through the manager; remove ship.confirm-assumed and document report-and-land for every open assumed accept.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: plan asks only when saved ask is true and not headless; only the owner answers through the manager; remove ship.confirm-assumed and add one sentence saying local landing follows ship's list-and-defer route.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: replace obsolete unconditional/removed-point assertions while preserving every other owner-only row.
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: check the staged rules and workflows and apply only the reductions allowed in Sensitive-file changes.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: replace ship owner-apply and merges-either-way assertions with unconditional listing/defer, checked failure handling and unchanged merge safeguards.
   - **READ:** `.bkit/providers.md`: render the approved generated paths listed in Sensitive-file changes through instruction sync dry-run, approved sync and upgrade before the authority audit; inspect rendered authority and ship/build instructions for Claude, Cursor, Codex, Antigravity and OpenCode.
   - **DEPENDS ON:** 3
-  - **DONE WHEN:** The authority audit passes for enabled/disabled/headless plan routes, rejects manager substitution for an enabled owner question, recognizes report-only local landing, and no longer requires the retired ship confirmation point; workflow-shape and instruction checks pass, obsolete Local Instructions entries are absent, and every installed authority table matches the source after rendering.
+  - **DONE WHEN:** The authority audit passes for enabled/disabled/headless plan routes, rejects manager substitution for an enabled owner question, recognizes the landing sentence that points to ship's list-and-defer route, and no longer requires the retired ship confirmation point; workflow-shape and instruction checks pass, obsolete Local Instructions entries are absent, and every installed authority table matches the source after rendering.
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `ship lists and defers assumed items before unchanged merge safeguards` fails on a remaining owner apply requirement or absent checked defer route.
     - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `plan review is owner-only only when saved ask is enabled` fails on authority prose requiring an owner hold with ask false or delegating an enabled question to the manager.
@@ -569,8 +659,8 @@ Before source work, use the repository's instruction and contract searches: run 
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Align references and regenerate approved outputs
-  - **CREATE:** `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-next.md`: read #260 comment 7929068859 and the latest replacement first, then prepare a new version; at its build hold instructions consult the run's saved plan ask, relay enabled asks to the owner, continue/report disabled or headless asks, and at local landing report every open assumed accept without asking or holding.
+- [x] **TASK 5:** Align references and regenerate approved outputs — gaps carried by TASK 7, TASK 8
+  - **CREATE:** `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-next.md`: read #260 comment 7929068859 and the latest replacement first, then prepare a new version; at its build hold instructions consult the run's saved plan ask, relay enabled asks to the owner, continue/report disabled or headless asks; under `Publish: remote`, land each build through `/bkit-ship`, whose list-and-defer route reports every open assumed accept without asking or holding; under `Publish: local`, report every open assumed accept without asking or holding (Q142 A).
   - **CREATE:** `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-readback.md`: after policy and protected approvals and separate direct authorization to post, the build/manager handoff publishes a new #260 version and fetches it back from GitHub; record comment ID, URL, exact revision text comparison and both corrected behaviors. Until authorized, record publication as blocked rather than done.
   - **READ:** `.agents/docs.md`: topic index.
   - **READ:** `docs/architecture.md`: source placement.
@@ -593,6 +683,216 @@ Before source work, use the repository's instruction and contract searches: run 
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Close the group 1 verify gaps
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Make the resume test check the saved plan setting, not the whole run record
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-plan-verify-1-1.md`: the Task 2 `not-green` gap.
+  - **READ:** `docs/testing.md`: real temporary-file fixtures.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: in `new and resumed plan runs freeze ask independently of package edits and headless override`, replace the whole-file byte comparison after the resume with a check that the `workflow-started` row is unchanged. A resume appends a `session` row, which is correct. Keep every saved-ask, package-edit and headless assertion.
+  - **DONE WHEN:** The test passes against the existing source, still fails if a resume changes the saved plan ask or a new run saves a plan max, and no other test in the file changes.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `new and resumed plan runs freeze ask independently of package edits and headless override` fails on a resume rewriting the saved `workflow-started` row or its plan ask.
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Publish the revised manager prompt on #260 and record the read-back
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-decision-1-2.md`: the owner authorized posting a new #260 version (Q3 B, relayed by the manager as Q139 B).
+  - **UPDATE:** `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-next.md`: fold in the four #260 comments posted since the 24 Dec prompts: 8025545253 (one paste per host), 8033043630 (phone access from the first turn), 8048771627 (re-read the prompt after compaction) and 8050015882 (the CLI manager reads its own usage).
+  - **UPDATE:** `docs/plans/202612/logs/1335-plan-review-ignores/manager-prompt-readback.md`: record the posted comment's ID and URL, the comparison of the fetched text with the posted revision, and both corrected behaviours: the build hold follows the saved plan ask, and open assumed accepts are reported without asking or holding, through `/bkit-ship` under `Publish: remote` and by the manager under `Publish: local` (Q142 A).
+  - **DONE WHEN:** The manager has checked the final text against the four comments and said go; the text is posted as a new #260 comment, never an edit of an existing one; the comment is fetched back from GitHub; and the receipt matches the posted revision.
+  - **TEST FIRST:** n/a — @live (golden) publication and read-back on GitHub; no code changes.
+
+<!-- bkit:task 7 end -->
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Check the built tool in a fresh scratch consumer
+  - **READ:** `.bkit/core/.bkit/workflows.md`: plan ask settings and ship's list-and-defer route.
+  - **READ:** `docs/testing.md`: scratch-consumer verification.
+  - **CREATE:** `docs/plans/202612/logs/1335-plan-review-ignores/scratch-consumer-check.md`: build the CLI, install it into a fresh scratch consumer outside the repo, then run `counters max --point=build.plan` for a new run and `decisions pending --defer` for an assumed accept. Record each command, its exit code and the manifest, status and deferral rows it wrote.
+  - **DONE WHEN:** The receipt shows a fresh install seeds plan ask without `maxAttempts`, a new run saves plan ask only, and an assumed accept gets one needs-decision deferral without an owner question.
+  - **TEST FIRST:** n/a — scratch-consumer verification evidence; the behaviour tests land with Tasks 1–4.
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** A ship whose deferral write fails still marks every item deferred, so the rerun lists none and merges with no needs-decision row
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:2121` · **Round:** 1
+  - **DONE WHEN:** A `decisions pending --defer` whose ledger append fails leaves no `deferred` answer row, so the retried listing prints the same items and the retried `--defer` writes one `needs-decision` row per item (for example, append the deferral rows before the answer rows; the stable keys make a repeat a revision, not a duplicate).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` `a failed deferral keeps every item listed for the retry` fails on the retried `decisions pending` printing `count: 0` and `docs/deferrals.jsonl` holding no `needs-decision` row once the ledger is writable again.
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** A build landed under `Publish: local` keeps its assumed accepts with no needs-decision deferral, while two docs say local landing writes one
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/.bkit/workflows.md:1156` · **Round:** 1
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-decision-1-4.md`: the owner's answer (run `bkit decisions answers --file=` on it).
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the local landing sentence at the end of `/bkit-ship`'s section says local landing runs `bkit decisions pending --defer --root=<worktree>` before it lands, writing one `needs-decision` deferral per open assumed accept, without asking a question.
+  - **UPDATE:** `docs/observability.md`: the workflow-steps row says the same.
+  - Protected edits: approved by the owner (Breaking Changes, **Sensitive-file changes for Tasks 10–12**); make only those edits.
+  - **DONE WHEN:** Both docs name `decisions pending --defer --root=<worktree>` as the command local landing runs before it lands, and the test fails if either doc claims local landing defers without naming that command. The manager prompt's local landing line is the manager's file and change: the manager adds the command and posts it as a new #260 version.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `local landing claims a deferral only where a command writes it` fails on `.bkit/core/.bkit/workflows.md` or `docs/observability.md` saying local landing defers without naming `decisions pending --defer --root=<worktree>` as the command it runs.
+
+<!-- bkit:task 10 end -->
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** The failed-deferral test reads the listing it parses, and Task 10's approved edits are verified
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-plan-verify-3-1.md`: the Task 9 `not-green` gap and the Task 10 `Sensitive files` gap.
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-decision-1-5.md`: Q1 and Q2 answers (run `bkit decisions answers --file=` on it).
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: in `a failed deferral keeps every item listed for the retry`, run the retried listing with `--json` (or read the printed table) so the test parses what the command prints; keep every assertion on the failed first `--defer`, the missing `deferred` answer row, the listed item count and the one `needs-decision` row.
+  - **READ:** `.bkit/core/.bkit/workflows.md`: Task 10's local landing sentence, approved by the owner (Q159 B); change it only if it differs from the approved row.
+  - **READ:** `docs/observability.md`: Task 10's local landing cell, approved the same way.
+  - **READ:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: Task 10's test, approved the same way.
+  - **DEPENDS ON:** 9, 10
+  - **DONE WHEN:** The taken-over test passes against Task 9's code fix and still fails if `decisions pending --defer` writes a `deferred` answer row before the ledger append succeeds; Task 10's edits match the approved rows and its test passes.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` `a failed deferral keeps every item listed for the retry` fails on a `deferred` answer row left after the failed append, or on the retried listing not showing the item — TASK 9's test, taken over because this task changes how it reads the listing
+
+<!-- bkit:task 14 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: The manager answers ask=true points and escalates only when unsure
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** In a managed run the manager answers the enabled plan review by `Decision order` and asks the owner only when unsure
+  - **READ:** `docs/decisions.jsonl`: the owner's rule, row `manager-answers-ask-true-points-escalates-only-when-unsure` (`bkit ledgers query --ledger=decisions --key=manager-answers-ask-true-points-escalates-only-when-unsure`).
+  - **READ:** `.agents/rules.md`: § Project Rules `Shared instructions` and `Shared wording sync`; run `pnpm instructions:show --file rules.md` first; after the clause edit run the no-write report `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, and run `pnpm instructions:sync` only when the report shows this change alone.
+  - **UPDATE:** `Owner-only questions` in `.bkit/instructions.md`: the clause's one home, rendered into `.bkit/core/.agents/rules.md` and `.agents/rules.md` § Manager Rules by the sync; remove "a plan review whose `ask` is `true`"; owner-only stays: a choice another rule reserves for the human (protected-file approvals, test exceptions, word-limit raises), a check that could cause harm, a higher escalation cap, an item with no recommended option, a choice `Decision order` step 7 leaves open, a departure from an owner decision or a scope change, a question you cannot classify, and accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: in § Managed-run ask-point authority, the `ask:build.plan` row moves to Group `2` with attribution `manager` (an enabled plan review is answered by the manager by `Decision order` and `Project Goals` as a `by: manager` assumption; it goes to the owner only in the escalation cases above); the Group `2` bullet says a verdict built on a manager answer reads CONCERNS and that ship and local landing report and defer every such assumption. Every other row keeps its group.
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: `EXPECTED_GROUP4_COUNT` to the measured Group `4` count after the move; preserve every other check.
+  - **UPDATE:** `docs/testing.md`: the authority coverage row names the taken-over test.
+  - Protected edits: approved by the owner (Breaking Changes, **Sensitive-file changes for Tasks 10–12**); make only those edits.
+  - **DEPENDS ON:** 10
+  - **DONE WHEN:** The authority table classifies `ask:build.plan` as Group `2` `manager` and every safety row (sensitive files, test exceptions, word-limit raises, accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding) as Group `4` `owner`; the rendered `Owner-only questions` rule no longer lists the plan review and names the escalation cases; `pnpm instructions:sync` reports no further drift; the test fails if the plan review row returns to Group `4` or any safety row leaves it.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `plan review is owner-only only when saved ask is enabled` fails on the `ask:build.plan` row still being Group `4` `owner`, or on a safety row leaving Group `4` — TASK 4's test, taken over because this task changes what it asserts
+
+<!-- bkit:task 11 end -->
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** A build verdict that rests on a manager answer reads CONCERNS, never PASS
+  - **READ:** `docs/decisions.jsonl`: row `manager-answers-ask-true-points-escalates-only-when-unsure`, "Every verdict built on a manager answer reads CONCERNS, not PASS".
+  - **READ:** `.bkit/core/engine/commands/workflow/summary.ts`: how `decision-answer` rows feed the concerns list (assumed accepts already add a concern).
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.ts`: when any `decision-answer` row that a pause of this run settled on has `by: manager`, the summary verdict is CONCERNS (never PASS) and the concerns list names each such item with its question number and decision file; an owner or headless answer keeps today's behaviour.
+  - **UPDATE:** `docs/observability.md`: the summary row states that a verdict built on a manager answer reads CONCERNS.
+  - **UPDATE:** `dist/commands/workflow/summary.js`: `pnpm build && git add dist/`.
+  - Protected edits: approved by the owner (Breaking Changes, **Sensitive-file changes for Tasks 10–12**); make only those edits.
+  - **DONE WHEN:** A build whose only non-PASS input is a `by: manager` decision answer gets a CONCERNS summary listing that item, and the same run with the answer `by: owner` keeps PASS.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a manager-answered item keeps the verdict at CONCERNS` fails on a summary whose only decision answer is `by: manager` reading PASS, or not naming the manager-answered item.
+
+<!-- bkit:task 12 end -->
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** The committed holistic-gate log names another consumer's checkout path
+  - **UPDATE:** `docs/plans/202612/logs/1335-plan-review-ignores/build-holistic-gate-1-1.md`: on line 10, replace the lock holder's checkout path with `a consumer checkout`; change nothing else in the line. Then `git grep -n -F` the same path prefix over this branch's changed files (`git diff --name-only dev...HEAD`) and replace any other hit the same way. Write the consumer's name nowhere: not in this plan, a log, a ledger row, a commit message or a tracker comment.
+  - **UPDATE:** `docs/deferrals.jsonl`: append one row under the existing key `1335-plan-review-ignores-challenge-out-of-goal-docs-plans-202612-logs-1335-plan-review-ignores-build-holistic-gate-1-1-md-10-8f796fde` that closes it as fixed (`bkit ledgers append`, `.bkit/jsonl.md` § Write Idiom).
+  - **DONE WHEN:** No file this branch changes holds the other consumer's checkout path or name, and the deferral key's latest row is closed as fixed.
+  - **TEST FIRST:** n/a — a committed log redaction under `.agents/rules.md` § Project Rules `Consumer names`; no behaviour changes, and the redaction is checked by the `git grep` above.
+
+<!-- bkit:task 13 end -->
+
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** A manager that runs the local-landing deferral command exactly as documented gets a usage error and writes no deferral, and the docs name no route for a non-zero exit, so the build can land with its assumed accepts undeferred
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/.bkit/workflows.md:1156` · **Round:** 2
+  - **DONE WHEN:** Under owner decision `manager-answers-ask-true-points-escalates-only-when-unsure` (Q156 B.1: local landing runs `decisions pending --defer` like ship), every doc line naming the local-landing deferral command gives a form that runs as written: it adds `--fid=<FID> --month=<YYYYMM>` to `--root=<worktree>`. The landing sentence also says that a non-zero exit stops the landing, and the build does not land with its deferrals unwritten. If the edit keeps the substring `decisions pending --defer --root=<worktree>` (flags appended after it), the existing authority test stays valid; otherwise that test is taken over. The edit to `.bkit/core/.bkit/workflows.md` and `docs/observability.md` changes protected text beyond the approved Task 10 row, so it needs the owner's sensitive-file approval through the Decision Pause.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` `the local landing deferral command runs as documented` fails because the command taken from `.bkit/core/.bkit/workflows.md`'s local-landing line, with only its `<worktree>`, `<FID>` and `<YYYYMM>` placeholders filled for a temporary consumer holding one assumed accept, exits 2 (`missing required flag --fid`) and leaves no `needs-decision` row in `docs/deferrals.jsonl`.
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** In a managed run the manager answers an enabled plan review, but no command records a manager answer, so the worker's only answer line records it as the owner's: the plan reads as reviewed by the owner, the build verdict reads PASS and ship and local landing defer nothing — accepted by owner
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/.bkit/workflows.md:1140` · **Round:** 2
+  - **DONE WHEN:** The owner has chosen how a manager-answered plan review gets recorded, and the build follows that choice: (a) this build adds a manager writer that records `by: manager` as an assumption, which takes part of #1300's recording work; (b) `ask:build.plan` stays Group `4` owner-only until #1300 lands a manager writer; or (c) the owner accepts that Success Criteria 1 and 6 hold only after #1300 lands. No agent can settle this, because the plan's Out of Scope and the owner's Q157 A conflict on it. Under (a) or (b), no plan review that the manager answered reaches a summary verdict of PASS, reads `Confirmed by you`, or drops out of `decisions pending`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` `a manager-answered plan review is recorded as the manager's and keeps the build at CONCERNS` fails on the built CLI refusing every `--by` value that names the manager, which leaves `by: owner` (plan read as owner-reviewed, verdict PASS, no `needs-decision` deferral) or `by: headless` as the only answers that can be recorded
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** A later holistic-gate log names another consumer's checkout path again, and the instruction sync left four draft wordings of the Owner-only clause in the retired list
+  - **UPDATE:** `docs/plans/202612/logs/1335-plan-review-ignores/build-holistic-gate-1-3.md`: on lines 5-11, replace the lock holder's checkout path with `a consumer checkout`; change nothing else in those lines. Then search this branch's added lines (`git diff dev...HEAD`) for any other checkout path under the owner's GitHub folder that is not bkit's, and replace each hit the same way. Write the consumer's name nowhere: not in this plan, a log, a ledger row, a commit message or a tracker comment.
+  - **UPDATE:** `docs/deferrals.jsonl`: append one row under the existing key `1335-plan-review-ignores-challenge-out-of-goal-docs-plans-202612-logs-1335-plan-review-ignores-build-holistic-gate-1-3-md-5-9b478540` that closes it as fixed (`bkit ledgers append`, `.bkit/jsonl.md` § Write Idiom).
+  - **UPDATE:** `.bkit/instructions.md`: in the `Owner-only questions` clause's `retired` block, remove the four draft wordings this branch's syncs added (the lines after the first in the block that are not on `dev`: `git diff dev -- .bkit/instructions.md`), keeping `dev`'s earlier text "These are owner-only: …" as the only retired line, under Task 11's approved clause edit. Then run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` and confirm it reports no change.
+  - **DONE WHEN:** No line this branch adds holds another consumer's checkout path or name, the deferral key's latest row is closed as fixed, and the `Owner-only questions` retired block holds only `dev`'s earlier wording with the instructions check clean.
+  - **TEST FIRST:** n/a — a committed log redaction under `.agents/rules.md` § Project Rules `Consumer names` and a removal of retired draft wordings; no behaviour changes, and both are checked by the searches above and the instructions check.
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: The engine lets the manager answer the plan review (#1300 clash)
+
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** After #1300 landed on `dev`, its engine still treats the plan review as owner-only, so `bkit decisions apply --by=manager` refuses the plan review that this branch's authority table makes a Group 2, manager-answered point
+  - Owner direction: https://github.com/cbartens/bkit/issues/1300#issuecomment-8087431709 ("Whichever of the two lands second merges dev first, then makes this change as an extra task in its plan"; "I approve these exact code and test changes. CHECK_HARM, UNSETTLED, UNPROVEN and CHANGED_TESTS stay owner-only."). #1335 lands second.
+  - Protected edits: approved by the owner (Breaking Changes, **Sensitive-file changes for Task 18**); make only those edits.
+  - **UPDATE:** `.bkit/core/engine/shared/settings.ts`: move `PLAN_REVIEW` out of `OWNER_ONLY_QUESTIONS` into `MANAGER_ANSWER_POINTS` as `PLAN_REVIEW: "build.plan"`; `CHECK_HARM`, `UNSETTLED`, `UNPROVEN` and `CHANGED_TESTS` stay in `OWNER_ONLY_QUESTIONS`.
+  - **UPDATE:** `whoMayAnswer` in `.bkit/core/engine/commands/workflow/open-decision.ts`: return `{ by: "manager", point: "ask:build.plan" }` for a plan review's `Accept`, as for its other options.
+  - **UPDATE:** `dist/shared/settings.js`: regenerate through `pnpm build`; only the matching source change.
+  - **UPDATE:** `dist/commands/workflow/open-decision.js`: regenerate through `pnpm build`; only the matching source change.
+  - **UPDATE:** `docs/plans/202612/1300-manager-s-answer-plan.md`: where it calls `build.plan` owner-only or names a manager refusal of the plan review (Success Criteria 2, the Process Sketch owner-only list, Concrete Example steps 4-5, the Derived Test Matrix rows and the TEST FIRST lines naming the two turned tests), state that the manager answers the plan review, with the turned test names; leave its logs unchanged.
+  - **UPDATE:** `docs/data-schema.md`: wherever it still calls `build.plan` owner-only, match the change; edit nothing else.
+  - **UPDATE:** `docs/testing.md`: wherever it still calls `build.plan` owner-only or names the two old test names, match the change; edit nothing else.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: wherever it still calls `build.plan` owner-only, match the change; edit nothing else.
+  - **DONE WHEN:** `bkit decisions apply --by=manager` on a `Question: PLAN_REVIEW` / `From: plan` decision file records the manager's answer (`by: manager`, assumed) for `Accept` and `Stop`, and refuses nothing for it; the four other owner-only questions still refuse `--by=manager`; the authority-table parity test passes with `build.plan` in Group 2; no doc still calls the plan review owner-only.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a plan review's Accept is the manager's and names ask:build.plan` fails because `whoMayAnswer` returns `{ by: "owner", point: "ask:build.plan" }` for `Accept` and `Stop` on a `PLAN_REVIEW` pause; it turns round, and replaces, the `dev` test `a plan review is the owner's and names ask:build.plan` (owner-approved).
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager records a plan review's Accept and names ask:build.plan` fails because `apply --by=manager --answer=Q1=A --step=5` on a plan review exits 7 and writes no `decision-answer` row, where it must exit 0 and write one row with `by: manager`, `point: build.plan`, `assumed: true`; it turns round, and replaces, the `dev` test `apply --by=manager refuses a plan review and names ask:build.plan` (owner-approved).
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `the engine's who-may-answer points match the authority table groups` fails because `OWNER_ONLY_QUESTIONS` lists `PLAN_REVIEW`, so `ask:build.plan` must be a Group 4 row while the table holds it in Group 2; its owner-only key list drops `PLAN_REVIEW`.
+
+<!-- bkit:task 18 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Update locked integration test for the `--by=worker` rename (#1300 merge)
+
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Update Task 3's locked integration test to match the `--by=worker` rename landed from `dev` (#1300)
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-plan-verify-holistic-1-5.md`: Gap 1 on line 760 of `ship-verdict.integration.test.ts`.
+  - **READ:** `docs/plans/202612/logs/1335-plan-review-ignores/build-decision-1-7.md`: Q1 answer (`Fix now`).
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: in `empty pending items skip writes and deferral errors retain the failure route` (line 760), change only `"{BKIT}" decisions apply --by=headless` to `"{BKIT}" decisions apply --by=worker`, keeping every assertion intact.
+  - **DEPENDS ON:** 3, 18
+  - **DONE WHEN:** `empty pending items skip writes and deferral errors retain the failure route` in `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` reads the `"{BKIT}" decisions apply --by=worker` line from `bkit-build.md` and passes alongside the other 15 tests in `ship-verdict.integration.test.ts` while preserving every original assertion.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` `empty pending items skip writes and deferral errors retain the failure route` fails on `AssertionError: bkit-build.md: no line starting "{BKIT}" decisions apply --by=headless` because `dev` merge `3785406c8` renamed `--by=headless` to `--by=worker` — TASK 3's test, taken over because this task updates line 760 from `--by=headless` to `--by=worker`
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 7 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
@@ -619,6 +919,7 @@ Before source work, use the repository's instruction and contract searches: run 
 ### Automated Tests
 
 - [ ] Run the named Vitest files through the repository's single-file runner and full static/unit/integration gate.
+- [ ] Run `pnpm bkit:test:file .bkit/core/engine/commands/workflow/workflows.integration.test.ts` and verify that Vitest runs all five Task 1 integration cases and both Task 2 cases.
 - [ ] Run `.bkit/core/engine/commands/workflow/workflows.test.ts` in full with the existing single-file runner. Verify both exact default objects and the mixed-ownership summary alongside the planned tests in Tasks 2 and 3. These three existing expectation updates are regression maintenance. Keep the planned red tests and their proof requirements unchanged.
 - [ ] Build the CLI before tests that exercise dist and inspect real temporary files; no mocks replace the tested persistence boundary.
 - [ ] Run instruction sync dry-run, approved sync, CLI doc sync, upgrade, pnpm build and bkit check; review generated diff for unrelated protected changes.

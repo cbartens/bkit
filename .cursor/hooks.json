@@ -7,7 +7,7 @@
         "failClosed": true
       }
     ],
-    "sessionStop": [
+    "sessionEnd": [
       {
         "command": "echo '[bkit] session stopped'"
       }

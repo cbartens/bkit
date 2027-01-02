@@ -22,8 +22,8 @@
 //     flips it to a deny ramp; that is a config change, NOT a code change.
 //   - FAIL OPEN: one top-level catch swallows every error and exits 0.
 //   - SUBAGENTS INCLUDED: a subagent edit is an edit. Codex reports the parent's
-//     session_id inside a subagent and no agent id, so dedup cannot separate them.
-//   - DEDUP: warns once per (session, file), state in the OS temp dir, GC'd after 24h.
+//     session_id inside a subagent plus the subagent's own agent_id, so each agent keeps its own dedup.
+//   - DEDUP: warns once per (session, agent, file), state in the OS temp dir, GC'd after 24h.
 //
 // MODES (BKIT_GATEGUARD): unset → advisory [DEFAULT] | "off" → no-op | "deny" → block first
 // touch per file, then allow the retry.  BKIT_ALLOW_CONFIG_EDIT=1 suppresses the gate-config
@@ -79,8 +79,8 @@ function parseApplyPatchTargets(command, cwd) {
 // Pure: takes the already-parsed hook payload, returns the advisory to emit or
 // null. Never touches process.stdin / process.stdout — the driver below owns both.
 // Subagents are NOT exempt: dedup is per (session, agent, file). Codex tool payloads
-// carry the parent's session_id inside a subagent and no agent id, so a Codex subagent
-// is not told apart from its parent.
+// carry the parent's session_id inside a subagent plus its own agent_id, which keys the
+// subagent apart from its parent.
 function bkitGateguard(payload) {
   if (process.env.BKIT_GATEGUARD === "off") return null;
   if (!EDIT_TOOLS.has(payload.tool_name)) return null;

@@ -44,6 +44,7 @@ import {
   SEEDED_ESCALATE_DEFAULTS,
   type EscalateWorkflow,
   ciWorkflowPath,
+  isPlanAskPoint,
   limitKey,
 } from "../../shared/settings.js";
 import { CI_SCRIPT_UNITS } from "../../checks/after/ci-yml.js";
@@ -63,7 +64,7 @@ import {
   BKIT_LINT_FILE_SCRIPT,
   BKIT_TEST_FILE_SCRIPT,
 } from "../manifest.js";
-import { migrateLedgers } from "../../ledgers/migrate.js";
+import { migrateLedgers, migrateStatusLogs } from "../../ledgers/migrate.js";
 import type { ModuleContext } from "./index.js";
 
 export function listMdFiles(dir: string, prefix?: string): string[] {
@@ -354,6 +355,7 @@ export function runBkitDocs(
   migrateRetiredLite(dryRun, ws, logPrefix);
   migrateRetiredDevLock(dryRun, ws, logPrefix);
   migrateLedgerSchema(dryRun, ws, logPrefix);
+  migrateDecisionAnswerBy(dryRun, ws, logPrefix);
   migrateJiraKeyName(dryRun, logPrefix);
   migrateModelOverrideAgentNames(dryRun, ws, logPrefix);
   migrateTemplateNotes(dryRun, ws, logPrefix);
@@ -542,6 +544,20 @@ export function migrateLedgerSchema(dryRun: boolean, ws: WriteSet, logPrefix: st
   }
 }
 
+// Migration (installs up to 6.3.x, `docs/migrations.md`): `decision-answer` rows in run
+// status logs carry `by` as who decided. `headless` becomes `worker`; `rerun` becomes
+// `owner` with `why: "rerun"`. Only this checkout's logs are rewritten, and each is
+// recorded in the write set; another worktree migrates in its own upgrade.
+export function migrateDecisionAnswerBy(dryRun: boolean, ws: WriteSet, logPrefix: string): void {
+  for (const { file, rewritten, dropped } of migrateStatusLogs(process.cwd(), dryRun)) {
+    ws.writes.push({ path: file, action: "update" });
+    const copies = dropped > 0 ? `, ${dropped} old copy(ies) dropped` : "";
+    console.log(
+      `${logPrefix} ${dryRun ? "[dry-run] " : ""}core: ${file} — ${rewritten} decision-answer row(s) renamed${copies}`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Source-rendered host outputs — agents (.agents/prompts source) and commands
 // (.bkit/workflows source). Extracted from the host module functions so BOTH
@@ -614,8 +630,12 @@ function askBlocks(workflow: EscalateWorkflow): Record<string, Record<string, un
   for (const point of ASK_POINTS) {
     const [owner, name] = point.split(".") as [string, string];
     if (owner !== workflow) continue;
-    const d = CONFIG_DEFAULTS.asks[point];
-    out[name] = { ask: d.ask, [limitKey(point)]: d.max };
+    out[name] = isPlanAskPoint(point)
+      ? { ask: CONFIG_DEFAULTS.asks[point].ask }
+      : {
+          ask: CONFIG_DEFAULTS.asks[point].ask,
+          [limitKey(point)]: CONFIG_DEFAULTS.asks[point].max,
+        };
   }
   return out;
 }
@@ -684,7 +704,7 @@ export const SEEDED_BKIT_DEFAULTS: Readonly<Record<string, unknown>> = {
       ...escalateBlock("plan"),
     },
     build: {
-      comments: `plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
+      comments: `plan: ask: true = ask you once whether to review the plan, false = go ahead and record it unreviewed; it has no round limit. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
       ...askBlocks("build"),
       publish: { remote: true, local: true },
       ...escalateBlock("build"),
@@ -952,7 +972,8 @@ const SHIPPED_MACHINE_LOCK_HASHES: readonly string[] = [
 
 // Migration (6.1.0-6.3.0 installs, docs/migrations.md): replace an unedited adopted machine-lock
 // copy with the current template; warn about an edited copy that lacks the queue, never writes
-// the status file, has no hold limit or omits wait_ms=/held_ms= timings. A copy that starts
+// the status file, has no hold limit, omits wait_ms=/held_ms= timings or cannot take the lock
+// whole. A copy that starts
 // bkit-test-awake.mjs gets that file beside it (see `migrateHoldSupervisor`).
 function migrateMachineLockCopy(dryRun: boolean, ws: WriteSet, logPrefix: string): void {
   const file = path.join("scripts", "ci", "bkit-machine-lock.sh");
@@ -1003,6 +1024,11 @@ function migrateMachineLockCopy(dryRun: boolean, ws: WriteSet, logPrefix: string
       "the copy writes no wait_ms= / held_ms= timings to the lock status file",
       "lock-wait and held-time durations stay 0 until merged",
     );
+  if (!text.includes("LOCAL_STACK_LOCK_WHOLE"))
+    manual(
+      "the copy has no LOCAL_STACK_LOCK_WHOLE mode",
+      "a push started with BKIT_PUSH_FAST=1 runs at normal speed",
+    );
 }
 
 // sha256 of every scripts/ci/bkit-test-awake.mjs template text in history older than the current one.
@@ -1011,6 +1037,8 @@ const SHIPPED_AWAKE_HASHES: readonly string[] = [
   "a686bf75700f2ff54de2cedd3b7afc943774da40a68c243b9911bc435742f434",
   "0842c2e2789a1c77935655130de5b8cf253bfe0655407834f23a6abaaf1b0bb1",
   "0dce1b50638cd609183a871ed8d0d9e3d20c545073f0a32f18526d6f38b5b748",
+  "4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202",
+  "4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8",
 ];
 
 // The machine-lock script runs a command holding its own tests lock under
@@ -1799,9 +1827,9 @@ export function pruneMinPushPaths(dryRun: boolean, ws: WriteSet, logPrefix: stri
 const LAST_RELEASE_WITHOUT_VERIFY_CAP = "6.1.1";
 
 // Migration (up to 6.1.x installs, `docs/migrations.md`): `bkit.workflows.build.verify.maxAttempts`
-// is one non-resetting allowance per run, and every build limit is 2. A value above 2 is
-// lowered to 2 once, on the upgrade from an install that predates this release (no recorded
-// version, an unreadable one, or an older one); 2 or less is left alone, and a value set after
+// is one non-resetting allowance per run. A value above the default is lowered to it once, on
+// the upgrade from an install that predates this release (no recorded version, an unreadable
+// one, or an older one); a value at or under the default is left alone, and a value set after
 // that upgrade is the consumer's. Returns true when package.json changed.
 export function lowerVerifyMaxAttempts(dryRun: boolean, ws: WriteSet, logPrefix: string): boolean {
   const pkgPath = "package.json";
@@ -1820,12 +1848,13 @@ export function lowerVerifyMaxAttempts(dryRun: boolean, ws: WriteSet, logPrefix:
   const build = pkg.bkit.workflows.build;
   if (!plainObject(build) || !plainObject(build.verify)) return false;
   const old = build.verify.maxAttempts;
-  if (typeof old !== "number" || old <= 2) return false;
-  build.verify.maxAttempts = 2;
+  const { max } = CONFIG_DEFAULTS.asks["build.verify"];
+  if (typeof old !== "number" || old <= max) return false;
+  build.verify.maxAttempts = max;
   ws.writes.push({ path: pkgPath, action: "update" });
   if (!dryRun) writePackageJsonLike(raw, pkg);
   console.log(
-    `${logPrefix} ${dryRun ? "[dry-run] " : ""}core: lowered bkit.workflows.build.verify.maxAttempts from ${old} to 2 in package.json — the holistic allowance is one per run`,
+    `${logPrefix} ${dryRun ? "[dry-run] " : ""}core: lowered bkit.workflows.build.verify.maxAttempts from ${old} to ${max} in package.json — the holistic allowance is one per run`,
   );
   return true;
 }
@@ -2090,7 +2119,7 @@ export function detectGateAdvisories(cwd: string): PreflightFinding[] {
     findings.push({
       id: changedId,
       severity: "advisory",
-      detect: `package.json does not declare \`${BKIT_GATE_CHANGED_SCRIPT}\`, so \`/bkit-build\` and \`/bkit-debug\` agents run a whole gate (\`bkit:gate:static\` or \`bkit:gate:static-unit\`) after every change instead of checking only what changed.`,
+      detect: `package.json does not declare \`${BKIT_GATE_CHANGED_SCRIPT}\`, so the fixing helpers of \`/bkit-build\` and \`/bkit-debug\` run the whole \`bkit:gate:static-unit\` after every change instead of checking only what changed.`,
       action: `Add \`${BKIT_GATE_CHANGED_SCRIPT}\` to package.json. \`bkit tests changed\` calls it with the changed files as its arguments (repo-relative paths: uncommitted, untracked and committed since the step began; deleted files left out) and never with none. It runs the tests that import those files, the tests that name their paths, and the static checks (lint, format, typecheck) on those files, exiting 0 when clean. Vitest + ESLint example, with \`scripts/gate-changed.sh\` holding \`vitest related --run "$@" && eslint --max-warnings=0 --no-error-on-unmatched-pattern "$@" && prettier --check --ignore-unknown "$@"\`:\n\n    "${BKIT_GATE_CHANGED_SCRIPT}": "sh scripts/gate-changed.sh"\n\n\`vitest related\` finds only importers; also run the tests that read a changed file by its path (a text search of the test files for each path). For a copy-and-own reference with commented monorepo, multi-runner batching, runner-config widening and scoped integration examples, see \`.bkit/templates/scripts/ci/bkit-gate-changed.mjs\`. The orchestrator's group gate, pre-push and CI still run the whole gates. To keep the whole gate on every change, add \`${changedId}\` to \`bkit.advisories.ignore\` in package.json.\n\n${GATE_CONTENTS_NOTE}`,
     });
   }

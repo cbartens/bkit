@@ -1,12 +1,13 @@
 // vitest.setup.ts — runs in every test worker before its test files load.
 //
-// Six jobs: strip inherited git environment variables (below), fail any test that
-// changes the git identity or core.bare of the repo the suite runs from, point the bkit
-// config and cache folders at an empty temp folder, set `BKIT_LOAD_CHECKED=1` so fixture
-// CLI calls never wait on the machine's real load, set the fixed CI / local test
-// limits as each test file starts (bottom, via vitest.timeout-budget.ts), and give every
-// synchronous child call that sets no `timeout` the running test's remaining time, so a hung
-// child fails the test instead of blocking the worker (vitest.child-deadline.ts).
+// Seven jobs: strip inherited git environment variables (below), stop git's search for a repo
+// at the temp folder, fail any test that changes the git identity or core.bare of the repo the
+// suite runs from, point the bkit config and cache folders at an empty temp folder, set
+// `BKIT_LOAD_CHECKED=1` so fixture CLI calls never wait on the machine's real load, set the
+// fixed CI / local test limits as each test file starts (bottom, via
+// vitest.timeout-budget.ts), and give every synchronous child call that sets no `timeout` the
+// running test's remaining time, so a hung child fails the test instead of blocking the worker
+// (vitest.child-deadline.ts).
 //
 // `globals` is not enabled in vitest.config.ts, so these are imported, not free.
 import childProcess from "node:child_process";
@@ -46,6 +47,11 @@ for (const key of Object.keys(process.env)) {
   }
 }
 
+// Stop git's search for a repo at the temp folder. With TMPDIR inside a checkout, a test's
+// temp folder that is not a repo of its own would otherwise resolve to that checkout, and an
+// engine command under test would append its rows to the checkout's real ledgers.
+process.env.GIT_CEILING_DIRECTORIES = os.tmpdir();
+
 // The strip above covers inherited variables only. A test whose git command still reaches
 // the real repo — a cwd or `-C` path outside its temp dir — writes its fixture identity or
 // core.bare=true into the checkout's shared `.git/config`. The guard reads user.name /
@@ -70,10 +76,11 @@ process.env.BKIT_NO_UPDATE_CHECK = "1";
 // No test reads the developer's real chats: `workflows start` and `close` name the running chat
 // from each host's chat-id variable (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
 // `OPENCODE_SESSION_ID`, `CURSOR_CONVERSATION_ID`, `ANTIGRAVITY_CONVERSATION_ID`) and read it under
-// `CLAUDE_CONFIG_DIR` or `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`).
+// `CLAUDE_CONFIG_DIR` or `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`). `close` also
+// lists the run's chats under `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HOME` and `XDG_DATA_HOME`
+// (Antigravity, OpenCode and Cursor stores), so all four point at an empty scratch folder below.
 // A test of that read sets its own variables.
 delete process.env.CLAUDE_CODE_SESSION_ID;
-delete process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CODEX_THREAD_ID;
 delete process.env.OPENCODE_SESSION_ID;
 delete process.env.CURSOR_CONVERSATION_ID;
@@ -86,6 +93,10 @@ delete process.env.BKIT_COMPACTION_ADVICE;
 // run's `status.jsonl` found from the cwd, and a test run from this repo's own worktree would
 // write into the live run. A test of the journal sets `BKIT_ENGINE_JOURNAL` itself.
 process.env.BKIT_ENGINE_JOURNAL = "off";
+
+// `.husky/pre-push` sets `FORCE_COLOR`. With an inherited `NO_COLOR` as well, every Node child prints
+// a warning about the pair to stderr, which fails each test that reads a child's exact stderr.
+delete process.env.NO_COLOR;
 
 // Fixture CLI calls never wait on the machine's real 1-minute load (`commands/workflow/junit.ts`),
 // and never inherit an outer gate's `LOCAL_STACK_LOCK_WAIT_S` over a test's own `BKIT_LOCK_WAIT_S`.
@@ -120,14 +131,24 @@ const USER_CONFIG_ENV = [
   "BKIT_ANTIGRAVITY_USER_CONFIG",
 ] as const;
 const priorXdg: Record<string, string | undefined> = {
+  HOME: process.env.HOME,
+  ...(process.platform === "win32" ? { USERPROFILE: process.env.USERPROFILE } : {}),
   XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
   XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+  CODEX_HOME: process.env.CODEX_HOME,
   BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG: process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG,
   ...Object.fromEntries(USER_CONFIG_ENV.map((key) => [key, process.env[key]])),
 };
 const xdg = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-xdg-"));
+process.env.HOME = xdg;
+if (process.platform === "win32") process.env.USERPROFILE = xdg;
 process.env.XDG_CONFIG_HOME = path.join(xdg, "config");
 process.env.XDG_CACHE_HOME = path.join(xdg, "cache");
+process.env.XDG_DATA_HOME = path.join(xdg, "data");
+process.env.CLAUDE_CONFIG_DIR = path.join(xdg, "claude");
+process.env.CODEX_HOME = path.join(xdg, "codex");
 process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG = path.join(xdg, "gemini-mcp_config.json");
 for (const key of USER_CONFIG_ENV) process.env[key] = path.join(xdg, `${key}.missing`);
 afterAll(() => {

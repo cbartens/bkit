@@ -125,6 +125,47 @@ export function computePlanReviewStats(rows) {
     }
     return out;
 }
+/** Aggregate `outcome.build.testProof` counters across outcome rows carrying them. */
+export function computeTestProofStats(rows) {
+    const out = {
+        runs: 0,
+        unprovenInput: 0,
+        replayAttempted: 0,
+        replayRed: 0,
+        replayRejectedFloor: 0,
+        replaySkippedByReason: {},
+        verdictReplayProven: 0,
+        verdictHistoryEquivalent: 0,
+        verdictOwnerRequired: 0,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 0,
+    };
+    for (const r of rows) {
+        const tp = r.build?.testProof;
+        if (tp === undefined)
+            continue;
+        out.runs++;
+        out.unprovenInput += tp.unprovenInput ?? 0;
+        out.replayAttempted += tp.replayAttempted ?? 0;
+        out.replayRed += tp.replayRed ?? 0;
+        out.replayRejectedFloor += tp.replayRejectedFloor ?? 0;
+        out.verdictReplayProven += tp.verdictReplayProven ?? 0;
+        out.verdictHistoryEquivalent += tp.verdictHistoryEquivalent ?? 0;
+        out.verdictOwnerRequired += tp.verdictOwnerRequired ?? 0;
+        out.reviewerErrors += tp.reviewerErrors ?? 0;
+        out.hashDriftRefusals += tp.hashDriftRefusals ?? 0;
+        out.managerVerifiedClosures += tp.managerVerifiedClosures ?? 0;
+        out.ownerWaivers += tp.ownerWaivers ?? 0;
+        if (tp.replaySkippedByReason) {
+            for (const [reason, count] of Object.entries(tp.replaySkippedByReason)) {
+                out.replaySkippedByReason[reason] = (out.replaySkippedByReason[reason] ?? 0) + count;
+            }
+        }
+    }
+    return out;
+}
 /** Each agent type's context peak over the outcome rows' `context` blocks, against `cap`. */
 export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
     const by = {};
@@ -722,6 +763,7 @@ export function computeRunFigures(outcomeRows, counterRows, complianceRows, chat
         versionCompliance: computeVersionCompliance(complianceRows),
         challengeGate: computeChallengeGate(outcomeRows),
         planReview: computePlanReviewStats(outcomeRows),
+        testProof: computeTestProofStats(outcomeRows),
         agentContext: computeAgentContext(outcomeRows),
         compactionAdvice: computeCompactionAdvice(outcomeRows),
         compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
@@ -764,6 +806,14 @@ function runFigureLines(label, f) {
         for (const v of versionCompliance) {
             lines.push(`  v${v.version}: ${(v.passRate * 100).toFixed(1)}% pass (${v.totalRuns} runs)`);
         }
+    }
+    if (f.testProof.runs > 0) {
+        const tp = f.testProof;
+        const skips = Object.entries(tp.replaySkippedByReason)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join(", ");
+        lines.push(`${p} Test proof: runs=${tp.runs} | unproven=${tp.unprovenInput} | attempted=${tp.replayAttempted} | red=${tp.replayRed} | rejectedFloor=${tp.replayRejectedFloor} | replayProven=${tp.verdictReplayProven} | historyEquivalent=${tp.verdictHistoryEquivalent} | ownerRequired=${tp.verdictOwnerRequired} | reviewerErrors=${tp.reviewerErrors} | hashDriftRefusals=${tp.hashDriftRefusals} | managerVerifiedClosures=${tp.managerVerifiedClosures} | ownerWaivers=${tp.ownerWaivers}${skips ? ` | skipped(${skips})` : ""}`);
     }
     if (f.unsticks.episodes > 0) {
         lines.push(`${p} Manager unsticks: ${f.unsticks.episodes} episodes across ${f.unsticks.runs} runs (${f.unsticks.rows} commit rows)`);

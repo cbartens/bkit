@@ -10,11 +10,14 @@
 //            0 is a legal answer (that step simply has not run).
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, managerUnstickEpisodes, runNumber, statusTimestamp, } from "../../ledgers/status.js";
-import { ASK_POINTS, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
+import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, lastCleanRound, lastRun, managerUnstickEpisodes, repeatTests, runNumber, statusTimestamp, } from "../../ledgers/status.js";
+import * as packageRoots from "../../shared/package-roots.js";
+import { readRaisedSubagents } from "../../render/models.js";
+import { ASK_POINTS, isPlanAskPoint, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
+import { DECISION_STEP } from "../../shared/decision-order.js";
 import { oneLine } from "../../shared/text.js";
-import { LOOPS } from "./loops.js";
-import { checkoutOf, decisionHeader, parseDecisionItems, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
+import { findLoopByCheckFix, LOOPS } from "./loop-defs.js";
+import { checkoutOf, decisionHeader, parseDecisionItems, runPlanPath, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
 import { ALLOWANCE_ROW, EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, activeRunStart, frozenAskSetting, grantCount, positiveInt, readRuns, readStatusRows, statusFile, str, } from "./status.js";
@@ -41,9 +44,14 @@ export function nextDecisionNumber(statusPath, tree, count) {
     const superseded = supersededDecisionNumber(path.dirname(statusPath), tree, "build", runNumber(runs, "build"));
     return Math.max(count, used, superseded) + 1;
 }
-/** `bkit.workflows.<point>` for the checkout `cwd` sits in. */
 export function askSetting(cwd, point) {
     return readBkitConfig(checkoutRoot(cwd)).asks[point];
+}
+/** A point that counts a loop; the ask-only plan point has no numeric limit, so it is a usage error. */
+function loopPoint(point) {
+    if (isPlanAskPoint(point))
+        throw new CommandError(EXIT.USAGE, `${point} only asks and has no numeric limit; read it with counters max`);
+    return point;
 }
 /** Exit code: `--position=current` found no row — the step's own row is missing. */
 export const EXIT_NO_OWN_ROW = 4;
@@ -61,8 +69,8 @@ function grantPoint(name) {
     if (isEscalatePoint(name))
         return name;
     if (ASK_POINTS.includes(name))
-        return name;
-    throw new CommandError(EXIT.USAGE, `unknown point ${name}; known: ${[...ASK_POINTS, ...ESCALATE_POINTS].join(", ")}`);
+        return loopPoint(name);
+    throw new CommandError(EXIT.USAGE, `unknown point ${name}; known: ${[...ASK_POINTS.filter((p) => !isPlanAskPoint(p)), ...ESCALATE_POINTS].join(", ")}`);
 }
 const nonNegativeInt = (v, flag) => {
     const s = String(v ?? "");
@@ -173,7 +181,7 @@ export function formatEscalateOwnerQuestion(o) {
         `**Q1 — Manager unstick cap:** The manager reached its unstick cap for ${o.workflow} (${o.used}/${o.max} distinct manager episodes used). Grant another unstick allowance?`,
         `A) Grant another unstick allowance — run ${inlineCodeSpan(o.grantCommand)} and hand control back to the manager.`,
         `B) Stop — enter the Failure Path and close this run as failed.`,
-        `Recommended: A) Grant another unstick allowance — step 6 (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
+        `Recommended: A) Grant another unstick allowance — step ${DECISION_STEP.goals} (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
         `Default if unanswered: the run waits for you`,
         `Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.`,
     ].join("\n");
@@ -375,6 +383,7 @@ export function continuedByOwner(file, workflow, point, pauseFile) {
                 path.basename(String(r.file)) === pause &&
                 Number(r.q) === 1 &&
                 (r.by === "owner" || r.by === "manager") &&
+                r.why !== "rerun" &&
                 /^Try again\b/.test(String(r.answer)));
         }
     }
@@ -431,6 +440,8 @@ export function continuedByOwner(file, workflow, point, pauseFile) {
 }
 /** A loop's frozen allowance, including the owner's saved grants; absent for legacy runs. */
 export function savedPointLimit(file, workflow, point, group, allRuns = false) {
+    if (isPlanAskPoint(point))
+        return undefined;
     const setting = frozenAskSetting(file, workflow, point);
     return setting === undefined
         ? undefined
@@ -491,6 +502,34 @@ function gateFailuresOf(file, workflow, step, attempt) {
     if (row.verdict === "FAIL" && failures === 0)
         return { ran: true, failures: null };
     return { ran: true, failures };
+}
+/**
+ * The fix rounds a loop has used, from one run's step rows in order: one per `fix` row, and
+ * one per earlier `check` round that restored loosened tests (`loosened` other than `none`)
+ * with no `fix` row after it. The last `check` round is still open, so it does not count.
+ */
+export function usedFixRounds(rows, check, fix, group) {
+    let used = 0;
+    let restoring = false;
+    for (const r of rows) {
+        if (group !== undefined && (r.group ?? r.subPlan) !== group)
+            continue;
+        if (r.step === fix) {
+            used += 1;
+            restoring = false;
+        }
+        else if (r.step === check) {
+            if (restoring)
+                used += 1;
+            restoring = typeof r.loosened === "string" && r.loosened !== "none";
+        }
+    }
+    return used;
+}
+/** `usedFixRounds` over the DONE steps of `workflow`'s active run. */
+export function activeUsedFixRounds(runs, workflow, check, fix, group) {
+    const steps = lastRun(runs, workflow)?.steps.filter((s) => s.status === "DONE") ?? [];
+    return usedFixRounds(steps, check, fix, group);
 }
 /**
  * A fix loop's progress in the active run: `check` counts problems, `fix` fixes them. With
@@ -560,10 +599,45 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
         return diff.stderr === "" ? true : null;
     };
     let codeChanged = null;
+    const changed = (from, to) => {
+        const source = sourceChanged(from.parentSha, to.parentSha);
+        if (source !== false ||
+            workflow !== "build" ||
+            !["build-plan-verify", "build-plan-verify-holistic"].includes(check) ||
+            from.failures === undefined ||
+            to.failures === undefined ||
+            to.failures >= from.failures)
+            return source;
+        const top = checkoutOf(file, cwd);
+        const gitTop = git(top, ["rev-parse", "--show-toplevel"]);
+        if (gitTop === null)
+            return false;
+        const realpath = fs.realpathSync.native ?? fs.realpathSync;
+        const canonical = (p) => {
+            try {
+                return realpath(p);
+            }
+            catch {
+                return path.resolve(p);
+            }
+        };
+        const root = canonical(gitTop);
+        const planAbs = path.resolve(canonical(top), path.relative(path.resolve(top), runPlanPath(path.resolve(cwd, file))));
+        const rel = path.relative(root, planAbs);
+        if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+            return false;
+        const plan = rel.split(path.sep).join("/");
+        const before = runGit(root, ["show", `${from.parentSha}:${plan}`]);
+        const after = runGit(root, ["show", `${to.parentSha}:${plan}`]);
+        if (!before.ok || !after.ok)
+            return false;
+        const normalize = (text) => text.replace(/^(\s*- )\[[ xX]\]/gm, "$1[ ]");
+        return normalize(before.stdout) !== normalize(after.stdout);
+    };
     let latestUnchanged = false;
     if (first && last && first !== last) {
-        codeChanged = sourceChanged(first.parentSha, last.parentSha);
-        if (codeChanged !== false && prev && sourceChanged(prev.parentSha, last.parentSha) === false) {
+        codeChanged = changed(first, last);
+        if (codeChanged !== false && prev && changed(prev, last) === false) {
             codeChanged = false;
             latestUnchanged = true;
         }
@@ -643,13 +717,125 @@ function pointLimit(ctx) {
     const inRun = ctx.flags.file !== undefined && ctx.flags.workflow !== undefined;
     return limitOf({
         cwd: ctx.cwd,
-        point: askPoint(String(ctx.flags.point)),
+        point: loopPoint(askPoint(String(ctx.flags.point))),
         run: inRun ? { file: statusFile(ctx), workflow: String(ctx.flags.workflow) } : undefined,
         group: inRun ? positiveInt(ctx.flags.group, "group") : undefined,
         allRuns: ctx.flags.allRuns === true,
     });
 }
-function limitOf(o) {
+/**
+ * Resolve the dispatch tier (`normal` | `raised`) and target subagent for an eligible fix loop.
+ * Round 1 always runs `normal`. Later ordinary rounds raise on `stuck`, `worse`, or non-empty
+ * `repeatTests`. Owner-granted rounds after the original limit inherit a prior raise in the
+ * same active run, loop, group, and (for `holistic`) since-clean window.
+ * Always validates the raised-agent entry in `prompts.md` and fails loudly when missing.
+ */
+export function loopTier(file, cwd, loop, progress, group, sinceClean, gate) {
+    if (!loop.tierStep || !loop.fixAgent) {
+        throw new CommandError(EXIT.USAGE, `Loop "${loop.point}" has no raised fixer`);
+    }
+    const promptsMd = path.join(packageRoots.getBkitDocsRoot(), "prompts.md");
+    const raised = readRaisedSubagents(promptsMd);
+    if (!raised.ok) {
+        throw new CommandError(EXIT.NO, raised.error);
+    }
+    const spec = raised.specs.find((s) => s.base === loop.fixAgent);
+    if (!spec) {
+        throw new CommandError(EXIT.NO, `Missing raised subagent entry for "${loop.fixAgent}" in ${promptsMd}`);
+    }
+    const runs = readRuns(file);
+    const gateStep = gate === undefined || group === undefined ? gate : `${gate}-${group}`;
+    const gateOf = (r) => gateStep === undefined ? undefined : gateFailuresOf(file, loop.workflow, gateStep, r.attempt);
+    const gateRanAnywhere = () => gateStep !== undefined &&
+        activeDoneSteps(runs, loop.workflow, { step: loop.check, group }).some((r) => gateOf(r)?.ran === true);
+    const clean = (r) => {
+        if (!cleanRound(r))
+            return false;
+        if (gateStep === undefined)
+            return true;
+        const g = gateOf(r);
+        return g?.ran ? g.failures === 0 : !gateRanAnywhere();
+    };
+    const done = (step) => sinceClean
+        ? activeDoneStepsSinceClean(runs, loop.workflow, { step, group }, loop.check, clean)
+        : activeDoneSteps(runs, loop.workflow, { step, group });
+    const priorTierSteps = done(loop.tierStep);
+    const alreadyRaised = priorTierSteps.some((s) => s.tier === "raised");
+    const roundStep = loop.point === "tests" ? "build-failure-remediate" : loop.fix;
+    const completedRounds = activeUsedFixRounds(runs, loop.workflow, loop.check, roundStep, group);
+    const nextFixNumber = completedRounds + 1;
+    const point = `${loop.workflow}.${loop.point}`;
+    const limit = limitOf({
+        cwd,
+        point,
+        run: { file, workflow: loop.workflow },
+        group,
+        allRuns: false,
+    });
+    const allowance = Number(limit.out.allowance ?? limit.max);
+    const grantedRound = nextFixNumber > allowance && nextFixNumber <= limit.max;
+    const isFirstFixRound = priorTierSteps.length === 0 && done(roundStep).length === 0;
+    const rowTrend = isFirstFixRound || progress.trend === "first-round" ? null : progress.trend;
+    const testStep = gateStep ?? loop.check;
+    const currentAttempt = gateStep !== undefined ? progress.rounds.at(-1)?.attempt : undefined;
+    const activeRows = activeRunStatusRows(readStatusRows(file), loop.workflow);
+    let repeatRows = activeRows;
+    if (sinceClean) {
+        const lastClean = lastCleanRound(runs, loop.workflow, loop.check, clean);
+        if (lastClean !== undefined) {
+            let cleanIdx = -1;
+            for (let i = activeRows.length - 1; i >= 0; i -= 1) {
+                const r = activeRows[i];
+                if (r &&
+                    r.type === "step-done" &&
+                    r.step === lastClean.step &&
+                    (r.workflow === undefined || r.workflow === loop.workflow) &&
+                    r.at === lastClean.at &&
+                    r.attempt === lastClean.attempt &&
+                    (lastClean.group === undefined || (r.group ?? r.subPlan) === lastClean.group)) {
+                    cleanIdx = i;
+                    break;
+                }
+            }
+            if (cleanIdx >= 0) {
+                let cutIdx = cleanIdx;
+                if (lastClean.attempt !== undefined) {
+                    for (let i = cleanIdx + 1; i < activeRows.length; i += 1) {
+                        const r = activeRows[i];
+                        if (r &&
+                            (r.type === "test-run" || r.type === "step-done") &&
+                            r.step === testStep &&
+                            (r.workflow === undefined || r.workflow === loop.workflow) &&
+                            r.attempt === lastClean.attempt &&
+                            (lastClean.group === undefined ||
+                                (r.group === undefined && r.subPlan === undefined) ||
+                                (r.group ?? r.subPlan) === lastClean.group)) {
+                            cutIdx = i;
+                        }
+                    }
+                }
+                repeatRows = activeRows.slice(cutIdx + 1);
+            }
+        }
+    }
+    const repeats = progress.rounds.length === 0
+        ? []
+        : repeatTests(repeatRows, loop.workflow, testStep, currentAttempt ?? undefined);
+    const shouldRaise = rowTrend !== null &&
+        (rowTrend === "stuck" ||
+            rowTrend === "worse" ||
+            repeats.length > 0 ||
+            (grantedRound && alreadyRaised));
+    const tier = shouldRaise ? "raised" : "normal";
+    return {
+        rowTrend,
+        repeatTests: repeats,
+        alreadyRaised,
+        tier,
+        agent: tier === "raised" ? spec.raised : spec.base,
+    };
+}
+export function limitOf(o) {
     const { point, run } = o;
     const frozen = run ? frozenAskSetting(run.file, run.workflow, point) : undefined;
     const setting = frozen ?? askSetting(o.cwd, point);
@@ -662,6 +848,63 @@ function limitOf(o) {
             limitsFrom: frozen ? "run" : "package.json",
             ...(run ? { grants, allowance: setting.max } : {}),
         },
+    };
+}
+/**
+ * The active ship run's merge arrivals (`ship-merge-pr` DONE rows plus `ship-gate-refusal`
+ * rows, plus `extraAttempts` for arrivals not yet recorded) against its `ship.merge` limit.
+ */
+export function routeShipMergeAttempt(o) {
+    const file = path.resolve(o.cwd, o.file);
+    const value = activeDoneSteps(readRuns(file), "ship", { step: "ship-merge-pr" }).length +
+        typedRowCount(file, "ship", "ship-gate-refusal") +
+        (o.extraAttempts ?? 0);
+    const limit = limitOf({
+        cwd: o.cwd,
+        point: "ship.merge",
+        run: { file, workflow: "ship" },
+        group: undefined,
+        allRuns: false,
+    });
+    return { value, max: limit.max, ask: limit.ask, exceeded: value > limit.max };
+}
+function readShipMergeAttempt(o) {
+    try {
+        return { ok: true, attempt: routeShipMergeAttempt(o) };
+    }
+    catch (error) {
+        return { ok: false, error };
+    }
+}
+/**
+ * The printed route of a merge arrival the `ship.merge` limit bounds: `within` while the
+ * limit holds, else `ask` with `limitNext`. No fields when the count cannot be read.
+ */
+export function shipMergeRoute(o) {
+    const read = readShipMergeAttempt(o);
+    if (!read.ok) {
+        o.log(`cannot count merge attempts in ${o.file}: ${String(read.error)}`);
+        return {};
+    }
+    const { value, max, ask, exceeded } = read.attempt;
+    return {
+        next: exceeded ? "ask" : o.within,
+        limitNext: exceeded ? o.limitNext : null,
+        mergeRounds: value,
+        mergeMax: max,
+        mergeAsk: ask,
+    };
+}
+/** The ask-only plan point's ask and where it came from: the run's frozen setting, else package.json. */
+function planAskOf(ctx) {
+    const inRun = ctx.flags.file !== undefined && ctx.flags.workflow !== undefined;
+    const frozen = inRun
+        ? frozenAskSetting(statusFile(ctx), String(ctx.flags.workflow), "build.plan")
+        : undefined;
+    const setting = frozen ?? askSetting(ctx.cwd, "build.plan");
+    return {
+        ask: setting.ask && !headlessRun(ctx.cwd),
+        limitsFrom: frozen ? "run" : "package.json",
     };
 }
 /**
@@ -717,7 +960,7 @@ export function grantLoopAllowance(o) {
         allRuns: o.allRuns === true,
     });
     const grants = Number(limit.out.grants);
-    const owned = !headlessRun(o.cwd) && continuedByOwner(o.file, o.workflow, o.point, o.pauseFile);
+    const owned = continuedByOwner(o.file, o.workflow, o.point, o.pauseFile);
     if (!limit.ask && !owned)
         return { granted: false, reason: "ask-off", max: limit.max, grants };
     if (o.value < limit.max)
@@ -837,7 +1080,7 @@ export const countersCommand = {
                 {
                     name: "point",
                     type: "string",
-                    help: `ask point whose limit is the max: ${ASK_POINTS.join(" | ")}; with --file and --workflow, as the active run's workflow-started row froze it, else live from package.json`,
+                    help: `ask point whose limit is the max: ${ASK_POINTS.filter((p) => !isPlanAskPoint(p)).join(" | ")}; with --file and --workflow, as the active run's workflow-started row froze it, else live from package.json`,
                 },
                 { name: "continue", type: "string", help: "step to go to when value <= max" },
                 { name: "exceeded", type: "string", help: "step to go to when value > max" },
@@ -887,7 +1130,7 @@ export const countersCommand = {
                     name: "point",
                     type: "string",
                     required: true,
-                    help: `the loop's ask point or escalate point: ${[...ASK_POINTS, ...ESCALATE_POINTS].join(" | ")}`,
+                    help: `the loop's ask point or escalate point: ${[...ASK_POINTS.filter((p) => !isPlanAskPoint(p)), ...ESCALATE_POINTS].join(" | ")}`,
                 },
             ],
             output: {
@@ -921,6 +1164,14 @@ export const countersCommand = {
                 });
                 if (!result.granted) {
                     ctx.log(`counter ${String(ctx.flags.name)}: no allowance granted (${result.reason})`);
+                    if (result.reason === "owner-answer-required") {
+                        if (result.grants > 0 && value < result.max) {
+                            ctx.log("an earlier grant's allowance is in place.");
+                        }
+                        else if (value >= result.max && !headlessRun(ctx.cwd)) {
+                            ctx.log("record owner-pause (reason=escalate) before asking the owner and owner-answer (by=owner) after the reply. Run this grant again only if the owner allows another attempt; if the owner stops, re-run `bkit workflows fail` with --escalate-declined.");
+                        }
+                    }
                     ctx.emit({
                         granted: false,
                         reason: result.reason,
@@ -968,6 +1219,9 @@ export const countersCommand = {
                 const res = checkEscalateCap({ cwd: ctx.cwd, file, workflow });
                 if (!res.allowed) {
                     ctx.log(`escalate cap reached for ${workflow} (${res.used}/${res.max}); route=${res.route}`);
+                }
+                if (res.route === "ask-owner") {
+                    ctx.log("record owner-pause (reason=escalate) before asking the owner the printed question and owner-answer (by=owner) after the reply. Run grantCommand only if the owner allows another attempt; if the owner stops, re-run `bkit workflows fail` with --escalate-declined.");
                 }
                 ctx.emit({ ...res });
                 return res.allowed ? EXIT.OK : EXIT.NO;
@@ -1035,17 +1289,21 @@ export const countersCommand = {
                 GROUP_FLAG,
             ],
             output: {
-                value: "the point's limit (with --point)",
+                value: "the point's limit (with --point; absent for build.plan, which only asks)",
                 ask: "the point's ask setting, false when headless (with --point)",
                 limitsFrom: "run (the active run's workflow-started row froze the limit) | package.json (with --point)",
                 grants: "with --point, --file and --workflow: allowance-granted rows for the point; value = allowance x (1 + grants)",
                 allowance: "with --point, --file and --workflow: one full allowance, the point's maxAttempts",
-                points: "every point's {ask, max} as set (without --point)",
+                points: "every point's {ask, max} as set; build.plan has {ask} only (without --point)",
             },
             run: (ctx) => {
                 const name = str(ctx.flags.point);
                 if (name === undefined) {
                     ctx.emit({ points: readBkitConfig(checkoutRoot(ctx.cwd)).asks });
+                    return EXIT.OK;
+                }
+                if (isPlanAskPoint(askPoint(name))) {
+                    ctx.emit({ ...planAskOf(ctx) });
                     return EXIT.OK;
                 }
                 const limit = pointLimit(ctx);
@@ -1054,22 +1312,30 @@ export const countersCommand = {
             },
         },
         progress: {
-            summary: "Progress report for a fix loop in the active run: counts per round, code change, trend.",
+            summary: "Progress report for a fix loop in the active run: counts per round, code change, trend, and tier.",
             use: "workflow",
             flags: [
                 FILE_FLAG,
                 WORKFLOW_FLAG,
                 {
+                    name: "loop",
+                    type: "string",
+                    help: "fix loop name: verify, holistic, tests, or fix (sets --check, --fix, --gate, --since-clean)",
+                },
+                {
                     name: "check",
                     type: "string",
-                    required: true,
-                    help: "the step that counts problems, e.g. build-plan-verify",
+                    help: "the step that counts problems, e.g. build-plan-verify (required unless --loop is set)",
                 },
                 {
                     name: "fix",
                     type: "string",
-                    required: true,
-                    help: "the step that fixes them, e.g. build-plan-gaps-remediate",
+                    help: "the step that fixes them, e.g. build-plan-gaps-remediate (required unless --loop is set)",
+                },
+                {
+                    name: "gate",
+                    type: "string",
+                    help: "optional gate test-run step prefix whose failing tests join each round's count",
                 },
                 GROUP_FLAG,
                 {
@@ -1087,11 +1353,53 @@ export const countersCommand = {
                 trend: "first-round | closing | stuck | worse | unknown (a missing count, rounds of different scopes, or the gate ran in only some of the rounds)",
                 trendLine: "one plain sentence on what the counts show, with the counts and the reason",
                 recommend: "try-again when closing, stop when stuck or worse (null on the first round or an unknown trend)",
+                rowTrend: "closing | stuck | worse | unknown, or null on round 1 (eligible loops)",
+                repeatTests: "test names failing again on this round (eligible loops)",
+                alreadyRaised: "true when an earlier round in this loop scope ran raised (eligible loops)",
+                tier: "normal | raised for the upcoming fix round (eligible loops)",
+                agent: "resolved base or -raised subagent name (eligible loops)",
             },
             exitCodes: { [EXIT_NO_STATUS]: "status.jsonl missing, unreadable, or not valid NDJSON" },
             run: (ctx) => {
+                const file = statusFile(ctx);
+                const workflow = String(ctx.flags.workflow);
+                const group = positiveInt(ctx.flags.group, "group");
+                const loopFlag = ctx.flags.loop !== undefined ? String(ctx.flags.loop) : undefined;
+                let loop;
+                let check;
+                let fix;
+                let sinceClean;
+                let gate;
+                if (loopFlag !== undefined) {
+                    loop = LOOPS[loopFlag];
+                    if (!loop || !loop.fixAgent) {
+                        throw new CommandError(EXIT.USAGE, `--loop must be one of: verify, holistic, tests, fix (got ${JSON.stringify(loopFlag)})`);
+                    }
+                    if (loop.workflow !== workflow) {
+                        throw new CommandError(EXIT.USAGE, `--loop=${loopFlag} belongs to workflow ${loop.workflow}, not ${workflow}`);
+                    }
+                    check = loop.check;
+                    fix = loop.fix;
+                    sinceClean = ctx.flags.sinceClean === true || loop.sinceClean === true;
+                    gate = ctx.flags.gate !== undefined ? String(ctx.flags.gate) : loop.gate;
+                }
+                else {
+                    if (ctx.flags.check === undefined || ctx.flags.fix === undefined) {
+                        throw new CommandError(EXIT.USAGE, "Pass --loop=<verify|holistic|tests|fix> or both --check and --fix");
+                    }
+                    check = String(ctx.flags.check);
+                    fix = String(ctx.flags.fix);
+                    loop = findLoopByCheckFix(workflow, check, fix);
+                    sinceClean = ctx.flags.sinceClean === true;
+                    gate = ctx.flags.gate !== undefined ? String(ctx.flags.gate) : undefined;
+                }
+                const progress = loopProgress(file, ctx.cwd, workflow, check, fix, group, sinceClean, gate);
+                const tierInfo = loop?.fixAgent !== undefined
+                    ? loopTier(file, ctx.cwd, loop, progress, group, sinceClean, gate)
+                    : {};
                 ctx.emit({
-                    ...loopProgress(statusFile(ctx), ctx.cwd, String(ctx.flags.workflow), String(ctx.flags.check), String(ctx.flags.fix), positiveInt(ctx.flags.group, "group"), ctx.flags.sinceClean === true),
+                    ...progress,
+                    ...tierInfo,
                 });
                 return EXIT.OK;
             },

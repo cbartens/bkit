@@ -18,6 +18,7 @@
 // so an unexpected version surfaces for triage.
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { isDecisionStep, LAST_DECISION_STEP } from "../shared/decision-order.js";
 import { parseJson } from "../shared/json.js";
 // ---------------------------------------------------------------------------
 // Constants
@@ -61,6 +62,28 @@ export function gitEnv() {
     return env;
 }
 /**
+ * A copy of `env` with `safe.bareRepository=explicit` added after its `GIT_CONFIG_*` entries, so
+ * Git takes no folder inside a checkout for a repository of its own. Git before 2.38 ignores it.
+ */
+export function gitReadEnv(env = gitEnv()) {
+    const n = Number(env["GIT_CONFIG_COUNT"] ?? 0) || 0;
+    return {
+        ...env,
+        GIT_CONFIG_COUNT: String(n + 1),
+        [`GIT_CONFIG_KEY_${n}`]: "safe.bareRepository",
+        [`GIT_CONFIG_VALUE_${n}`]: "explicit",
+    };
+}
+const HOOK_COMMANDS = /^(commit|push|merge|rebase|checkout|switch|cherry-pick|revert|am|pull|clone|worktree|update-ref)$/;
+/**
+ * {@link gitReadEnv} for the Git call `args`. Git hands the entry on to hooks, so a command whose
+ * hooks do a project's own work gets `env` unchanged.
+ */
+export function gitCallEnv(args, env = gitEnv()) {
+    const command = args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "-C");
+    return command !== undefined && HOOK_COMMANDS.test(command) ? env : gitReadEnv(env);
+}
+/**
  * Resolve a rev (`HEAD~1`, a branch, a tag) to a full hex SHA. "" if it does not
  * resolve — e.g. `HEAD~1` in a repo with one commit.
  *
@@ -71,7 +94,7 @@ export function resolveGitSha(rev, cwd) {
     const res = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], {
         cwd,
         encoding: "utf-8",
-        env: gitEnv(),
+        env: gitReadEnv(),
         stdio: ["ignore", "pipe", "ignore"],
     });
     if (res.status !== 0 || typeof res.stdout !== "string")
@@ -92,7 +115,7 @@ export function resolveRepoSlug(cwd) {
     const res = spawnSync("git", ["remote", "get-url", "origin"], {
         cwd,
         encoding: "utf-8",
-        env: gitEnv(),
+        env: gitReadEnv(),
         stdio: ["ignore", "pipe", "ignore"],
     });
     if (res.status !== 0 || typeof res.stdout !== "string")
@@ -236,7 +259,7 @@ export const KIND_WRITERS = {
         ]),
         // Build: Decision Pause accept; plan: an open question answered after close; design: an
         // open question answered by the owner at close (the human decides, the orchestrator
-        // records); ship: an assumed accept the owner confirms (`bkit decisions apply --by=owner`);
+        // records); ship: an assumed accept the owner confirms (`decisions apply --by=owner`);
         // utility: a direct chat outside any workflow, the owner deciding in it (appended with a
         // `--standalone=utility` invocation, `by.step` `utility:{name}`).
         // All ONLY after explicit human approval.
@@ -307,6 +330,20 @@ export function mintTs(after) {
         ts = after + 1;
     return ts % 1000 === 0 ? ts + 1 : ts;
 }
+/** Closed enum of deterministic safe-skip reasons for Step 15 pre-fix replay. */
+export const REPLAY_SKIP_REASONS = new Set([
+    "file-missing",
+    "script-undeclared",
+    "no-safe-base",
+    "worktree-install-off",
+    "adopt-mode",
+    "shared-stack",
+    "install-failed",
+    "replay-budget-exceeded",
+    "replay-timeout",
+    "lock-refused",
+    "wait-budget-exceeded",
+]);
 /**
  * The context one subagent may fill before it hands over (the plan template's "about 160k
  * tokens" per build group). Rows store peaks only; readers judge them against this.
@@ -715,7 +752,15 @@ function oldRun(r) {
     ]));
     const parts = steps.map(([, st]) => st);
     const isBuild = r["workflow"] === "build" ||
-        ["verify", "gapsRemediate", "holistic", "challenge", "redTests", "planReviewed"].some((k) => k in r);
+        [
+            "verify",
+            "gapsRemediate",
+            "holistic",
+            "challenge",
+            "redTests",
+            "planReviewed",
+            "testProof",
+        ].some((k) => k in r);
     const ch = isObj(r["challenge"]) ? r["challenge"] : undefined;
     const f = isObj(ch?.["findings"]) ? ch["findings"] : undefined;
     const lines = objOf(r["lines"]);
@@ -788,6 +833,7 @@ function oldRun(r) {
                     : undefined,
                 redTests: numOr(r["redTests"]),
                 planReviewed: typeof r["planReviewed"] === "boolean" ? r["planReviewed"] : undefined,
+                testProof: isObj(r["testProof"]) ? r["testProof"] : undefined,
             })
             : undefined,
         scan: defined({ rows: r["sourceRows"], afterEnd: r["afterEnd"], settled: r["settled"] }),
@@ -1195,10 +1241,10 @@ export function validate(event) {
         }
         if (d["step"] !== undefined) {
             const step = d["step"];
-            if (typeof step !== "number" || !Number.isInteger(step) || step < 1 || step > 6)
+            if (!isDecisionStep(step))
                 return {
                     ok: false,
-                    reason: `decided.step must be a Decision order step from 1 to 6 (got: ${JSON.stringify(step)})`,
+                    reason: `decided.step must be a Decision order step from 1 to ${LAST_DECISION_STEP} (got: ${JSON.stringify(step)})`,
                 };
         }
         if (d["goal"] !== undefined && (typeof d["goal"] !== "string" || d["goal"].trim() === "")) {
@@ -1360,6 +1406,55 @@ export function validate(event) {
                     ok: false,
                     reason: `outcome build.planReviewed must be a boolean when present (got: ${String(buildObj["planReviewed"])})`,
                 };
+            }
+            const tp = buildObj["testProof"];
+            if (tp !== undefined) {
+                if (!isObj(tp)) {
+                    return { ok: false, reason: "outcome build.testProof must be an object when present" };
+                }
+                const numericKeys = [
+                    "unprovenInput",
+                    "replayAttempted",
+                    "replayRed",
+                    "replayRejectedFloor",
+                    "verdictReplayProven",
+                    "verdictHistoryEquivalent",
+                    "verdictOwnerRequired",
+                    "reviewerErrors",
+                    "hashDriftRefusals",
+                    "managerVerifiedClosures",
+                    "ownerWaivers",
+                ];
+                for (const k of numericKeys) {
+                    const v = tp[k];
+                    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+                        return {
+                            ok: false,
+                            reason: `outcome build.testProof.${k} must be a non-negative integer (got: ${String(v)})`,
+                        };
+                    }
+                }
+                const skipped = tp["replaySkippedByReason"];
+                if (!isObj(skipped)) {
+                    return {
+                        ok: false,
+                        reason: "outcome build.testProof.replaySkippedByReason must be an object",
+                    };
+                }
+                for (const [reason, count] of Object.entries(skipped)) {
+                    if (!REPLAY_SKIP_REASONS.has(reason)) {
+                        return {
+                            ok: false,
+                            reason: `outcome build.testProof.replaySkippedByReason has unknown key: ${reason}`,
+                        };
+                    }
+                    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+                        return {
+                            ok: false,
+                            reason: `outcome build.testProof.replaySkippedByReason.${reason} must be a non-negative integer`,
+                        };
+                    }
+                }
             }
         }
         const context = e["context"];
@@ -1743,15 +1838,32 @@ export function fold(events) {
     }
     return state;
 }
+/** Rows one word search keeps. */
+export const SEARCH_KEEP = 40;
+/** The notice of a search that kept `kept` of its `total` matching rows. */
+export function cutNotice(kept, total) {
+    return (`> [bkit] TRUNCATED — kept ${kept} of ${total} matching lines, strongest term-overlap first.\n` +
+        "> Dropped content was NOT read. Its absence is not evidence.\n");
+}
 /**
  * The canonical ledger read: parse every line (reporting each unreadable one with its line
  * number), fold with {@link fold}, and only then apply `filter` to the winners, so an older
  * row a newer winner superseded is never resurrected. Pure and read-only.
+ *
+ * With `terms`, an entry matches when one of its lines, in any version, holds two distinct
+ * words, or the sole word when only one is given, as case-insensitive plain text. The row
+ * returned is still its winner.
  */
 export function queryLedger(raw, filter = {}) {
     const diagnostics = [];
     const events = [];
     let lines = 0;
+    const words = filter.terms === undefined
+        ? undefined
+        : [...new Set(filter.terms.toLowerCase().split(/ +/).filter(Boolean))];
+    const min = words !== undefined && words.length >= 2 ? 2 : 1;
+    /** Per identity, its matching line with the most words; the later line on a tie. */
+    const hits = new Map();
     raw.split("\n").forEach((text, i) => {
         const trimmed = text.trim();
         if (trimmed === "")
@@ -1771,10 +1883,28 @@ export function queryLedger(raw, filter = {}) {
                 (AGED_KINDS.has(row["kind"]) && (typeof row["key"] !== "string" || row["key"] === "")))
                 diagnostics.push({ line: i + 1, reason: "invalid-identity" });
             events.push(obj.value);
+            if (words === undefined)
+                return;
+            const lower = trimmed.toLowerCase();
+            const count = words.filter((w) => lower.includes(w)).length;
+            if (count < min)
+                return;
+            const id = identity(normalizeEvent(row));
+            if (count >= (hits.get(id)?.count ?? 0))
+                hits.set(id, { count, line: i });
         }
     });
     const winners = [...fold(events).entries()].sort(([ia, a], [ib, b]) => compareTs(a, b) || (ia < ib ? -1 : ia > ib ? 1 : 0));
-    const rows = winners
+    const ranked = words === undefined
+        ? winners
+        : winners
+            .flatMap((w) => {
+            const hit = hits.get(w[0]);
+            return hit === undefined ? [] : [{ w, hit }];
+        })
+            .sort((a, b) => b.hit.count - a.hit.count || b.hit.line - a.hit.line)
+            .map(({ w }) => w);
+    const rows = ranked
         .map(([, e]) => e)
         .filter((e) => {
         if (filter.key !== undefined && resolvedRowKey(e) !== filter.key)

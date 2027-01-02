@@ -158,6 +158,7 @@ export const PHASE_LABELS = [
 export const NEXT_LABEL_PREFIX = "next:";
 /** The issue label that opts a feature into CI auto-routing. */
 export const AUTO_LABEL = "bkit:auto";
+export const QUESTION_LABEL = "bkit:question";
 /** Commit-subject suffix the CI auto-route gate matches; carried only while the issue has `AUTO_LABEL`. */
 export const AUTO_ROUTE_SUFFIX = " bkit [auto route]";
 export function transitionLabels(current, t) {
@@ -190,10 +191,18 @@ export function transitionLabels(current, t) {
         if (label !== null)
             want(label, true);
     }
-    // A phase starting supersedes any earlier Failure Path.
-    const failed = t.failed ?? (t.phase !== undefined ? false : undefined);
+    if (t.question === true)
+        for (const label of have)
+            if (label.startsWith(NEXT_LABEL_PREFIX))
+                remove.add(label);
+    // A phase starting or question waiting supersedes any earlier Failure Path.
+    const failed = t.failed ?? (t.phase !== undefined || t.question === true ? false : undefined);
     if (failed !== undefined)
         want("bkit:failed", failed);
+    const question = t.question ??
+        (t.phase !== undefined || t.failed === true || t.next !== undefined ? false : undefined);
+    if (question !== undefined)
+        want(QUESTION_LABEL, question);
     return {
         add,
         remove: [...remove],
@@ -203,7 +212,7 @@ export function transitionLabels(current, t) {
 /**
  * The issue state the workflows set for the same transition, on a tracker whose
  * board status is the issue state: `bkit.tracker.linear` or `bkit.tracker.jira`. A shipped
- * or failed issue waits on a human (`review`); a phase starting is `progress`.
+ * or failed issue or an open question waits on a human (`review`); a phase starting is `progress`.
  * The workflows write it alone, so a name the team or project lacks leaves the
  * labels landed. Null under github (the Projects v2 board moves instead) and
  * none, or when the transition sets no state.
@@ -212,7 +221,7 @@ export function trackerState(t, board, cfg) {
     const states = cfg.issueTracker === "linear" ? cfg.linear : cfg.issueTracker === "jira" ? cfg.jira : null;
     if (states === null)
         return null;
-    if (t.phase === "merged" || t.failed === true)
+    if (t.phase === "merged" || t.failed === true || t.question === true)
         return states.review;
     if (t.phase !== undefined)
         return states.progress;
@@ -288,6 +297,9 @@ function labelTransition(ctx) {
         throw new CommandError(EXIT.USAGE, "--phase must be design, plan, build, debug, ship, or merged");
     }
     const failed = onOff(ctx.flags.failed, "failed");
+    const question = onOff(ctx.flags.question, "question");
+    if (question === true && (phase !== undefined || failed === true || next !== undefined))
+        throw new CommandError(EXIT.USAGE, "--question=on cannot be combined with --phase, --failed=on or --next");
     if (phase !== undefined && failed === true)
         throw new CommandError(EXIT.USAGE, "--phase clears bkit:failed; drop --failed=on");
     const board = str(ctx.flags.board);
@@ -295,7 +307,7 @@ function labelTransition(ctx) {
         throw new CommandError(EXIT.USAGE, "--board must be progress or review");
     }
     return {
-        t: { phase, failed, next: next === "none" ? null : next },
+        t: { phase, failed, question, next: next === "none" ? null : next },
         board: board,
     };
 }
@@ -861,9 +873,14 @@ export const issuesCommand = {
                 {
                     name: "phase",
                     type: "string",
-                    help: "set this phase: design | plan | build | debug | ship | merged (drops next:* and bkit:failed)",
+                    help: "set this phase: design | plan | build | debug | ship | merged (drops next:*, bkit:failed and bkit:question)",
                 },
                 { name: "failed", type: "string", help: "bkit:failed on | off (a phase implies off)" },
+                {
+                    name: "question",
+                    type: "string",
+                    help: "bkit:question on | off (on keeps the phase, clears next:* and bkit:failed, and sets review state)",
+                },
                 {
                     name: "next",
                     type: "string",

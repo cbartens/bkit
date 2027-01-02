@@ -15,21 +15,21 @@ Verdict: CONCERNS
 
 ## Context
 
-In `/bkit-design` Step 8 and `/bkit-plan` Step 6, the update agent (`@bkit-design-update`, `@bkit-plan-update`) applies the reviewers' findings and then sets its own `Verdict`. `bkit-design-update.md:84` and `bkit-plan-update.md:124` define `PASS` as "every `CRITICAL` item applied", so the agent that did the work also grades it, and nothing records what happened to each finding. Issue #1156 (from finding Q1 of the #1012 audit) reports that the update step said `PASS` in 10 of 12 audited runs while the reviewers raised concerns in 11. The self-set `PASS` matters: `RESOLVED_BY` in `.bkit/core/engine/commands/workflow/summary.ts` clears a failed `plan-review` or `design-review` once the later apply-review step passes.
+In `/bkit-design` Step 8 and `/bkit-plan` Step 6, the update agent (`@bkit-design-update`, `@bkit-plan-update`) applies the reviewers' findings and then sets its own `Verdict`. `bkit-design-update.md:94` and `bkit-plan-update.md:122` define `PASS` as "every `CRITICAL` item applied, and no `OPTIONAL` item skipped", so the agent that did the work also grades it, and nothing records what happened to each finding. Issue #1156 (from finding Q1 of the #1012 audit) reports that the update step said `PASS` in 10 of 12 audited runs while the reviewers raised concerns in 11. The self-set `PASS` matters: `RESOLVED_BY` in `.bkit/core/engine/commands/workflow/summary.ts` clears a failed `plan-review` or `design-review` once the later apply-review step passes.
 
 This plan makes the engine the judge:
 
-- `bkit review open --results` seeds a results file with one `pending` entry per finding id. The ids come from the `reviewFindings` snapshot that #1238 adds to the review step's `step-done` row.
+- `bkit review open --results` seeds a results file with one `pending` entry per finding id. The ids come from the `reviewFindings` snapshot that #1238 added to the review step's `step-done` row.
 - The update agent replaces each entry with `applied: {lines}` or `skipped: {reason}`.
 - `bkit steps finish` refuses an incomplete or unprovable list. It checks applied lines against a `git diff -U0` of the updated document, derives `PASS` / `CONCERNS` / `FAIL`, writes that verdict into the document header and records a `findingResults` array on the `step-done` row.
 - `bkit workflows summary` lists the skipped findings with their reasons.
 
 Sources:
 
-- `Narrative` and `Success Criteria` are taken word for word from the issue's `Outcome` and `Success criteria` fields (`plan-input-1.md`). The issue has no `Narrative` heading.
+- `Narrative` and the first four `Success Criteria` are taken word for word from the issue's `Outcome` and `Success criteria` fields (`plan-input-1.md`). The fifth criterion is the one added to the issue on 2026-12-21, after that input was written. The issue has no `Narrative` heading.
 - No design document and no earlier plan exist for #1156. `docs/plans/202612/1156-update-step-engine-plan.md` is absent.
-- #1238 delivers the engine-given finding ids (`P{round}-{n}` for plan, `D1-{n}` for design) and is a prerequisite plan.
-- This plan implements the open deferral `883-oos-update-steps-applied-check`.
+- #1238 delivers the engine-given finding ids (`P{round}-{n}` for plan, `D1-{n}` for design). It is merged (`d32046c35`).
+- This plan implements the open deferral `883-oos-update-steps-applied-check` and fixes the open failure `plan-update-stub-keeps-prior-verdict-header` (Success Criterion 5).
 
 **Related Issues:**
 
@@ -37,9 +37,9 @@ Sources:
 - #1082 — Area: Workflow reviews, gates and checks (open) — https://github.com/cbartens/bkit/issues/1082
 - #1000 — Build: one engine command decides each fix-loop round (open) — https://github.com/cbartens/bkit/issues/1000
 - #1013 — Tests in workflows: engine reads the verdict and routes the round (open) — https://github.com/cbartens/bkit/issues/1013
-- #883 — Validate findings and make review converge (open) — https://github.com/cbartens/bkit/issues/883
+- #883 — Validate findings and make review converge (closed) — https://github.com/cbartens/bkit/issues/883
 - #1237 — Shared findings engine and build challenge validation (883) (closed) — https://github.com/cbartens/bkit/issues/1237
-- #1238 — Plan and design reviews on shared findings engine (883) (open) — https://github.com/cbartens/bkit/issues/1238
+- #1238 — Plan and design reviews on shared findings engine (883) (closed) — https://github.com/cbartens/bkit/issues/1238
 
 ---
 
@@ -61,9 +61,11 @@ The engine gives each review finding an id. The update agent's result lists ever
 - The update result is refused when an id is missing, or when an "applied" entry names no changed line.
 - The engine, not the agent, sets PASS or FAIL. A skipped `CRITICAL` finding can't produce PASS.
 - The run summary lists the skipped findings and their reasons.
+- The seed step of `bkit-plan-update.md:82` passes `--strip-header` to `bkit steps stub`, so a new plan version no longer copies the prior version's old `Verdict:` line and `<!-- verdict:end -->` marker into its body and from there into the canonical plan. A header-less v1 stays intact; `bkit-design-update.md:60` gets the same flag if its prior versions carry a header (failure `plan-update-stub-keeps-prior-verdict-header`).
 
 ### Process Sketch
 
+- **WHEN** `@bkit-plan-update` seeds a new plan version **→ THEN** `bkit steps stub --strip-header` drops the prior version's own verdict header, so the new file holds one header only.
 - **WHEN** an apply-review step starts **→ THEN** `bkit review open --results` writes `plan-update-results.md` (or `design-update-results.md`) with one `pending` entry for every id in the review step's `reviewFindings` snapshot.
 - **WHEN** the update agent finishes **→ THEN** each entry reads `applied: {lines}` or `skipped: {reason}`, and the agent leaves `Verdict: PENDING` in the updated document.
 - **WHEN** `bkit steps finish` runs with `--finding-results` **→ THEN** it writes the derived verdict into the document header and a `findingResults` array onto the `step-done` row.
@@ -97,7 +99,8 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 | An applied entry names no line | Exit 6 with a `reask` (`P1-1 applied names no line`). |
 | An applied entry names a line that the diff did not add, or one that does not border a removal | Exit 6 with a `reask` (`P1-1 applied line 40 is unchanged`). |
 | An applied entry names a line inside the verdict header: lines 1-2 (the `Verdict:` line and the first `<!-- verdict:end -->`) or the blank line 3 after them | Exit 6 with a `reask`. Header lines never count as changed, including an anchor that a top-of-body edit puts on line 3. |
-| The document body holds a stray second `Verdict:` line and `<!-- verdict:end -->` (open failure `plan-update-stub-keeps-prior-verdict-header`) | Only the first `<!-- verdict:end -->` ends the header. Changed body lines below the stray marker still count, and `steps finish` rewrites only the first `Verdict:` line. |
+| The prior plan version carries its own verdict header, as `docs/plans/202612/logs/952-stats-split-build/plan-v1-draft.md` does | The seed step passes `--strip-header`, so the new version holds one `Verdict:` line and one `<!-- verdict:end -->`. A prior version with no header is copied whole. |
+| The document body still holds a stray second `Verdict:` line and `<!-- verdict:end -->` (a design seeded from a version with a header, or a file seeded before Task 7) | Only the first `<!-- verdict:end -->` ends the header. Changed body lines below the stray marker still count, and `steps finish` rewrites only the first `Verdict:` line. |
 | A skipped entry gives no reason | Exit 6 with a `reask` (`P1-2 skipped gives no reason`). |
 | A line in the results file is neither a heading, a blank line nor a finding entry | Exit 6 with a `reask` (`is not a finding result`). |
 | A fix only removes text | The new-side lines next to the removal (`diffLines` anchors) count as changed, so `applied: {anchor}` passes. |
@@ -161,6 +164,7 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 | Both update prompts fill the results file with one applied or skipped entry per id | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
 | Both update prompts leave `Verdict: PENDING` when the Context names a results file, and set it otherwise | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
 | The plan close path's corrective `@bkit-plan-update` pass names no results file, so the prompt sets the verdict | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
+| The plan update prompt's seed step passes `--strip-header` to `bkit steps stub` (Success Criterion 5) | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
 | `bkit-plan.md` Step 6 seeds `plan-update-results.md` and passes it to `@bkit-plan-update` and to `steps finish` with `--prior` | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
 | `bkit-plan.md` Step 6's corrective `plan-check` invocation names `plan-update-results.md` under `Update` and its Context keeps the results' line numbers current | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
 | `bkit-design.md` Step 8 seeds `design-update-results.md` and passes `--finding-results` and `--prior` to `steps finish` | Static | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
@@ -196,7 +200,7 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 | Function | `renderResultsStub` | `.bkit/core/engine/commands/workflow/review.ts` |
 | Return field | `anchors` | `diffLines` in `.bkit/core/engine/commands/workflow/test-blocks.ts` |
 
-**Sensitive-file changes:** None. The plan edits no CI workflow, hook, guard, secret or release file. `scripts/gate/bkit-text-ceiling.json` is read, never edited. Any ceiling raise is the owner's `pnpm bkit:text:ceiling update` (Task 9).
+**Sensitive-file changes:** None. The plan edits no CI workflow, hook, guard, secret or release file. `scripts/gate/bkit-text-ceiling.json` is never edited by hand. A ceiling raise needs the owner's yes in chat before `pnpm bkit:text:ceiling update` writes it (Task 9).
 
 ### 👤 ✅ Human Confirmation
 
@@ -210,10 +214,11 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 > 🛑 The owner reads and confirms this section.
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
-- **Assumption [check this first]:** #1238 lands before this plan's build, as its plan describes. It adds `reviewFindings` snapshots with ids `P{round}-{n}` and `D1-{n}` and a `round` field on `plan-review` and `design-review` `step-done` rows, and adds `bkit review open` runs (writing `plan-review-open.md` and `design-review-open.md`) to `bkit-plan.md` Step 6 and `bkit-design.md` Step 8. → If #1238 changes those names or drops the snapshot, Tasks 3, 4, 5 and 8 have no ids to seed or check, and the build stops at Gate 1 until this plan is updated. The `Prerequisite Plans` box in `Pre-Flight` stays unticked until #1238 is merged into the base branch.
+- **Assumption [check this first]:** #1238 is merged (`d32046c35`), and `dev` keeps what it added: `reviewFindings` snapshots with ids `P{round}-{n}` and `D1-{n}` and a `round` field on `plan-review` and `design-review` `step-done` rows, and `bkit review open` runs (writing `plan-review-open.md` and `design-review-open.md`) in `bkit-plan.md` Step 6 and `bkit-design.md` Step 8. → If a later change renames these or drops the snapshot, Tasks 3, 4, 5 and 8 have no ids to seed or check, and the build stops at Gate 1 until this plan is updated.
 - **Assumption [check this first]:** The update agent can see, through its `Read` tool, the line numbers that `git diff -U0` reports for the updated document. Both count from the top of the file, including the verdict header that `steps stub` adds: the `Verdict:` line (line 1), `<!-- verdict:end -->` (line 2) and a blank line 3. → If an agent counts lines in a different way, a correct `applied` entry is refused as "unchanged". The `reask` absorbs one mistake. Repeated refusals would show up as Failure Path runs.
-- **Assumption:** The `plan-check` corrective pass (Step 6 sub-step 4) edits few lines, so the corrective agent, which gets `plan-update-results.md` under `Update`, can keep the results' line numbers current when told to. → If it cannot, `steps finish` refuses with a `reask`, and a second refusal takes the Failure Path.
-- **Assumption:** The prompt and workflow wording fits the word ceilings in `scripts/gate/bkit-text-ceiling.json`, or the owner raises them. → If the check fails, Task 9 stops and reports the measured overrun. Only the owner runs `pnpm bkit:text:ceiling update --reason "<why>"` (`docs/security.md` § Word ceiling update).
+- **Assumption:** The `plan-check` corrective pass (Step 6 sub-step 5) edits few lines, so the corrective agent, which gets `plan-update-results.md` under `Update`, can keep the results' line numbers current when told to. → If it cannot, `steps finish` refuses with a `reask`, and a second refusal takes the Failure Path.
+- **Assumption:** The prompt and workflow wording fits the word ceilings in `scripts/gate/bkit-text-ceiling.json`, or the owner approves a raise. → If the check fails, Task 9 stops and reports the measured overrun. The first `pnpm bkit:text:ceiling update` writes nothing and prints the old and new counts. The command it prints runs only after the owner's yes in chat (`docs/security.md` § Word ceiling update).
+- **Agent's default:** `--strip-header` goes into `bkit-plan-update.md` only. Success Criterion 5 asks for it in `bkit-design-update.md` only "if its prior versions carry a header", and none of the 23 tracked `design-v1-draft.md` files does, while 2 of the 81 tracked `plan-v1-draft.md` files do. → If a design draft ever carries a header, the first-marker rule in `Edge Cases` still keeps the engine's verdict correct, and the flag is a one-word addition at `bkit-design-update.md:60`.
 - **Q1 — What verdict a skipped must-fix finding gives:** When the update agent skips a must-fix (`CRITICAL`) finding that no check rejected, the engine must choose between stopping the run and letting it continue with a warning. → The owner decides at Gate 1.
   - A) `FAIL`: the run takes the Failure Path and the owner reruns or fixes it — this keeps today's prompt rule (`update-verdict-fail`) and stops a known-unfixed `CRITICAL` before Gate 1, but it ends some runs that an owner answer could have settled.
   - B) `CONCERNS`: the run continues to Gate 1, and the summary lists the skipped `CRITICAL` — fewer stopped runs, but a plan with a known-unfixed `CRITICAL` reaches the owner as a passing step.
@@ -253,7 +258,6 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 | Design and plan update steps only. Build's fix loop has its own route ([#1000](https://github.com/cbartens/bkit/issues/1000), [#1013](https://github.com/cbartens/bkit/issues/1013)). | `Exempt`: the issue's `Constraints and non-goals` limit #1156 to the design and plan update steps (deferral `1156-oos-build-fix-loop-update-check`). | #1000, #1013 |
 | An engine-derived verdict for owner-answer rounds of `@bkit-plan-update` and `@bkit-design-update` (the close-path `## Owner answers` runs) | `Exempt`: those rounds apply owner answers, not review findings, so they have no snapshot ids, and they run without `steps finish`. The Outcome names review findings only (deferral `1156-oos-owner-answer-rounds-engine-verdict`). | A follow-up issue once owner answers carry engine ids |
 | Fold the second `-U0` hunk parser, `addedLines` (`.bkit/core/engine/tools/grammar-density.ts:85`), into `diffLines` | `Exempt`: a refactor of a tool this plan does not touch; #1156 needs only the `anchors` extension (deferral `1156-oos-fold-addedlines-into-difflines`). | A separate refactor issue for a human to file |
-| Fix the open failure `plan-update-stub-keeps-prior-verdict-header` (a later plan copy keeps the prior verdict header in its body) | `Exempt`: the review-round path this plan changes cannot reach it, because v1 drafts carry no header and plan round 2 edits in place; this plan only makes the first `<!-- verdict:end -->` the header end (deferral `1156-oos-plan-update-stub-verdict-header`). | Its own fix, or #1238 if the owner folds it in |
 | The `related-deferrals.md` fold for the reviewers read `None.` while `docs/deferrals.jsonl` holds rows this plan names (`883-oos-update-steps-applied-check`, `1156-oos-build-fix-loop-update-check`, `1156-oos-owner-answer-rounds-engine-verdict`) | `Exempt`: a `fetch-context` or `bkit ledgers query` defect outside the update step (deferral `1156-oos-fetch-context-deferrals-fold-incomplete`). | An issue for a human to file against the plan context fetch |
 
 ## Suggested Scope Expansion
@@ -262,7 +266,6 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
 | A second `-U0` hunk parser, `addedLines` in `.bkit/core/engine/tools/grammar-density.ts:85`, duplicates `diffLines` | In-repo search for this plan | Task 1 (`diffLines`) | Keep separate. Folding it into `diffLines` is a refactor outside #1156 that a human can file; recorded as `Exempt` in `Out of Scope`. |
-| `bkit-plan-update` seeds a later plan copy with the prior verdict header still in the body | `docs/failures.jsonl` `plan-update-stub-keeps-prior-verdict-header` (OPEN, `LOW`) | Tasks 5 and 7 (the `Verdict:` header rewrite in `steps finish` and the update prompts' stub step) | Keep separate. Apply-review cannot reach it today, because v1 drafts carry no header and plan round 2 edits in place. The #1238 plan (`docs/plans/202612/1238-plan-design-reviews-plan.md` § Suggested Scope Expansion) also keeps it separate unless the owner folds it in, so the human decides. |
 | Neither apply-review call lists `plan-input-{RUN}.md` in `Read`, so issue `Out of Scope` items cannot be copied word for word | `docs/deferrals.jsonl` `1178-plans-carry-issue-challenge-low-bkit-core-workflows-bkit-plan-md-409` (OPEN) | Task 8 (`bkit-plan.md` Step 6 Context) | Needs a human decision. It touches the same Read list but adds no part of the #1156 Outcome. |
 | Owner-answer rounds write no decision rows per answer | `docs/deferrals.jsonl` `1180-rules-one-decision-challenge-low-bkit-core-engine-commands-workflow-open-decision-ts-53-375f44bb` | The owner-answer exclusion above | Keep deferred. It pairs with `1156-oos-owner-answer-rounds-engine-verdict`. |
 | Word ceilings near their limit for prompts and workflows | `docs/deferrals.jsonl` `1151-rules-say-workflow-challenge-low-scripts-gate-bkit-text-ceiling-json-3`, `885-necessity-simplicity-across-challenge-low-scripts-gate-bkit-text-ceiling-json-3-5156a5a4` | Tasks 7-9 (prompt and workflow wording) | Keep deferred. Task 9 reports any overrun for the owner. |
@@ -285,15 +288,15 @@ No design `Key Edge Cases` and no issue edge-case rows exist. The rows below are
 - [x] **Package Management:** no new packages. `package.json` and `pnpm-lock.yaml` are unchanged.
 - [x] **Dependency Versions:** `pnpm bkit:deps:outdated` exits 1 with outdated packages, none blocking: `@vitest/coverage-v8` 5.1.0→5.1.2, `oxlint-tsgolint` 7.0.2006→7.0.2009, `vitest` 5.1.0→5.1.2, `lint-staged` 17.6.0→17.7.0, `oxlint` 1.92.0→1.97.0, `prettier` 3.9.10→3.10.2, `@types/node` 24.19.2→26.6.11, `cross-spawn` 7.1.2→8.0.0, `vite` 6.4.5→8.4.2. Toolchain: Node v24.22.0 (`.nvmrc` 24), pnpm 10.34.9, git 2.56.0, gh 2.102.0.
 - [x] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`.
-- [x] **User Context:** the worktree `/Users/christian/Documents/GitHub/bkit/.worktrees/1156-update-step-engine` is readable and writable. No user details are missing. The owner choices are Q1-Q3.
+- [x] **User Context:** the build runs in the worktree `.worktrees/1156-update-step-engine`, which `/bkit-build` creates. No user details are missing. The owner choices are Q1-Q3.
 - [x] **Project Context:** `docs/decisions.jsonl` rows `958-engine-facts-go-to-status-jsonl-md-is-prose-only`, `958-report-header-declares-its-count-rule` and the `1238-*` rows were read. `docs/knowledge.jsonl` holds no row on update verdicts (searched for `apply-review`, `plan-update`, `design-update`, `verdict header`, `U0`, with a known hit `steps finish` confirming the search works). Knowledge rows carried into tasks: `workflow-ledgers-importing-tests-closes-a-steps-cycle` (Task 5), `instructions-store-clause-text-and-local-entries-need-hand-edits` and `renumbering-a-workflow-leaves-instructions-md-local-entries-stale` (Tasks 7 and 8), `escaped-backticks-inside-a-code-span-are-retokenised-by-prettier` and `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` (Tasks 7 and 8), `dogfood-template-mirrors-need-install-after-a-core-template-or-core-bkit-doc-edit` (Task 9).
 - [x] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` were assessed through `.agents/docs.md` (see `Documentation Consultation`). The test strategy follows `docs/testing.md` § Which tier does a behaviour need?
-- [ ] **Prerequisite Plans:** #1238 — Plan and design reviews on shared findings engine (`docs/plans/202612/1238-plan-design-reviews-plan.md`), PLANNED and owner Gate-1 confirmed, not built. It must land first. Tick this box only once #1238 is merged into the base branch: `steps finish --step=plan-review` writes `reviewFindings` and `round`, and `bkit-plan.md` Step 6 and `bkit-design.md` Step 8 hold the `review open --artifact` call.
+- [ ] **Prerequisite Plans:** #1238 — Plan and design reviews on shared findings engine (`docs/plans/202612/1238-plan-design-reviews-plan.md`) is merged into `dev` (`d32046c35`), and the issue is closed. The build ticks this box once it has checked its base branch: `steps finish --step=plan-review` writes `reviewFindings` and `round`, and `bkit-plan.md` Step 6 and `bkit-design.md` Step 8 hold the `review open --artifact` call.
 
 ### Conditional
 
 - [ ] **Secrets & Env Vars:** not applicable: no new credentials.
-- [x] **Schema State:** `status.jsonl` `step-done` rows were checked against `docs/data-schema.md` § Checkout records and `.bkit/core/.bkit/jsonl.md` § `finding-check` rows and `challengeFindings` snapshots.
+- [x] **Schema State:** `status.jsonl` `step-done` rows were checked against `docs/data-schema.md` § Checkout records and `.bkit/core/.bkit/jsonl.md` § `finding-check` rows and review finding snapshots.
 - [x] **Architecture & UI:** engine helpers stay in `.bkit/core/engine/commands/workflow/` with tests beside the code (`docs/architecture.md` § File placement). No UI.
 - [x] **Observability:** the new `[bkit-steps]` lines follow `docs/observability.md` § Log Format.
 - [x] **Deployments & Setup:** `docs/deployments.md` § Consumer rollback path item 5 gains `findingResults`. CI and branch behaviour are unchanged.
@@ -318,13 +321,13 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 <!-- prettier-ignore -->
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
-| architecture | `docs/architecture.md` | yes — new engine logic and flags | `docs/architecture.md` § File placement, § Package boundaries | covered | None. New logic extends files in `.bkit/core/engine/commands/workflow/`, and no new file is added. `scrubSecrets` moves from `workflows.ts` into `.bkit/core/engine/commands/lib.ts`, which every command module already imports, so `steps.ts` gains no `steps → workflows → steps` import cycle (knowledge row `workflow-ledgers-importing-tests-closes-a-steps-cycle`; Task 5). |
+| architecture | `docs/architecture.md` | yes — new engine logic and flags | `docs/architecture.md` § File placement, § Package boundaries | covered | None. New logic extends files in `.bkit/core/engine/commands/workflow/`, and no new file is added. `steps.ts` already imports `scrubSecrets` from `.bkit/core/engine/commands/workflow/scrub-secrets.ts`, so it gains no `steps → workflows → steps` import cycle (knowledge row `workflow-ledgers-importing-tests-closes-a-steps-cycle`; Task 5). |
 | technology | `docs/technology.md` | yes — TypeScript engine, Vitest, git CLI | `docs/technology.md` § Stack | covered | None. `git diff --no-index --no-ext-diff --no-color -U0` runs through `runGit` in `.bkit/core/engine/commands/lib.ts`. |
 | security | `docs/security.md` | yes — an agent-written file is parsed, and text reaches a committed row | `docs/security.md` § Untrusted Content & Prompt Injection, § Input validation, § Word ceiling update | covered | None. Strict grammar (Task 2), path containment (Tasks 3 and 4), `scrubSecrets` and the 500-character cap (Task 5), each with a test. The ceiling raise stays with the owner (Task 9). |
 | testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Which tier does a behaviour need?, § Test first, § Key test files, § Authoring rule test coverage | covered | `§ Key test files` gains rows for the new coverage (Task 9). |
-| data schema | `docs/data-schema.md` | yes — a new `status.jsonl` row field | `docs/data-schema.md` § Checkout records; `.bkit/core/.bkit/jsonl.md` § `finding-check` rows and `challengeFindings` snapshots | covered | Add `findingResults`, with its `rejected` entry field, to both (Task 5). |
+| data schema | `docs/data-schema.md` | yes — a new `status.jsonl` row field | `docs/data-schema.md` § Checkout records; `.bkit/core/.bkit/jsonl.md` § `finding-check` rows and review finding snapshots | covered | Add `findingResults`, with its `rejected` entry field, to both (Task 5). |
 | observability | `docs/observability.md` | yes — new `[bkit-steps]` lines | `docs/observability.md` § Log Format, § `[bkit-steps]` prefix, § `[bkit-review]` prefix | covered | Add the two new `[bkit-steps]` patterns (Task 5). |
-| deployments | `docs/deployments.md` | yes — consumer rollback across versions | `docs/deployments.md` § Consumer rollback path | partial | Item 5 names `challengeFindings` and `finding-check` only. Add `findingResults` (Task 5). |
+| deployments | `docs/deployments.md` | yes — consumer rollback across versions | `docs/deployments.md` § Consumer rollback path | partial | Item 5 names `finding-check`, `challengeFindings` and `reviewFindings` only. Add `findingResults` (Task 5). |
 | capabilities | `docs/capabilities.md` | yes — reuse search | `docs/capabilities.md` (review-findings node) | covered | Regenerate the graph after the change (Task 9). |
 | design | `docs/design.md` | no — no UI | none | none | None. |
 | noise / setup | `docs/noise.md`, `docs/setup.md` | no — no local-setup or noise change | none | none | None. |
@@ -354,20 +357,20 @@ No database. The only data store touched is the run's `status.jsonl` (`docs/data
 | Changed lines of the updated document | `.bkit/core/engine/commands/workflow/test-blocks.ts` | `git grep -n "diffLines"`; `rg -n "@@ -\\(" .bkit/core/engine`; `docs/capabilities.md` | `diffLines` in `test-blocks.ts` — parses `-U0` hunks into removed and added lines, but gives no new-side line for a pure removal. `addedLines` in `tools/grammar-density.ts` — added lines only. The `HUNK` regex in `branches.ts` — branch-specific. | EXTEND | Add `anchors` (the new-side lines beside a pure removal) to the `diffLines` result. Its only caller is its own test. |
 | Running the diff between two files | `.bkit/core/engine/commands/workflow/steps.ts` | `rg -n "export function runGit\|export function git" .bkit/core/engine/commands/lib.ts`; `git diff --no-index` exit-code docs; `rg -n "no-ext-diff" .bkit/core/engine/commands/workflow/worktrees.ts` | `runGit` in `lib.ts` — returns `{ok, stdout, stderr}`, where `ok` is false on exit 1 (differences found). `worktrees.ts` already passes `--no-ext-diff --no-color` | EXTEND | Call `runGit` from `finish` in `steps.ts` (Task 4) with `git diff --no-index --no-ext-diff --no-color -U0 -- <prior> <doc>`, so a consumer's `diff.external` or `color.diff` setting cannot change the hunk headers, and accept output when `stdout` holds hunks or is empty. Use `git show HEAD:<doc>` for the `HEAD` copy. `runGit` itself is used as is. |
 | Path containment for `--finding-results`, `--prior` and `--results` | `.bkit/core/engine/commands/workflow/steps.ts`, `.bkit/core/engine/commands/workflow/review.ts` | `rg -n "outside\|isAbsolute" steps.ts review.ts review-findings.ts`; `git grep -n "export function normalizeEvidenceFile"` | `artifactProblem` in `steps.ts` (inside the checkout, exists, non-empty; used for `--artifact`). `normalizeEvidenceFile` in `review-findings.ts` (returns `""` for a path outside the checkout; used for `--evidence-file`) | EXTEND | `finish` checks `--finding-results` and `--prior` with `artifactProblem` (Task 4). `review open` checks `--results`, a file not yet written, with `normalizeEvidenceFile` (Task 3). No third copy of the containment code. |
-| Secret scrubbing reachable from `steps.ts` | `.bkit/core/engine/commands/lib.ts` | `git grep -n "scrubSecrets"`; `grep -n "from \"./steps.js\"" workflows.ts`; knowledge row `workflow-ledgers-importing-tests-closes-a-steps-cycle` | `scrubSecrets` in `workflows.ts`, with its tables `CREDENTIAL_NAME`, `URL_PASSWORD` and `TOKEN_SHAPES`; its importers are `review.ts` and `workflows.ts` itself. `workflows.ts` imports `steps.js` and reads `EXIT_NO_RECORD` while it loads, so importing `workflows.ts` from `steps.ts` closes a cycle | EXTEND | Move `scrubSecrets` and its three tables into `lib.ts` beside `repoRoot`, which it already calls (Task 5), and import it from `lib.js` in `workflows.ts`, `review.ts` and `steps.ts`. |
+| Secret scrubbing of each stored skip reason | `.bkit/core/engine/commands/workflow/steps.ts` | `git grep -n "scrubSecrets"`; `grep -n "from \"./steps.js\"" workflows.ts`; knowledge row `workflow-ledgers-importing-tests-closes-a-steps-cycle` | `scrubSecrets` in `.bkit/core/engine/commands/workflow/scrub-secrets.ts`, which `steps.ts`, `review.ts` and `workflows.ts` already import. `workflows.ts` imports `steps.js` and reads `EXIT_NO_RECORD` while it loads, so importing `workflows.ts` from `steps.ts` closes a cycle | EXTEND | Call the already imported `scrubSecrets` from `finish` for each stored `why` (Task 5). `scrub-secrets.ts` itself is used as is. |
 | Parse and check results; derive the verdict | `.bkit/core/engine/commands/workflow/review-findings.ts` | `rg -n "export function" review-findings.ts`; `rg -ln "applied\|skipped" .bkit/core/engine/commands/workflow`; `docs/capabilities.md` review-findings node | `review-findings.ts` — the shared findings engine: `snapshotFindings`, `activeCheckRows`, `deriveFindingStatuses`, `reviewVerdict` | EXTEND | Add `parseFindingResults`, `findingResultsProblems` and `updateVerdict` beside `reviewVerdict`, reading severities from `snapshotFindings` and rejected status from `deriveFindingStatuses` with `checkStaleEvidence`'s `staleIds`, as `review open` does. |
 | Seed the results file with every id | `.bkit/core/engine/commands/workflow/review.ts` | `rg -n "renderOpenArtifact\|reviewCommand\|latestStepSnapshot\|foldedStepSnapshot" review.ts`; `rg -n "STUB_HEADER\|function stub" steps.ts` | `reviewCommand` `open` verb with `--artifact` (writes the open-findings artifact from the snapshot); `latestStepSnapshot` (the single matching review row); `steps stub` (copies a document under a `PENDING` header, with no ids) | EXTEND | Add `--results=<file>` to `review open` and `renderResultsStub`, reading the snapshot through `latestStepSnapshot`, the same single-row snapshot `finish` checks against. |
 | Check results and refuse at finish (Task 4); write the verdict header and the row field (Task 5) | `.bkit/core/engine/commands/workflow/steps.ts` | `rg -n "build-challenge" steps.ts`; `rg -n "function finish\|function readHeader\|STUB_HEADER\|function artifactProblem" steps.ts` | `finish` — already holds a per-step branch for `build-challenge` snapshots, the `reask` / `EXIT_INVALID` refusal path, `artifactProblem` and `readHeader` | EXTEND | Add the `plan/plan-apply-review` and `design/design-apply-review` branch before the agent header loop. Add `--finding-results` and `--prior` to `stepsCommand`. |
 | Row field type | `.bkit/core/engine/ledgers/status.ts` | `rg -n "challengeFindings" .bkit/core/engine/ledgers/status.ts` | `Step` — `challengeFindings?: unknown` | EXTEND | Add `findingResults?: unknown`. |
 | Summary of skipped findings | `.bkit/core/engine/commands/workflow/summary.ts` | `rg -n "Rejected Findings\|RejectedSummaryItem\|## " summary.ts summary-findings.ts` | `buildSummary` renders `### Rejected Findings` for build challenge. `RejectedSummaryItem` in `summary-findings.ts` | EXTEND | Add a `## Skipped Findings` section for the plan and design workflows, built from the active run's apply-review rows and their stored `rejected` marks. |
 | Update prompt contract | `.bkit/core/prompts/bkit-plan-update.md`, `.bkit/core/prompts/bkit-design-update.md`, `.bkit/instructions.md` | `pnpm instructions:show --file bkit-plan-update.md`; `rg -n "update-verdict" .bkit/instructions.md` | The `set-verdict` and `update-verdict-*` clauses (shared by both prompts) | EXTEND | Add one shared clause for filling the results file. Key each prompt's own verdict step on whether the Context names a results file, and leave the text of `set-verdict` (17 carriers) and `update-verdict-*` untouched. |
-| Workflow wiring | `.bkit/core/workflows/bkit-plan.md`, `.bkit/core/workflows/bkit-design.md` | `rg -n "plan-apply-review\|design-apply-review" .bkit/core/workflows` | Step 6 and Step 8 `steps finish` calls; #1238's `review open` call | EXTEND | Add `--results` to the `review open` call, and `--finding-results` / `--prior` to `steps finish`. |
+| Workflow wiring | `.bkit/core/workflows/bkit-plan.md`, `.bkit/core/workflows/bkit-design.md` | `rg -n "plan-apply-review\|design-apply-review" .bkit/core/workflows` | Step 6 and Step 8 `steps finish` calls; #1238's two `review open` calls per step (the first one, and the refresh after a check ran) | EXTEND | Add `--results` to the first `review open` call, and `--finding-results` / `--prior` to `steps finish`. |
 
 No row is `NEW`, so no `[NEW]` file is added.
 
 ## Architecture & Component Changes
 
-**Ledger rows:** `1156-update-results-log-artifact-engine-sets-verdict`, `1156-applied-lines-checked-by-diff-against-prior-copy`, `1156-skipped-critical-finding-fails-apply-review`, `1156-oos-build-fix-loop-update-check`, `1156-oos-owner-answer-rounds-engine-verdict`, `1156-scrub-secrets-moves-to-commands-lib`, `1156-oos-fold-addedlines-into-difflines`, `1156-oos-plan-update-stub-verdict-header`, `1156-oos-fetch-context-deferrals-fold-incomplete`
+**Ledger rows:** `1156-update-results-log-artifact-engine-sets-verdict`, `1156-applied-lines-checked-by-diff-against-prior-copy`, `1156-skipped-critical-finding-fails-apply-review`, `1156-oos-build-fix-loop-update-check`, `1156-oos-owner-answer-rounds-engine-verdict`, `1156-oos-fold-addedlines-into-difflines`, `1156-oos-fetch-context-deferrals-fold-incomplete`
 
 ### Database Migrations
 
@@ -382,20 +385,19 @@ None. `status.jsonl` gains an optional row field, and no migration is needed (`.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/review-findings.ts`
 
-- **Existence Check:** the file exists. `snapshotFindings`, `activeRunRows`, `activeCheckRows`, `checkStaleEvidence`, `deriveFindingStatuses` and `reviewVerdict` sit in it (pre-#1238 lines 572-1066; #1238 edits this file first, so find them by name).
+- **Existence Check:** the file exists. `snapshotFindings`, `activeRunRows`, `activeCheckRows`, `checkStaleEvidence`, `deriveFindingStatuses` and `reviewVerdict` sit in it (lines 867, 925, 957, 994, 1162 and 1411).
 - `parseFindingResults(text)` reads one entry per top-level list item: ``- `{id}` pending``, ``- `{id}` applied: {n|n-m}[, …]`` or ``- `{id}` skipped: {why}``. Headings and blank lines are allowed. Any other line yields a `{line, problem}` ("is not a finding result").
 - `findingResultsProblems({ results, ids, changed, headerLines })` returns every problem in line order: `omits finding {id}`, `names unknown finding {id}`, `lists finding {id} twice`, `{id} is still pending`, `{id} applied names no line`, `{id} applied line {n} is unchanged`, `{id} skipped gives no reason`. `changed` is `added ∪ anchors` from `diffLines`. `headerLines` are line 1 through the first `<!-- verdict:end -->` plus the blank line after it (lines 1-3 under the `steps stub` header), and they never count. A later, stray `<!-- verdict:end -->` in the body does not extend the header.
 - `updateVerdict({ results, snapshot, rejected })` returns `{ verdict, skippedCritical, skippedOptional }`. It gives `FAIL` when a `CRITICAL` finding is skipped and not in `rejected`, else `CONCERNS` when any finding is skipped (an `OPTIONAL` one, or one in `rejected`), else `PASS`. `PASS` therefore means every id was applied. A skipped finding in `rejected` counts as handled, so it never gives `FAIL`. `rejected` holds only ids whose derived status is `rejected`; `accepted` and stale-evidence statuses are not in it.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/review.ts`
 
-- **Existence Check:** the file exists. `reviewCommand`, `renderOpenArtifact` and `latestStepSnapshot` sit in it (pre-#1238 lines 338, 268 and 106; find them by name).
+- **Existence Check:** the file exists. `reviewCommand`, `renderOpenArtifact` and `latestStepSnapshot` sit in it (lines 390, 297 and 111).
 - `review open --results=<file>` writes `renderResultsStub(snapshot)`: a `# Finding Results` heading, then ``- `{id}` pending`` per snapshot finding in id order. The snapshot comes from `latestStepSnapshot` for the round `--round` selects, the single row `finish` checks against, never from the folded snapshot of every round. The path must pass `normalizeEvidenceFile(raw, ctx.cwd)`; a path outside the checkout is refused and no file is written. Output gains `results` (the written path).
-- The `scrubSecrets` import moves from `./workflows.js` to `../lib.js` (Task 5).
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.ts`
 
-- **Existence Check:** the file exists. `finish`, `readHeader`, `artifactProblem`, `EXIT_INVALID` and `stepsCommand` sit in it (pre-#1238 lines 1489, 365, 535, 216 and about 2735; #1238 edits this file first, so find them by name).
+- **Existence Check:** the file exists. `finish`, `readHeader`, `artifactProblem`, `EXIT_INVALID` and `stepsCommand` sit in it (lines 1525, 375, 545, 226 and 2569).
 - `finish` handles `plan/plan-apply-review` and `design/design-apply-review` before the agent header loop. Steps 1-4 land in Task 4, steps 5-9 in Task 5:
   1. It requires `--finding-results` (exit 2 `needs --finding-results`), and checks `--finding-results` and `--prior` with `artifactProblem` (exit 2 naming the path when one is outside the checkout).
   2. It loads the active run's matching review row: `plan-review` with the same round, `round ?? attempt ?? 1`, or `design-review` round 1.
@@ -406,22 +408,12 @@ None. `status.jsonl` gains an optional row field, and no migration is needed (`.
   4. It runs `findingResultsProblems`. Any problem → `ctx.emit({ reask: { agent, artifact: <results file> }, problem })` and `EXIT_INVALID`, with no row and no commit.
   5. It derives the verdict with `updateVerdict`, using the ids that `deriveFindingStatuses` marks `rejected` when given `checkStaleEvidence`'s `staleIds`, as `review open` does, so a rejection whose evidence went stale does not count.
   6. It rewrites the document's first `Verdict:` line, the one above the first `<!-- verdict:end -->`, with the derived verdict.
-  7. It sets `extras.findingResults` (each `why` scrubbed with `scrubSecrets` from `lib.ts` and capped at 500 characters, and `rejected: true` on each skipped entry in `rejected`) and emits `findingResults`.
+  7. It sets `extras.findingResults` (each `why` scrubbed with `scrubSecrets` from `scrub-secrets.ts` and capped at 500 characters, and `rejected: true` on each skipped entry in `rejected`) and emits `findingResults`.
   8. On `FAIL`, it logs `[bkit-steps] apply-review FAIL: skipped CRITICAL finding(s) {ids} not rejected by a check`.
   9. With no snapshot, it sets `extras.findingResults = null`, forces `CONCERNS` into the header and logs `[bkit-steps] warning: {step}: no findings snapshot on the review row; finding results unchecked`.
 - The results file is added to the step's commit paths (Task 5).
 - `stepsCommand.verbs.finish` declares `--finding-results` and `--prior` (Task 4) and the `findingResults` output (Task 5).
-- `steps.ts` imports `scrubSecrets` from `../lib.js`, never from `./workflows.js`: `workflows.ts` imports `steps.js` and reads `EXIT_NO_RECORD` while it loads, so that edge would close a `steps → workflows → steps` cycle that throws `ReferenceError: Cannot access ... before initialization` on every `bkit` call (knowledge row `workflow-ledgers-importing-tests-closes-a-steps-cycle`).
-
-#### [MODIFY] `.bkit/core/engine/commands/lib.ts`
-
-- **Existence Check:** the file exists. `repoRoot` and `runGit` sit in it, and it already imports `node:fs` and `node:os`.
-- It gains `scrubSecrets` and its tables `CREDENTIAL_NAME`, `URL_PASSWORD` and `TOKEN_SHAPES`, moved unchanged from `workflows.ts` (Task 5).
-
-#### [MODIFY] `.bkit/core/engine/commands/workflow/workflows.ts`
-
-- **Existence Check:** `scrubSecrets` is exported from it (pre-#1238 line 637), and its own failure-file rewrite calls it.
-- `scrubSecrets` and its three tables move out to `lib.ts`. `workflows.ts` imports it from `../lib.js` (Task 5).
+- `steps.ts` already imports `scrubSecrets` from `./scrub-secrets.js` (line 76). It never imports `./workflows.js`: `workflows.ts` imports `steps.js` and reads `EXIT_NO_RECORD` while it loads, so that edge would close a `steps → workflows → steps` cycle that throws `ReferenceError: Cannot access ... before initialization` on every `bkit` call (knowledge row `workflow-ledgers-importing-tests-closes-a-steps-cycle`).
 
 #### [MODIFY] `.bkit/core/engine/ledgers/status.ts`
 
@@ -430,23 +422,24 @@ None. `status.jsonl` gains an optional row field, and no migration is needed (`.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/summary.ts`
 
-- **Existence Check:** `buildSummary` is at line 534.
+- **Existence Check:** `buildSummary` is at line 545.
 - For the `plan` and `design` workflows, `buildSummary` collects `findingResults` entries with `result: "skipped"` from the active run's apply-review rows (latest row per round). It joins each with the review snapshot's `severity` and `title`, reads the `rejected` mark stored on the entry, and renders `## Skipped Findings` (`- \`{id}\` {severity} — {title}: {why}`, with `(rejected by check)` when rejected). With none, the section is omitted.
 
 ### Prompts and Workflows (`.bkit/core/`)
 
 #### [MODIFY] `.bkit/core/prompts/bkit-plan-update.md` and `.bkit/core/prompts/bkit-design-update.md`
 
-- **Existence Check:** both files exist. The last process step of each sets the verdict (pre-#1238 step 17 in plan and step 11 in design), and the `Verdict:` output line sits under `**Output format:**` (pre-#1238 lines 120 and 92). #1238 edits both files first, so find them by heading and clause.
+- **Existence Check:** both files exist. The last process step of each sets the verdict (step 19 at `bkit-plan-update.md:121` and step 13 at `bkit-design-update.md:93`), and the `Verdict:` output line sits under `**Output format:**` (lines 129 and 101).
+- In `bkit-plan-update.md` only, the step 1 seed command (line 82) gains `--strip-header`, as `bkit-design-organise.md:51` already passes it. `stripHeader` in `steps.ts` drops everything down to the first `<!-- verdict:end -->` line and leaves a file without one unchanged, so the engine needs no change. The seed sentence above the command stays as it is.
 - A new shared clause in `.bkit/instructions.md` § Clauses covers filling the results file: when the Context names a results file, replace each `pending` entry with `applied: {line numbers of the updated document it changed}` or `skipped: {reason}`, and leave `Verdict: PENDING`. The entry grammar is written as a double-backtick span (knowledge row `escaped-backticks-inside-a-code-span-are-retokenised-by-prettier`).
 - The verdict step is keyed on the engine path: when the Context names a results file, leave `Verdict: PENDING`; otherwise set the verdict as today. Owner-answer rounds and the plan close path's corrective pass name no results file, so they still get a verdict. The condition goes in each prompt's own step wording; the text of the `set-verdict` clause (17 carriers) and the `update-verdict-*` clauses stays unchanged.
 - The `Verdict:` output line keeps its tokens, and its bracket says the engine sets it when a results file is named. The bracket uses no uppercase word of 3+ letters, because `verdict-vocabulary.test.ts` reads those as verdict values.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-plan.md`
 
-- **Existence Check:** the `Step 6 — Apply Review` heading exists (pre-#1238 lines 401-446; #1238 edits it first, so find it by heading).
-- The #1238 `review open` call gains `--results="docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md"`.
-- All three Step 6 `@bkit-plan-update` invocations add `Update: docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md`: the round-1 call, the later-round call and the corrective `plan-check` call in sub-step 4.
+- **Existence Check:** the `Step 6 — Apply Review` heading exists (line 415).
+- The first `review open` call, which opens sub-step 3, gains `--results="docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md"`. The second one, which refreshes `plan-review-open.md` after a check ran, stays as it is: a check adds no finding id.
+- All three Step 6 `@bkit-plan-update` invocations add `Update: docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md`: the round-1 call, the later-round call and the corrective `plan-check` call in sub-step 5.
 - The corrective `plan-check` Context adds "keep the line numbers in `plan-update-results.md` current".
 - The `## Local Instructions` entry for that corrective line in `.bkit/instructions.md` (under `- source: .bkit/core/workflows/bkit-plan.md`) is updated to the new text.
 - `steps finish` adds `--finding-results=docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md --prior=docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`. The engine uses `--prior` in round 1 only.
@@ -454,8 +447,8 @@ None. `status.jsonl` gains an optional row field, and no migration is needed (`.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-design.md`
 
-- **Existence Check:** the `Step 8 — Apply Review` heading exists (pre-#1238 lines 470-490; #1238 edits it first, so find it by heading).
-- The #1238 `review open` call gains `--results="docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md"`.
+- **Existence Check:** the `Step 8 — Apply Review` heading exists (line 480).
+- The first `review open` call, which opens sub-step 1, gains `--results="docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md"`. The refresh call after a check stays as it is.
 - `@bkit-design-update` adds `Update: docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md`.
 - `steps finish` adds `--finding-results=docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md --prior=docs/plans/{YYYYMM}/logs/{FID}/design-v1-draft.md`.
 - Any `## Local Instructions` entry in `.bkit/instructions.md` under `- source: .bkit/core/workflows/bkit-design.md` that quotes an edited Step 8 line is updated to the new text.
@@ -469,10 +462,9 @@ None.
 <!-- prettier-ignore -->
 | Existing artifact | Replaced by | Decision | Justification |
 | --- | --- | --- | --- |
-| Agent-set `Verdict` in review rounds: the verdict step of `.bkit/core/prompts/bkit-plan-update.md` and of `.bkit/core/prompts/bkit-design-update.md` (pre-#1238 steps 17 and 11) | `updateVerdict` in `review-findings.ts`, written into the header by `finish` in `steps.ts` | UPDATE | An in-file change, not a removal: when the Context names a results file the agent no longer sets the verdict, and otherwise (owner-answer rounds and the plan close path's corrective pass) it still does. Each prompt's own step wording is rewritten in Task 7; no `[DELETE]` entry or removal task applies. |
-| `scrubSecrets` and its tables in `.bkit/core/engine/commands/workflow/workflows.ts` | The same code in `.bkit/core/engine/commands/lib.ts` | DELETE | Moved unchanged, so `steps.ts` can import it without an import cycle. The copy in `workflows.ts` is removed in the same task (Task 5), and every importer reads it from `lib.ts`. |
+| Agent-set `Verdict` in review rounds: the verdict step of `.bkit/core/prompts/bkit-plan-update.md` and of `.bkit/core/prompts/bkit-design-update.md` (steps 19 and 13) | `updateVerdict` in `review-findings.ts`, written into the header by `finish` in `steps.ts` | UPDATE | An in-file change, not a removal: when the Context names a results file the agent no longer sets the verdict, and otherwise (owner-answer rounds and the plan close path's corrective pass) it still does. Each prompt's own step wording is rewritten in Task 7; no `[DELETE]` entry or removal task applies. |
 
-No test file or test case becomes obsolete. The existing `diffLines > reads removed and added lines from -U0 hunk headers` test is updated in place to expect `anchors` (Task 1). Existing `workflow-shape.test.ts` assertions on the update prompts (around lines 2176-2215) keep their strings and are re-run in Tasks 7 and 8.
+No test file or test case becomes obsolete. The existing `diffLines > reads removed and added lines from -U0 hunk headers` test is updated in place to expect `anchors` (Task 1). Existing `workflow-shape.test.ts` assertions on the update prompts (the test `carries draft formatting findings through review and update, with a strict final check`, line 2444, and the #1238 test at line 5159) keep their strings and are re-run in Tasks 7 and 8.
 
 ## Documentation Updates
 
@@ -480,11 +472,11 @@ No test file or test case becomes obsolete. The existing `diffLines > reads remo
 | Doc | Change required |
 | --- | --- |
 | `docs/knowledge.jsonl` | None. |
-| `docs/decisions.jsonl` | Done at plan time: `1156-update-results-log-artifact-engine-sets-verdict`, `1156-applied-lines-checked-by-diff-against-prior-copy`, `1156-skipped-critical-finding-fails-apply-review`, `1156-scrub-secrets-moves-to-commands-lib`. |
+| `docs/decisions.jsonl` | Done at plan time: `1156-update-results-log-artifact-engine-sets-verdict`, `1156-applied-lines-checked-by-diff-against-prior-copy`, `1156-skipped-critical-finding-fails-apply-review`. |
 | `docs/architecture.md` | None: no new component or file kind. |
 | `docs/technology.md` | None. |
 | `docs/data-schema.md` | § Checkout records: `findingResults` on `plan-apply-review` / `design-apply-review` `step-done` rows, with the `rejected` entry field (Task 5). |
-| `.bkit/core/.bkit/jsonl.md` | § `finding-check` rows and `challengeFindings` snapshots: a `findingResults` record row (Task 5). |
+| `.bkit/core/.bkit/jsonl.md` | § `finding-check` rows and review finding snapshots: a `findingResults` record row (Task 5). |
 | `docs/design.md` | None: no UI. |
 | `docs/testing.md` | § Key test files: extend the `review-findings.test.ts` and `steps.test.ts` rows, and add `review.test.ts`, `review.integration.test.ts` and `summary.test.ts` coverage notes (Task 9). |
 | `docs/observability.md` | § `[bkit-steps]` prefix: the `apply-review FAIL` and `no findings snapshot` patterns (Task 5). |
@@ -607,22 +599,20 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Write the engine verdict and `findingResults` in `bkit steps finish`, with `scrubSecrets` moved into `lib.ts`
+- [ ] **TASK 5:** Write the engine verdict and `findingResults` in `bkit steps finish`
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs (CLI spec text and doc rows)
   - **READ:** `docs/security.md`: § Untrusted Content & Prompt Injection, § Input validation
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, § Test first
   - **READ:** `readHeader` in `.bkit/core/engine/commands/workflow/steps.ts`: the header the agent loop reads after the engine writes the verdict
   - **READ:** `checkStaleEvidence` in `.bkit/core/engine/commands/workflow/review-findings.ts`: the `staleIds` that `review open` passes to `deriveFindingStatuses`
   - **READ:** `docs/knowledge.jsonl`: row `workflow-ledgers-importing-tests-closes-a-steps-cycle` (a new `steps.ts` import edge can crash every `bkit` call at load; only the built CLI shows it)
-  - **UPDATE:** `scrubSecrets` in `.bkit/core/engine/commands/workflow/workflows.ts`: move it and its tables `CREDENTIAL_NAME`, `URL_PASSWORD` and `TOKEN_SHAPES` unchanged into `lib.ts`, and import `scrubSecrets` from `../lib.js`
-  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: add `scrubSecrets` and its three tables beside `repoRoot`, unchanged
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.ts`: import `scrubSecrets` from `../lib.js` instead of `./workflows.js`
-  - **UPDATE:** `finish` in `.bkit/core/engine/commands/workflow/steps.ts`: add steps 5-9 of the apply-review branch in `Architecture & Component Changes` (verdict from `updateVerdict` with stale-aware `rejected` ids, first `Verdict:` line rewritten, `findingResults` with scrubbed and capped `why` and `rejected: true` marks, the two `[bkit-steps]` lines), add the results file to the commit paths, and import `scrubSecrets` from `../lib.js`, never from `./workflows.js`
+  - **READ:** `scrubSecrets` in `.bkit/core/engine/commands/workflow/scrub-secrets.ts`: `steps.ts` already imports it; it is used as is
+  - **UPDATE:** `finish` in `.bkit/core/engine/commands/workflow/steps.ts`: add steps 5-9 of the apply-review branch in `Architecture & Component Changes` (verdict from `updateVerdict` with stale-aware `rejected` ids, first `Verdict:` line rewritten, `findingResults` with scrubbed and capped `why` and `rejected: true` marks, the two `[bkit-steps]` lines), and add the results file to the commit paths. Scrub with the `scrubSecrets` that `steps.ts` already imports from `./scrub-secrets.js`, never through `./workflows.js`.
   - **UPDATE:** `stepsCommand` in `.bkit/core/engine/commands/workflow/steps.ts`: declare the `findingResults` output on `finish`
   - **UPDATE:** `Step` in `.bkit/core/engine/ledgers/status.ts`: add `findingResults?: unknown`
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerate with `pnpm cli:sync`
   - **UPDATE:** `docs/data-schema.md`: § Checkout records — `findingResults` on `plan-apply-review` and `design-apply-review` `step-done` rows, with the `rejected` entry field
-  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: add a `findingResults` row to the `finding-check` rows and `challengeFindings` snapshots table (fields, `null` meaning, `rejected` mark, scrubbing and cap)
+  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: § `finding-check` rows and review finding snapshots — add a `findingResults` row to the table (fields, `null` meaning, `rejected` mark, scrubbing and cap)
   - **UPDATE:** `docs/observability.md`: § `[bkit-steps]` prefix — the `apply-review FAIL: skipped CRITICAL finding(s)` and `no findings snapshot on the review row` patterns
   - **UPDATE:** `docs/deployments.md`: § Consumer rollback path item 5 — older versions ignore `findingResults`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.test.ts`: add the four tests below to the `describe("steps finish update finding results")` block
@@ -630,10 +620,10 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
   - **DEPENDS ON:** 2, 4
   - **DONE WHEN:**
     - `bkit steps finish` writes the derived verdict into the document header and `findingResults` onto the row, and commits the results file.
-    - `scrubSecrets` is exported from `.bkit/core/engine/commands/lib.ts` and no longer defined in `workflows.ts`, and `steps.ts` does not import `./workflows.js`.
+    - `steps.ts` does not import `./workflows.js`.
     - `pnpm build && node dist/cli.js help` exits 0 with no `ReferenceError`.
     - `pnpm cli:sync` leaves `.bkit/core/.bkit/cli.md` unchanged.
-    - `pnpm bkit:test:file .bkit/core/engine/commands/workflow/steps.test.ts .bkit/core/engine/commands/workflow/review.integration.test.ts .bkit/core/engine/commands/workflow/review.test.ts .bkit/core/engine/commands/workflow/workflows.test.ts .bkit/core/engine/tools/cli-doc.test.ts` passes.
+    - `pnpm bkit:test:file .bkit/core/engine/commands/workflow/steps.test.ts .bkit/core/engine/commands/workflow/review.integration.test.ts .bkit/core/engine/commands/workflow/review.test.ts .bkit/core/engine/tools/cli-doc.test.ts` passes.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish update finding results > writes the engine verdict over the agent header and records findingResults` fails on the row and header keeping the agent's `PASS` when the `CRITICAL` `P1-2` is skipped, on the row lacking "findingResults", or on the step's commit leaving out `plan-update-results.md`
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish update finding results > gives CONCERNS and a warning when the review row has no findings snapshot` fails on `finish` giving the agent's verdict or logging no "no findings snapshot on the review row"
@@ -661,24 +651,26 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Update both update prompts to fill the results file and leave the verdict to the engine when the Context names a results file
+- [ ] **TASK 7:** Update both update prompts to fill the results file and leave the verdict to the engine when the Context names a results file, and strip the prior verdict header when the plan prompt seeds a new version
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Prompts Only, § Before You Save
   - **READ:** `docs/testing.md`: § Authoring rule test coverage
   - **READ:** `.bkit/instructions.md`: the shared wording each prompt carries, from `pnpm instructions:show --file bkit-plan-update.md` and `pnpm instructions:show --file bkit-design-update.md`
   - **READ:** `docs/knowledge.jsonl`: rows `instructions-store-clause-text-and-local-entries-need-hand-edits`, `escaped-backticks-inside-a-code-span-are-retokenised-by-prettier` and `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` (hand-edit the store's local entries, write the entry grammar as a double-backtick span, and keep the edits word-neutral where possible)
   - **UPDATE:** `.bkit/instructions.md`: add one shared clause in § Clauses for filling the results file (replace each `pending` entry with `applied: {lines}` or `skipped: {reason}`, use line numbers of the updated document, and leave `Verdict: PENDING`), and update the prompts' `## Local Instructions` entries for every edited line. Leave the text of the `set-verdict` clause (17 carriers) and the `update-verdict-*` clauses unchanged. Run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, then `pnpm instructions:sync` once the report shows the expected change.
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: apply the shared clause, key the verdict step (pre-#1238 step 17) in the prompt's own wording on the engine path (when the Context names a results file, leave `Verdict: PENDING`; otherwise set the verdict), and change the `Verdict:` output line's bracket to say `bkit steps finish` sets it when a results file is named, with no uppercase word of 3+ letters in the bracket
-  - **UPDATE:** `.bkit/core/prompts/bkit-design-update.md`: apply the shared clause, key the verdict step (pre-#1238 step 11) the same way, and change the `Verdict:` output line's bracket the same way
+  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: in process step 1, add `--strip-header` to the end of the `steps stub` command (line 82), as `bkit-design-organise.md:51` passes it. Leave the sentence above it and the seed step of `bkit-design-update.md` unchanged.
+  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: apply the shared clause, key the verdict step (step 19) in the prompt's own wording on the engine path (when the Context names a results file, leave `Verdict: PENDING`; otherwise set the verdict), and change the `Verdict:` output line's bracket to say `bkit steps finish` sets it when a results file is named, with no uppercase word of 3+ letters in the bracket
+  - **UPDATE:** `.bkit/core/prompts/bkit-design-update.md`: apply the shared clause, key the verdict step (step 13) the same way, and change the `Verdict:` output line's bracket the same way
   - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: on Q2 answer B only, remove the #1238 in-document note for rejected findings, and name #1238's `workflow-shape.test.ts` test `plan and design update prompts read the open-findings artifact, skip rejected items with reasons without Verdict FAIL, and surface unsettled CRITICAL items` on this task's `TEST FIRST`
   - **UPDATE:** `.bkit/core/prompts/bkit-design-update.md`: on Q2 answer B only, remove the same note
   - **UPDATE:** `.bkit/core/.bkit/prompts.md`: update the catalog rows for `bkit-plan-update` and `bkit-design-update`
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: add the three prompt-contract tests below
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: add the four prompt-contract tests below
   - **DEPENDS ON:** 3, 4, 5
-  - **DONE WHEN:** both prompts pass the authoring and contract checks: `pnpm bkit:test:file .bkit/core/engine/audits/workflows/workflow-shape.test.ts .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/audits/workflows/verdict-vocabulary.test.ts .bkit/core/engine/audits/repo/agent-wording.test.ts .bkit/core/engine/audits/workflows/question-option-format.test.ts .bkit/core/engine/audits/workflows/catalog-parity.test.ts` passes
+  - **DONE WHEN:** the seed command in `bkit-plan-update.md` passes `--strip-header`, and both prompts pass the authoring and contract checks: `pnpm bkit:test:file .bkit/core/engine/audits/workflows/workflow-shape.test.ts .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/audits/workflows/verdict-vocabulary.test.ts .bkit/core/engine/audits/repo/agent-wording.test.ts .bkit/core/engine/audits/workflows/question-option-format.test.ts .bkit/core/engine/audits/workflows/catalog-parity.test.ts` passes
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `plan and design update prompts fill the finding results file with one applied or skipped entry per id` fails on either prompt lacking the "applied: {lines}" and "skipped: {reason}" entry shape
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `plan and design update prompts leave Verdict PENDING when the Context names a results file and set it otherwise` fails on either prompt still setting `Verdict` without the "names a results file" condition, or keying the verdict step on "## Owner answers"
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the plan close path's corrective bkit-plan-update pass names no results file so the prompt sets the verdict` fails on the close-path corrective invocation in `bkit-plan.md` naming a results file, or on `bkit-plan-update.md` setting the verdict only for "## Owner answers" inputs, which would leave `{FID}-plan.md` at `Verdict: PENDING`
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the plan update prompt strips a prior verdict header when it seeds a new version` fails on the `steps stub` command in `bkit-plan-update.md` lacking "--strip-header"
 
 <!-- bkit:task 7 end -->
 
@@ -689,8 +681,8 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
   - **READ:** `docs/testing.md`: § Authoring rule test coverage
   - **READ:** `.bkit/instructions.md`: the shared wording each workflow carries, from `pnpm instructions:show --file bkit-plan.md` and `pnpm instructions:show --file bkit-design.md`
   - **READ:** `docs/knowledge.jsonl`: rows `instructions-store-clause-text-and-local-entries-need-hand-edits`, `renumbering-a-workflow-leaves-instructions-md-local-entries-stale` and `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` (an edited workflow line leaves the store's local entry stale until it is hand-edited; keep the edits word-neutral where possible)
-  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: in Step 6, add `--results="docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md"` to the `review open` call, add `Update: docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md` to all three `@bkit-plan-update` invocations (round 1, later rounds and the corrective `plan-check` pass in sub-step 4), add "keep the line numbers in `plan-update-results.md` current" to the corrective `plan-check` Context, and add `--finding-results=docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md --prior=docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` to `steps finish`. Leave the close path's corrective invocation without a results file.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: in Step 8, add `--results="docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md"` to the `review open` call, add `Update: docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md` to `@bkit-design-update`, and add `--finding-results=docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md --prior=docs/plans/{YYYYMM}/logs/{FID}/design-v1-draft.md` to `steps finish`
+  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: in Step 6, add `--results="docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md"` to the first `review open` call (it opens sub-step 3; leave the refresh call after a check as it is), add `Update: docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md` to all three `@bkit-plan-update` invocations (round 1, later rounds and the corrective `plan-check` pass in sub-step 5), add "keep the line numbers in `plan-update-results.md` current" to the corrective `plan-check` Context, and add `--finding-results=docs/plans/{YYYYMM}/logs/{FID}/plan-update-results.md --prior=docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` to `steps finish`. Leave the close path's corrective invocation without a results file.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: in Step 8, add `--results="docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md"` to the first `review open` call (it opens sub-step 1; leave the refresh call after a check as it is), add `Update: docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md` to `@bkit-design-update`, and add `--finding-results=docs/plans/{YYYYMM}/logs/{FID}/design-update-results.md --prior=docs/plans/{YYYYMM}/logs/{FID}/design-v1-draft.md` to `steps finish`
   - **UPDATE:** `.bkit/instructions.md`: update the `## Local Instructions` entries under `- source: .bkit/core/workflows/bkit-plan.md` (including the corrective `plan-check` line) and `- source: .bkit/core/workflows/bkit-design.md` for every edited line. Run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, then `pnpm instructions:sync` once the report shows the expected change.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the `/bkit-design` Step 8 and `/bkit-plan` Step 6 rows, and the verdict table rows for `design-apply-review` and `plan-apply-review` (the engine sets the verdict from finding results)
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt`: regenerate after reviewing the rendered diff, with `pnpm exec vitest run .bkit/core/engine/render/trackers.test.ts -u`
@@ -711,8 +703,8 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs, § Before You Save
   - **READ:** `docs/architecture.md`: § File placement (build output and install mirrors)
   - **READ:** `docs/technology.md`: § Stack (build)
-  - **READ:** `docs/security.md`: § Word ceiling update (the owner raises ceilings, never an agent)
-  - **READ:** `scripts/gate/bkit-text-ceiling.json`: current ceilings (read only, never edited)
+  - **READ:** `docs/security.md`: § Word ceiling update (a raise needs the owner's yes in chat first)
+  - **READ:** `scripts/gate/bkit-text-ceiling.json`: current ceilings (never edited by hand)
   - **READ:** `docs/knowledge.jsonl`: row `dogfood-template-mirrors-need-install-after-a-core-template-or-core-bkit-doc-edit` (the install flags a dogfood run needs; a bare or `--all` install errors)
   - **UPDATE:** `docs/testing.md`: § Key test files — extend the `review-findings.test.ts` and `steps.test.ts` rows, and note the `review.test.ts`, `review.integration.test.ts` and `summary.test.ts` coverage
   - **UPDATE:** `docs/capabilities.md`: refresh from the worktree with `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check`
@@ -722,7 +714,7 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
     - `pnpm tsx .bkit/core/engine/cli.ts upgrade` re-renders the mirrors, and `bkit check` and `pnpm bkit:check:dist` pass.
     - `pnpm bkit:graph:check` passes.
     - `pnpm bkit:test:file .bkit/core/engine/tools/cli-doc.test.ts .bkit/core/engine/audits/workflows/catalog-parity.test.ts .bkit/core/engine/audits/workflows/counter-prose-audit.test.ts .bkit/core/engine/commands/workflow/step-table.test.ts` passes.
-    - `pnpm bkit:text:ceiling check` passes, or on an overrun the task stops and reports the measured overrun per folder for the owner's `pnpm bkit:text:ceiling update --reason "<why>"`.
+    - `pnpm bkit:text:ceiling check` passes, or on an overrun the task stops and reports the measured overrun per folder, so the orchestrator can ask the owner for the raise (`docs/security.md` § Word ceiling update).
     - A fresh scratch consumer run (`node dist/cli.js install --claude --codex --cursor --antigravity --opencode=<provider>`, then `node dist/cli.js check`) shows the updated `bkit-plan-update` and `bkit-design-update` agents and `bkit-plan.md` / `bkit-design.md` mirrors on disk.
   - **TEST FIRST:** n/a — docs, generated mirrors, `dist/` rebuild, graph refresh, ceiling check and dogfood; behaviour tests are in Tasks 1-8
 
@@ -759,7 +751,7 @@ Integration shape: both groups land in one PR. Group 1 makes `--finding-results`
 ### Automated Tests
 
 - [ ] **Full Local Gate Suite:** `pnpm bkit:gate:static-unit-integration` and `bkit check` pass.
-- [ ] **Test Synchronization:** the existing `workflow-shape.test.ts` assertions on `bkit-plan.md` Step 6 and the update prompts (around lines 2176-2215) still pass, and the `bkit-plan.none.txt` / `bkit-design.none.txt` render snapshots match after review.
+- [ ] **Test Synchronization:** the existing `workflow-shape.test.ts` assertions on `bkit-plan.md` Step 6 and the update prompts (lines 2444 and 5159) still pass, and the `bkit-plan.none.txt` / `bkit-design.none.txt` render snapshots match after review.
 - [ ] **Build Configuration:** `tsconfig.json` keeps `*.test.ts` out of `dist/`, and `pnpm bkit:check:dist` passes.
 - [ ] **Unit (`.bkit/core/engine/commands/workflow/review-findings.test.ts`, `steps.test.ts`, `review.test.ts`, `summary.test.ts`, `test-blocks.test.ts`):** the Task 1-6 Unit rows of the `Derived Test Matrix`. `steps.test.ts` uses a real temporary git checkout.
 - [ ] **Integration (`.bkit/core/engine/commands/workflow/review.integration.test.ts`):** the full CLI flow from a review snapshot to an apply-review row against a temporary consumer filesystem, with no mocks at the git or file boundary.

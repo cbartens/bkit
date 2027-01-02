@@ -1,8 +1,8 @@
 // install/shell-permissions.ts — generate each host's own shell deny list from the hard-deny table
 // (`SHELL_DENY_TABLE` in `guardrails-deny.js`) and the tier rows that carry a permission-file rule:
 // Claude Code `Bash(...)` `permissions.deny`, OpenCode `permission.bash` deny globs, Codex
-// `.codex/rules/bkit.rules` and Cursor `permissions.deny` `Shell(...)`. Verify parity against
-// `classifyShell`. No ask rule is generated.
+// `.codex/rules/bkit.rules` and Cursor `permissions.deny` `Shell(...)`.
+// Verify parity against `classifyShell`.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -116,7 +116,10 @@ type ShellDenyRule =
   | WordsDenyRule
   | OpencodePermissionReplyDenyRule;
 
-/** A `SHELL_TIER_TABLE` row; a `git-sub` row without `backstop: false` gets a permission-file rule. */
+/**
+ * A `SHELL_TIER_TABLE` row; a `git-sub` row without `backstop: false` gets a permission-file deny
+ * rule.
+ */
 interface ShellTierRow {
   id: string;
   tier: string;
@@ -324,9 +327,14 @@ function claudeRowEntries(): RowEntries[] {
   ];
 }
 
-/** Generate the Claude Code `Bash(...)` `permissions.deny` list from the hard-deny table. */
-export function buildClaudeShellPermissions(): { deny: string[] } {
-  return { deny: claudeRowEntries().flatMap((row) => row.entries) };
+/**
+ * Generate the Claude Code `Bash(...)` `permissions.deny` list from the hard-deny table.
+ */
+export function buildClaudeShellPermissions(): { deny: string[]; ask: string[] } {
+  return {
+    deny: claudeRowEntries().flatMap((row) => row.entries),
+    ask: [],
+  };
 }
 
 function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: ShellDenyRule): void {
@@ -441,18 +449,21 @@ function opencodeRowEntries(): RowEntries[] {
 
 /**
  * Render `.claude/settings.json` by combining the non-Bash entries from `.bkit/shared/.claude/settings.json`
- * (or `raw` when supplied) with the hook-generated `Bash(...)` `deny` array. It writes no `ask` array.
+ * (or `raw` when supplied) with the hook-generated `Bash(...)` `deny` and `ask` arrays.
  */
 export function renderClaudeSettingsJson(raw?: string): string {
   const src =
     raw ?? fs.readFileSync(path.join(getSharedRoot(), ".claude", "settings.json"), "utf-8");
   const doc = JSON.parse(src) as {
-    permissions?: { deny?: string[]; allow?: string[] };
+    permissions?: { deny?: string[]; ask?: string[]; allow?: string[] };
   };
   const { deny } = buildClaudeShellPermissions();
   const perms = doc.permissions ?? {};
   const nonBashDeny = (perms.deny ?? []).filter((entry) => !entry.startsWith("Bash("));
   perms.deny = [...deny, ...nonBashDeny];
+  const nonBashAsk = (perms.ask ?? []).filter((entry) => !entry.startsWith("Bash("));
+  if (nonBashAsk.length > 0) perms.ask = nonBashAsk;
+  else delete perms.ask;
   doc.permissions = perms;
   return JSON.stringify(doc, null, 2) + "\n";
 }
@@ -469,12 +480,19 @@ function claudeRuleMatches(pat: string, cmd: string): boolean {
   return globToRegExp(p).test(cmd);
 }
 
-function evaluateClaudeShellVerdict(deny: readonly string[], cmd: string): ShellEffect {
-  const denied = deny.some((raw) => {
-    const m = /^Bash\((.*)\)$/.exec(raw);
-    return m ? claudeRuleMatches(m[1]!, cmd) : false;
-  });
-  return denied ? "deny" : "allow";
+/** Claude Code's verdict for `cmd`: a deny row wins over an ask row. */
+function evaluateClaudeShellVerdict(
+  deny: readonly string[],
+  ask: readonly string[],
+  cmd: string,
+): ShellEffect {
+  const matches = (rows: readonly string[]): boolean =>
+    rows.some((raw) => {
+      const m = /^Bash\((.*)\)$/.exec(raw);
+      return m ? claudeRuleMatches(m[1]!, cmd) : false;
+    });
+  if (matches(deny)) return "deny";
+  return matches(ask) ? "ask" : "allow";
 }
 
 function evaluateOpencodeShellVerdict(
@@ -580,10 +598,12 @@ const CANONICAL_REPRESENTATIVES: readonly {
   { cmd: "bun publish", expect: "deny" },
   { cmd: "gh repo delete o/r", expect: "deny" },
   { cmd: "bkit manage end", expect: "deny" },
-  { cmd: "pnpm bkit:text:ceiling update", expect: "deny" },
+  { cmd: "pnpm bkit:text:ceiling update", expect: "allow" },
   { cmd: "gh pr close 1", expect: "allow" },
   { cmd: "gh release delete v1", expect: "allow" },
   { cmd: "bkit tests jump", expect: "allow" },
+  { cmd: "bkit decisions apply --by=owner", expect: "allow" },
+  { cmd: "bkit decisions apply --by=worker", expect: "allow" },
   { cmd: "git reset --hard HEAD~1", expect: "deny", surface: "allow" },
   { cmd: "git -C . reset --hard HEAD~1", expect: "deny", surface: "allow" },
   { cmd: "git clean -fd", expect: "deny", surface: "allow" },
@@ -700,6 +720,7 @@ const CODEX_NO_VERIFY_CLUSTERS = [
 
 interface CodexRuleSpec {
   pattern: StarlarkValue[];
+  decision: "forbidden";
   justification: string;
   match: string[];
   notMatch: string[];
@@ -724,6 +745,7 @@ function gitLeadingClusterSpellings(rule: GitForcePushDenyRule): string[] {
 function codexSpecsForDenyRule(rule: ShellDenyRule): CodexRuleSpec[] {
   const spec = (pattern: StarlarkValue[], match: string, notMatch: string): CodexRuleSpec => ({
     pattern,
+    decision: "forbidden",
     justification: rule.fix,
     match: [match],
     notMatch: [notMatch],
@@ -818,6 +840,7 @@ function codexSpecsForTierRow(row: ShellTierRow): CodexRuleSpec[] {
   return [
     {
       pattern: ["git", row.sub ?? "", args.length === 1 ? args[0]! : args],
+      decision: "forbidden",
       justification: `NEVER run ${row.what}. Work it removes is not recoverable.`,
       match: [`git ${row.sub} ${args[0]}`],
       notMatch: ["git status"],
@@ -829,8 +852,8 @@ const codexRulesHeader = (): string =>
   [
     managedVersionMarker(readInstallingVersion(), "hash"),
     "# Written by bkit install and upgrade; a hand edit is reported as drift.",
-    "# Each rule forbids a hard-deny command that Codex's prefix rules can state. The guardrails hook",
-    "# refuses the rest, and covers these too.",
+    "# A forbidden rule refuses a hard-deny command that Codex's prefix rules can state.",
+    "# The guardrails hook refuses the rest, and covers these too.",
   ].join("\n");
 
 const starlarkLiteral = (value: StarlarkValue): string =>
@@ -844,7 +867,7 @@ function codexRowSpecs(): { id: string; specs: CodexRuleSpec[] }[] {
   ];
 }
 
-/** The text of `.codex/rules/bkit.rules`: one `forbidden` `prefix_rule` per rendered row. */
+/** The text of `.codex/rules/bkit.rules`: `forbidden` `prefix_rule`s per rendered row. */
 export function buildCodexRules(): string {
   return renderCodexRules(codexRowSpecs().flatMap((row) => row.specs));
 }
@@ -854,7 +877,7 @@ function renderCodexRules(specs: readonly CodexRuleSpec[]): string {
     [
       "prefix_rule(",
       `    pattern = ${starlarkLiteral(s.pattern)},`,
-      '    decision = "forbidden",',
+      `    decision = ${starlarkLiteral(s.decision)},`,
       `    justification = ${starlarkLiteral(s.justification)},`,
       `    match = ${starlarkLiteral(s.match)},`,
       `    not_match = ${starlarkLiteral(s.notMatch)},`,
@@ -886,20 +909,25 @@ export function writeCodexRulesArtifact(
   return { path: CODEX_RULES_RELPATH, wrote: true };
 }
 
-/** `deny` when a `forbidden` rule's pattern is a prefix of the command's whitespace-split tokens. */
-export function evaluateCodexShellVerdict(rulesText: string, cmd: string): "deny" | "allow" {
+/**
+ * Codex's verdict for `cmd` from the rules whose pattern is a prefix of its whitespace-split tokens:
+ * `deny` for a `forbidden` rule, else `ask` for a `prompt` rule, else `allow`.
+ */
+export function evaluateCodexShellVerdict(rulesText: string, cmd: string): ShellEffect {
   const tokens = cmd.split(/\s+/).filter(Boolean);
-  const denied = parseCodexRules(rulesText).some((rule) => {
-    const pattern = rule.pattern;
-    if (!Array.isArray(pattern) || pattern.length === 0 || pattern.length > tokens.length) {
-      return false;
-    }
-    if (rule.decision !== "forbidden") return false;
-    return pattern.every((position, idx) =>
-      Array.isArray(position) ? position.includes(tokens[idx]!) : position === tokens[idx],
-    );
-  });
-  return denied ? "deny" : "allow";
+  const decisions = parseCodexRules(rulesText)
+    .filter((rule) => {
+      const pattern = rule.pattern;
+      if (!Array.isArray(pattern) || pattern.length === 0 || pattern.length > tokens.length) {
+        return false;
+      }
+      return pattern.every((position, idx) =>
+        Array.isArray(position) ? position.includes(tokens[idx]!) : position === tokens[idx],
+      );
+    })
+    .map((rule) => rule.decision);
+  if (decisions.includes("forbidden")) return "deny";
+  return decisions.includes("prompt") ? "ask" : "allow";
 }
 
 /** Every command a Codex pattern states: one spelling per alternative at each position. */
@@ -1049,7 +1077,6 @@ const HOOK_ONLY_INLINE_ROW_IDS = [
   "ledger-write",
   "live-file-write",
   "analysis-limit",
-  "decisions-owner",
 ];
 
 const HOST_HOOK_ONLY_ROW_IDS: Record<ParityHost, readonly string[]> = {
@@ -1069,21 +1096,26 @@ function hookOnlyRowIds(): string[] {
 }
 
 /**
- * Verify every generated Claude `Bash(...)` rule, OpenCode `permission.bash` rule, Codex `prefix_rule`
- * and Cursor `Shell(...)` entry agrees with `classifyShell`, that every hook row is rendered on a host
- * or listed as hook-only for it (Antigravity has no repo-level rules, so every row is hook-only there),
- * and that every canonical command gets the expected verdict on each host.
- * `opts.extra` adds entries per host in that host's own format; `opts.dropHookOnly` removes row ids from a host's
+ * Verify every generated Claude `Bash(...)` deny rule, OpenCode `permission.bash` rule, Codex
+ * `prefix_rule` and Cursor `Shell(...)` entry agrees with `classifyShell`, that every hook row is
+ * rendered on a host or listed as hook-only for it (Antigravity has no repo-level rules, so every
+ * row is hook-only there), and that every canonical command gets the expected verdict on each host.
+ * `opts.extra` adds deny entries per host in that host's own format and `opts.extraAsk` ask entries for
+ * Claude and OpenCode; `opts.dropHookOnly` removes row ids from a host's
  * hook-only list; `opts.dropRendered` removes the entries of row ids from a host's built output.
  * Returns human-readable mismatch lines (empty when in sync).
  */
 export function verifyShellPermissionParity(opts?: {
   extra?: Partial<Record<ParityHost, string[]>>;
+  extraAsk?: Partial<Record<"claude" | "opencode", string[]>>;
   dropHookOnly?: Partial<Record<ParityHost, string[]>>;
   dropRendered?: Partial<Record<ParityHost, string[]>>;
 }): string[] {
   const { classifyShell, hookContext, denyTable } = loadHookRuntime();
-  const ctx = { ...hookContext({ cwd: process.cwd() }), namesTracked: () => false };
+  const ctx = {
+    ...hookContext({ cwd: process.cwd() }),
+    namesTracked: () => false,
+  };
   const droppedEntries = (host: ParityHost, rows: readonly RowEntries[]): Set<string> =>
     new Set(
       rows
@@ -1092,14 +1124,17 @@ export function verifyShellPermissionParity(opts?: {
     );
   const claudeRows = claudeRowEntries();
   const claudeDropped = droppedEntries("claude", claudeRows);
+  const claudeBuilt = buildClaudeShellPermissions();
   const claudeDeny = [
-    ...buildClaudeShellPermissions().deny.filter((entry) => !claudeDropped.has(entry)),
+    ...claudeBuilt.deny.filter((entry) => !claudeDropped.has(entry)),
     ...(opts?.extra?.claude ?? []),
   ];
+  const claudeAsk = [...(opts?.extraAsk?.claude ?? [])];
   const opencodeRows = opencodeRowEntries();
   const opencodeBash: Record<string, ShellEffect> = buildOpencodeShellPermissions();
   for (const glob of droppedEntries("opencode", opencodeRows)) delete opencodeBash[glob];
   for (const glob of opts?.extra?.opencode ?? []) opencodeBash[glob] = "deny";
+  for (const glob of opts?.extraAsk?.opencode ?? []) opencodeBash[glob] = "ask";
   const codexRows = codexRowSpecs();
   const codexBuilt = opts?.dropRendered?.codex
     ? renderCodexRules(
@@ -1124,23 +1159,28 @@ export function verifyShellPermissionParity(opts?: {
     return "allow";
   };
 
-  for (const raw of claudeDeny) {
-    const m = /^Bash\((.*)\)$/.exec(raw);
-    if (!m) {
-      findings.push(`claude deny: non-Bash entry ${raw}`);
-      continue;
-    }
-    const pat = m[1]!;
-    const sample = sampleCommandForGlob(pat);
-    if (!claudeRuleMatches(pat, sample)) {
-      findings.push(`claude deny ${raw}: sample "${sample}" does not match its own glob`);
-      continue;
-    }
-    const hookVerdict = classifyTier(sample);
-    if (hookVerdict !== "deny") {
-      findings.push(
-        `claude deny ${raw}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`,
-      );
+  for (const [effect, rows] of [
+    ["deny", claudeDeny],
+    ["ask", claudeAsk],
+  ] as const) {
+    for (const raw of rows) {
+      const m = /^Bash\((.*)\)$/.exec(raw);
+      if (!m) {
+        findings.push(`claude ${effect}: non-Bash entry ${raw}`);
+        continue;
+      }
+      const pat = m[1]!;
+      const sample = sampleCommandForGlob(pat);
+      if (!claudeRuleMatches(pat, sample)) {
+        findings.push(`claude ${effect} ${raw}: sample "${sample}" does not match its own glob`);
+        continue;
+      }
+      const hookVerdict = classifyTier(sample);
+      if (hookVerdict !== effect) {
+        findings.push(
+          `claude ${effect} ${raw}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected ${effect}`,
+        );
+      }
     }
   }
 
@@ -1178,20 +1218,21 @@ export function verifyShellPermissionParity(opts?: {
     if (rule.decision !== "forbidden") {
       findings.push(`codex rule ${label}: decision is not "forbidden"`);
     }
+    const effect: ShellEffect = "deny";
     for (const sample of codexPatternSamples(rule.pattern)) {
-      if (evaluateCodexShellVerdict(codexText, sample) !== "deny") {
+      if (evaluateCodexShellVerdict(codexText, sample) !== effect) {
         findings.push(`codex rule ${label}: sample "${sample}" does not match its own pattern`);
         continue;
       }
       const hookVerdict = classifyTier(sample);
-      if (hookVerdict !== "deny") {
+      if (hookVerdict !== effect) {
         findings.push(
-          `codex rule ${label}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`,
+          `codex rule ${label}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected ${effect}`,
         );
       }
     }
     for (const [key, expected] of [
-      ["match", "deny"],
+      ["match", effect],
       ["not_match", "allow"],
     ] as const) {
       const examples = Array.isArray(rule[key]) ? (rule[key] as StarlarkValue[]) : [];
@@ -1229,10 +1270,10 @@ export function verifyShellPermissionParity(opts?: {
     );
   const codexOutput = new Set(codexRules.map((rule) => JSON.stringify(rule.pattern)));
   const renderedByHost: Record<ParityHost, Set<string>> = {
-    claude: renderedOn(claudeRows, new Set(claudeDeny)),
+    claude: renderedOn(claudeRows, new Set([...claudeDeny, ...claudeAsk])),
     opencode: renderedOn(
       opencodeRows,
-      new Set(Object.keys(opencodeBash).filter((glob) => opencodeBash[glob] === "deny")),
+      new Set(Object.keys(opencodeBash).filter((glob) => opencodeBash[glob] !== "allow")),
     ),
     codex: renderedOn(
       codexRows.map((row) => ({
@@ -1243,12 +1284,11 @@ export function verifyShellPermissionParity(opts?: {
     ),
     cursor: renderedOn(cursorRows, new Set(cursorDeny)),
   };
-  const hookOnlyIds = hookOnlyRowIds();
   const allIds = [
     ...new Set([
       ...denyTable.map((rule) => rule.id),
       ...backstopTierRows().map((row) => row.id),
-      ...hookOnlyIds,
+      ...hookOnlyRowIds(),
     ]),
   ];
   const coverage: { host: string; rendered: ReadonlySet<string>; hookOnly: ReadonlySet<string> }[] =
@@ -1257,7 +1297,7 @@ export function verifyShellPermissionParity(opts?: {
         host,
         rendered: renderedByHost[host],
         hookOnly: new Set(
-          [...hookOnlyIds, ...HOST_HOOK_ONLY_ROW_IDS[host]].filter(
+          [...hookOnlyRowIds(), ...HOST_HOOK_ONLY_ROW_IDS[host]].filter(
             (id) => !opts?.dropHookOnly?.[host]?.includes(id),
           ),
         ),
@@ -1273,7 +1313,7 @@ export function verifyShellPermissionParity(opts?: {
   }
 
   const surfaces: Record<ParityHost, (cmd: string) => ShellEffect> = {
-    claude: (cmd) => evaluateClaudeShellVerdict(claudeDeny, cmd),
+    claude: (cmd) => evaluateClaudeShellVerdict(claudeDeny, claudeAsk, cmd),
     opencode: (cmd) => evaluateOpencodeShellVerdict(opencodeBash, cmd),
     codex: (cmd) => evaluateCodexShellVerdict(codexText, cmd),
     cursor: (cmd) => evaluateCursorShellVerdict(cursorDeny, cmd),

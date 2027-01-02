@@ -1,6 +1,6 @@
 name = "utility-pre-release-check"
 description = "Senior pre-release reviewer auditing a bkit candidate against what it advertises."
-model = "gpt-6-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 developer_instructions = """
 **Role:** Senior pre-release reviewer auditing a bkit candidate against what it advertises.

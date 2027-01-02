@@ -298,6 +298,14 @@ export type Step = {
   challengeFindings?: unknown;
   /** Snapshot of merged findings recorded on `plan-review` and `design-review` rows. */
   reviewFindings?: unknown;
+  /** Fix-loop trend recorded on fix-step `step-done` rows after round 1 (`#1193`). */
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  /** Execution tier recorded on fix-step `step-done` rows (`#1193`). */
+  tier?: "normal" | "raised";
+  /** Installed host model ID that ran the fix step (`#1193`). */
+  model?: string | null;
+  /** Installed host effort/variant string that ran the fix step (`#1193`). */
+  effort?: string | null;
 };
 
 export interface LocalEvidenceRef {
@@ -454,7 +462,10 @@ export type StatusEvent =
       subStep?: string;
       lastStep?: string;
     }
-  | ({ type: "finding-check"; workflow: string; at: string } & Record<string, unknown>);
+  | ({ type: "finding-check"; workflow: string; at: string } & Record<string, unknown>)
+  | ({ type: "test-replay-receipt"; workflow: string; at: string } & Record<string, unknown>)
+  | ({ type: "test-proof"; workflow: string; at: string } & Record<string, unknown>)
+  | ({ type: "test-proof-apply"; workflow: string; at: string } & Record<string, unknown>);
 
 // Identity for de-dup under union merge. `step-done` is unique per
 // (workflow, step, parentSha, at, attempt); workflow-level events per (type, workflow, at).
@@ -750,7 +761,7 @@ export type CompactionAdviceRow =
       reason: "missing" | "unparseable" | "no-tokens" | "oversize-record";
     };
 
-/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, `counters grant`, `decisions route`, and `steps finish`; `status row` refuses them. */
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, `counters grant`, `decisions route`, `tests replay`, and `steps finish`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
   "allowance-granted",
   "decision-counts",
@@ -758,6 +769,9 @@ export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
   "decision-ledger-append",
   COMPACTION_ADVICE_ROW,
   "finding-check",
+  "test-replay-receipt",
+  "test-proof",
+  "test-proof-apply",
 ]);
 
 /** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */
@@ -905,6 +919,8 @@ export type DecisionCountsLoop = {
   /** The attempt the loop is on and its limit, as the pause's `attempt X of Y` line gives them. */
   attempt?: string;
   max?: string;
+  /** True when the pause recommends retrying at the raised tier (`build.tests` / `debug.fix`). */
+  raised?: boolean;
   /** The `loopProgress` numbers the `## Progress` block prints. */
   progress?: {
     problems: string;
@@ -913,6 +929,16 @@ export type DecisionCountsLoop = {
     minutesPerRound: number | null;
     trend: string;
   };
+};
+
+/** Challenge merge trend row appended by `bkit challenge merge` on non-validate merges. */
+export type ChallengeMergeRow = {
+  type: "challenge-merge";
+  workflow: string;
+  at: string;
+  round: number;
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  inGoalCounts?: string;
 };
 
 /** The engine's counts for one decision file, appended by `decisions counts`. */
@@ -945,12 +971,27 @@ export type DecisionAnswerRow = {
   fixTask?: number;
   reasonFile?: string;
   runtime?: string;
-  /** The `Decision order` step (1-6) that picked the answer, and the goal at step 6. */
+  /** `actionHash` of the question text a plan review's `Q1` showed; an `Accept` counts only for that text. */
+  questionHash?: string;
+  /** The `Decision order` step that picked the answer, and the goal when one decided. */
   step?: number;
   goal?: string;
+  /** Owner's exact words and decision link when the manager approves an edit carrying out an owner decision. */
+  words?: string;
+  evidence?: string;
+  /** A manager answer's second-best option and why it lost (`{option}: {why}`). */
+  runnerUp?: string;
+  /** The options a manager answer ruled out, each with the `Decision order` step (1-3) that ruled it out. */
+  ruledOut?: Array<{ option: string; step: number }>;
+  /** `none` on a manager answer: the choice overturns no recorded decision or owner's answer. */
+  overturns?: string;
+  /** True only on engine-verified `by: "manager"` closures (e.g. `workflow:build.test-proof-equivalent`). */
+  verified?: boolean;
+  /** `proofId` of the matching live-verified `test-proof` row in `status.jsonl`. */
+  proofRef?: string;
 } & Record<string, unknown>;
 
-/** One choice made without asking the owner, appended by `decisions record`; it has no decision file, `q`, `answer` or `by`. */
+/** One choice made without asking the owner. A `decisions record` row has no decision file, `q` or `answer`; a `decisions apply --by=worker` row adds these fields to its `file`, `q` and `answer` and has no `artifact`. */
 export type DecisionRecordRow = {
   type: "decision-answer";
   workflow: string;
@@ -959,16 +1000,22 @@ export type DecisionRecordRow = {
   question: string;
   chose: string;
   reason: string;
-  /** `"headless"`, `"ask:false"`, or `"settled"` for a settle-point row. */
+  /** Who decided: `"worker"` for a row `decisions record` writes, `"manager"` for a managed run's answer. */
+  by?: string;
+  /** How it was decided: `"headless"`, `"ask:false"`, `"settled"` for a settle-point row, or `"managed-run"`. */
   why: string;
   runtime: string;
   artifact?: string;
   assumed?: boolean;
   /** Checked citation for a settled-question row (`{path}:{line}`, decision key, URL, `ladder:{rung}` or `goal:{name}`). */
   evidence?: string;
-  /** The `Decision order` step (1-6) that picked the choice, and the goal at step 6. */
+  /** The `Decision order` step that picked the choice, and the goal when one decided. */
   step?: number;
   goal?: string;
+  /** A manager answer's second-best option, ruled-out options and `overturns`, as on `DecisionAnswerRow`. */
+  runnerUp?: string;
+  ruledOut?: Array<{ option: string; step: number }>;
+  overturns?: string;
 } & Record<string, unknown>;
 
 /**

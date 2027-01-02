@@ -458,7 +458,7 @@ describe("detectCiRouterSecrets per variant", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildCloudDashboardsAdvisory", () => {
-  it("returns null when none of router / .claude / .cursor / .codex exist", () => {
+  it("returns null when no router and no host install exists", () => {
     expect(buildCloudDashboardsAdvisory(tmpDir)).toBeNull();
   });
 
@@ -476,19 +476,41 @@ describe("buildCloudDashboardsAdvisory", () => {
     expect(result!.action).not.toContain("Cursor Cloud Agents");
     expect(result!.action).not.toContain("Claude Code (web)");
     expect(result!.action).not.toContain("Codex Cloud");
+    expect(result!.action).not.toContain("Antigravity");
+    expect(result!.action).not.toMatch(/browser|bkit-cloud\.md/);
   });
 
   it.each([
-    [".claude", "Claude Code (web)", ".claude/bkit-cloud.md"],
-    [".cursor", "Cursor Cloud Agents", ".cursor/bkit-cloud.md"],
-    [".codex", "Codex Cloud", ".codex/bkit-cloud.md"],
-  ])("%s/ alone: names that host's dashboard and its generated paste doc", (dir, host, doc) => {
+    [".claude", "Claude Code (web)"],
+    [".cursor", "Cursor Cloud Agents"],
+    [".codex", "Codex Cloud"],
+    [".agents/plugins/bkit", "Antigravity Remote Agents"],
+  ])("%s/ alone: offers the agent route, then that host's dashboard and files", (dir, host) => {
     fs.mkdirSync(path.join(tmpDir, dir), { recursive: true });
     const result = buildCloudDashboardsAdvisory(tmpDir);
     expect(result).not.toBeNull();
     expect(result!.action).toContain(host);
-    expect(result!.action).toContain(doc);
+    const line = result!.action.split("\n").find((l) => l.includes(host))!;
+    expect(line).toContain(`\`${dir}/bkit-cloud.md\``);
+    expect(line).toMatch(/under `# Needed`/);
+    expect(line).toContain(`\`${dir}/.env.bkit-cloud\``);
+    const route = result!.action.indexOf("control a browser");
+    expect(route).toBeGreaterThan(-1);
+    expect(route).toBeLessThan(result!.action.indexOf(host));
+    expect(result!.action).toMatch(/paste the keys yourself/);
     expect(result!.action).not.toContain("gh secret set");
+  });
+
+  it("links Cursor's dashboard at its current address", () => {
+    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    const action = buildCloudDashboardsAdvisory(tmpDir)!.action;
+    expect(action).toContain("https://cursor.com/dashboard/cloud-agents");
+    expect(action).not.toContain("grok.com/dashboard");
+  });
+
+  it("a repo with Codex skills only gets no Antigravity line", () => {
+    fs.mkdirSync(path.join(tmpDir, ".agents", "skills"), { recursive: true });
+    expect(buildCloudDashboardsAdvisory(tmpDir)).toBeNull();
   });
 
   it("names every installed host's dashboard when several are present", () => {
@@ -498,7 +520,7 @@ describe("buildCloudDashboardsAdvisory", () => {
     const action = buildCloudDashboardsAdvisory(tmpDir)!.action;
     expect(action).toContain("Claude Code (web)");
     expect(action).toContain("Cursor Cloud Agents");
-    expect(action).toContain("Runtime Secret");
+    expect(action).toContain("Runtime secret");
     expect(action).toContain("Codex Cloud");
   });
 
@@ -524,7 +546,7 @@ describe("buildCloudDashboardsAdvisory", () => {
         path.join(tmpDir, ".github", "workflows", "bkit-cloud.yml"),
         "name: bkit-auto\n",
       );
-      for (const dir of [".claude", ".cursor", ".codex"]) {
+      for (const dir of [".claude", ".cursor", ".codex", ".agents/plugins/bkit"]) {
         fs.mkdirSync(path.join(tmpDir, dir), { recursive: true });
       }
       const cloud = { agent: "cursor" };

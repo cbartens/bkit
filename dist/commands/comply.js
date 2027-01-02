@@ -16,7 +16,8 @@
 import { execFileSync } from "node:child_process";
 import * as path from "node:path";
 import { isMirrorPath } from "../shared/protected-paths.js";
-import { gitEnv, resolveGitSha, } from "../ledgers/telemetry.js";
+import { gitReadEnv, resolveGitSha, } from "../ledgers/telemetry.js";
+import { OUTPUT_LIMIT } from "./lib.js";
 import { appendLedgerRows } from "./workflow/ledgers.js";
 /** SHA charset guard — only raw hex SHAs from the ledger are accepted. */
 const SHA_RE = /^[0-9a-f]{7,40}$/;
@@ -29,9 +30,10 @@ export const realGitAdapter = {
         try {
             const output = execFileSync("git", ["diff", "--name-only", `${parentSha}..${head}`], {
                 cwd,
-                env: gitEnv(),
+                env: gitReadEnv(),
                 encoding: "utf8",
                 stdio: ["ignore", "pipe", "ignore"],
+                maxBuffer: OUTPUT_LIMIT,
             });
             return output
                 .split("\n")
@@ -49,7 +51,7 @@ export const realGitAdapter = {
         try {
             return execFileSync("git", ["log", "-1", "--format=%s", head], {
                 cwd,
-                env: gitEnv(),
+                env: gitReadEnv(),
                 encoding: "utf8",
                 stdio: ["ignore", "pipe", "ignore"],
             }).trim();

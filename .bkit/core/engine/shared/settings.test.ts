@@ -322,29 +322,51 @@ describe("readBkitConfig", () => {
     expect(Object.keys(asks)).toEqual([...ASK_POINTS]);
     expect(CONFIG_DEFAULTS.asks["design.grill"]).toEqual({ ask: true, max: 6 });
     expect(asks["design.grill"]).toEqual({ ask: true, max: 6 });
-    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true, max: 1 });
-    expect(asks["build.plan"]).toEqual({ ask: true, max: 1 });
+    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true });
+    expect(asks["build.plan"]).toEqual({ ask: true });
     for (const p of ASK_POINTS.slice(2)) {
-      expect(CONFIG_DEFAULTS.asks[p]).toEqual({ ask: false, max: 2 });
-      expect(asks[p]).toEqual({ ask: false, max: 2 });
+      expect(CONFIG_DEFAULTS.asks[p]).toEqual({ ask: false, max: 3 });
+      expect(asks[p]).toEqual({ ask: false, max: 3 });
     }
   });
 
-  it("build.holistic defaults to ask false, max 2", () => {
+  it("build.holistic defaults to ask false, max 3", () => {
     expect(ASK_POINTS).toContain("build.holistic");
-    expect(CONFIG_DEFAULTS.asks["build.holistic"]).toEqual({ ask: false, max: 2 });
-    expect(readBkitConfig(root()).asks["build.holistic"]).toEqual({ ask: false, max: 2 });
+    expect(CONFIG_DEFAULTS.asks["build.holistic"]).toEqual({ ask: false, max: 3 });
+    expect(readBkitConfig(root()).asks["build.holistic"]).toEqual({ ask: false, max: 3 });
   });
 
   it("includes build.plan in ASK_POINTS with ask true by default", () => {
     const askPoints: readonly string[] = ASK_POINTS;
     expect(askPoints).toContain("build.plan");
-    const defaultAsks: Readonly<Partial<Record<string, { ask: boolean; max: number }>>> =
+    const defaultAsks: Readonly<Partial<Record<string, { ask: boolean; max?: number }>>> =
       CONFIG_DEFAULTS.asks;
-    const readAsks: Readonly<Partial<Record<string, { ask: boolean; max: number }>>> =
+    const readAsks: Readonly<Partial<Record<string, { ask: boolean; max?: number }>>> =
       readBkitConfig(root()).asks;
-    expect(defaultAsks["build.plan"]).toEqual({ ask: true, max: 1 });
-    expect(readAsks["build.plan"]).toEqual({ ask: true, max: 1 });
+    expect(defaultAsks["build.plan"]).toEqual({ ask: true });
+    expect(readAsks["build.plan"]).toEqual({ ask: true });
+  });
+
+  it("plan settings contain ask only and ignore retired maxAttempts", () => {
+    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true });
+    expect(readBkitConfig(root()).asks["build.plan"]).toEqual({ ask: true });
+    const retired = (plan: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { build: { plan } } } }))).asks[
+        "build.plan"
+      ];
+    expect(retired({ ask: false, maxAttempts: 5 })).toEqual({ ask: false });
+    expect(retired({ maxAttempts: 4 })).toEqual({ ask: true });
+    expect(retired({ maxAttempts: "many" })).toEqual({ ask: true });
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: 3 } } })).toEqual([]);
+  });
+
+  it("plan validation ignores a malformed retired limit while rejecting malformed ask", () => {
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: "x" } } })).toEqual([]);
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: 0 } } })).toEqual([]);
+    expect(invalidAskSettings({ build: { plan: { ask: "yes", maxAttempts: "x" } } })).toEqual([
+      "build.plan.ask",
+    ]);
+    expect(invalidAskSettings({ build: { plan: 3 } })).toEqual(["build.plan"]);
   });
 
   it("preserves explicit ask true on a non-grill point over the false default", () => {
@@ -352,9 +374,9 @@ describe("readBkitConfig", () => {
       root(JSON.stringify({ bkit: { workflows: { build: { verify: { ask: true } } } } })),
     ).asks;
     expect(asks).toEqual({
-      ...Object.fromEntries(ASK_POINTS.map((p) => [p, { ask: false, max: 2 }])),
-      "build.plan": { ask: true, max: 1 },
-      "build.verify": { ask: true, max: 2 },
+      ...Object.fromEntries(ASK_POINTS.map((p) => [p, { ask: false, max: 3 }])),
+      "build.plan": { ask: true },
+      "build.verify": { ask: true, max: 3 },
       "design.grill": { ask: true, max: 6 },
     });
   });
@@ -364,15 +386,15 @@ describe("readBkitConfig", () => {
       readBkitConfig(root(JSON.stringify({ bkit: { workflows } }))).asks;
     const set = asks({
       design: { grill: { ask: false, maxTurns: 4 } },
-      build: { verify: { ask: false, maxAttempts: 3 }, tests: { maxAttempts: 0, ask: "no" } },
+      build: { verify: { ask: false, maxAttempts: 4 }, tests: { maxAttempts: 0, ask: "no" } },
       debug: { fix: 5 },
       ship: { merge: { ask: false } },
     });
     expect(set["design.grill"]).toEqual({ ask: false, max: 4 });
-    expect(set["build.verify"]).toEqual({ ask: false, max: 3 });
-    expect(set["build.tests"]).toEqual({ ask: false, max: 2 });
-    expect(set["debug.fix"]).toEqual({ ask: false, max: 2 });
-    expect(set["ship.merge"]).toEqual({ ask: false, max: 2 });
+    expect(set["build.verify"]).toEqual({ ask: false, max: 4 });
+    expect(set["build.tests"]).toEqual({ ask: false, max: 3 });
+    expect(set["debug.fix"]).toEqual({ ask: false, max: 3 });
+    expect(set["ship.merge"]).toEqual({ ask: false, max: 3 });
     // The grill counts turns, not attempts: maxAttempts on it is ignored.
     expect(asks({ design: { grill: { maxAttempts: 9 } } })["design.grill"].max).toBe(6);
   });
@@ -466,21 +488,21 @@ describe("readBkitConfig", () => {
     expect(invalidBuildPublish({ publish: [1] })).toEqual(["build.publish"]);
   });
 
-  it("readBkitConfig reads testing.maxLoadPerCore as a finite number 0 or more, else 1", () => {
+  it("readBkitConfig reads testing.maxLoadPerCore as a finite number 0 or more, else 3", () => {
     const read = (v: unknown) =>
       readBkitConfig(root(JSON.stringify({ bkit: { testing: { maxLoadPerCore: v } } })))
         .maxLoadPerCore;
-    expect(CONFIG_DEFAULTS.maxLoadPerCore).toBe(1);
-    expect(readBkitConfig(root()).maxLoadPerCore).toBe(1);
-    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).maxLoadPerCore).toBe(1);
+    expect(CONFIG_DEFAULTS.maxLoadPerCore).toBe(3);
+    expect(readBkitConfig(root()).maxLoadPerCore).toBe(3);
+    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).maxLoadPerCore).toBe(3);
     expect(read(2.5)).toBe(2.5);
     expect(read(0)).toBe(0);
-    expect(read(-1)).toBe(1);
-    expect(read(-0.1)).toBe(1);
-    expect(read("2")).toBe(1);
-    expect(read(null)).toBe(1);
-    expect(read(true)).toBe(1);
-    expect(read([2])).toBe(1);
+    expect(read(-1)).toBe(3);
+    expect(read(-0.1)).toBe(3);
+    expect(read("2")).toBe(3);
+    expect(read(null)).toBe(3);
+    expect(read(true)).toBe(3);
+    expect(read([2])).toBe(3);
   });
 
   it("defaults autoCompactWindow to 400000 and reads valid integers", () => {

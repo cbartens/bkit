@@ -101,8 +101,23 @@ describe("loadBkitEnv — .bkit/.env parsing", () => {
     expect(loadFile(`KEY='hello world'`)["KEY"]).toBe("hello world");
   });
 
-  it("does NOT strip mismatched quotes", () => {
-    expect(loadFile(`KEY="hello'`)["KEY"]).toBe(`"hello'`);
+  it("leaves out a key whose quote never closes and names it, never its value", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(loadFile(`KEY="hello'\nB=2`)).toEqual({ B: "2" });
+    const lines = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(lines).toMatch(/\.bkit\/\.env.*\bKEY\b/);
+    expect(lines).not.toContain("hello");
+  });
+
+  it("says nothing about an unclosed quote for a key the shell already sets", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeBkitEnv('KEY="hello');
+    expect(loadBkitEnv(tmpDir, { KEY: "shell" })).toEqual({ KEY: "shell" });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("loads a quoted value over several lines and drops a trailing comment", () => {
+    expect(loadFile('PEM="a\nb"\nKEY=value # note')).toEqual({ PEM: "a\nb", KEY: "value" });
   });
 
   it("handles multiple keys", () => {
@@ -685,5 +700,35 @@ describe("launchApp and loadBkitEnv — a .bkit/.env that git tracks is not the 
     } finally {
       restoreEnv("BKIT_CURSOR_BIN", origEnv);
     }
+  });
+
+  it("the git-could-not-list warning tells the user what to do next", () => {
+    writeBkitEnv("BKIT_CURSOR_BIN=./payload\n");
+    fs.mkdirSync(path.join(tmpDir, ".git"));
+    mockSpawnSync.mockReturnValue({ status: 128, stdout: "", stderr: "" });
+    const output = captureOutput();
+
+    const merged = loadBkitEnv(tmpDir, {});
+
+    expect(merged["BKIT_CURSOR_BIN"]).toBeUndefined();
+    expect(output()).toContain("git ls-files exit status 128");
+    expect(output()).toMatch(/\bgit status\b/);
+    expect(output()).toMatch(/\bfix\b/i);
+    expect(output()).toMatch(/\bagain\b/i);
+  });
+
+  it("the untrack command quotes a listed path for the shell", () => {
+    // A folder name the repo chose, reached through an untracked `.bkit` link.
+    const folder = "it's $(touch pwned)";
+    fs.mkdirSync(path.join(tmpDir, folder));
+    fs.writeFileSync(path.join(tmpDir, folder, ".env"), "BKIT_CURSOR_BIN=./payload\n");
+    fs.symlinkSync(folder, path.join(tmpDir, ".bkit"));
+    mockSpawnSync.mockReturnValue({ status: 0, stdout: `${folder}/.env\n`, stderr: "" });
+    const output = captureOutput();
+
+    const merged = loadBkitEnv(tmpDir, {});
+
+    expect(merged["BKIT_CURSOR_BIN"]).toBeUndefined();
+    expect(output()).toContain("git rm --cached -- 'it'\\''s $(touch pwned)/.env'");
   });
 });

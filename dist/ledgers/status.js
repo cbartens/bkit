@@ -546,7 +546,7 @@ export function managerUnstickEpisodes(rows, opts) {
 }
 /** Engine-only status row type recording once-per-chat compaction recommendations. */
 export const COMPACTION_ADVICE_ROW = "compaction-advice";
-/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, `counters grant`, `decisions route`, and `steps finish`; `status row` refuses them. */
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, `counters grant`, `decisions route`, `tests replay`, and `steps finish`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES = new Set([
     "allowance-granted",
     "decision-counts",
@@ -554,6 +554,9 @@ export const ENGINE_ROW_TYPES = new Set([
     "decision-ledger-append",
     COMPACTION_ADVICE_ROW,
     "finding-check",
+    "test-replay-receipt",
+    "test-proof",
+    "test-proof-apply",
 ]);
 /** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */
 export const DIRECTED_ROW_TYPES = {

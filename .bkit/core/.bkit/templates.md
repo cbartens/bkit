@@ -67,7 +67,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Renovate self-hosted runner | `.bkit/templates/.github/workflows/bkit-renovate.yml` | `.github/workflows/bkit-renovate.yml` | that file |
 | Dependabot | `.bkit/templates/.github/dependabot.yml` | `.github/dependabot.yml` | that file |
 | Trivy | `.bkit/templates/.github/workflows/bkit-trivy.yml` | `.github/workflows/bkit-trivy.yml` | that file; `.trivyignore.yaml` once you accept a finding |
-| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml`, `.bkit/templates/.agents/plugins/bkit-serena/` | Copy the launcher, context and project file. Merge the host snippet or copy the Antigravity workspace plugin (§ Serena). | `scripts/serena/`, `.serena/project.yml` and the selected host configuration |
+| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml`, `.bkit/templates/.agents/plugins/bkit-serena/` | `scripts/serena/`, `.serena/project.yml`; wire per host from `scripts/serena/bkit-serena.{context.yml,locked.context.yml,mcp.json,codex.toml,opencode.json,cursor.json}`; Antigravity from `.agents/plugins/bkit-serena/` (§ Serena) | `scripts/serena/`, `.serena/project.yml` and the selected host configuration |
 | Issue forms | `.bkit/templates/.github/ISSUE_TEMPLATE/` | `.github/ISSUE_TEMPLATE/` | the forms you use |
 | Tracker guide | `.bkit/templates/tracker/bkit-tracker-guide.md` | the body of the `How to organise work in the tracker` tracker issue (`.bkit/trackers.md` § Set up the tracker) | nothing; the guide lives in the tracker |
 | graphify | `.bkit/templates/scripts/graphify/`, `.bkit/templates/.graphifyignore`, `.bkit/templates/docs/capabilities.md` | same paths at the repo root | `docs/capabilities.md` |
@@ -81,7 +81,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Changed-files gate | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `scripts/ci/bkit-gate-changed.mjs` | that file, adapted to your stack |
 | Local test sleep prevention | `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, `bkit-test-awake.test.mjs` | `scripts/ci/` | both files |
 | Context-fetch blocks | `.bkit/templates/context/bkit-<provider>.md` | below `<!-- bkit:end -->` in `.agents/context.md` | the blocks you use |
-| Cloud SessionStart hook | `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` | `.claude/hooks/bkit-cloud-bootstrap.sh` | that file; it compares `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` with `.bkit/allowlist.json` and warns on a mismatch, and `bkit check` raises `cloud-bootstrap-fingerprint-missing` for a copy that never reads the variable |
+| Cloud SessionStart hook | `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` | `.claude/hooks/bkit-cloud-bootstrap.sh` | that file |
 
 Placeholders: the copies keep them raw, so replace each one in your copy:
 
@@ -130,7 +130,8 @@ For selected CI, `context fetch --ci-selection-file` supplies the four `BKIT_CI_
 | `bkit-inngest.md` | Inngest Cloud | `runtime` | `inngest/function.failed` events in a window, paged; error class only, never error text | `INNGEST_SIGNING_KEY` / `INNGEST_ENV` (required with a branch key), `SINCE_ISO`, `UNTIL_ISO`, `INNGEST_N`, `INNGEST_MAX_PAGES` | `inngest.com` | — |
 | `bkit-cloudrun.md` | Google Cloud Run | `runtime` | container errors + memory-limit kills; service account only when the gcloud login cannot mint a token | `GCP_CLIENT_EMAIL`, `GCP_PRIVATE_KEY` (headless) / `GCP_PROJECT_ID`, `GCP_SERVICE`, `GCP_FILTER` | `googleapis.com`, `google.com` | `gcloud` (yes) |
 | `bkit-expo.md` | Expo EAS Build + EAS Workflows (Maestro) | `runtime`, `e2e` | `runtime`: newest 50 builds' status + errored-build log lines (capped per build); `e2e`: recent and FAILURE run lists, failed jobs' per-flow exceptions, JUnit (capped), screenshots, Maestro commands, hierarchy dumps, XCUITest + JS console | `EXPO_TOKEN` / `EXPO_APP_DIR`, `EAS_PLATFORM`, `EAS_PROFILE`, `EAS_N`, `EAS_LOG_N` (`runtime`); `EAS_WF_FILE`, `EAS_WF_N`, `EAS_WF_FAIL_N`, `EAS_JUNIT_N` (`e2e`) | `expo.dev`, `googleapis.com` (`runtime`), `eascdn.net` (`e2e`) | `eas` (yes) |
-| `bkit-serena.md` | Serena MCP server | — | installs `serena` in cloud, requires Node and npm for TypeScript | — | — | `uv` (yes) |
+| `bkit-serena.md` | Serena MCP server | — | nothing: provision only, installs `serena` in cloud; requires Node and npm for TypeScript | — | — | `uv` (yes) |
+| `bkit-graphify.md` | graphify capability register | — | nothing: provision only, installs the pinned `graphify` in cloud | — | — | `uv` (yes) |
 
 The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, on Claude, Cursor CLI and OpenCode (pair each listed server with `default_tools_approval_mode = "approve"` in `.codex/config.toml` on Codex and UI Permission Grants on Antigravity), so list only servers you trust with that.
 
@@ -149,18 +150,19 @@ Placeholders: each one sits on a commented assignment line or an env default in 
 | `dev`, `bkit-ci.yml` | `bkit-github.md` `context=diff` (`BASELINE_BRANCH`, `BASELINE_WORKFLOW`) | trunk branch, CI workflow file |
 | `apps/mobile` | `bkit-expo.md`, both blocks (`EXPO_APP_DIR`) | the EAS-linked app folder |
 | `serena-agent==1.7.0` | `bkit-serena.md` | the Serena version you run locally |
+| the `GRAPHIFY_SPEC` value | `bkit-graphify.md` | the `GRAPHIFY_SPEC` value in your `scripts/graphify/bkit-graphify.sh` |
 
 Adopt:
 
 1. Copy the file's blocks below `<!-- bkit:end -->` in `.agents/context.md`: each fetch block you want, its provision block, and its `allowed-domains` and `mcp-servers` blocks. Several blocks of each kind merge.
 2. Replace the placeholders. Commit non-secret selectors inline so cloud agents inherit them.
 3. Set the secret env vars locally (app env via `.envrc`, not `.bkit/.env`) and in each cloud dashboard (`.bkit/cloud.md`).
-4. Run `bkit install`. The provision recipes reach `.claude/bkit-cloud.md`'s setup script and `.codex/bkit-cloud.md`'s install script (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach Claude, Cursor CLI and OpenCode allow rules (and drive the `codex-mcp-approval` check on `.codex/config.toml`; Antigravity uses UI Permission Grants).
+4. Run `bkit install`. The provision recipes reach the scripts in the Claude, Codex and Antigravity setup files, `bkit-cloud.md` (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach Claude, Cursor CLI and OpenCode allow rules (and drive the `codex-mcp-approval` check on `.codex/config.toml`; Antigravity uses UI Permission Grants).
 
 - **If** credentials are missing, or the block hits an API / auth error → it self-skips with `exit 0` and `[context-fetch:<name>] skipped — …` on stderr. `/bkit-debug` narrates that as not checked, never as clean.
 - `TRUNCATED` on stdout means the page cap or a failed later page stopped the read. Raise the block's `*_MAX_PAGES` knob.
 - The `# Customise:` note in the runtime and EAS blocks suggests a positive control: run the block once over a window that holds a known event. Nothing back means the reader is broken, not that the source is clean.
-- `bkit check` advisories point at these files: `context-fetch-missing`, `context-fetch-context-missing`, `context-fetch-source-not-enabled`, `context-fetch-provision-missing`, `context-fetch-unbounded`.
+- `bkit check` advisories point at these files: `context-fetch-missing`, `context-fetch-context-missing`, `context-fetch-source-not-enabled`, `context-fetch-provision-missing`, `context-fetch-provision-root-only`, `context-fetch-unbounded`.
 - For another backend, author a block in the same shape. The rules are in the managed block of `.agents/context.md`.
 
 ## Gate tool scripts — `package.json`
@@ -207,8 +209,14 @@ pnpm add -D prettier@^3.5.3 slop-scan@^0.3.0 lint-staged@^17.0.0 husky@^9.1.7
 - `bkit:lint:file` lints one test file with the static gate's rules, and exits 0 when clean. bkit appends the path. `bkit tests red` runs it on each planned test file before running the file, and records a `lint` gap for the file's tests while it fails. It is not seeded, and `lint-file-script-missing` fires once `bkit:test:file` is declared without it.
   - ESLint: `"bkit:lint:file": "eslint --max-warnings=0"`.
   - Ruff: `"bkit:lint:file": "ruff check"`.
-- `bkit:gate:changed` checks only the files an agent step changed: the tests that import them, the tests that name their paths, and static checks on them; exit 0 when clean. `bkit tests changed` appends the repo-relative paths and never calls it with none. It is not seeded, and `gate-changed-script-missing` fires until it is declared; undeclared, agents run the whole `bkit:gate:static` / `bkit:gate:static-unit` instead.
+- `bkit:gate:changed` checks only the files an agent step changed: the tests that import them, the tests that name their paths, and static checks on them; exit 0 when clean. `bkit tests changed` appends the repo-relative paths and never calls it with none. It is not seeded, and `gate-changed-script-missing` fires until it is declared; undeclared, the fixing helpers run the whole `bkit:gate:static-unit` instead, and no helper runs `bkit:gate:static`.
   - Copy `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` as a starting point. Its comments document five patterns for monorepos and multi-runner stacks: select by usage rather than whole packages (widen on `package.json` / `tsconfig*.json` or runner `setupFiles` / `globalTeardown` changes), classify non-package paths explicitly instead of falling back to every test, batch by runner and package with `--maxWorkers="$BKIT_TEST_WORKERS"` (sharing one runner-command builder with `bkit:test:file` and writing JUnit XML into `$BKIT_TEST_REPORT_DIR`), run every stage before failing, and scope integration / database tests to selected files.
+- `bkit:test:rules` runs the quick tests that check the repo's own rules, such as a ban on a hard-coded test time limit. Chained last in `bkit:gate:static`, it fails a push in seconds instead of after the unit tier. It is optional and not seeded.
+  - Add it when the unit tier takes minutes and holds such tests.
+  - Name each test file. Time each one, and leave out any that takes more than a few seconds.
+  - Keep the files in the unit tier too, so CI still runs them.
+  - Test that each named file exists, because Vitest skips a missing file when another named file matches.
+  - Vitest: `"bkit:test:rules": "vitest run tests/rules/imports.test.ts tests/rules/time-limits.test.ts"`.
 
 ## Local test sleep prevention
 
@@ -227,6 +235,23 @@ Keep each script's existing runner flags and report settings when adding the pre
 On macOS, the wrapper holds `caffeinate -is -w` against its own process and releases it when the command exits. It forwards cancellation to the command and retains the caller's process group so external hard timeouts still reach the tests. POSIX `--shell` chains stop after cancellation and wait for descendant cleanup. Signals reach command owners first; surviving orphan roots receive cancellation after their owner exits. Live owners retain responsibility for their descendants and machine-lock lifetime. A command that starts cleanup children during cancellation must wait for them before exiting. If process inspection is unavailable, the wrapper reports that limitation and waits for foreground completion or a successful cleanup inspection. Linux and Windows do not require `caffeinate`. Test timeouts are unchanged. A Ctrl-C at the terminal already reaches the command, so the wrapper does not send INT again, but a `--shell` chain still waits for descendant cleanup. `--hold-s <N> [--grace-s <G>] [--stopped-file <P>] [--pass-fds <A,B>] --` before the command is the machine lock's hold limit (§ Machine lock): after N seconds the wrapper stops the command and every process under it and exits 124. `--stopped-file` names a file the wrapper creates as that stop starts, so a caller can tell it from the command's own 124. `--pass-fds` hands the command the listed open descriptors above 2, which it otherwise does not receive. Leave it to the lock script; a test script does not pass it. Keep the lid open; `.bkit/workflows.md` § Test and release mechanics describes the limits.
 
 `bkit tests` already protects the commands it launches using the packaged wrapper. Adopt this template for direct scripts and hooks. Existing consumer-owned scripts are not rewritten on upgrade.
+
+## Test output
+
+Set `reporters: ["default"]` in every Vitest config, so each test file is listed as it finishes, in the terminal and in `tmp/pre-push.log`. With no reporters set, Vitest prints only failures when an AI agent starts the run, so a long run is silent and a hung run looks the same as a healthy one.
+
+```ts
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    reporters: process.env.GITHUB_ACTIONS === "true" ? ["default", "github-actions"] : ["default"],
+  },
+});
+```
+
+- Name `github-actions` as shown, because setting `reporters` removes the failure annotations Vitest adds there by itself.
+- **If** a script passes `--reporter` → also pass `--reporter=default`, because the flag replaces the config's `reporters`.
 
 ## CI workflow — `bkit-ci.yml`
 
@@ -282,7 +307,7 @@ A `context` job resolves the phase and argument once. Then three runner jobs fol
 
 - Install: `bkit install --auto=claude` (points at the `.claude/hooks/bkit-cloud-bootstrap.sh` template), `--auto=opencode` (needs `--opencode=<provider>` first) or `--auto=codex` (needs `--codex`). Each works with any wired tracker (GitHub, Linear or Jira).
 - Secrets for `claude`: `BKIT_ANTHROPIC_API_KEY`, or keyless with the `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` repo variables, plus the Claude GitHub App (`/install-github-app`).
-- Secrets for `opencode`: the installed provider's key, one of `BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY`, `BKIT_OLLAMA_API_KEY`.
+- Secrets for `opencode`: the installed provider's key (`.bkit/cloud.md` § bkit-cloud.yml — required GitHub repo credentials).
 - Secrets for `codex`: `BKIT_OPENAI_API_KEY`.
 - Tracker secrets: `BKIT_LINEAR_API_KEY` under Linear, `BKIT_JIRA_API_KEY` under Jira. The workflow reads them at step scope.
 - Repo Actions permissions: read and write, with PR creation allowed.
@@ -297,7 +322,7 @@ A `context` job resolves the phase and argument once. Then three runner jobs fol
 
 `pre-commit` runs `bkit:gate:format`. `pre-push` runs `bkit check` first, so a drifted install fails in seconds. Then it runs `bkit:gate:static-unit-integration` when package.json declares it, else `bkit:gate:static-unit` (`bkit:gate:static` on revert branches / commits; `bkit:gate:min` on a min push). It also runs the CI-suppressing-token guards, the dependency audit (§ Dependency audit) and the `tmp/` prune (§ tmp/ prune). Each hook ends by starting the disk prune (§ Disk prune).
 
-Pre-push re-runs itself once with all its output copied to `tmp/pre-push.log`, which is rewritten on each push. It prints that path first and last, with the exit code. `--no-verify` and a checkout without husky (a linked worktree) write no log. When the repo has an `.envrc`, `direnv` is on `PATH` and `CI` is unset, the inner run goes through `direnv exec .`, so the gate loads `.envrc` itself. On every path, with or without direnv, the gate unsets the bkit tooling keys (`BKIT_GH_TOKEN`, `BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`, `BKIT_ANTHROPIC_API_KEY`, `BKIT_CURSOR_API_KEY`, `BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY`, `BKIT_OLLAMA_API_KEY`, `BKIT_OPENAI_API_KEY`) however they were loaded, plus every key `.bkit/.env` names. An `.envrc` that direnv cannot load blocks in seconds, before `bkit check`, and prints direnv's own output; only when direnv reports the file untrusted does it add the `direnv allow .` fix. A repo whose hook copy lacks this gets the `pre-push-direnv` tip.
+Pre-push re-runs itself once with all its output copied to `tmp/pre-push.log`, which is rewritten on each push. It prints that path first and last, with the exit code. `--no-verify` and a checkout without husky (a linked worktree) write no log. When the repo has an `.envrc`, `direnv` is on `PATH` and `CI` is unset, the inner run goes through `direnv exec .`, so the gate loads `.envrc` itself. On every path, with or without direnv, the gate unsets the bkit tooling keys (`BKIT_GH_TOKEN`, `BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`, `BKIT_ANTHROPIC_API_KEY`, `BKIT_CURSOR_API_KEY`, `BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY`, `BKIT_OLLAMA_API_KEY`, `BKIT_OPENAI_API_KEY`, `BKIT_GOOGLE_API_KEY`) however they were loaded, plus every key `.bkit/.env` names. An `.envrc` that direnv cannot load blocks in seconds, before `bkit check`, and prints direnv's own output; only when direnv reports the file untrusted does it add the `direnv allow .` fix. A repo whose hook copy lacks this gets the `pre-push-direnv` tip.
 
 Workflows care because they commit and push without `--no-verify`, so a failing hook stops a workflow. The throwaway `.worktrees/_land-{FID}` checkout runs its selected gate explicitly before pushing, with hooks disabled (§ One landing routine in `.bkit/workflows.md`). Reference: https://typicode.github.io/husky/.
 
@@ -312,7 +337,8 @@ chmod +x .husky/pre-commit .husky/pre-push
   - **If** every file changed since each pushed commit left `origin/dev` (else `origin/main`) is one bkit writes or one `bkit.testing.minPushPaths` adds → `bkit:gate:min` replaces the full gate, and `MIN_PUSH=1`.
   - The hook passes each remote-old and pushed-new commit as `bkit ci min-push --update=<old>:<new>`. A fast-forward bookkeeping increment also qualifies when a successful local full-gate receipt covers an ancestor of the old commit and every change since that checked commit is allowed. A new branch qualifies the same way: a receipt on an ancestor of the pushed commit, with only bookkeeping paths changed since it and no later failure, takes the minimum gate.
   - `bkit ci push-gate --gate=<script>` runs the selected consumer script. A successful deepest full push gate records its clean, unchanged commit and script definitions in the repository's Git metadata. A failed or interrupted full check prevents reuse of earlier evidence until a later full check succeeds. A check still running blocks reuse too; one whose process has exited without finishing counts as failed, and the next full check on that commit clears it. A tests-lock wait that gives up (the lock script's exit 75, with `gave-up` in its status file) is not a check, so it leaves the evidence as it was. `bkit tests run` records the same receipt when it runs the deepest full gate (build Step 12) without `--changed-since`; there, uncommitted paths inside the min-push (bookkeeping) paths do not block it, since every engine call appends to `status.jsonl`, and any uncommitted code, a lock wait (exit 81) or a lighter gate records none. Minimum and revert gates create no full-gate evidence. Receipts are local; a new clone starts without them.
-  - What bkit writes = ship's `--scope=pr` allow-list (`.bkit/workflows.md` § `/bkit-ship` — 12 steps) plus `docs/plans/**` and `docs/audits/**`.
+  - `BKIT_PUSH_FAST=1` in front of `git push` runs that push's gate on the whole machine, ahead of every waiting test run (§ Machine lock).
+  - What bkit writes = ship's `--scope=pr` allow-list (`.bkit/workflows.md` § `/bkit-ship` — 11 steps) plus `docs/plans/**` and `docs/audits/**`.
   - A change to a top-level `docs/templates/bkit-audit-*.md` also counts as written by bkit when the file's text through its single `<!-- bkit:end -->` line is the same at both ends of the range, so only the `Project Instructions` section below it changed. A new, deleted or renamed template, a second marker line, or any change at or above the marker keeps the full gate. A template with CRLF line endings never qualifies, because a marker followed by `\r` is not line-anchored. Other templates, such as `docs/templates/bkit-plan.md`, keep the full gate. "What bkit writes" in the `bkit ci min-push` summary covers the audit reports and the audit templates' project sections.
   - The setting takes `package.json` globs: `*` matches one folder and `**` any depth. The default is `[]`, which leaves what bkit writes alone, because the setting only adds to it.
   - `bkit ci min-push` decides from files, never from `[skip ci]`, because that is a typed label and GitHub reads the last commit only.
@@ -407,6 +433,7 @@ cp .bkit/templates/scripts/slop/bkit-slop-type-suppression.mjs scripts/slop/
 - The plugin is a template. Copy `scripts/slop/bkit-slop-type-suppression.mjs`, and point the config's `plugins` entry at it (`boundary/type-suppression`, `boundary/gate-suppression`).
 - **If** you use no plugin → drop the `plugins` entry and both `boundary/*` rules.
 - Adapt: add `ignores` for generated / vendored trees. Use per-file `overrides` with a reason, never a rule disabled repo-wide.
+- Add `docs/plans/**/spike/**`, which the template's `ignores` holds for throwaway spike code, to your dead-code tool's ignore list too.
 - Traps:
   - Keep `**/.bkit/templates/**` in `ignores`, or the copied `.mjs` / `.py` files count as net-new slop on the upgrade commit.
   - Nothing imports the copied plugin, so a reachability scanner (knip, ts-prune, vulture) reads it as dead. Register it as an entry point. Where `scripts/` is its own scanner workspace, register it there, not in the root workspace.
@@ -451,7 +478,7 @@ Set `lint` to the value in § Gate tool scripts.
 
 ## direnv — `.envrc`
 
-It loads `.bkit/.env` on `cd`, so local sessions see `BKIT_GH_TOKEN` and the tracker keys. bkit reads your `.envrc` (its `dotenv*` and `unset` lines, never executed) to fill the env blocks of `.claude/bkit-cloud.md` / `.codex/bkit-cloud.md` / `.cursor/bkit-cloud.md`. Preflight's direnv advisories key on it. Reference: https://direnv.net/docs/installation.html.
+It loads `.bkit/.env` on `cd`, so local sessions see `BKIT_GH_TOKEN` and the tracker keys. bkit reads your `.envrc` (its `dotenv*` and `unset` lines, never executed) to fill the keys file beside every generated `bkit-cloud.md` (`.bkit/cloud.md` § Generated setup files). Preflight's direnv advisories key on it. Reference: https://direnv.net/docs/installation.html.
 
 ```bash
 brew install direnv     # then add the shell hook from the link
@@ -460,7 +487,7 @@ direnv allow
 
 - Adapt: add one `dotenv_if_exists <path>` line per extra env file.
 - The pre-push hook loads `.envrc` itself on push (§ Git hooks — Husky), so an agent's shell that never loaded it still pushes with it. Run `direnv allow .` once per folder, or the push blocks.
-- `unset` the keys that must stay out of the shell. They are dropped from the cloud env blocks too.
+- `unset` the keys that must stay out of the shell. They are left out of the cloud keys files too.
 
 ## Launchd GUI environment — tokens for Dock-launched apps
 
@@ -508,11 +535,11 @@ launchctl getenv BKIT_OPENROUTER_API_KEY    # bootstrap proof
 
 ## Cursor — `settings.json`, `environment.json`, `Dockerfile`
 
-These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-snapshot `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://cursor.com/docs/cloud-agent/setup.
+These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-Build `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://docs.grok.com/build/agents-window/cloud-agent/setup.
 
-- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
-- `environment.json` `install`: `pnpm install --frozen-lockfile`, then `vale sync` when `.vale.ini` exists.
-- Secrets: Cloud Agents dashboard → Runtime Secrets (`.bkit/cloud.md`).
+- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user and links the pinned Node into `~/.local/bin`, ahead of Cursor's own Node. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
+- `environment.json` `install`: writes `.bkit/.runtime-cursor`, which marks the machine as a Cursor cloud session for `bkit runtime detect`, then runs `pnpm install --frozen-lockfile`, `vale sync` when `.vale.ini` exists, and `bkit context provision`.
+- Dashboard steps: `.cursor/bkit-cloud.md`. The secrets are in `.cursor/.env.bkit-cloud`.
 - Traps:
   - The corepack pnpm pin must match `packageManager`.
   - Keep the `bkit toolchain` section as shipped, so the template diff on upgrade stays readable.
@@ -620,10 +647,10 @@ uv tool install -p 3.13 serena-agent
 The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an unrelated package.
 
 - Copy `.bkit/templates/scripts/serena/` to `scripts/serena/` and `.bkit/templates/.serena/project.yml` to `.serena/project.yml`. Keep the launcher executable. Set a distinct project name and exclude generated copies from indexing.
-- Install both Node and npm. A GUI app can connect to Serena even when TypeScript cannot start. The launcher checks the inherited PATH, then the fnm default installation, Homebrew and `/usr/local/bin`. For other installations, expose a stable directory containing both commands to the launcher. Avoid shell-session paths.
-- Prefer an untrusted project. Serena ignores `ls_specific_settings` there, including the compiler pin and indexing waits. Serena 1.7.0 uses bundled TypeScript 5.9.3 by default. For a reviewed project with custom settings, match the project's compiler when it supplies `tsserver`. TypeScript 7 does not supply it. Use 5.9.3 for lookups in that case.
-- Keep worktrees out of `trusted_project_path_patterns`. Trust lets project settings run `activation_command` or choose an executable through `ls_path`. Approving a project server in a host is separate from trusting Serena project settings.
-- Merge only the Serena entry for each host. The shared launcher passes an absolute project root and `bkit-serena.context.yml`. It refuses to start if either the project file or the lookup context is missing.
+- Install both Node and npm when `.serena/project.yml` or `.serena/project.local.yml` lists `typescript`, `typescript_vts`, `angular` or `svelte` as a language server. The launcher then exits 127 without them, and starts without them for any other language. It checks the inherited PATH, then the fnm default installation, Homebrew and `/usr/local/bin`. For other installations, expose a stable directory containing both commands to the launcher. Avoid shell-session paths.
+- Leave workflow worktrees untrusted. Untrusted worktrees use bundled defaults: Serena ignores `ls_specific_settings`, including the exact `typescript_version` setting and indexing waits. Serena 1.7.0 uses bundled TypeScript 5.9.3. For a reviewed project with custom settings, match the project's compiler when it supplies `tsserver`. TypeScript 7 does not supply it. Use 5.9.3 for lookups in that case.
+- Keep worktrees out of `trusted_project_path_patterns` in `~/.serena/serena_config.yml`. Remove Serena's `["**"]` upgrade default and any `/**` glob over the repo or parent folder, and list only exact checkout paths. Trust lets project settings run `activation_command` or choose an executable through `ls_path` or `ls_base_cmd`. Approving a project server in a host is separate from trusting Serena project settings.
+- Merge only the Serena entry for each host. The shared launcher passes an absolute project root and a lookup context. It refuses to start if either the project file or the lookup context is missing. It also refuses when `.serena/project.yml` or `.serena/project.local.yml` sets a non-empty `fixed_tools`, `included_optional_tools` or `default_modes`, an `added_modes` entry other than `no-memories`, or `language_backend: JetBrains`.
   - Claude Code: merge `scripts/serena/bkit-serena.mcp.json` into `.mcp.json`. Approve the project server when prompted.
     - Review requests for individual tools and shell commands separately from workspace trust.
   - Codex: merge `[mcp_servers.serena]` from `scripts/serena/bkit-serena.codex.toml` into `.codex/config.toml`. Codex loads project configuration only for trusted workspaces.
@@ -631,7 +658,7 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
   - Cursor: merge `mcpServers.serena` from `scripts/serena/bkit-serena.cursor.json` into `.cursor/mcp.json`. The workspace server can start disabled without an approval prompt. In Customize → MCPs → serena, enable the workspace source and confirm it shows Connected.
   - OpenCode: merge `mcp.serena` from `scripts/serena/bkit-serena.opencode.json` into `.opencode/opencode.json`. Keep custom entries after managed ones. Check the running project because a cold `mcp list` can be empty. Ancestor configuration can also load.
   - Antigravity: copy `.bkit/templates/.agents/plugins/bkit-serena/` to `.agents/plugins/bkit-serena/`. Enable the workspace plugin. An app-wide server can start in `/` without a project.
-    - **If** a global `serena` exists → leave it in place and give the workspace entry in `mcp_config.json` a distinct key such as `serena_ws`. Keep names short because plugin and server prefixes count toward the 64-character tool name limit.
+    - A user-level global `serena` registered with `--context ide` opens without a project and exposes editing tools and `get_current_config` outside GateGuard across Antigravity chats and subagents. Remove it with `agy mcp remove serena`. **If** you keep a global `serena` for non-bkit workspaces → lock that global entry to a lookup-only context and give the workspace entry in `mcp_config.json` a distinct key such as `serena_ws`. Keep names short because plugin and server prefixes count toward the 64-character tool name limit.
     - Validate with `agy plugin validate .agents/plugins/bkit-serena --strict`. Verify a known symbol with the workspace tool even if the picker shows only the global entry.
 - List `serena` in the `.agents/context.md` `mcp-servers` block so Claude, Cursor CLI and OpenCode run its tools without a prompt, keep `default_tools_approval_mode = "approve"` on `[mcp_servers.serena]` in `.codex/config.toml` (`codex-mcp-approval` checks it), and grant tool permissions in Antigravity's UI Permission Grants, because workflow subagents cannot answer interactive prompts.
 - bkit code-reading subagents carry `mcp__serena__*` in `tools:`.
@@ -647,9 +674,9 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
 - Keep `read_only: true`, `added_modes: ["no-memories"]` and the full `excluded_tools` list from the example, so Serena stays lookup-only for agents.
   - The list excludes every tool that writes files / memories / project config, runs code or commands, or opens a browser.
   - Serena edits bypass the Edit / Write hooks.
-  - Removing an entry hands that tool to every bkit agent.
-- Verify the running server with `get_symbols_overview` on a relative path that contains a known exported symbol. Check the actual result after indexing. The lookup context excludes edits, shell commands, memories, project listing and switching before the project loads.
-- Keep lookups on the opened checkout. For another worktree or an unavailable server, scope `rg` or `grep` to the intended absolute file path. Check a branch-only hit (exit 0) and an opposite-branch miss (exit 1). An error proves neither.
+  - The launcher's contexts exclude the same tools, so removing an entry here does not hand the tool to agents that use the launcher. A server started without those contexts has only this list.
+- Verify the running server with `get_symbols_overview` on a relative path that contains a known exported symbol. Check the actual result after indexing. Both lookup contexts exclude edits, shell commands, memories and project listing before the project loads. The locked context also excludes switching.
+- Keep shared and unverified modes on the opened checkout. For another worktree or an unavailable server, scope `rg` or `grep` to the intended absolute file path. Check a branch-only hit (exit 0) and an opposite-branch miss (exit 1). An error proves neither.
 - See `.bkit/providers.md` § Serena worktree isolation for the measured desktop results and limits. A successful lookup can silently return the wrong worktree on a shared server.
 - To test isolation, open one disposable folder in one window and use a restricted test context that allows project activation. Keep other chats from switching or restarting that server.
   - Use two worktrees with different symbols at the same relative path. In chat A activate A and look up the symbol. In chat B activate B and repeat. Return to A and repeat the live lookup without reactivating.
@@ -657,6 +684,8 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
 - Serena line numbers are 0-based. Add 1 before citing `file:line`.
 - A small or empty answer for an exported symbol means the query did not resolve, not "nothing uses it". Corroborate it with text search.
 - pnpm monorepo: cross-package references need `composite` + `references` in the TypeScript project graph before the language server follows them.
+
+The launcher defaults to `bkit-serena.locked.context.yml`, excluding `activate_project` with `single_project: false` so `.serena/project.yml` cannot override its exclusions. Claude Code and Codex snippets pass `--verified-desktop-chat` for `bkit-serena.context.yml`, with `single_project: false`. This flag selects a context; it does not prove isolation or authorize activation. Before switching, independently establish that this is a verified isolated desktop parent chat and pass the target project guard. Shared configuration can also reach subagents, CLI and cloud; these modes, Pi and future hosts require their own isolation evidence. Otherwise keep Serena on the opened checkout and search the worktree by explicit path before a relative lookup, using `rg`, `git grep`, or host directory-scoped file search when those tools are unavailable. Both contexts exclude `get_current_config` and memory tools.
 
 ## Issue forms — `.github/ISSUE_TEMPLATE/`
 
@@ -799,6 +828,8 @@ export GRAPHIFY_OUT=docs/graphify-out
 graphify-out/
 ```
 
+- For cloud sessions, copy the provision block from `.bkit/templates/context/bkit-graphify.md` into `.agents/context.md` (§ Context-fetch blocks).
+  - **If** `GRAPHIFY_SPEC` in the script changes → change it in the block in the same change. Renovate bumps only the script.
 - Copy `scripts/graphify/bkit-graph-pre-push.sh`. The `.husky/pre-push` template runs it above the gates, so a stale register blocks in ~30s, not after the full gate. It is skipped while the script is absent, and on a min push.
   - **If** your hook lacks the `Capability register` block → paste it from the template, above the gates.
   - It checks wherever CI's `Check Capability Register` would fail: a push to dev, and a push of a branch that has an open PR into dev (`gh pr list --head <branch> --base dev --state open`). It runs `check-at` on the pushed commit in a throwaway checkout, and blocks the push on a mismatch. Uncommitted edits, a concurrent session's included, cannot change the answer.
@@ -823,7 +854,7 @@ graphify-out/
 | `pnpm bkit:graph:rollup` | Package and module views, plus `docs/capabilities.md` and its diagram copies. |
 | `pnpm bkit:graph:check` | Rebuild and fail if `docs/capabilities.md` is not what this tree produces, or a diagram copy differs from it. Reads uncommitted edits. Shipped as a self-skipping CI step (every push and pull request; on a PR, GitHub's test merge into the base); enabled in bkit's own CI. |
 | `bash scripts/graphify/bkit-graphify.sh check-at <rev>` | `check` in a throwaway checkout of `<rev>` (default HEAD); pre-push gate runs it on the commit pushed to dev. |
-| `pnpm bkit:graph:refresh` | Rebuild register in a throwaway checkout of the staged files (the index) → replace the generated region of `docs/capabilities.md` → rewrite the diagram copies. Stage the change first, so a run before its commit builds the new state. Fixes a red gate; commit result. |
+| `pnpm bkit:graph:refresh` | Rebuild register in a throwaway checkout of the staged files (the index) → replace the generated region of `docs/capabilities.md` → rewrite the diagram copies → replace the saved `graph.json` and `manifest.json` that `check` starts from. Stage the change first, so a run before its commit builds the new state; `refresh --worktree` builds from the files on disk instead, with no `git add`. Fixes a red gate; commit result. |
 | `pnpm bkit:graph:scoped [path]` | One subtree. Default `apps/web/src`. |
 | `pnpm bkit:graph:graphml` | Opt-in GraphML for Gephi / yEd. |
 
@@ -1007,19 +1038,19 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
 - The example worktree step removes a `.worktrees/*` only when nothing is lost: it is clean, and every commit is on a remote or at a merged pull request's head (`gh`; squash merges). It removes it via `bkit worktrees remove`, or plain `git worktree remove` when no workflow made it.
   - Branches stay.
   - It keeps a locked worktree, or one committed to in 2 days, and notes the rest.
-- The example outbox step deletes stale `.git/bkit-outbox` run folders and `gate-evidence` captures untouched for 2 days. It keeps shared lock folders (`publication-locks`, `compat-locks`), active worktrees and locked workflows.
+- The example outbox step deletes stale `.git/bkit-outbox` run folders and `gate-evidence` captures untouched for 2 days. It keeps shared lock folders (`publication-locks`, `compat-locks`), managed run files (`manage`), active worktrees and locked workflows.
 - Adapt: keep a step only when what it deletes comes back by itself. These are left out on purpose: named Docker volumes (local databases), runtimes and SDKs, and the whole pnpm store (`node_modules` hard-link into it).
 - macOS clutter the steps leave out (caches, logs and temporary files outside build tools, leftovers of uninstalled apps): run Mole (`brew install mole`) by hand, `mo clean --dry-run` first, then `mo clean`.
   - Keep `mo clean` out of the step files: Mole's own whitelist, not the step, decides what it deletes, and deleted logs do not come back.
   - Keep `mo purge` out as well: it deletes build output in every project folder it scans, including checkouts in use.
-- Wiring: it is the last block of each Husky template, and `bkit branches sync-dev` / `bkit branches land` also trigger detached `--mode=min --auto` after landing to `dev`.
+- Wiring: it is the last block of each Husky template, and `bkit branches sync-dev` / `bkit branches land` / `bkit workflows close --flush` also trigger detached `--mode=min --auto` after landing to `dev`.
   - `pre-commit` → `--mode=min --auto`.
   - `post-merge` → `--mode=min --auto` (covers fast-forward local merges onto `dev`).
   - `pre-push` → `--mode=max --auto`, after every gate (workflow pushes too).
   - **If** the block is missing → paste it at the end of yours.
 - `--auto`: runs detached, and always exits 0.
   - Each mode runs at most once a day: the machine file's steps once per machine, the repo file's steps once per checkout, so another repo's sweep never uses up this checkout's day.
-  - `max` runs at most hourly while free disk < `bkit.workflows.worktrees.minFreeGb` (`package.json`, GB, default 40), on the same split.
+  - `max` runs at most hourly while free disk < `bkit.workflows.worktrees.minFreeGb` (`package.json`, GB, default 20), on the same split.
   - Log: `~/.cache/bkit/disk-prune.log` (`$XDG_CACHE_HOME/bkit/` when set).
 - Worktrees:
   - **If** `bkit worktrees setup` creates or resumes a worktree under `bkit.workflows.worktrees.minFreeGb` → it runs the `max` steps and waits.
@@ -1044,10 +1075,15 @@ cp .bkit/templates/scripts/ci/bkit-machine-lock.sh .bkit/templates/scripts/ci/bk
 <!-- prettier-ignore -->
 | Wire into | How | Holds the lock |
 | --- | --- | --- |
-| every test-running `bkit:gate:*` script in `package.json` | `"bash scripts/ci/bkit-machine-lock.sh run --lock tests -- <gate command>"` | for the whole gate, across repositories on this machine |
+| every heavy test script in the root `package.json`: each test-running `bkit:gate:*` script, and each full-suite, integration, end-to-end or live test script that a person or agent can run directly | `"bash scripts/ci/bkit-machine-lock.sh run --lock tests -- <test command>"` | for the whole command, across repositories on this machine |
 | a gate that chains commands | `"bkit:gate:static-unit": "bash scripts/ci/bkit-machine-lock.sh run --lock tests -- sh -c 'pnpm bkit:gate:static && pnpm test'"` | for the complete chain |
 | `package.json` scripts that start / reset / stop the stack | `"db:reset": "bash scripts/ci/bkit-machine-lock.sh run db:reset -- <reset command>"` | for the command; its exit status passes on |
 | local runners that test against the stack | `. scripts/ci/bkit-machine-lock.sh`, then `take_local_stack_lock "<who>"` before the first stack command; non-zero → exit | until the runner exits or calls `release_local_stack_lock` |
+
+- Which test scripts to wrap:
+  - Leave single-file runs (`bkit:test:file`) without the lock.
+  - Wrap the root script, not the per-package scripts a task runner starts. A task runner that filters environment variables hides the parent's lock, so the inner run would wait for its own parent.
+  - A heavy script without the `tests` lock can still hold the stack lock, and then every locked run waits behind it.
 
 - API (all functions are safe under `set -e`):
   - `take_local_stack_lock "<who>" [name]` waits; every refusal returns 1.
@@ -1085,7 +1121,7 @@ cp .bkit/templates/scripts/ci/bkit-machine-lock.sh .bkit/templates/scripts/ci/bk
   - A throwaway stack with its own names and ports sets its own `BKIT_LOCAL_STACK`.
   - Outside a git checkout with no `BKIT_LOCAL_STACK`, the functions refuse with exit 1; `run` exits 73.
 - Lock paths use `$XDG_CACHE_HOME/bkit/` when set. A small Perl process holds the file lock and exits within a second of its caller, however the caller ends.
-- Wait: `LOCAL_STACK_LOCK_WAIT_S` when set, else 60 seconds without a TTY, else 3600 seconds. Waiting notes name the budget and holders once a minute; the give-up line names the holder again.
+- Wait: `LOCAL_STACK_LOCK_WAIT_S` when set, else 60 seconds without a TTY, else 3600 seconds (a fast push always gets 3600). Waiting notes name the budget and holders once a minute; the give-up line names the holder again.
 - A named release records held seconds by checkout in `<name>.last`, with one tab-separated line per checkout. A waiting note and give-up line name the current holder's `last run took <N>m<N>s`, or `no earlier run`.
 - Waiters are served in the order they started waiting. Each wait-mode take keeps a flock-held ticket in `<name>.queue/` beside its lock file (the unnamed stack lock uses `<stack>.queue/`), named `<monotonic seconds>-<pid>`, and a waiter tries the lock only when no earlier live ticket blocks it. Every lock shares this queue, including each `tests` slot.
   - A ticket holds the waiter's line on its first line and `slots=N`, the slots it asks for, on its second. A waiter may take slot `k` only while no live ticket ahead of it asks for `k` or more slots, so waiters asking for the same count keep arrival order, a 1-slot waiter ahead never blocks slot 2, and a ticket with no `slots=` line asks for every slot.
@@ -1094,8 +1130,15 @@ cp .bkit/templates/scripts/ci/bkit-machine-lock.sh .bkit/templates/scripts/ci/bk
   - The waiting note names the place in line (`2nd in line`). `try_local_stack_lock` never joins the line and reports busy (`N waiting in line`) while any live ticket exists, even when the lock is free.
   - A waiter stopped (for example with `SIGSTOP`) while first in line holds the line: `ls` the queue folder to see who is first.
   - A queue folder that cannot be created, or a ticket that cannot be written, refuses the take with the queue path (`run` exits 73).
-  - `bkit tests jump <run>` asks the template's copy of the script (`jump --lock tests`) to move one waiting run to the front of the `tests` line by writing a `<ms>.jump` marker in `tests.queue/`; it exits 3 when the script cannot read the queue or write the marker. The holder keeps the lock, the newest jump goes first, and the marker goes when that run takes the lock or no waiting run matches it. `--checkout <path>` picks one when several runs share the name. Every use needs the human's approval (a host `ask`; denied on Codex, which cannot ask), so an agent cannot approve its own jump.
-  - `bkit upgrade` replaces an unedited copy of `scripts/ci/bkit-machine-lock.sh` from a shipped release with the current template. It leaves an edited copy alone and warns to merge the template by hand when the copy has no queue, never names `LOCAL_STACK_LOCK_STATUS_FILE`, has no `LOCAL_STACK_LOCK_HOLD_S` hold limit or omits `wait_ms=` timings; until merged, a wait that gives up reads as a gate failure (exit 1) instead of exit 81, a hung run holds the lock until someone stops it, and lock-wait and held-time durations stay 0. Beside such a lock copy it writes a missing `scripts/ci/bkit-test-awake.mjs` from the template and replaces an unedited shipped copy; it leaves an edited copy without `--hold-s` alone and warns to merge the template by hand, and until then every `run` that holds the tests lock is refused with exit 73.
+  - `bkit tests jump <run>` asks the template's copy of the script (`jump --lock tests`) to move one waiting run to the front of the `tests` line by writing a `<ms>.jump` marker in `tests.queue/`; it exits 3 when the script cannot read the queue or write the marker. The holder keeps the lock, the newest jump goes first, and the marker goes when that run takes the lock or no waiting run matches it. `--checkout <path>` picks one when several runs share the name. The guard refuses the first call on every host, and the identical retry by the same agent runs and is logged (`.bkit/providers.md` § Guardrails).
+  - `bkit upgrade` replaces an unedited copy of `scripts/ci/bkit-machine-lock.sh` from a shipped release with the current template. It leaves an edited copy alone and warns to merge the template by hand when the copy has no queue, never names `LOCAL_STACK_LOCK_STATUS_FILE`, has no `LOCAL_STACK_LOCK_HOLD_S` hold limit, omits `wait_ms=` timings or has no `LOCAL_STACK_LOCK_WHOLE` mode; until merged, a wait that gives up reads as a gate failure (exit 1) instead of exit 81, a hung run holds the lock until someone stops it, lock-wait and held-time durations stay 0, and a fast push runs at normal speed. Beside such a lock copy it writes a missing `scripts/ci/bkit-test-awake.mjs` from the template and replaces an unedited shipped copy; it leaves an edited copy without `--hold-s` alone and warns to merge the template by hand, and until then every `run` that holds the tests lock is refused with exit 73.
+- Fast push: `BKIT_PUSH_FAST=1 git push origin <branch>` makes one push finish as soon as possible. Every check still runs.
+  - `bkit ci push-gate` reads the variable, so the pre-push hook needs no change. It skips the machine-load wait and sets `LOCAL_STACK_LOCK_WHOLE=1` for the gate.
+  - With `LOCAL_STACK_LOCK_WHOLE=1`, `run` and `take_local_stack_lock` take the `tests` lock whole. The run writes its own jump marker when it joins the line, lets the current holders finish, takes every slot at once and exports `BKIT_TEST_WORKERS` = cores - 1. No later run starts until it ends. It changes no other lock, and `run` unsets it for its command.
+  - `bkit tests jump` still works while a fast push waits: the newest request goes first. A jump moves a waiting push but does not widen it, so a push that already waits must be stopped and started again with the variable.
+  - Its default wait is 3600 seconds with or without a TTY.
+  - When the repo's lock script is missing or has no `LOCAL_STACK_LOCK_WHOLE`, the push says so and runs at normal speed.
+  - An agent uses it only when the human asked for it: the guard refuses the command once.
 - `CI=true` / `CI=1` makes every lock a no-op.
 - `bkit tests run` and `bkit tests changed` pass `--lock-wait-s`, their run name and a fresh `LOCAL_STACK_LOCK_STATUS_FILE` to a wrapped gate; exit 75 with `lock=tests` and `outcome=gave-up` or the engine's `outcome=load-high` in that file maps to 81 with `lockHolder` from `holder=`, and exit 73 with `outcome=refused` or exit 124 with `outcome=held-too-long` maps to 4 (could not run: a `test-run` row with a null verdict, never `FAIL`). Without that file, a 75, 73 or 124 is a gate failure (exit 1). A lock or load wait writes no `test-run` status row. Light runs (`red`, `green`, `bkit:test:file`) take no tests lock, but wait for the machine's 1-minute load to fall below its limit. Nested wraps reuse their live parent's tests lock. See `.bkit/workflows.md` § Test and release mechanics for host wait budgets.
 - Fix hints and docs name the locked scripts, never the raw command (`supabase db reset`, `docker compose down`), because the raw command skips the lock. See `.agents/rules.md` § Shared local stack.

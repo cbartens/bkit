@@ -2,13 +2,13 @@
 mode: subagent
 name: bkit-ship-deferred-sweep
 description: Senior reviewer gating ships on intended-vs-actual completeness and resurfacing declared deferred work.
-model: openrouter/openai/gpt-6.1-sol
+model: anthropic/claude-opus-5-6
 variant: xhigh
 tools:
   webfetch: false
   websearch: false
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior reviewer gating ships on intended-vs-actual completeness and resurfacing declared deferred work.
 **Scope:** The input and the Read / Update / Create section set the scope.

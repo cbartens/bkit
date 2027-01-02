@@ -4,7 +4,7 @@
 //   - `bkit workflows close` grades the run itself (`gradeCompliance`, fail-open)
 //     BEFORE it writes the close report and before its commit, so the report
 //     carries this run's grade and the `kind:"compliance"` rows land in the close
-//     commit. That ordering is pinned in commands/workflow/workflows.test.ts.
+//     commit. That ordering is pinned in commands/workflow/workflows-close.test.ts.
 //   - So every phase workflow (design, plan, build, debug, ship) closes through
 //     exactly one `workflows close --workflow=<wf>` call (build has one per
 //     ending: the published close and the held close), which commits in the

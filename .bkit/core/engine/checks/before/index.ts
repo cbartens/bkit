@@ -5,12 +5,14 @@
 // Allow-list for cross-module imports (BAR-167 Phase 1+2):
 //   readBkitVersion       — from install/version-file.ts (version pin reader)
 //   deepContains          — from install/write.ts (JSON containment primitive)
+//   detectMarkerStyle     — from install/managed-block.ts (whether a file holds a managed block)
 //   extractManagedBlock   — from install/managed-block.ts (marker block extraction)
 //   renderClaudeSettingsJson — from install/shell-permissions.ts (settings with generated Bash rows)
 //   findTemplateSource    — from shared/package-roots.ts (dest → payload source, the dotfile remap)
 //   readBkitConfig        — from shared/settings.ts (the consumer's `bkit` settings)
 //   readInstallingVersion — from shared/package-json.ts (the version of the bkit doing the install)
 //   readTemplate          — from render/parts.ts (template with its shared parts spliced in)
+//   CURSOR_HOOK_EVENTS    — from install/manifest.ts (the hook events Cursor documents)
 //   parsePlanBlocks       — from commands/workflow/plan-blocks.ts (a plan's group and task blocks)
 
 import type { ModuleFlag } from "../../cli.js";
@@ -35,7 +37,7 @@ import {
   detectGitignoreBlockDuplicates,
   detectPlaywrightReporterHostile,
   detectOpencodeSubstringFetchGrants,
-  detectCloudBootstrapFingerprintMissing,
+  detectCursorHooksUnknownEvent,
   detectTier2JsonDrift,
   detectTier2TextDrift,
   JSON_DRIFT_PATHS,
@@ -45,6 +47,7 @@ import {
   detectContextFetchContextMissing,
   detectContextFetchMissing,
   detectContextFetchProvisionMissing,
+  detectContextFetchProvisionRootOnly,
   detectContextFetchSourceNotEnabled,
   detectContextFetchUnbounded,
 } from "./context-fetch.js";
@@ -73,6 +76,15 @@ export function dedupeById(findings: PreflightFinding[]): PreflightFinding[] {
     seen.add(f.id);
     return true;
   });
+}
+
+/** The repo preconditions every write needs: a readable package.json and a git repo. */
+export function detectRepoBlockers(modules: Set<ModuleFlag>, cwd: string): PreflightFinding[] {
+  return [
+    detectNoPackageJson(cwd),
+    detectMalformedPackageJson(cwd),
+    detectNotGitRepo(cwd, modules),
+  ].filter((f) => f !== null);
 }
 
 // ---------------------------------------------------------------------------
@@ -106,18 +118,8 @@ export function runPreflight(
   // (the GitHub gate is enforced by workflow Step 1 via MCP — hook is no-op).
   const resolvedTracker = issueTracker ?? readBkitConfig(cwd).issueTracker;
 
-  const blockers: PreflightFinding[] = [];
+  const blockers = detectRepoBlockers(modules, cwd);
   const advisories: PreflightFinding[] = [];
-
-  // --- Blocker detectors ---
-  const noPackageJson = detectNoPackageJson(cwd);
-  if (noPackageJson) blockers.push(noPackageJson);
-
-  const malformedPackageJson = detectMalformedPackageJson(cwd);
-  if (malformedPackageJson) blockers.push(malformedPackageJson);
-
-  const notGitRepo = detectNotGitRepo(cwd, modules);
-  if (notGitRepo) blockers.push(notGitRepo);
 
   // --- Advisory detectors ---
   // Phase 1: JSON containment drift advisory
@@ -125,6 +127,9 @@ export function runPreflight(
     const driftAdvisory = detectTier2JsonDrift(cwd, relPath);
     if (driftAdvisory) advisories.push(driftAdvisory);
   }
+
+  const cursorUnknownEvent = detectCursorHooksUnknownEvent(cwd);
+  if (cursorUnknownEvent) advisories.push(cursorUnknownEvent);
 
   // Phase 2: markered-text block drift advisory (BAR-167)
   for (const relPath of MARKERED_TEXT_DRIFT_PATHS) {
@@ -169,9 +174,6 @@ export function runPreflight(
   const opencodeSubstringGrants = detectOpencodeSubstringFetchGrants(cwd);
   if (opencodeSubstringGrants) advisories.push(opencodeSubstringGrants);
 
-  const cloudBootstrapFingerprint = detectCloudBootstrapFingerprintMissing(cwd);
-  if (cloudBootstrapFingerprint) advisories.push(cloudBootstrapFingerprint);
-
   const contextFetch = detectContextFetchMissing(cwd);
   if (contextFetch) advisories.push(contextFetch);
 
@@ -183,6 +185,9 @@ export function runPreflight(
 
   const contextFetchProvision = detectContextFetchProvisionMissing(cwd);
   if (contextFetchProvision) advisories.push(contextFetchProvision);
+
+  const contextFetchRootOnly = detectContextFetchProvisionRootOnly(cwd);
+  if (contextFetchRootOnly) advisories.push(contextFetchRootOnly);
 
   const contextFetchUnbounded = detectContextFetchUnbounded(cwd);
   if (contextFetchUnbounded) advisories.push(contextFetchUnbounded);

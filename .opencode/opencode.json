@@ -71,7 +71,6 @@
       "npm publish*": "deny",
       "bun publish*": "deny",
       "gh repo delete*": "deny",
-      "pnpm bkit:text:ceiling update*": "deny",
       "bkit manage end*": "deny",
       "pnpm bkit manage end*": "deny",
       "opencode api post /api/session/*/permission/*/reply": "deny",
@@ -127,8 +126,7 @@
       "git -* stash drop*": "deny",
       "git stash clear": "deny",
       "git stash clear *": "deny",
-      "git -* stash clear*": "deny",
-      "pnpm bkit:text:ceiling raise*": "deny"
+      "git -* stash clear*": "deny"
     },
     "github_*": "allow",
     "serena_*": "allow"
@@ -160,7 +158,7 @@
   ],
   "provider": {
     "openrouter": {
-      "npm": "@ai-sdk/openai-compatible",
+      "npm": "@openrouter/ai-sdk-provider",
       "name": "OpenRouter",
       "options": {
         "baseURL": "https://openrouter.ai/api/v1",
@@ -170,6 +168,14 @@
     "opencode-go": {
       "options": {
         "apiKey": "{env:BKIT_OPENCODE_API_KEY}"
+      }
+    },
+    "anthropic": {
+      "options": {
+        "apiKey": "{env:BKIT_ANTHROPIC_API_KEY}",
+        "cache": {
+          "ttl": "1h"
+        }
       }
     }
   }

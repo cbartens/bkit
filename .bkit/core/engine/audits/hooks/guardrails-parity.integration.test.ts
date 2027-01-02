@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { writeNetworkAllowlist } from "../../install/network-allowlist";
 import { buildOpencodeShellPermissions } from "../../install/shell-permissions";
@@ -109,6 +109,14 @@ it("keeps each OpenCode plugin instance's allowlist after another project loads"
 // `.bkit/allowlist.json` install writes (shipped hosts only) and one source file.
 const GENERATED = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-"));
 afterAll(() => fs.rmSync(GENERATED, { recursive: true, force: true }));
+// the machine's own OpenCode config stays out of every verdict
+beforeEach(() => {
+  vi.stubEnv("XDG_CONFIG_HOME", path.join(GENERATED, "xdg"));
+  for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"]) {
+    vi.stubEnv(key, undefined);
+  }
+});
+afterEach(() => void vi.unstubAllEnvs());
 fs.mkdirSync(path.join(GENERATED, ".git"));
 fs.mkdirSync(path.join(GENERATED, "src"));
 fs.writeFileSync(path.join(GENERATED, "src", "a.ts"), "export const a = 1;\n");
@@ -1515,7 +1523,11 @@ describe("guardrails ask tier on Codex — held once, then the identical retry p
   });
 });
 
-type Classify = (command: string, host: string, ctx: unknown) => { tier: string } | null;
+type Classify = (
+  command: string,
+  host: string,
+  ctx: unknown,
+) => { id: string; tier: string } | null;
 
 /** `classifyShell` from the rendered Cursor hook's managed block, saved under a neutral name. */
 function loadClassifyShell(): Classify {
@@ -1567,6 +1579,26 @@ it("bkit tests jump is refused once on every host", async () => {
   }
   // every installed hook refuses the first call and carries the retry line
   expect(await verdictByHost("bkit tests jump")).toEqual(ALL("ask"));
+});
+
+it("BKIT_PUSH_FAST=1 on a push is refused once on every host, and a production push still asks", () => {
+  const classify = loadClassifyShell();
+  const ctx = { cwd: GENERATED, root: GENERATED, dirs: [GENERATED] };
+  for (const host of ["claude", "codex", "cursor", "antigravity", "opencode"]) {
+    const verdict = (command: string) => {
+      const v = classify(command, host, ctx);
+      return { host, tier: v?.tier, id: v?.id };
+    };
+    expect(verdict("BKIT_PUSH_FAST=1 git push origin dev")).toEqual({
+      host,
+      tier: "refuse-once",
+      id: "push-fast",
+    });
+    expect(verdict("BKIT_PUSH_FAST=1 git push origin main")).toEqual(
+      verdict("git push origin main"),
+    );
+    expect(verdict("BKIT_PUSH_FAST=1 git push --force origin dev").tier).toBe("deny");
+  }
 });
 
 /** A scratch hold-once store folder, removed after `use` returns. */
@@ -2615,4 +2647,84 @@ describe("guardrails OpenCode v2 plugin — read path key and derived project ro
     expect(derived.verdict).toBe("deny");
     expect(derived.reason).toContain("git reset --hard");
   });
+});
+
+async function runHookVerdict(host: MatrixHost, repo: string, command: string): Promise<string> {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-owner-free-"));
+  const savedTmpdir = process.env.TMPDIR;
+  try {
+    if (host !== "opencode") {
+      const { decision } = hostCall(host, repo, state)(command);
+      return decision === "force_ask" ? "ask" : decision;
+    }
+    process.env.TMPDIR = state;
+    const { v1, v2 } = await opencodeHooks();
+    const session = `gr-parity-oc-owner-free-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const a = await settle(() =>
+      v2({
+        tool: "shell",
+        sessionID: `${session}-v2`,
+        id: "c",
+        input: { command, workdir: repo },
+      }),
+    );
+    const b = await settle(() =>
+      v1(
+        { tool: "bash", sessionID: `${session}-v1`, callID: "c" },
+        { args: { command, workdir: repo } },
+      ),
+    );
+    expect(b.verdict, `OpenCode 1.x and 2.0 differ on ${command}`).toBe(a.verdict);
+    return a.verdict;
+  } finally {
+    restoreTmpdir(savedTmpdir);
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+}
+
+function expectedProdVerdict(host: MatrixHost, mode: GuardContextName): string {
+  return mode === "chat" && (host === "claude" || host === "cursor") ? "ask" : "deny";
+}
+
+it(
+  "every host hook runs the owner answer without a prompt",
+  async () => {
+    const hosts: MatrixHost[] = ["claude", "codex", "cursor", "antigravity", "opencode"];
+    const spellings = [
+      "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+      "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+      '"$B" decisions apply --by=owner --file=d.md --answer=Q1=A',
+    ];
+
+    for (const mode of ["chat", "workflow", "managed"] as GuardContextName[]) {
+      const repo = contextRepo(mode);
+      for (const host of hosts) {
+        for (const command of spellings) {
+          expect(await runHookVerdict(host, repo, command), `${mode} ${host}: ${command}`).toBe(
+            "allow",
+          );
+        }
+        expect(
+          await runHookVerdict(host, repo, "git push origin main"),
+          `${mode} ${host}: production push`,
+        ).toBe(expectedProdVerdict(host, mode));
+      }
+    }
+  },
+  localLimit(240_000),
+);
+
+it("production ask reason names a production command on Claude direct chat", () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-prod-reason-"));
+  try {
+    const { decision, raw } = hostCall(
+      "claude",
+      contextRepo("chat"),
+      state,
+    )("git push origin main");
+    expect(decision).toBe("ask");
+    expect(raw).toContain("this is a production command");
+  } finally {
+    fs.rmSync(state, { recursive: true, force: true });
+  }
 });

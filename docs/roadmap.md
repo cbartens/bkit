@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-22T02:43:19Z)_
+_(refreshed 2027-01-01T23:07:29Z)_
 
 ### Design
 
@@ -31,6 +31,7 @@ _(refreshed 2026-12-22T02:43:19Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 1005-workflows-close-pull | Feature 1005-workflows-close-pull reached DESIGNED after design close. | 1797464522304 |
+| 1301-warn-hand-manager | Feature 1301-warn-hand-manager reached DESIGNED after design close. | 1798348473743 |
 | 254-add-pi-dev | 254-add-pi-dev | 1794046179322 |
 | 260-milestone-orchestrator-autonomous | 260-milestone-orchestrator-autonomous | 1795084825933 |
 | 764-map-each-five | 764-map-each-five | 1793669052601 |
@@ -42,7 +43,6 @@ _(refreshed 2026-12-22T02:43:19Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
-| 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached PLANNED after plan close. | 1797717311685 |
 | 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
 | 1168-stop-copying-docs | Feature 1168-stop-copying-docs reached PLANNED after plan close. | 1797461971726 |
 | 504-example-project | 504-example-project | 1791870640742 |
@@ -50,7 +50,6 @@ _(refreshed 2026-12-22T02:43:19Z)_
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
 | 803-close-codex-opencode | 803-close-codex-opencode | 1794355498634 |
 | 836-record-host-model | 836-record-host-model | 1793671481372 |
-| 849-keep-local-dev | 849-keep-local-dev | 1794294240802 |
 | 887-review-doc-starters | 887-review-doc-starters | 1794617898860 |
 | 894-show-progress-line | 894-show-progress-line | 1794294803514 |
 | 895-one-question-format | 895-one-question-format | 1794222208628 |
@@ -60,9 +59,12 @@ _(refreshed 2026-12-22T02:43:19Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1000-build-one-engine | Feature 1000-build-one-engine reached BUILT after build close. | 1798384023058 |
 | 1002-build-one-planned | 1002-build-one-planned | 1796127785025 |
+| 1003-ship-merge-gate | Feature 1003-ship-merge-gate reached BUILT after build close. | 1798700242976 |
 | 1006-make-shell-hooks | Feature 1006-make-shell-hooks reached BUILT after build close. | 1796263464774 |
 | 1008-plan-design-owner | 1008-plan-design-owner | 1795009591204 |
+| 1015-completeness-audit-flags | Feature 1015-completeness-audit-flags reached BUILT after build close. | 1798744533620 |
 | 1016-three-prompt-engine | 1016-three-prompt-engine | 1795699920268 |
 | 1018-subagent-commits-makes | 1018-subagent-commits-makes | 1794994522115 |
 | 1019-git-rules-shell | Feature 1019-git-rules-shell reached BUILT after build close. | 1796172699102 |
@@ -102,12 +104,14 @@ _(refreshed 2026-12-22T02:43:19Z)_
 | 1121-enable-tracker-advisories | Feature 1121-enable-tracker-advisories reached BUILT after build close. | 1797605258490 |
 | 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
 | 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
+| 1127-build-agents-read | Feature 1127-build-agents-read reached BUILT after build close. | 1798330646414 |
 | 1135-keep-next-labels | Feature 1135-keep-next-labels reached BUILT after build close. | 1796906605513 |
 | 1137-orchestrators-settle-open | Feature 1137-orchestrators-settle-open reached BUILT after build close. | 1797464133435 |
+| 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached BUILT after build close. | 1798120054787 |
 | 1148-local-build-quality | Feature 1148-local-build-quality reached BUILT after build close. | 1796859903682 |
 | 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
 | 1153-may-answer-each | Feature 1153-may-answer-each reached BUILT after build close. | 1797469793574 |
-| 1155-ask-owner-change | Feature 1155-ask-owner-change reached BUILT after build close. | 1797325918229 |
+| 1155-ask-owner-change | Feature 1155-ask-owner-change reached BUILT after build close. | 1798529430038 |
 | 1157-challenge-merge-drops | Feature 1157-challenge-merge-drops reached BUILT after build close. | 1796803984389 |
 | 1169-cut-hardening-stops | Feature 1169-cut-hardening-stops reached BUILT after build close. | 1796716301996 |
 | 1171-use-each-host | Feature 1171-use-each-host reached BUILT after build close. | 1796619283249 |
@@ -117,22 +121,51 @@ _(refreshed 2026-12-22T02:43:19Z)_
 | 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
 | 1180-rules-one-decision | Feature 1180-rules-one-decision reached BUILT after build close. | 1797051009666 |
 | 1188-engine-enforce-manager | Feature 1188-engine-enforce-manager reached BUILT after build close. | 1797457100307 |
+| 1192-feature-fix-loops | Feature 1192-feature-fix-loops reached BUILT after build close. | 1798516240043 |
+| 1197-task-groups-fail | Feature 1197-task-groups-fail reached BUILT after build close. | 1798390742218 |
 | 1214-build-recording-fix | Feature 1214-build-recording-fix reached BUILT after build close. | 1797235941507 |
 | 1215-verifiers-flag-owner | Feature 1215-verifiers-flag-owner reached BUILT after build close. | 1797247950633 |
 | 1216-holistic-fix-edits | Feature 1216-holistic-fix-edits reached BUILT after build close. | 1797258372098 |
 | 1225-test-commands-enforce | Feature 1225-test-commands-enforce reached BUILT after build close. | 1797327605565 |
+| 1234-owner-answer-chat | Feature 1234-owner-answer-chat reached BUILT after build close. | 1798030505070 |
+| 1236-build-verify-narrower | Feature 1236-build-verify-narrower reached BUILT after build close. | 1798391460988 |
 | 1237-shared-findings-engine | Feature 1237-shared-findings-engine reached BUILT after build close. | 1797359797142 |
 | 1238-plan-design-reviews | Feature 1238-plan-design-reviews reached BUILT after build close. | 1797607282100 |
 | 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
+| 1272-use-evidence-summaries | Feature 1272-use-evidence-summaries reached BUILT after build close. | 1798597147718 |
+| 1282-smooth-run-settings | Feature 1282-smooth-run-settings reached BUILT after build close. | 1798844849793 |
 | 1286-build-rebuilt-issue | Feature 1286-build-rebuilt-issue reached BUILT after build close. | 1797752587231 |
 | 1288-opencode-v2-plugins | Feature 1288-opencode-v2-plugins reached BUILT after build close. | 1797907399946 |
+| 1289-cursor-ignores-bkit | Feature 1289-cursor-ignores-bkit reached BUILT after build close. | 1798208247890 |
+| 1300-manager-s-answer | Feature 1300-manager-s-answer reached BUILT after build close. | 1798296249490 |
+| 1303-show-owner-answer | Feature 1303-show-owner-answer reached BUILT after build close. | 1798839582596 |
+| 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
+| 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
+| 1316-build-takeover-gaps | Feature 1316-build-takeover-gaps reached BUILT after build close. | 1798731653191 |
+| 1318-protect-github-token | Feature 1318-protect-github-token reached BUILT after build close. | 1798584081652 |
+| 1320-set-node-floor | Feature 1320-set-node-floor reached BUILT after build close. | 1798587406293 |
+| 1321-commit-lint-staged | Feature 1321-commit-lint-staged reached BUILT after build close. | 1798644614032 |
+| 1334-owner-waits-idle | Feature 1334-owner-waits-idle reached BUILT after build close. | 1798667288510 |
+| 1358-record-owner-answers | Feature 1358-record-owner-answers reached BUILT after build close. | 1798382458670 |
+| 1360-manager-approve-edits | Feature 1360-manager-approve-edits reached BUILT after build close. | 1798470965147 |
+| 1367-worktree-setup-fails | Feature 1367-worktree-setup-fails reached BUILT after build close. | 1798596701580 |
+| 1370-managed-run-history | Feature 1370-managed-run-history reached BUILT after build close. | 1798458260092 |
+| 1374-put-failed-run | Feature 1374-put-failed-run reached BUILT after build close. | 1798763727648 |
+| 1376-manager-answers | Feature 1376-manager-answers reached BUILT after build close. | 1798647137885 |
+| 1383-plans-prune | Feature 1383-plans-prune reached BUILT after build close. | 1798623518410 |
+| 1395-git-calls-without | Feature 1395-git-calls-without reached BUILT after build close. | 1798605360937 |
+| 1401-helpers-stall-recover | Feature 1401-helpers-stall-recover reached BUILT after build close. | 1798826164259 |
+| 1425-manager-rerun-recorded | Feature 1425-manager-rerun-recorded reached BUILT after build close. | 1798818048410 |
+| 1435-close-remaining-gaps | Feature 1435-close-remaining-gaps reached BUILT after build close. | 1798738757649 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 688-stats-run-tokens | Feature 688-stats-run-tokens reached BUILT after build close. | 1797721086060 |
 | 787-show-authoring-rules | Feature 787-show-authoring-rules reached BUILT after build close. | 1797670473132 |
+| 793-search-ledger-rows | Feature 793-search-ledger-rows reached BUILT after build close. | 1798650312239 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |
 | 819-build-pre-commit | 819-build-pre-commit | 1794987291593 |
+| 849-keep-local-dev | Feature 849-keep-local-dev reached BUILT after build close. | 1798685409619 |
 | 860-move-deterministic-bookkeeping | 860-move-deterministic-bookkeeping | 1794438325395 |
 | 864-move-project-docs | 864-move-project-docs | 1794355539739 |
 | 885-necessity-simplicity-across | Feature 885-necessity-simplicity-across reached BUILT after build close. | 1797148545819 |

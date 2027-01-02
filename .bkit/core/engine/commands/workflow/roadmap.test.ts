@@ -751,6 +751,16 @@ describe("bkit roadmap mirror", () => {
     expect(fs.existsSync(path.join(main, ".worktrees", "_land-12-csv"))).toBe(false);
   });
 
+  it("emits localDev after landing the row", async () => {
+    const { main, remote, wt } = fixture();
+    const r = await mirror(wt, "--workflow=build", "--fid=12-csv");
+    expect(r.code, r.err).toBe(0);
+    const tip = git(remote, "rev-parse", "dev");
+    expect(r.json.localDev).toMatchObject({ state: "fast-forwarded", to: tip });
+    expect(r.json.localDev.line).toContain(tip.slice(0, 7));
+    expect(git(main, "rev-parse", "dev")).toBe(tip);
+  });
+
   it("lands the same docs/roadmap.md bytes on dev as it writes on the branch, a second apart", async () => {
     const { remote, wt } = fixture();
     const iso = Date.prototype.toISOString;

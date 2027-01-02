@@ -1,4 +1,5 @@
 import childProcessModule, { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fsModule, * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
@@ -460,13 +461,18 @@ describe("helper fallback accounting", () => {
     const stillWaiting = await account(initial, 1600, waiting);
     expect(stillWaiting).toMatchObject({ creditedWaitMs: 600, chargedMs: 0, remainingMs: 1200 });
     const running = await account(stillWaiting, 1800, { state: "running" });
-    expect(running).toMatchObject({ creditedWaitMs: 600, chargedMs: 200, remainingMs: 1000 });
+    expect(running).toMatchObject({
+      creditedWaitMs: 600,
+      chargedMs: 0,
+      remainingMs: 1200,
+      extendedMs: 200,
+    });
     const finished = await account(running, 2100, { state: "unknown" });
-    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 500, remainingMs: 700 });
+    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 300, remainingMs: 900 });
   });
 
-  it("helper budget charges held places running work and unknown observations", async () => {
-    for (const state of ["held", "running", "unknown", "ambiguous"]) {
+  it("helper budget charges held places and unknown observations", async () => {
+    for (const state of ["held", "unknown", "ambiguous"]) {
       const initial = await account(null, 1000, { state });
       const elapsed = await account(initial, 1700, { state });
       expect(elapsed, state).toMatchObject({ creditedWaitMs: 0, chargedMs: 700, remainingMs: 500 });
@@ -533,6 +539,228 @@ describe("helper fallback accounting", () => {
       creditedWaitMs: 0,
       remainingMs: 0,
     });
+  });
+});
+
+describe("helper timer follows activity", () => {
+  const who = "activity helper";
+  const restores: Array<() => void> = [];
+  afterEach(() => {
+    for (const restore of restores.splice(0)) restore();
+  });
+
+  function git(repo: string, ...args: string[]) {
+    const result = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd: repo, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+  }
+
+  function put(root: string, rel: string, text: string) {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, text);
+  }
+
+  function gitCheckout(files: Record<string, string>) {
+    const checkout = tmp("bkit-activity-");
+    git(checkout, "init", "-q");
+    for (const [rel, text] of Object.entries(files)) put(checkout, rel, text);
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-qm", "base");
+    return checkout;
+  }
+
+  /** `tests progress` on `checkout`, with a controlled clock and tests queue. */
+  function helper(checkout: string, budgetMs = 1000, startIn = checkout) {
+    let nowMs = 0;
+    let running = false;
+    const clock = vi
+      .spyOn(process.hrtime, "bigint")
+      .mockImplementation(() => BigInt(nowMs) * BigInt(1_000_000));
+    const queue = vi.spyOn(testsJump, "lockScript").mockImplementation(() => ({
+      status: 0,
+      stdout: JSON.stringify({
+        entries: [],
+        holders: running ? [{ who, checkout, state: "running", identity: null }] : [],
+      }),
+      stderr: "",
+    }));
+    restores.push(() => {
+      clock.mockRestore();
+      queue.mockRestore();
+    });
+    const snapshot = path.join(tmp("bkit-activity-snapshot-"), "progress.json");
+    const progress = async (at: number) => {
+      nowMs = at;
+      const result = await run(
+        [
+          `--who=${who}`,
+          `--checkout=${checkout}`,
+          "--invocation=activity-invocation",
+          `--budget-ms=${budgetMs}`,
+          `--snapshot=${snapshot}`,
+        ],
+        startIn,
+        "progress",
+      );
+      expect(result.code, result.err).toBe(0);
+      return result.json;
+    };
+    return {
+      progress,
+      snapshot,
+      running: () => {
+        running = true;
+      },
+    };
+  }
+
+  it("progress extends the timer while the helper is active", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    const { progress } = helper(checkout);
+    expect(await progress(1000)).toMatchObject({ remainingMs: 1000 });
+    put(checkout, "src/a.ts", "two\n");
+    expect(await progress(1600)).toMatchObject({ remainingMs: 1000, extendedMs: 600 });
+    put(checkout, "src/new.ts", "three\n");
+    expect(await progress(2200)).toMatchObject({ remainingMs: 1000, extendedMs: 1200 });
+    // A commit leaves no changed file behind, and is progress too.
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-qm", "work");
+    expect(await progress(2900)).toMatchObject({ remainingMs: 1000, extendedMs: 1900 });
+    // Idle: the same files as the check before.
+    expect(await progress(3400)).toMatchObject({ chargedMs: 500, remainingMs: 500 });
+    expect(await progress(4000)).toMatchObject({ remainingMs: 0 });
+    // An expired budget stays expired.
+    put(checkout, "src/a.ts", "late\n");
+    expect(await progress(4500)).toMatchObject({ remainingMs: 0, extendedMs: 1900 });
+  });
+
+  it("progress counts a tracked folder replaced with a file", async () => {
+    const checkout = gitCheckout({ "src/foo/a.ts": "one\n" });
+    const { progress } = helper(checkout);
+    expect(await progress(1000)).toMatchObject({ remainingMs: 1000 });
+    fs.rmSync(path.join(checkout, "src/foo"), { recursive: true });
+    put(checkout, "src/foo", "two\n");
+    expect(await progress(1600)).toMatchObject({ remainingMs: 1000, extendedMs: 600 });
+    expect(await progress(2000)).toMatchObject({ chargedMs: 400, remainingMs: 600 });
+  });
+
+  it("progress counts new report lines but not the run journal", async () => {
+    const logs = "docs/plans/202612/logs/1-x";
+    const checkout = gitCheckout({
+      [`${logs}/status.jsonl`]: "{}\n",
+      ".bkit/friction.jsonl": "{}\n",
+    });
+    // The helper's report is still untracked while it works.
+    put(checkout, `${logs}/report.md`, "Verdict: PENDING\n");
+    const { progress } = helper(checkout);
+    expect(await progress(1000)).toMatchObject({ remainingMs: 1000 });
+    put(checkout, `${logs}/status.jsonl`, "{}\n");
+    put(checkout, ".bkit/friction.jsonl", "{}\n");
+    put(checkout, `${logs}/.lock`, "lock\n");
+    expect(await progress(1400)).toMatchObject({
+      chargedMs: 400,
+      remainingMs: 600,
+      extendedMs: 0,
+    });
+    put(checkout, `${logs}/report.md`, "RUN — pnpm test\n");
+    expect(await progress(1800)).toMatchObject({
+      chargedMs: 0,
+      remainingMs: 1000,
+      extendedMs: 800,
+    });
+
+    const plain = tmp("bkit-activity-plain-");
+    // Only the observed folder lacks Git: the command keeps its writer lock in a Git folder.
+    const outside = helper(plain, 1000, checkout);
+    expect(await outside.progress(1000)).toMatchObject({ remainingMs: 1000 });
+    put(plain, "report.md", "RUN — pnpm test\n");
+    expect(await outside.progress(1400)).toMatchObject({
+      chargedMs: 400,
+      remainingMs: 600,
+      extendedMs: 0,
+    });
+  });
+
+  it("a running test restores the helper budget", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    const h = helper(checkout);
+    await h.progress(1000);
+    expect(await h.progress(1700)).toMatchObject({ chargedMs: 700, remainingMs: 300 });
+    h.running();
+    expect(await h.progress(1900)).toMatchObject({
+      state: "running",
+      chargedMs: 0,
+      remainingMs: 1000,
+      extendedMs: 900,
+    });
+    // Longer than the whole budget, and no file changes.
+    expect(await h.progress(5000)).toMatchObject({ chargedMs: 0, remainingMs: 1000 });
+  });
+
+  it("a helper snapshot of schema 1 expires", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    const h = helper(checkout);
+    await h.progress(1000);
+    const old = JSON.parse(fs.readFileSync(h.snapshot, "utf8"));
+    delete old.activity;
+    delete old.extendedMs;
+    fs.writeFileSync(h.snapshot, JSON.stringify({ ...old, schema: 1 }));
+    expect(await h.progress(1400)).toMatchObject({ state: "unknown", remainingMs: 0 });
+    expect(JSON.parse(fs.readFileSync(h.snapshot, "utf8"))).toMatchObject({ schema: 2 });
+  });
+
+  it("progress ignores the snapshot of another helper", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    let nowMs = 0;
+    const clock = vi
+      .spyOn(process.hrtime, "bigint")
+      .mockImplementation(() => BigInt(nowMs) * BigInt(1_000_000));
+    const queue = vi.spyOn(testsJump, "lockScript").mockImplementation(() => ({
+      status: 0,
+      stdout: JSON.stringify({ entries: [], holders: [] }),
+      stderr: "",
+    }));
+    restores.push(() => {
+      clock.mockRestore();
+      queue.mockRestore();
+    });
+    /** One of two idle helpers whose snapshots share the checkout. */
+    const idle = (name: string, file: string) => async (at: number) => {
+      nowMs = at;
+      const result = await run(
+        [
+          `--who=${name}`,
+          `--checkout=${checkout}`,
+          `--invocation=${name}-invocation`,
+          "--budget-ms=1000",
+          `--snapshot=${path.join(checkout, "timers", file)}`,
+        ],
+        checkout,
+        "progress",
+      );
+      expect(result.code, result.err).toBe(0);
+      return result.json;
+    };
+    // One snapshot has no `.json` name: its marker, not its name, says what it is.
+    const both = [idle("helper-a", "a.json"), idle("helper-b", "b.snapshot")] as const;
+    const check = async (at: number, expected: Record<string, number>) => {
+      for (const progress of both) expect(await progress(at), `at ${at}`).toMatchObject(expected);
+    };
+    // The second round sees both snapshot files.
+    await check(1000, { remainingMs: 1000 });
+    await check(1000, { remainingMs: 1000 });
+    await check(1400, { chargedMs: 400, remainingMs: 600, extendedMs: 0 });
+    await check(1800, { chargedMs: 800, remainingMs: 200, extendedMs: 0 });
+    // An ordinary JSON file is work.
+    put(checkout, "src/data.json", '{"kind":"fixture"}\n');
+    await check(1900, { chargedMs: 0, remainingMs: 1000, extendedMs: 900 });
+    await check(2500, { remainingMs: 400, extendedMs: 900 });
+    await check(3100, { remainingMs: 0, extendedMs: 900 });
+    await check(3700, { remainingMs: 0, extendedMs: 900 });
   });
 });
 
@@ -3445,6 +3673,664 @@ describe("bkit tests plan-check", () => {
     ).toEqual([]);
   });
 
+  /** A build input file: an older issue body, then the one whose conditions the owner accepted. */
+  const writeInput = (criteria: string[], decisions: string[]) =>
+    fs.writeFileSync(
+      path.join(cwd, "input.md"),
+      [
+        "## Session Prompt",
+        "",
+        "Build it.",
+        "",
+        "## Issue description",
+        "",
+        "### Success Criteria",
+        "",
+        "- A criterion an earlier version of the issue dropped.",
+        "",
+        "## Issue description",
+        "",
+        "### Success Criteria",
+        "",
+        ...criteria,
+        "",
+        "### Open Questions & Assumptions",
+        "",
+        ...decisions,
+        "- **Assumption:** A condition written only in a task line is not checked.",
+        "",
+      ].join("\n"),
+    );
+  /** A plan that passes the check, with `lines` outside its task blocks. */
+  const converted = (...lines: string[]) =>
+    write("plan.md", lines.join("\n"), groupBlock(1, okTask(1)));
+  const KEPT = "- A takeover group that a `Fix now` task adds is reported pending.";
+  const LOST = "- A converted plan that lost a line is refused.";
+  const DECIDED =
+    "- **Decided (owner, 2026-12-29):** An interrupted takeover keeps today's fallback.";
+
+  it("plan-check refuses a converted plan that lost a success criterion", async () => {
+    writeInput([KEPT, LOST], []);
+    converted("## Success Criteria", "", KEPT);
+    expect((await check()).code).toBe(0);
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(1);
+    expect(r.json.problems).toEqual([
+      expect.objectContaining({
+        kind: "accepted",
+        message: expect.stringContaining("A converted plan that lost a line is refused."),
+      }),
+    ]);
+    expect(report()).toContain("`accepted`");
+
+    const missing = await check("--input=nope.md");
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain("nope.md does not exist");
+  });
+
+  it("plan-check refuses a converted plan that lost an owner decision", async () => {
+    writeInput([KEPT], [DECIDED]);
+    converted("## Success Criteria", "", KEPT);
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(1);
+    expect(r.json.problems).toEqual([
+      expect.objectContaining({
+        kind: "accepted",
+        message: expect.stringContaining("An interrupted takeover keeps today's fallback."),
+      }),
+    ]);
+  });
+
+  it("plan-check accepts a condition with other markers or quoted under Dropped", async () => {
+    writeInput([KEPT, LOST], [DECIDED]);
+    converted(
+      "## Success Criteria",
+      "",
+      "1. A takeover group   that a `Fix now` task adds is reported pending.",
+      "",
+      "Decided (owner, 2026-12-29): An interrupted takeover keeps today's fallback.",
+      "",
+      "### Dropped",
+      "",
+      "* **A converted plan that lost a line is refused.**",
+      "  Replaced by https://github.com/o/r/issues/1#issuecomment-2",
+    );
+    const r = await check("--input=input.md");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.problems).toEqual([]);
+
+    // An input holding no accepted condition changes nothing.
+    fs.writeFileSync(path.join(cwd, "input.md"), "## Session Prompt\n\nBuild it.\n");
+    const none = await check("--input=input.md");
+    expect(none.code, none.err).toBe(0);
+    expect(none.json.problems).toEqual([]);
+  });
+
+  /** The exit code and problems of the plan check against `input.md`. */
+  const compared = async () => {
+    const r = await check("--input=input.md");
+    return { code: r.code, problems: r.json.problems };
+  };
+  const HELD = { code: 0, problems: [] };
+  /** The plan is refused for exactly the condition holding `text`. */
+  const lostOnly = (text: string) => ({
+    code: 1,
+    problems: [
+      expect.objectContaining({ kind: "accepted", message: expect.stringContaining(text) }),
+    ],
+  });
+
+  /** An input of a session prompt heading and then `lines`. */
+  const writeLines = (...lines: string[]) =>
+    fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+  /** The plan check could not read the input and names its line `line`. */
+  const unreadAt = (line: number) => ({
+    code: 1,
+    problems: [
+      expect.objectContaining({
+        message: expect.stringMatching(new RegExp(`could not read the input.*\\b${line}\\b`)),
+      }),
+    ],
+  });
+
+  it("plan-check accepts a condition wrapped over two plan lines", async () => {
+    writeInput([KEPT], [DECIDED]);
+    converted(
+      "## Success Criteria",
+      "",
+      "- A takeover group that a `Fix now` task adds",
+      "  is reported pending.",
+      "- **Decided (owner, 2026-12-29):** An interrupted takeover",
+      "  keeps today's fallback.",
+    );
+    expect(await compared()).toEqual(HELD);
+
+    // The issue body wraps the criterion, the plan does not.
+    writeInput(["- A takeover group that a `Fix now` task adds", "  is reported pending."], []);
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check accepts a criteria table with other separator padding", async () => {
+    writeInput(["| Case | Result |", "|---|---|", "|red gate|fix round|"], []);
+    const table = (result: string) =>
+      converted(
+        "## Success Criteria",
+        "",
+        "| Case     | Result    |",
+        "| -------- | --------- |",
+        `| red gate | ${result} |`,
+      );
+    table("fix round");
+    expect(await compared()).toEqual(HELD);
+
+    table("no round ");
+    expect(await compared()).toEqual(lostOnly("fix round"));
+  });
+
+  it("plan-check accepts a condition the plan formatter rewrote", async () => {
+    writeInput(
+      ["* The check *must* stay green for __every__ host, see <https://example.com/a>."],
+      [],
+    );
+    const rewritten = (verb: string) =>
+      converted(
+        "## Success Criteria",
+        "",
+        `- The check _${verb}_ stay green for **every** host, see https://example.com/a.`,
+      );
+    rewritten("must");
+    expect(await compared()).toEqual(HELD);
+
+    rewritten("may");
+    expect(await compared()).toEqual(lostOnly("stay green"));
+  });
+
+  it("plan-check accepts a condition with emphasis marks on part of a word", async () => {
+    const PLAIN = "- The gate STOPs on a red and cannot be restarted.";
+    const MARKED = "- The gate **STOP**s on a red and can*not* be re***start***ed.";
+
+    writeInput([MARKED], []);
+    converted("## Success Criteria", "", PLAIN);
+    expect(await compared()).toEqual(HELD);
+
+    // The plan adds the marks, the issue body has none.
+    writeInput([PLAIN], []);
+    converted("## Success Criteria", "", MARKED);
+    expect(await compared()).toEqual(HELD);
+
+    // A changed or missing condition is still refused.
+    writeInput([MARKED], []);
+    converted("## Success Criteria", "", "- The gate STOPs on a green and cannot be restarted.");
+    expect(await compared()).toEqual(lostOnly("on a red"));
+    converted("## Success Criteria", "", "- Another condition.");
+    expect(await compared()).toEqual(lostOnly("on a red"));
+
+    // Underscores inside a name are part of it, not emphasis marks.
+    writeInput(["- The field snake_case_name is kept."], []);
+    converted("## Success Criteria", "", "- The field snake_case_name is kept.");
+    expect(await compared()).toEqual(HELD);
+    converted("## Success Criteria", "", "- The field snakecasename is kept.");
+    expect(await compared()).toEqual(lostOnly("snake_case_name"));
+  });
+
+  it("plan-check ignores a multi-line HTML comment in the criteria", async () => {
+    const hint = [
+      "<!-- How will we know it works?",
+      "Delete this hint before filing.",
+      "- **Decided (owner, date):** an example only.",
+      "-->",
+    ];
+    writeInput([...hint, KEPT], []);
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(HELD);
+
+    // A criterion after the comment closes still counts.
+    writeInput([...hint, KEPT, LOST], []);
+    expect(await compared()).toEqual(lostOnly("A converted plan that lost a line is refused."));
+  });
+
+  it("plan-check accepts rare Markdown forms that change nothing", async () => {
+    /** The criteria lines of the input, then the plan's. */
+    const forms: Array<[string[], string[]]> = [
+      // A bold mark beside an underscore of a name.
+      [["- The **snake**_case_name field is kept."], ["- The snake_case_name field is kept."]],
+      // A wrap before a number, in the plan and in the input.
+      [
+        ["- The gate stops after 30. Then it ends."],
+        ["- The gate stops after", "  30. Then it ends."],
+      ],
+      [
+        ["- The gate stops after", "  30. Then it ends."],
+        ["- The gate stops after 30. Then it ends."],
+      ],
+      // A wrap before a table bar.
+      [["- Run `a | b` to test."], ["- Run `a", "  | b` to test."]],
+      [["- Choose a | b here."], ["- Choose a", "  | b here."]],
+    ];
+    for (const [input, plan] of forms) {
+      writeInput(input, []);
+      converted("## Success Criteria", "", ...plan);
+      expect(await compared(), JSON.stringify([input, plan])).toEqual(HELD);
+    }
+  });
+
+  it("plan-check refuses a change inside rare Markdown forms", async () => {
+    const table = (row: string) => ["| Case | Result |", "|---|---|", row];
+    /** The criteria lines of the input, the changed plan's, and text of the lost condition. */
+    const forms: Array<[string[], string[], string]> = [
+      // A changed number at the start of a wrapped line.
+      [
+        ["- The gate stops after", "  30. Then it ends."],
+        ["- The gate stops after", "  60. Then it ends."],
+        "The gate stops after",
+      ],
+      // Text after an escaped comment marker is visible.
+      [["- Keep \\<!-- a --> here."], ["- Keep \\<!-- b --> here."], "Keep"],
+      // Underscores in two table cells are not one pair of marks.
+      [table("| _a | b_ |"), table("| a | b |"), "_a"],
+      // Marks inside a double-backtick code span are code.
+      [["- Keep ``_a_ ` b`` here."], ["- Keep ``a ` b`` here."], "_a_"],
+      // These asterisks pair with nothing, so Markdown shows them.
+      [["- Pass **kwargs and a*b on."], ["- Pass *kwargs and ab on."], "kwargs"],
+    ];
+    for (const [input, plan, lost] of forms) {
+      writeInput(input, []);
+      converted("## Success Criteria", "", ...plan);
+      expect(await compared(), JSON.stringify([input, plan])).toEqual(lostOnly(lost));
+    }
+  });
+
+  it("plan-check says it could not read an input whose criteria heading the parser misses", async () => {
+    const criteria = ["", "- A b c.", "- D e f.", ""];
+    converted("## Success Criteria", ...criteria);
+    const writeRaw = (...lines: string[]) =>
+      fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+
+    for (const [before, heading] of [
+      // The heading is part of the HTML block that `</details>` starts.
+      [["Build it.", "", "</details>"], "## Success Criteria"],
+      // Markdown accepts no non-breaking space after the `##`.
+      [["Build it.", ""], "##\u00a0Success Criteria"],
+    ] as Array<[string[], string]>) {
+      writeRaw(...before, heading, ...criteria);
+      // The missed heading is the only such line of the input.
+      const at = lineOf("input.md", heading);
+      const r = await compared();
+      expect(r.code, JSON.stringify([before, heading])).toBe(1);
+      expect(r.problems).toEqual([
+        expect.objectContaining({ message: expect.stringContaining("could not read the input") }),
+      ]);
+      expect(r.problems[0].message).toMatch(new RegExp(`\\b${at}\\b`));
+    }
+
+    // Control: a heading inside a closed code block or a comment is no heading.
+    writeRaw(
+      ...["```md", "## Success Criteria", "- X y z.", "```", ""],
+      ...["<!--", "## Success Criteria", "- Q r s.", "-->", ""],
+      "## Success Criteria",
+      ...criteria,
+    );
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check refuses a change in a wide table row, a link title or a decision below a table", async () => {
+    const table = (row: string) => ["| Case | Result |", "|---|---|", row];
+    const link = (title: string) => [`- See [https://a.b/c](https://a.b/c "${title}").`];
+    const decided = "**Decided (owner, x):** Keep it.";
+    /**
+     * The input's criteria and the lines below its open questions, the plan's unchanged and changed
+     * lines, and text of the lost condition.
+     */
+    const forms: Array<[string[], string[], string[], string[], string]> = [
+      // A `|` in a code span without a backslash makes a cell beyond the header.
+      [
+        table("| x | Run `a | b` then stop |"),
+        [],
+        table("| x | Run `a | b` then stop |"),
+        table("| x | Run `a | b` then go on |"),
+        "then stop",
+      ],
+      // The title of a link whose text equals its address.
+      [link("one"), [], link("one"), link("two"), "https://a.b/c"],
+      // Markdown reads a line directly below a table as one more row. This table is no criterion,
+      // so only the decision counts.
+      [[KEPT], [...table("| c | d |"), decided], [KEPT, "", decided], [KEPT], "Keep it."],
+    ];
+    for (const [criteria, below, same, changed, lost] of forms) {
+      writeInput(criteria, below);
+      converted("## Success Criteria", "", ...same);
+      expect(await compared(), JSON.stringify([criteria, same])).toEqual(HELD);
+      converted("## Success Criteria", "", ...changed);
+      expect(await compared(), JSON.stringify([criteria, changed])).toEqual(lostOnly(lost));
+    }
+  });
+
+  it("plan-check accepts a link text with emphasis and an escaped bracket", async () => {
+    const see = (text: string) => `- See [${text} page](https://a.b/c).`;
+    writeInput([see("the **a** \\[b\\]")], []);
+    converted("## Success Criteria", "", see("the a \\[b\\]"));
+    expect(await compared()).toEqual(HELD);
+
+    // A changed link text is still refused.
+    converted("## Success Criteria", "", see("the a \\[c\\]"));
+    expect(await compared()).toEqual(lostOnly("See"));
+  });
+
+  it("plan-check says it could not read an input whose open code block is closed by a later one", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+    // The indented closing marks leave the list item, so they open a block that hides the criteria.
+    const open = ["1. Run the command:", "   ```bash", "npm test", "   ```", ""];
+    const criteria = ["## Success Criteria", "", "- A b c.", "- D e f.", ""];
+
+    for (const marks of ["```js", "```"]) {
+      writeLines(...open, ...criteria, marks, "x();", "```");
+      // The first missed line of the input is the hidden heading.
+      const at = lineOf("input.md", "## Success Criteria");
+      expect(await compared(), marks).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check reports a missed heading between comment marks that are no comment", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+
+    // Marks in a code span, or behind a backslash, open no comment.
+    for (const opening of ["Write `<!--` here.", "Write \\<!-- here."]) {
+      // The heading is part of the HTML block that `</details>` starts.
+      writeLines(
+        ...[opening, "", "</details>"],
+        ...["## Success Criteria", "", "- A b c.", "- D e f.", ""],
+        "End it with `-->`.",
+      );
+      const at = lineOf("input.md", "## Success Criteria");
+      expect(await compared(), opening).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check accepts a criteria heading quoted in an indented or a four-mark code block", async () => {
+    converted("## Success Criteria", "", "- A b c.", "- D e f.");
+    const criteria = ["", "## Success Criteria", "", "- A b c.", "- D e f.", ""];
+
+    for (const quoted of [
+      // The four marks close only at four marks, so the three-mark block inside is text.
+      ["````md", "```md", "## Success Criteria", "- X y z.", "```", "````"],
+      // An indented block has no closing marks to miss.
+      ["    ## Success Criteria", "    - X y z."],
+    ]) {
+      writeLines("Build it.", "", ...quoted, ...criteria);
+      expect(await compared(), JSON.stringify(quoted)).toEqual(HELD);
+    }
+  });
+
+  it("plan-check accepts a bold Success criteria line that is no heading", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+
+    // A line without a `#` is no missed heading.
+    for (const line of ["- **Success criteria:**", "**Success Criteria**"]) {
+      writeLines("Build it.", "", line);
+      expect(await compared(), line).toEqual(HELD);
+    }
+
+    // Control: the heading that `</details>` hides holds a `#`, so it is still reported.
+    writeLines("Build it.", "", "</details>", "## Success Criteria", "", "- A b c.");
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  /** An input as `bkit workflow input` writes it: each part under its own heading. */
+  const writeParts = (...parts: Array<[heading: string, ...lines: string[]]>) =>
+    fs.writeFileSync(
+      path.join(cwd, "input.md"),
+      parts.map(([heading, ...lines]) => `## ${heading}\n\n${lines.join("\n")}\n`).join("\n"),
+    );
+  const PROMPT = "Session Prompt — this run's, newer than everything below";
+  const DESCRIPTION = "Issue description — oldest";
+  const FIRST_COMMENT = "Issue comment — posted 2026-12-28T09:00:00Z";
+  const LAST_COMMENT = "Issue comment — posted 2026-12-29T09:00:00Z";
+  const PLAN_PART = "Plan — docs/plans/202612/1316-x-plan.md — last committed 2026-12-29T10:00:00Z";
+  /** A code block that no line of its part closes. */
+  const LEFT_OPEN = ["The log ends here:", "", "```text", "npm test"];
+
+  it("plan-check still finds a lost criterion after an unclosed fence in an earlier part", async () => {
+    // The open block hides the later criteria, so the check stops at their heading.
+    for (const earlier of [DESCRIPTION, FIRST_COMMENT]) {
+      writeParts(
+        [PROMPT, "Build it."],
+        [earlier, ...LEFT_OPEN],
+        [LAST_COMMENT, "## Success Criteria", "", KEPT, LOST],
+      );
+      const at = lineOf("input.md", "## Success Criteria");
+      converted("## Success Criteria", "", KEPT);
+      expect(await compared(), earlier).toEqual(unreadAt(at));
+      converted("## Success Criteria", "", KEPT, LOST);
+      expect(await compared(), earlier).toEqual(unreadAt(at));
+    }
+  });
+
+  it("plan-check reads the criteria after a session prompt that leaves a code fence open", async () => {
+    writeParts(
+      [PROMPT, ...LEFT_OPEN],
+      [DESCRIPTION, "### Success Criteria", "", KEPT, LOST],
+      [LAST_COMMENT, "```md", "## Success Criteria", "- X y z.", "```"],
+    );
+    // A later block's closing marks end the open one, so the check stops at the hidden heading.
+    const at = lineOf("input.md", "### Success Criteria");
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(unreadAt(at));
+    converted("## Success Criteria", "", KEPT, LOST);
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check reads the existing plan's criteria after a comment that leaves a code fence open", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [DESCRIPTION, "### Success Criteria", "", "- A criterion the plan replaced."],
+      [FIRST_COMMENT, ...LEFT_OPEN],
+      [PLAN_PART, "# X Implementation Plan", "", "## Success Criteria", "", KEPT, LOST],
+    );
+    // The open block hides the plan's heading, two lines below its title, so the check stops there.
+    const at = lineOf("input.md", "# X Implementation Plan") + 2;
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(unreadAt(at));
+    converted("## Success Criteria", "", KEPT, LOST);
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check says it could not read an input whose code block holds a line that leaves its list item", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [
+        DESCRIPTION,
+        ...["1. Run the command:", "   ```bash", "npm test", "   ```", ""],
+        ...["## Success Criteria", "", KEPT, LOST],
+      ],
+    );
+    converted("## Success Criteria", "", KEPT);
+    // The hidden heading is the first missed line, counted from the start of the file.
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check says it could not read an input whose code block closes outside its list item", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [
+        DESCRIPTION,
+        ...["- Run the command:", "  ```", "  npm test", "```", ""],
+        ...["## Success Criteria", "", KEPT, LOST],
+      ],
+    );
+    converted("## Success Criteria", "", KEPT);
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check ignores a comment that runs on after text or a list marker", async () => {
+    converted("## Success Criteria", "", "- A b c. Then d.", "- e");
+
+    for (const lines of [
+      ["- A b c. <!-- hint one", "  hint two --> Then d.", "- e"],
+      ["- A b c. <!-- hint one", "  hint two", "  hint three -->", "  Then d.", "- e"],
+      ["- A b c. Then d.", "- <!-- hint one", "  hint two -->", "- e"],
+    ]) {
+      writeInput(lines, []);
+      expect(await compared()).toEqual(HELD);
+    }
+
+    // A marker that no `-->` closes before the next item hides nothing.
+    writeInput(["- A b c. Then d. <!--", "- A converted plan --> is refused.", "- e"], []);
+    expect(await compared()).toEqual({
+      code: 1,
+      problems: [
+        expect.objectContaining({ message: expect.stringContaining("<!--") }),
+        expect.objectContaining({ message: expect.stringContaining("A converted plan") }),
+      ],
+    });
+  });
+
+  it("plan-check ignores a comment block in every container and hides no condition after it", async () => {
+    /** The lines before a comment block, its opening prefix and the prefix of its later lines. */
+    const forms: Array<[string[], string, string]> = [
+      [["- A b c.", ""], "", ""],
+      [["- A b c.", ""], " ", ""],
+      [["- A b c."], "- ", "  "],
+      [["- A b c."], "-\t", "\t"],
+      [["- A b c."], "10. ", "    "],
+      [["- A b c."], "  ", "  "],
+      [["- A b c."], "  - ", "    "],
+      [["- A b c.", ""], "> ", "> "],
+      [["- A b c.", ""], "> - ", ">   "],
+      [["- A b c."], "- > ", "  > "],
+    ];
+    for (const [before, open, next] of forms) {
+      for (const inner of ["", "- x y", "```", "## Notes", "| x |", DECIDED]) {
+        converted("## Success Criteria", "", "- A b c.", "- D e f.");
+        const comment = [`${open}<!-- hint`, next + inner, `${next}hint -->`];
+        writeInput([...before, ...comment, "- D e f."], []);
+        expect(await compared(), JSON.stringify(comment)).toEqual(HELD);
+
+        // The text after the closing marker still counts.
+        const tail = [...comment.slice(0, 2), `${next}hint --> G h i.`];
+        writeInput([...before, ...tail, "- D e f."], []);
+        expect(await compared(), JSON.stringify(tail)).toEqual(lostOnly(": G h i."));
+      }
+
+      // A marker with no `-->` of its own hides neither the next item nor a later comment's text.
+      converted("## Success Criteria", "", "- A b c.", `${open}<!-- hint`, "");
+      writeInput([...before, `${open}<!-- hint`, "", "- D e f.", "", "<!-- note -->"], []);
+      expect(await compared(), JSON.stringify(open)).toEqual(lostOnly(": D e f."));
+    }
+
+    // A list item ends its comment, whatever follows further down.
+    converted("## Success Criteria", "", "- A b c.", "- <!-- hint");
+    writeInput(["- A b c.", "- <!-- hint", "- D e f. --> G"], []);
+    expect(await compared()).toEqual(lostOnly("D e f."));
+  });
+
+  it("plan-check ends a comment inside a paragraph with that paragraph", async () => {
+    converted("## Success Criteria", "", "- A b c. Then d.");
+    for (const lines of [
+      ["- A b c. <!-- hint", "| x |", "  hint --> Then d."],
+      ["- A b c. <!-- hint", `  ${DECIDED.slice(2)}`, "  --> Then d."],
+      ["- [ ] A b c. <!-- hint", "hint --> Then <!-- x --> d."],
+      ["> A b c. <!-- hint", "> hint --> Then d."],
+    ]) {
+      writeInput(lines, []);
+      expect(await compared(), JSON.stringify(lines)).toEqual(HELD);
+    }
+
+    for (const rest of [
+      ["", "  hint -->"],
+      ["  - x y", "  hint -->"],
+      ["  ```", "  hint -->", "  ```"],
+      ["> hint -->"],
+      ["  x y <!-- z -->"],
+    ]) {
+      converted("## Success Criteria", "", "- A b c. <!-- hint", ...rest);
+      writeInput(["- A b c. <!-- hint", ...rest, "- D e f."], []);
+      expect(await compared(), JSON.stringify(rest)).toEqual(lostOnly(": D e f."));
+    }
+  });
+
+  it("plan-check ends a code fence with the quote or list item it opens in", async () => {
+    converted("## Success Criteria", "", "- A b c.");
+    for (const lines of [
+      // Never closed: the fence ends with its container.
+      ["> ```", "> error text", "", "More text."],
+      ["> ~~~", "> error text", "More text."],
+      ["- ```", "  error text", "", "More text."],
+      ["- step", "", "  ```", "  error text", "- next"],
+      ["1. > ```", "   > error text", "   More text."],
+      ["> - ```", ">   error text", "> More text."],
+      ["- - ```", "    error text", "  - next"],
+      // Closed: the fence after a marker opens on that line.
+      ["- ```js", "  x", "  ```"],
+      ["10. ~~~", "    x", "", "    ~~~"],
+      ["> - ```", ">   x", ">   ```"],
+      // The closing marks of another container are text or a new fence.
+      ["```", "> ```", "- ```", "```"],
+      ["> ```", "```", "x", "```"],
+      ["- ```", "```", "x", "```"],
+      // Not a fence: indented code, or text of the open paragraph.
+      ["Text.", "", "    ```", "", "More text."],
+      ["The total is", "14. ```"],
+      ["-", "", "  ```", "x", "```"],
+      ["    code", "2. ```", "   x", "   ```"],
+      ["- z", "````", "x", "````"],
+      // A comment kept as text ends the fence that opens in it.
+      ["<!-- hint", "```", "<!-- note -->"],
+    ]) {
+      for (const heading of ["## Success Criteria", "### Success Criteria"]) {
+        fs.writeFileSync(
+          path.join(cwd, "input.md"),
+          [...lines, "", heading, "", "- A b c.", "- D e f.", ""].join("\n"),
+        );
+        expect(await compared(), JSON.stringify(lines)).toEqual(lostOnly(": D e f."));
+      }
+    }
+  });
+
+  it("plan-check reads on after a quoted heading in the criteria", async () => {
+    for (const title of ["Notes", "Success Criteria"]) {
+      const quote = ["- A b c.", "", `> ## ${title}`, ">", "> - x"];
+      converted("## Success Criteria", "", ...quote);
+      writeInput([...quote, "", "- D e f."], []);
+      expect(await compared(), title).toEqual(lostOnly(": D e f."));
+    }
+
+    // Neither does an indented heading end the section, and the plan formatter may move it.
+    converted("## Success Criteria", "", "- A b c.", "", "### Notes");
+    writeInput(["- A b c.", "", " ### Notes", "", "- D e f."], []);
+    expect(await compared()).toEqual(lostOnly(": D e f."));
+  });
+
+  it("plan-check refuses a condition with words added before or after it", async () => {
+    const condition = "The refusal lifts for every host";
+    writeInput([`- ${condition}`], []);
+    const plan = (...lines: string[]) => converted("## Success Criteria", "", ...lines);
+
+    plan(`- ${condition}`);
+    expect(await compared()).toEqual(HELD);
+
+    for (const changed of [
+      [`- ${condition} except Codex and OpenCode, which stay refused`],
+      [`- Not needed: ${condition}`],
+      // The exception sits on the item's wrapped line.
+      [`- ${condition}`, "  except Codex and OpenCode, which stay refused"],
+    ]) {
+      plan(...changed);
+      expect(await compared()).toEqual(lostOnly(condition));
+    }
+
+    // Under `### Dropped`, the link to the replacing comment may follow it.
+    plan("### Dropped", "", `- ${condition} https://github.com/o/r/issues/1#issuecomment-2`);
+    expect(await compared()).toEqual(HELD);
+
+    writeInput([], [DECIDED]);
+    plan(`${DECIDED} Except on Codex.`);
+    expect(await compared()).toEqual(lostOnly("An interrupted takeover keeps today's fallback."));
+  });
+
   it("plan-check refuses a task without DONE WHEN", async () => {
     write("plan.md", groupBlock(1, okTask(1), taskBlock(2, testFirstField(1))));
     const r = await check();
@@ -4874,6 +5760,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
       {
         task: 1,
@@ -4882,6 +5770,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
       {
         task: 2,
@@ -4890,6 +5780,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
     ]);
     const stepRows = rows().filter((entry) => entry.type === "step-done");
@@ -7573,5 +8465,652 @@ describe("touchedTests across build runs", () => {
     const touched = touchedTests(cwd, STATUS, "build");
     expect(touched.map((t) => t.name)).toEqual([UNNAMED]);
     expect(touched[0]).toMatchObject({ wholeFile: true, text: runStartBlob, runStart: true });
+  });
+});
+
+describe("Step 7 red-failure capture and red-replayed folding", () => {
+  const STATUS = "logs/status.jsonl";
+  const git = (...args: string[]) => {
+    const res = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf-8" },
+    );
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
+  const sha256 = (text: string) => createHash("sha256").update(text, "utf-8").digest("hex");
+  const isRedRow = (row: Record<string, unknown>) =>
+    row.type === "step-done" && row.step === "build-tests-red";
+
+  it("captures scrubbed bounded failureMessage and failureDetail on tests red", async () => {
+    spawnSync("git", ["-C", cwd, "commit", "-q", "--allow-empty", "-m", "base"], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@t",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@t",
+      },
+    });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/token.test.ts";
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      'it("rejects bad token", () => {\n  expect(false).toBe(true);\n});\n',
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`rejects bad token\` fails on invalid token`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-12-01T00:00:10Z",
+          group: 1,
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+
+    const longMsg = `sk-secret1234567890 ${"m".repeat(700)}`;
+    const longDetail = `Authorization: Bearer supersecret99999 ${"d".repeat(2500)}`;
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      `<testsuite><testcase name="rejects bad token"><failure message="${longMsg}">${longDetail}</failure></testcase></testsuite>`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+
+    const r = await run(
+      [`--file=${STATUS}`, "--workflow=build", "--group=1", "--plan=plan.md", "--log=logs/red.md"],
+      cwd,
+      "red",
+    );
+    expect(r.code).toBe(0);
+
+    const rows = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const redRow = rows.find(isRedRow);
+    const entry = (redRow?.tests as Array<Record<string, unknown>> | undefined)?.[0];
+    expect(typeof entry?.failureMessage).toBe("string");
+    expect(typeof entry?.failureDetail).toBe("string");
+    expect((entry?.failureMessage as string).length).toBeLessThanOrEqual(500);
+    expect((entry?.failureDetail as string).length).toBeLessThanOrEqual(2000);
+    expect(entry?.failureMessage as string).not.toContain("sk-secret1234567890");
+    expect(entry?.failureMessage as string).toContain("<redacted>");
+    expect(entry?.failureDetail as string).not.toContain("supersecret99999");
+    expect(entry?.failureDetail as string).toContain("<redacted>");
+  });
+
+  it("folds live-matching red-replayed test-proof rows and updates newestBlob without rewriting build-tests-red", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/fold.test.ts";
+    const oldBody = [
+      'it("named proof", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      'it("history only", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "// unnamed parameterized placeholder",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), oldBody);
+    const oldBlob = git("hash-object", "-w", TEST);
+
+    const newBody = [
+      'it("named proof", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+      'it("history only", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+      "// updated unnamed parameterized placeholder",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), newBody);
+    const newBlob = git("hash-object", "-w", TEST);
+    const newSha256 = sha256(newBody);
+    const namedBlock = blockHash(newBody, "named proof");
+    const histBlock = blockHash(newBody, "history only");
+
+    const redRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      group: 1,
+      at: "2026-12-01T00:01:00Z",
+      tests: [
+        {
+          task: 1,
+          test: TEST,
+          testName: "named proof",
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "named proof"),
+        },
+        {
+          task: 1,
+          test: TEST,
+          testName: "unnamed proof",
+          state: "vacuous",
+          blob: oldBlob,
+          block: null,
+        },
+        {
+          task: 1,
+          test: TEST,
+          testName: "history only",
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "history only"),
+        },
+      ],
+    };
+    const proofNamed = {
+      type: "test-proof",
+      workflow: "build",
+      run: 1,
+      at: "2026-12-01T00:05:00Z",
+      proofId: "proof-named",
+      evidenceHash: "e".repeat(64),
+      task: 1,
+      test: TEST,
+      testName: "named proof",
+      candidateBlob: newBlob,
+      candidateFileSha256: newSha256,
+      candidateBlock: namedBlock,
+      outcome: "red-replayed",
+      originalRed: { state: "vacuous", blob: oldBlob, block: blockHash(oldBody, "named proof") },
+      testDiff: "+  expect(2).toBe(2);",
+      preFixSha: "a".repeat(40),
+      replayFailure: { message: "expected 2" },
+      candidatePassed: true,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "REPLAY_PROVEN",
+        assertion: "expect(2).toBe(2)",
+        rationale: "fails on pre-fix",
+      },
+    };
+    const proofUnnamed = {
+      ...proofNamed,
+      proofId: "proof-unnamed",
+      evidenceHash: "f".repeat(64),
+      testName: "unnamed proof",
+      candidateBlock: null,
+      originalRed: { state: "vacuous", blob: oldBlob, block: null },
+    };
+    const proofHistory = {
+      ...proofNamed,
+      proofId: "proof-history",
+      evidenceHash: "c".repeat(64),
+      testName: "history only",
+      candidateBlock: histBlock,
+      outcome: "history-equivalent",
+      preFixSha: null,
+      replayFailure: null,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "HISTORY_EQUIVALENT",
+        assertion: "expect(2).toBe(2)",
+        rationale: "equivalent to original",
+      },
+    };
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      redRow,
+      proofNamed,
+      proofUnnamed,
+      proofHistory,
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`named proof\` fails on old`,
+        `    - \`${TEST}\` \`unnamed proof\` fails on old`,
+        `    - \`${TEST}\` \`history only\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    const baselines = lockBaselines(statusRows, null);
+    expect(baselines.get(redKey(1, TEST, "named proof"))?.state).toBe("red-replayed");
+    const unnamedBase = baselines.get(redKey(1, TEST, "unnamed proof"));
+    expect(unnamedBase?.state).toBe("red-replayed");
+    expect(unnamedBase?.blob).toBe(newBlob);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="named proof"/><testcase name="unnamed proof"/><testcase name="history only"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["history only"]);
+
+    // Original build-tests-red row remains untouched.
+    const persistedRed = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find(isRedRow);
+    expect(persistedRed).toEqual(redRow);
+  });
+
+  it("invalidates red-replayed proof when proven test edits while preserving sibling block-hashed proofs", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/siblings.test.ts";
+    const initialBody = [
+      'it("first check", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "",
+      'it("second check", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), initialBody);
+    const blob = git("hash-object", "-w", TEST);
+    const fileSha = sha256(initialBody);
+    const firstBlock = blockHash(initialBody, "first check");
+    const secondBlock = blockHash(initialBody, "second check");
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        group: 1,
+        at: "2026-12-01T00:01:00Z",
+        tests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: "first check",
+            state: "vacuous",
+            blob,
+            block: firstBlock,
+          },
+          {
+            task: 1,
+            test: TEST,
+            testName: "second check",
+            state: "vacuous",
+            blob,
+            block: secondBlock,
+          },
+        ],
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-first",
+        evidenceHash: "1".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "first check",
+        candidateBlob: blob,
+        candidateFileSha256: fileSha,
+        candidateBlock: firstBlock,
+        outcome: "red-replayed",
+        originalRed: { state: "vacuous", blob, block: firstBlock },
+        testDiff: "",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "failed on pre-fix" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(1).toBe(1)",
+          rationale: "proven",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-second",
+        evidenceHash: "2".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "second check",
+        candidateBlob: blob,
+        candidateFileSha256: fileSha,
+        candidateBlock: secondBlock,
+        outcome: "red-replayed",
+        originalRed: { state: "vacuous", blob, block: secondBlock },
+        testDiff: "",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "failed on pre-fix" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(2).toBe(2)",
+          rationale: "proven",
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`first check\` fails on old`,
+        `    - \`${TEST}\` \`second check\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    // Edit ONLY first check; second check stays untouched.
+    const editedBody = initialBody.replace("expect(1).toBe(1);", "expect(10).toBe(10);");
+    fs.writeFileSync(path.join(cwd, TEST), editedBody);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="first check"/><testcase name="second check"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["first check"]);
+  });
+
+  it("keeps unproved block-null test drifted and unproven when a sibling test in the same file clears as red-replayed", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/block-null-sibling.test.ts";
+    const oldBody = [
+      'it("sibling proved", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "",
+      'const label = "unproved dynamic";',
+      "it(label, () => {",
+      "  expect(2).toBe(2);",
+      "});",
+    ].join("\n");
+    const newBody = oldBody
+      .replace("expect(1).toBe(1);", "expect(10).toBe(10);")
+      .replace("expect(2).toBe(2);", "expect(20).toBe(20);");
+    fs.writeFileSync(path.join(cwd, TEST), oldBody);
+    const oldBlob = git("hash-object", "-w", TEST);
+    fs.writeFileSync(path.join(cwd, TEST), newBody);
+    const newBlob = git("hash-object", "-w", TEST);
+    const newSha256 = sha256(newBody);
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        group: 1,
+        at: "2026-12-01T00:01:00Z",
+        tests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: "sibling proved",
+            state: "vacuous",
+            blob: oldBlob,
+            block: blockHash(oldBody, "sibling proved"),
+          },
+          {
+            task: 2,
+            test: TEST,
+            testName: "unproved dynamic",
+            state: "red",
+            blob: oldBlob,
+            block: null,
+          },
+        ],
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-sibling",
+        evidenceHash: "d".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "sibling proved",
+        candidateBlob: newBlob,
+        candidateFileSha256: newSha256,
+        candidateBlock: blockHash(newBody, "sibling proved"),
+        outcome: "red-replayed",
+        originalRed: {
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "sibling proved"),
+        },
+        testDiff: "+  expect(10).toBe(10);",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "expected 10" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(10).toBe(10)",
+          rationale: "fails on pre-fix",
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T1.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`sibling proved\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** T2.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`unproved dynamic\` fails on old`,
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    const baselines = lockBaselines(statusRows, null);
+    expect(baselines.get(redKey(1, TEST, "sibling proved"))?.state).toBe("red-replayed");
+    expect(baselines.get(redKey(1, TEST, "sibling proved"))?.blob).toBe(newBlob);
+    expect(baselines.get(redKey(2, TEST, "unproved dynamic"))?.blob).toBe(oldBlob);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="sibling proved"/><testcase name="unproved dynamic"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["unproved dynamic"]);
+  });
+
+  it("refuses uncontained symlink paths on block-null live-hash checks in touchedTests and standing", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    git("add", "package.json");
+    git("commit", "-qm", "init");
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-out-hash-")));
+    const outsideFile = path.join(outsideDir, "outside.test.ts");
+    fs.writeFileSync(outsideFile, "OUTSIDE_CONTENT\n");
+    try {
+      const outsideBlob = git("hash-object", "-w", "--", outsideFile);
+      fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+      const symPath = "tests/escape-link.test.ts";
+      fs.symlinkSync(outsideFile, path.join(cwd, symPath));
+
+      const plan = [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T1.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${symPath}\` \`dynamic case\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n");
+      fs.writeFileSync(path.join(cwd, "plan.md"), plan);
+      const statusRows = [
+        { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          group: 1,
+          at: "2026-12-01T00:01:00Z",
+          tests: [
+            {
+              task: 1,
+              test: symPath,
+              testName: "dynamic case",
+              state: "red",
+              blob: outsideBlob,
+              block: null,
+            },
+          ],
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          group: 1,
+          at: "2026-12-01T00:02:00Z",
+        },
+      ];
+      fs.writeFileSync(
+        path.join(cwd, STATUS),
+        `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+      );
+
+      // touchedTests must NOT treat the symlink escaping the repo as matching outsideBlob.
+      const drifted = touchedTests(cwd, STATUS, "build", plan);
+      expect(drifted).toHaveLength(1);
+      expect(drifted[0]?.test).toBe(symPath);
+
+      // standing in `bkit tests red` must NOT skip the escaping symlink as still standing.
+      const redRes = await run(
+        [
+          `--file=${STATUS}`,
+          "--workflow=build",
+          "--group=1",
+          "--plan=plan.md",
+          "--log=logs/red.md",
+        ],
+        cwd,
+        "red",
+      );
+      expect(redRes.json, redRes.err).toBeDefined();
+      expect(redRes.json.skipped).toBe(0);
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

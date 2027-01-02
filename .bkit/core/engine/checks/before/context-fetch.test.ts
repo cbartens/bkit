@@ -9,6 +9,7 @@ import {
   blockBoundsOutput,
   detectContextFetchMissing,
   detectContextFetchProvisionMissing,
+  detectContextFetchProvisionRootOnly,
   detectContextFetchContextMissing,
   detectContextFetchSourceNotEnabled,
   detectContextFetchUnbounded,
@@ -453,6 +454,69 @@ describe("detectContextFetchProvisionMissing", () => {
 
   it("returns null when .agents/context.md does not exist", () => {
     expect(detectContextFetchProvisionMissing(tmpDir)).toBeNull();
+  });
+});
+
+describe("detectContextFetchProvisionRootOnly", () => {
+  function writeConfig(content: string): void {
+    fs.mkdirSync(path.join(tmpDir, ".agents"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, ".agents", "context.md"), content, "utf-8");
+  }
+
+  const MANAGED = "<!-- bkit:start -->\nmanaged\n<!-- bkit:end -->\n";
+  const provision = (name: string, body: string): string =>
+    `\n<!-- context-fetch:provision ${name} -->\n\`\`\`bash\n${body}\n\`\`\`\n<!-- context-fetch:end -->\n`;
+  const ROOT_INSTALL =
+    "UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \\\n" +
+    "  uv tool install --force 'graphifyy[sql]==0.9.127' && chmod -R a+rX /opt/uv-tools";
+
+  it("names each recipe that installs to system uv directories for every user", () => {
+    const text =
+      MANAGED +
+      provision("serena", `command -v serena || {\n${ROOT_INSTALL}\n}`) +
+      provision("vercel", "command -v vercel >/dev/null 2>&1 || pnpm add -g vercel") +
+      provision("graphify", `# Check id -u first.\n${ROOT_INSTALL}`);
+    writeConfig(text);
+    const f = detectContextFetchProvisionRootOnly(tmpDir);
+    expect(f?.id).toBe("context-fetch-provision-root-only");
+    expect(f?.severity).toBe("advisory");
+    expect(f?.detect).toContain("serena, graphify");
+    expect(f?.detect).not.toContain("vercel");
+    expect(f?.action).toContain('if [ "$(id -u)" -eq 0 ]');
+    expect(f?.action).toContain("bkit install");
+    // The consumer owns the recipe: the check reports it and leaves the file alone.
+    expect(fs.readFileSync(path.join(tmpDir, ".agents", "context.md"), "utf-8")).toBe(text);
+  });
+
+  it.each([
+    ["id -u", `if [ "$(id -u)" -eq 0 ]; then\n${ROOT_INSTALL}\nelse\nuv tool install x\nfi`],
+    ["EUID", `if [ "$EUID" -eq 0 ]; then\n${ROOT_INSTALL}\nfi`],
+    ["a user directory", 'UV_TOOL_DIR="$HOME/uv" uv tool install x'],
+    ["a comment", "# UV_TOOL_DIR=/opt/uv-tools needs root\nuv tool install x"],
+  ])("does NOT flag a recipe with %s", (_case, body) => {
+    writeConfig(MANAGED + provision("tool", body));
+    expect(detectContextFetchProvisionRootOnly(tmpDir)).toBeNull();
+  });
+
+  it("does NOT flag any shipped template's provision block", () => {
+    const dir = path.join(getTemplatesRoot(), "context");
+    for (const file of fs.readdirSync(dir)) {
+      writeConfig(MANAGED + fs.readFileSync(path.join(dir, file), "utf-8"));
+      expect(detectContextFetchProvisionRootOnly(tmpDir), file).toBeNull();
+    }
+  });
+
+  it("is dismissed by the context-fetch:none opt-out marker", () => {
+    writeConfig(
+      `${MANAGED}\n<!-- context-fetch:none intentional -->\n${provision("graphify", ROOT_INSTALL)}`,
+    );
+    expect(detectContextFetchProvisionRootOnly(tmpDir)).toBeNull();
+  });
+
+  it("returns null without the file or without a managed block", () => {
+    expect(detectContextFetchProvisionRootOnly(tmpDir)).toBeNull();
+    writeConfig(`# Config\n${provision("graphify", ROOT_INSTALL)}`);
+    expect(detectContextFetchProvisionRootOnly(tmpDir)).toBeNull();
   });
 });
 

@@ -20,6 +20,7 @@ import { guardCommand } from "./workflow/guard.js";
 import { issuesCommand } from "./workflow/issues.js";
 import { ledgersCommand } from "./workflow/ledgers.js";
 import { locksCommand } from "./workflow/locks.js";
+import { loopsCommand } from "./workflow/loops.js";
 import { plansCommand } from "./workflow/plans.js";
 import { prsCommand } from "./workflow/prs.js";
 import { repoCommand } from "./workflow/repo.js";
@@ -38,6 +39,7 @@ import { worktreesCommand } from "./workflow/worktrees.js";
 export const COMMANDS: CommandSpec[] = [
   statusCommand,
   countersCommand,
+  loopsCommand,
   stepsCommand,
   tasksCommand,
   runtimeCommand,

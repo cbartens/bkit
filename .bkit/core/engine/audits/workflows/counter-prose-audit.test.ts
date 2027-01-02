@@ -45,6 +45,19 @@ import { ASK_POINTS, SETTLE_POINTS } from "../../shared/settings";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
+it("bkit-build routes verify, holistic, and tests via loops next with zero counters route calls while keeping ask points, exhausted-limit pauses, and attempt counters live", () => {
+  const text = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"), "utf8");
+  expect(text).not.toContain("counters route");
+  for (const loop of ["verify", "holistic", "tests"]) {
+    expect(text).toMatch(new RegExp(`loops next[^\\n]*--loop=${loop}`));
+    expect(text).toContain(`build.${loop}`);
+  }
+  for (const counter of ["VERIFY_ATTEMPT", "HOLISTIC_ATTEMPT", "TEST_ATTEMPT"])
+    expect(text).toContain(counter);
+  expect(text).not.toMatch(/(?:limit|allowance)[^\n]*(?:used up|exhausted)[^\n]*Failure Path/i);
+  expect(text).toContain("Decision Pause");
+});
+
 /**
  * Strip all fenced code blocks (``` ... ``` or wider). The backreference
  * requires the SAME backtick count on open and close, so a 4-backtick outer
@@ -244,9 +257,12 @@ describe("2. ask points: none dead, none unknown", () => {
       const value = firstCapture(m);
       return value === undefined ? [] : [value];
     };
-    const direct = execBlocks.flatMap((block) =>
-      [...block.matchAll(/--point=([\w.]+)/g)].flatMap(capture),
-    );
+    const direct = execBlocks.flatMap((block) => [
+      ...[...block.matchAll(/--point=([\w.]+)/g)].flatMap(capture),
+      ...[...block.matchAll(/\bloops next\b[^\n]*--workflow=(\w+)[^\n]*--loop=(\w+)/g)].map(
+        (m) => `${m[1]}.${m[2]}`,
+      ),
+    ]);
     const vars = new Set(
       execBlocks.flatMap((block) => [...block.matchAll(/--point=\{([A-Z_]+)\}/g)].flatMap(capture)),
     );
@@ -434,11 +450,11 @@ describe("3. commit cadence — every counted step commits in-block or is explic
 // 4. Completeness — a block that routes on or writes a counter derives it
 // ---------------------------------------------------------------------------
 
-/** Every counter the corpus routes on or derives. */
+/** Every counter the corpus routes on, grants or derives. */
 function counterNames(files: Corpus): string[] {
   const names = new Set<string>();
   for (const f of files) {
-    for (const m of f.content.matchAll(/\bcounters route --name=([A-Z][A-Z0-9_]*)/g))
+    for (const m of f.content.matchAll(/\bcounters (?:route|grant) --name=([A-Z][A-Z0-9_]*)/g))
       names.add(m[1]!);
     for (const m of f.content.matchAll(
       /\b([A-Z][A-Z0-9_]*)=\$\(\s*"\{BKIT\}" counters (?:derive|run|rows)\b/g,
@@ -494,11 +510,15 @@ function findIncompleteBlocks(files: Corpus, names: string[]): CompletenessViola
 
 describe("4. completeness — every block that routes on or writes a counter derives it in-block", () => {
   const files = realFiles();
-  const names = counterNames(files);
+  // The build loops derive their attempts inside `bkit loops next`, so the corpus names them no more; they stay guarded.
+  const names = [
+    ...new Set([...counterNames(files), "VERIFY_ATTEMPT", "HOLISTIC_ATTEMPT", "TEST_ATTEMPT"]),
+  ].sort();
 
   it("non-vacuity: counters are discovered from the corpus (route names and derive targets)", () => {
-    for (const n of ["VERIFY_ATTEMPT", "TEST_ATTEMPT", "MERGE_ATTEMPT"]) {
-      expect(names).toContain(n);
+    const discovered = counterNames(files);
+    for (const n of ["FIX_ATTEMPT", "SOAK_ATTEMPT", "MERGE_ATTEMPT"]) {
+      expect(discovered).toContain(n);
     }
   });
 
@@ -509,15 +529,31 @@ describe("4. completeness — every block that routes on or writes a counter der
     );
   });
 
-  it("MERGE_ATTEMPT counts ship-merge-pr rows plus ship-gate-refusal rows through `bkit counters route`", () => {
-    const blocks = files.flatMap((f) => fencedBlocks(f.content).map((b) => b.block));
+  it("MERGE_ATTEMPT is granted via counters grant and routed by the engine", () => {
+    const blocks = files.flatMap((f) =>
+      fencedBlocks(f.content).map((b) => b.block.replace(/\\\n\s*/g, " ")),
+    );
     expect(
       blocks.some((b) =>
-        /"\{BKIT\}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="\{STATUS\}" --workflow=ship\b/.test(
+        /"\{BKIT\}" counters grant --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --point=ship\.merge --file="\{STATUS\}" --workflow=ship\b/.test(
           b,
         ),
       ),
     ).toBe(true);
+    expect(blocks.filter((b) => /counters route --name=MERGE_ATTEMPT\b/.test(b))).toEqual([]);
+    // The engine routes the counter from the log ship's three calls name.
+    const ship = fencedBlocks(readRepo(".bkit/core/workflows/bkit-ship.md")).map((b) =>
+      b.block.replace(/\\\n\s*/g, " "),
+    );
+    for (const [command, flag] of [
+      [/"\{BKIT\}" runs gate\b/, '--record="{STATUS}"'],
+      [/"\{BKIT\}" runs revalidate\b/, '--file="{STATUS}"'],
+      [/"\{BKIT\}" prs merge\b/, '--file="{STATUS}"'],
+    ] as const) {
+      const calls = ship.filter((b) => command.test(b));
+      expect(calls.length, String(command)).toBeGreaterThan(0);
+      for (const call of calls) expect(call).toContain(flag);
+    }
   });
 
   it("real corpus: no counter is derived by raw jq over status.jsonl", () => {
@@ -650,6 +686,7 @@ const COUNTER_STEP_MAP: Record<string, string[]> = {
   "build-run-tests": ["build-run-tests"],
   "build-failure-diagnose": ["build-run-tests"],
   "build-failure-remediate": ["build-run-tests"],
+  "build-test-proof": ["build-test-proof"],
   "debug-run-tests": ["debug-run-tests"],
   "debug-failure-reproduce": ["debug-run-tests"],
   "debug-failure-diagnose": ["debug-run-tests"],
@@ -837,23 +874,20 @@ describe.each([
 describe("9. holistic loop wiring (build Step 10)", () => {
   const build = () => readRepo(".bkit/core/workflows/bkit-build.md");
 
-  it("holistic rounds route and grant on build.holistic within the run", () => {
-    const lines = build()
-      .split("\n")
-      .filter((l) => /counters route\b.*HOLISTIC_ATTEMPT/.test(l));
-    expect(lines.length).toBeGreaterThan(0);
-    for (const l of lines) {
-      expect(l).toContain("--of=build-plan-gaps-remediate-holistic:next");
-      expect(l).toContain("--point=build.holistic");
-      expect(l).not.toContain("--since-clean");
-      expect(l).not.toContain("--all-runs");
-    }
-    // The grant is the engine's: `decisions route` runs it for the holistic loop.
-    expect(build()).not.toMatch(/counters grant\b.*HOLISTIC_ATTEMPT/);
+  it("holistic rounds route through loops next and grant on build.holistic within the run", () => {
+    const text = build();
+    expect(text).toMatch(/loops next[^\n]*--loop=holistic/);
+    expect(text).not.toMatch(/counters route\b.*HOLISTIC_ATTEMPT/);
+    expect(text).not.toMatch(/counters grant\b.*HOLISTIC_ATTEMPT/);
+    expect(text).not.toContain("--since-clean");
+    expect(text).not.toContain("--all-runs");
+    // The engine owns the allowance: `loops next` reads it and `decisions route` grants it.
+    expect(readRepo(".bkit/core/engine/commands/workflow/loop-defs.ts")).toMatch(
+      /point: "holistic",\s+sinceClean: true/,
+    );
     const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
     expect(engine).toContain("grantLoopAllowance");
     expect(engine).toContain('point: "build.holistic"');
-    expect(build()).not.toContain("--since-clean");
   });
 
   it("holistic report and fix log names carry the run number", () => {
@@ -895,7 +929,7 @@ describe("10. unattended loops and used-up limits take their recommendation (Dec
   it("a headless tests-loop Stop reaches the handover", () => {
     const text = pause();
     const take = text.slice(
-      text.indexOf("decisions apply --by=headless"),
+      text.indexOf("decisions apply --by=worker"),
       text.indexOf("4. Ask the owner in this session"),
     );
     expect(take.length, "step 3 takes the recommendations").toBeGreaterThan(0);
@@ -914,15 +948,19 @@ describe("10. unattended loops and used-up limits take their recommendation (Dec
     expect(text, "no unattended Failure Path for a used-up limit").not.toMatch(
       /used up, so no round is left/,
     );
-    const exhausted = lines(text).filter((l) =>
-      matchesAll(l, /\bexit 1\b/, /\*\*Decision Pause\*\*/),
+    const loopPauses = lines(text).filter((l) =>
+      /`LOOP_NEXT` = pause → \*\*Decision Pause\*\*/.test(l),
     );
-    expect(exhausted.length, "used-up limits reach the Decision Pause").toBeGreaterThanOrEqual(3);
-    for (const l of exhausted) {
+    expect(
+      loopPauses.length,
+      "each loop's pause reaches the Decision Pause",
+    ).toBeGreaterThanOrEqual(3);
+    for (const l of loopPauses) {
       expect(l, "a used-up limit reaches the pause whether or not ask is true").not.toMatch(
         /`LIMIT_ASK` = true/,
       );
     }
+    expect(text).toMatch(/Exhausted fix-loop allowances enter \*\*Decision Pause\*\*/);
   });
 
   it("build and debug unattended loops and used-up limits take their recommendation", () => {
@@ -941,7 +979,9 @@ describe("10. unattended loops and used-up limits take their recommendation (Dec
     expect(record!, "the chosen answer is the recommended one").toMatch(/--chose="?\{[A-Z_]+\}/);
     // One recommendation feeds both routes: the engine writes the loop question's line, naming a step.
     const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
-    expect(engine).toMatch(/Recommended: A\) Stop — step (?:[1-6]|\{n\})[^\n]*:/);
+    expect(engine).toMatch(
+      /Recommended: A\) Stop — step (?:\d|\{n\}|\$\{DECISION_STEP\.\w+\})[^\n]*:/,
+    );
     // A used-up soak limit with ask false goes to the Loop Question, not the Failure Path.
     expect(lines(debug).filter((l) => matchesAll(l, /\bexit 1\b/, /`LOOP_ASK` = true/))).toEqual(
       [],

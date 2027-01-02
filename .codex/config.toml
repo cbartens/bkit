@@ -1,10 +1,10 @@
-# .codex/config.toml — project-scoped Codex configuration. bkit writes no config.toml:
+# .codex/config.toml — project-scoped Codex configuration. bkit merges its own entries into it.
 # `openai` is a reserved built-in provider id, so re-stating a provider block is rejected.
-# This file is user-owned; Codex loads it only when the project is trusted.
+# The rest of this file is user-owned; Codex loads it only when the project is trusted.
 
-# Summarise sessions at 400k tokens. Must stay above the first [table] header.
+# Summarise sessions at 300k tokens. Must stay above the first [table] header.
 # See .bkit/providers.md § Context compaction.
-model_auto_compact_token_limit = 400000
+model_auto_compact_token_limit = 300000
 default_permissions = "bkit"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
@@ -25,16 +25,17 @@ network.enabled = true
 
 # MCP servers, matching .mcp.json / .cursor/mcp.json / .opencode/opencode.json.
 
-# Use the checkout’s lookup-only launcher even with a minimal GUI PATH.
+# Serena — local symbol lookup (read-only; `.serena/project.yml` keeps it lookup-only).
+# Codex spawns `command` directly, so PATH-independent and portable: /bin/bash checks
+# $HOME/.local/bin/serena, /usr/local/bin/serena (cloud), and PATH.
 [mcp_servers.serena]
 command = "/bin/bash"
 args = [
   "-c",
-  'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh"',
+  'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh" --verified-desktop-chat',
 ]
 default_tools_approval_mode = "approve"
 
-# GitHub — remote MCP. Token from BKIT_GH_TOKEN (same env var `.mcp.json` uses).
 [mcp_servers.github]
 url = "https://api.githubcopilot.com/mcp/"
 bearer_token_env_var = "BKIT_GH_TOKEN"

@@ -15,6 +15,13 @@ import type { WriteSet } from "../write";
 import { resolveNetworkAllowlist } from "../cloud-env";
 import type { PreflightFinding } from "../../checks/before/index";
 import { CONFIG_DEFAULTS } from "../../shared/settings";
+import { getBkitDocsRoot } from "../../shared/package-roots";
+import {
+  extendLookupsWithRaised,
+  parseAgentEffortLookup,
+  parseAnthropicModelLookup,
+  parseEffortMap,
+} from "../../render/models";
 
 describe("enrichClaudeSettingsAllows — recording contract and prune (T8, T15)", () => {
   let dir: string;
@@ -183,7 +190,22 @@ describe("renderClaudeAgentsCommands & applyClaudeAutoCompactWindow", () => {
       tokens: { DEFAULT_BRANCH: "dev", PROJECT_NAME: "test", REPO_SLUG: "org/test" },
       modelLookup: new Map(),
       opencodeModelLookup: new Map(),
-      effortMap: new Map(),
+      effortMap: parseEffortMap(path.join(getBkitDocsRoot(), "prompts.md")),
+      ...(() => {
+        const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+        const raised = extendLookupsWithRaised(promptsMd, {
+          program: "claude",
+          provider: "anthropic",
+          modelLookup: parseAnthropicModelLookup(promptsMd),
+          effortLookup: parseAgentEffortLookup(promptsMd),
+        });
+        return {
+          raisedSubagents: raised.specs,
+          anthropicModelLookup: raised.modelLookup,
+          raisedEffortLookup: raised.effortLookup,
+          raisedEffortByHost: { claude: raised.effortLookup },
+        };
+      })(),
       advisories: [],
       ws: { writes: [] },
       logPrefix: "[bkit]",
@@ -197,7 +219,7 @@ describe("renderClaudeAgentsCommands & applyClaudeAutoCompactWindow", () => {
 
     const agentDir = path.join(dir, ".claude", "agents");
     const agentFiles = listBkitMd(agentDir);
-    expect(agentFiles).toHaveLength(40);
+    expect(agentFiles).toHaveLength(43);
     for (const f of agentFiles) {
       const content = fs.readFileSync(path.join(agentDir, f), "utf-8");
       const fmMatch = content.match(/^---\n([\s\S]*?)\n---\n/);

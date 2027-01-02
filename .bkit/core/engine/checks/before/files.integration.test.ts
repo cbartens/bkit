@@ -10,6 +10,7 @@ import type { ModuleContext } from "../../install/modules/index";
 import { applyTokens } from "../../install/placeholders";
 import { detectTier2JsonDrift, detectTier2TextDrift } from "./files";
 import { findTemplateSource } from "../../shared/package-roots";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -89,7 +90,7 @@ describe("detectTier2JsonDrift advisory", () => {
     expect(result).toBeNull();
   });
 
-  it("detectTier2JsonDrift flags missing generated Bash deny and ask rules in .claude/settings.json", () => {
+  it("detectTier2JsonDrift flags missing generated Bash deny rules in .claude/settings.json", () => {
     const relPath = ".claude/settings.json";
     const templatePath = findTemplateSource(relPath)!;
     const rawTemplate = fs.readFileSync(templatePath, "utf-8");
@@ -100,6 +101,38 @@ describe("detectTier2JsonDrift advisory", () => {
     expect(result).not.toBeNull();
     expect(result!.id).toBe("tier2-json-drift");
     expect(result!.severity).toBe("advisory");
+  });
+
+  it("detectTier2JsonDrift requires no --by=owner ask rows and preserves consumer ask rows in .claude/settings.json", () => {
+    const relPath = ".claude/settings.json";
+    const rendered = JSON.parse(
+      renderClaudeSettingsJson(fs.readFileSync(findTemplateSource(relPath)!, "utf-8")),
+    ) as { permissions: { ask?: string[]; deny: string[] } & Record<string, unknown> } & Record<
+      string,
+      unknown
+    >;
+    expect(rendered.permissions.ask).toBeUndefined();
+    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    const writeConsumer = (permissions: Record<string, unknown>) =>
+      fs.writeFileSync(
+        path.join(tmpDir, relPath),
+        JSON.stringify({ ...rendered, permissions }, null, 2),
+        "utf-8",
+      );
+
+    // the full render, and the render plus a consumer's own ask row, carry no drift
+    writeConsumer(rendered.permissions);
+    expect(detectTier2JsonDrift(tmpDir, relPath)).toBeNull();
+    writeConsumer({ ...rendered.permissions, ask: ["WebFetch(domain:example.com)"] });
+    expect(detectTier2JsonDrift(tmpDir, relPath)).toBeNull();
+
+    // dropping a generated deny rule still flags drift
+    expect(rendered.permissions.deny.length).toBeGreaterThan(0);
+    writeConsumer({ ...rendered.permissions, deny: rendered.permissions.deny.slice(1) });
+    const missingDeny = detectTier2JsonDrift(tmpDir, relPath);
+    expect(missingDeny?.id).toBe("tier2-json-drift");
+    expect(missingDeny?.severity).toBe("advisory");
+    expect(missingDeny?.detect).toContain("permissions.deny");
   });
 });
 

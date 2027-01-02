@@ -26,6 +26,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
 import { schedule as scheduleDiskPrune } from "./disk.js";
 import { activeRecord, bookPathspecs, checkOnlyBookkeeping, commitBookkeeping, gitRaw, markRecordPushed, nulList, recordOnBranch, } from "./ledgers.js";
+import { syncLocalDev } from "./local-dev.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import { EXIT_BASE_NOT_DEV, FORCE_BUILD, closeTransportRow, crossCheckRows, mergePr, openPrFor, probePr, } from "./prs.js";
@@ -37,8 +38,8 @@ import { defaultRange } from "./feature-base.js";
 import { branchFid, stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
-import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
-import { COULD_NOT_RUN_EXIT_CODES, LOCKFILE_REGENERATE, installCommand, scriptCommand, } from "../../shared/package-manager.js";
+import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, branchTree, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
+import { LOCKFILE_REGENERATE, scriptCommand } from "../../shared/package-manager.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { str } from "./status.js";
 const REMOTE = "origin";
@@ -834,6 +835,7 @@ export async function pushBranch(cwd, o, log) {
             prNumber: null,
             replayed: false,
             mergedDev: false,
+            localDev: null,
             ...extra,
         },
     });
@@ -867,8 +869,25 @@ export async function pushBranch(cwd, o, log) {
             return notPushed(EXIT_SKIP_CI, { skipped: "skip-ci" });
         }
     }
-    if (rec !== null)
-        return pushOwnCommits(cwd, rec, o, log, notPushed);
+    // After a push of dev, or an attempt at one, local dev follows origin/dev.
+    const withLocalDev = async (r, replayedOwn) => {
+        if (branch !== DEV)
+            return r;
+        r.out.localDev = await syncLocalDev(repoRoot(cwd), {
+            runtimeDevPushes: true,
+            landed: r.out.pushed ? (r.out.sha ?? undefined) : undefined,
+            replayedOwn,
+        }, log);
+        return r;
+    };
+    if (rec !== null) {
+        const r = await pushOwnCommits(cwd, rec, o, log, notPushed);
+        // The record lists the commits that went out as copies; local dev holds the originals.
+        const pushed = activeRecord(cwd, rec.fid)?.pushed ?? [];
+        const copied = pushed.filter((c) => runGit(cwd, ["merge-base", "--is-ancestor", c, DEV]).ok &&
+            !runGit(cwd, ["merge-base", "--is-ancestor", c, UPSTREAM]).ok);
+        return withLocalDev(r, copied.length);
+    }
     let mergedDev = false;
     if (mode === "feature" && o.requireCi === true && !shared) {
         const top = topLevel(cwd);
@@ -905,10 +924,10 @@ export async function pushBranch(cwd, o, log) {
     const res = runPush(cwd, args, branch, o.fid);
     if (!res.ok) {
         log(`git ${args.join(" ")} failed: ${res.stderr}`);
-        return notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder });
+        return withLocalDev(notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder }));
     }
     log(`pushed ${branch}${shared ? "" : " (--force-with-lease)"}`);
-    return {
+    return withLocalDev({
         code: EXIT.OK,
         out: {
             pushed: true,
@@ -919,8 +938,9 @@ export async function pushBranch(cwd, o, log) {
             prNumber: null,
             replayed: false,
             mergedDev,
+            localDev: null,
         },
-    };
+    });
 }
 /**
  * `git fetch` of `ref` when it names a branch of origin (`origin/<b>`); null when
@@ -978,6 +998,7 @@ function pushPlain(cwd, branch, o, log, notPushed) {
             prNumber: null,
             replayed: false,
             mergedDev: false,
+            localDev: null,
         },
     };
 }
@@ -1101,6 +1122,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
                     prNumber: null,
                     replayed: false,
                     mergedDev: false,
+                    localDev: null,
                 },
             };
         }
@@ -1129,7 +1151,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
     switch (res.kind) {
         case "landed":
             markRecordPushed(cwd, rec.fid, pending);
-            log(`pushed ${pending.length} commit(s) of the run to ${DEV} as copies on a fresh ${UPSTREAM} (${res.sha.slice(0, 12)}); local ${DEV} still holds the originals beside other commits — resync with: git pull --rebase ${REMOTE} ${DEV}`);
+            log(`pushed ${pending.length} commit(s) of the run to ${DEV} as copies on a fresh ${UPSTREAM} (${res.sha.slice(0, 12)}); local ${DEV} still holds the originals beside other commits — the localDev line reports what to do`);
             return {
                 code: EXIT.OK,
                 out: {
@@ -1141,6 +1163,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
                     prNumber: null,
                     replayed: true,
                     mergedDev: false,
+                    localDev: null,
                 },
             };
         case "refused":
@@ -1198,6 +1221,7 @@ async function pushVerb(ctx) {
                 prNumber: null,
                 replayed: false,
                 mergedDev: false,
+                localDev: null,
             });
             return EXIT_SKIP_CI;
         }
@@ -1317,9 +1341,9 @@ function testAt(body, line, at) {
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 /**
  * The text of the regular file `rel` names under `root`, or null when it is missing, a
- * symlink, or resolves outside `root` — so a diff path never opens a file the repo does not hold.
+ * symlink, or resolves outside `root`, so a path never opens a file the repo does not hold.
  */
-function inRepoFile(root, rel) {
+export function inRepoFile(root, rel) {
     const abs = path.resolve(root, rel);
     const inside = (base, p) => {
         const r = path.relative(base, p);
@@ -1636,6 +1660,7 @@ async function forceBuildVerb(ctx) {
         pushed: pushed.out.pushed,
         ref: pushed.out.ref,
         sha: pushed.out.sha,
+        localDev: pushed.out.localDev,
     });
     return pushed.code;
 }
@@ -2522,7 +2547,7 @@ function syncVerb(ctx) {
     return EXIT.OK;
 }
 /** Start a best-effort detached `min` disk prune after local dev updates; never throws. */
-function maybePruneDisk(root, log) {
+export function maybePruneDisk(root, log) {
     try {
         const plan = scheduleDiskPrune({
             cwd: root,
@@ -2538,37 +2563,19 @@ function maybePruneDisk(root, log) {
     }
 }
 /**
- * Ship Step 11: after the merge, bring local dev up to origin/dev by a pure
- * fast-forward without checking anything out, then a frozen install when the
- * main checkout is on dev and moved. Never pushes.
+ * Bring local dev level with origin/dev by hand (`syncLocalDev`) and report it.
+ * A failed fetch or a failed frozen install has its own exit code. Never pushes.
  */
-function syncDevVerb(ctx) {
+async function syncDevVerb(ctx) {
     const root = repoRoot(ctx.cwd);
-    const fetch = fetchDev(root);
-    if (!fetch.ok) {
-        ctx.log(`git fetch ${REMOTE} ${DEV} failed: ${fetch.stderr}`);
+    const localDev = await syncLocalDev(root, { runtimeDevPushes: true }, ctx.log);
+    ctx.log(localDev.line);
+    if (localDev.reason === "fetch-failed")
         return EXIT_FETCH_FAILED;
-    }
-    const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
-    const branch = currentBranch(root);
-    const installed = branch === DEV && devLocal === "fast-forwarded" ? install(ctx, root) : null;
+    const { installed } = localDev;
     maybePruneDisk(root, ctx.log);
-    ctx.emit({ devLocal, branch, installed });
+    ctx.emit({ localDev, branch: currentBranch(root), installed });
     return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
-}
-/** Frozen install in the main checkout: false (logged) when it failed or could not run, null when there is nothing to install. */
-function install(ctx, root) {
-    if (!fs.existsSync(path.join(root, "package.json")))
-        return null;
-    const argv = installCommand({ frozen: true });
-    const res = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "ignore" });
-    if (res.status === 0)
-        return true;
-    const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
-    ctx.log(couldNotRun
-        ? `${argv.join(" ")} could not run — dependencies not installed`
-        : `${argv.join(" ")} exited ${String(res.status)} — dependency install failed`);
-    return false;
 }
 // ---------------------------------------------------------------------------
 // land (design / plan close)
@@ -2659,6 +2666,10 @@ export function restoreBranchRows(dir, branch) {
         runGit(dir, ["add", "--", p]);
     }
 }
+/** The title of a design / plan close's PR. */
+const landTitle = (o) => `docs(${o.fid}): ${o.workflow} DONE`;
+/** The subject of a design / plan landing on dev: the direct close's commit and the PR merge. */
+const landSubject = (o) => `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`;
 /**
  * Build the close in `dir`, a detached origin/dev checkout: squash `branch` with
  * -X ours, put back ledger rows the squash dropped, check only docs came and the
@@ -2694,7 +2705,7 @@ function buildClose(ctx, dir, o) {
         scope: "core",
         mode: "commit-allow-empty",
         squashOf: o.branch,
-        message: `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`,
+        message: landSubject(o),
     }, ctx.log);
 }
 /**
@@ -2728,14 +2739,56 @@ async function landDirect(ctx, root, o) {
             throw new Stop(EXIT_PUSH_FAILED, `dev moved before each of ${res.attempts} pushes — nothing landed; ${o.branch} and its worktree kept; re-run the land`);
     }
 }
-/** The checkout that has `branch` checked out, or null. */
-function branchTree(root, branch) {
-    for (const block of (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n\n")) {
-        const lines = block.split("\n");
-        if (lines.includes(`branch refs/heads/${branch}`))
-            return lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? null;
+/**
+ * True when `branch` names no commit here. A git failure reads false: it is no
+ * proof that the branch is gone.
+ */
+function branchGone(root, branch) {
+    if (branch === "")
+        return false;
+    const res = runGit(root, ["rev-parse", "-q", "--verify", `${branch}^{commit}`]);
+    return !res.ok && res.stderr === "";
+}
+/**
+ * The commit on a freshly fetched origin/dev that already landed this close, or
+ * null. Always null while the branch is still here: that branch is landed again.
+ * With `merged`, the commit a PR merge returned, it answers for that commit. Else
+ * it takes the newest commit under this close's PR title or merge subject, with or
+ * without GitHub's ` (#n)`. Either way the commit holds the canonical doc. An
+ * unfetched or unreadable origin/dev stops the run, as neither answers whether it
+ * landed.
+ */
+function landedCommit(root, o, merged) {
+    if (!branchGone(root, o.branch))
+        return null;
+    const untold = `whether ${o.branch} already landed cannot be told; nothing pushed`;
+    if (!fetchDev(root).ok)
+        throw new Stop(EXIT_FETCH_FAILED, `git fetch ${REMOTE} ${DEV} failed — ${untold}; re-run the land`);
+    const doc = `docs/plans/${o.month}/${o.fid}-${o.workflow}.md`;
+    const holdsDoc = (sha) => runGit(root, ["cat-file", "-e", `${sha}:${doc}`]).ok;
+    if (merged !== undefined) {
+        const onDev = runGit(root, ["merge-base", "--is-ancestor", merged, UPSTREAM]).ok;
+        return onDev && holdsDoc(merged) ? merged : null;
     }
-    return null;
+    const found = runGit(root, [
+        "log",
+        UPSTREAM,
+        "--topo-order",
+        "--fixed-strings",
+        `--grep=${landTitle(o)}`,
+        "--format=%H %s",
+    ]);
+    if (!found.ok)
+        throw new Stop(EXIT_LAND_STOPPED, `cannot read the history of ${UPSTREAM} — ${untold}: ${found.stderr}`);
+    const titles = [landTitle(o), landSubject(o)];
+    const landing = found.stdout
+        .split("\n")
+        .map((line) => ({
+        sha: line.slice(0, line.indexOf(" ")),
+        subject: line.slice(line.indexOf(" ") + 1).replace(/ \(#\d+\)$/, ""),
+    }))
+        .find((c) => titles.includes(c.subject) && holdsDoc(c.sha));
+    return landing?.sha ?? null;
 }
 /**
  * A land retry: merge origin/dev's docs and ledger commits into the PR branch in
@@ -2797,7 +2850,7 @@ async function landPr(ctx, root, o) {
             throw new Stop(EXIT_PUSH_FAILED, "close-commit push failed — the PR would not carry the roadmap row or the close status rows");
         const opened = openPrFor(tree, {
             fid: o.fid,
-            title: `docs(${o.fid}): ${o.workflow} DONE`,
+            title: landTitle(o),
             issue: o.issue,
             head: o.branch,
             existing: "reuse",
@@ -2810,7 +2863,7 @@ async function landPr(ctx, root, o) {
             throw new Stop(EXIT_LAND_STOPPED, `could not open or reuse a PR for ${o.branch} to dev`);
         prNumber = String(opened.out.number);
     }
-    const subject = `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`;
+    const subject = landSubject(o);
     let sha = o.mergedSha ?? "";
     let transport = o.mergedSha === undefined ? "gh" : "mcp";
     if (o.mergedSha === undefined) {
@@ -2850,43 +2903,6 @@ async function landPr(ctx, root, o) {
     return { shape: "pr", transport, sha, prNumber: Number(prNumber), pushAttempts: 0 };
 }
 /**
- * Bring local dev up to `sha` when that is a pure fast-forward — `merge
- * --ff-only` when the main checkout is on dev, else move the branch pointer
- * alone; nothing is checked out or pushed. Local dev already past `sha` and on
- * origin/dev (a later landing fast-forwarded it) is current. Local commits
- * origin/dev lacks (listed with the command that publishes them), or git refusing
- * (an uncommitted edit the move would overwrite, dev checked out in another
- * worktree), skip it with a log line: what landed is on origin/dev either way.
- */
-function fastForwardDev(root, sha, log) {
-    const local = git(root, ["rev-parse", "-q", "--verify", `refs/heads/${DEV}`]);
-    if (local === null)
-        return "none";
-    if (local === sha)
-        return "current";
-    const isAncestor = (a, b) => runGit(root, ["merge-base", "--is-ancestor", a, b]).ok;
-    if (!isAncestor(local, sha)) {
-        if (isAncestor(sha, local) && isAncestor(local, UPSTREAM))
-            return "current";
-        const ahead = (git(root, ["log", "--format=%h %s", `${UPSTREAM}..${local}`]) ?? "")
-            .split("\n")
-            .filter((l) => l !== "");
-        log(`local ${DEV} has ${ahead.length} commit(s) ${UPSTREAM} does not — not fast-forwarded:`);
-        for (const l of ahead)
-            log(`  ${l}`);
-        log(`to publish them, on ${DEV} in ${root}: git pull --rebase ${REMOTE} ${DEV} && git push ${REMOTE} ${DEV}`);
-        return "skipped";
-    }
-    const moved = currentBranch(root) === DEV
-        ? runGit(root, ["merge", "--ff-only", "-q", sha])
-        : runGit(root, ["fetch", "-q", ".", `${sha}:refs/heads/${DEV}`]);
-    if (!moved.ok) {
-        log(`local ${DEV} not fast-forwarded — git refused: ${moved.stderr}`);
-        return "skipped";
-    }
-    return "fast-forwarded";
-}
-/**
  * Those of `paths` whose content at `spec(p)` is already local `dev`'s: work the
  * branch carries because `dev` is unpushed, not work a run in this branch made.
  * `spec` names the side to compare — the index (`:path`) or a commit (`ref:path`).
@@ -2901,8 +2917,8 @@ function localDevCopies(root, paths, spec) {
 }
 /**
  * What a close refusal adds when some of the paths it names are unpushed `dev`'s
- * own content: the branch inherited them, and publishing `dev` is what unblocks
- * the close. Empty when none are, so the refusal reads as it did before.
+ * own content: the branch inherited them, and bringing local `dev` level with
+ * `origin/dev` is what unblocks the close. Empty when none are.
  */
 function unpushedDevCause(root, inherited, total, then) {
     if (inherited === 0)
@@ -2910,7 +2926,7 @@ function unpushedDevCause(root, inherited, total, then) {
     const ahead = git(root, ["rev-list", "--count", `${UPSTREAM}..${DEV}`]) ?? "?";
     const tip = git(root, ["rev-parse", "--short", DEV]) ?? DEV;
     const which = inherited === total ? "all of them" : `${inherited} of them`;
-    return `\n${which} are local ${DEV}'s content (tip ${tip}, ${ahead} commit(s) ahead of ${UPSTREAM}): this branch carries unpushed ${DEV} work — publish ${DEV} (git push ${REMOTE} ${DEV})${then}`;
+    return `\n${which} are local ${DEV}'s content (tip ${tip}, ${ahead} commit(s) ahead of ${UPSTREAM}): this branch carries unpushed ${DEV} work — inspect it with git log --oneline ${UPSTREAM}..${DEV} and bring local ${DEV} level with ${UPSTREAM} by hand (publish or drop the commits)${then}`;
 }
 /**
  * Uncommitted or untracked files in the feature worktree; [] when there is no
@@ -2933,15 +2949,27 @@ async function landVerb(ctx) {
     const root = repoRoot(ctx.cwd);
     const month = resolveMonth(root, fid, str(ctx.flags.month));
     const worktreeStatus = path.join(git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root, "docs", "plans", month, "logs", fid, "status.jsonl");
+    let close;
     try {
         const devPushes = devPushesOf(root, worktreeStatus, ctx.log);
         const branch = str(ctx.flags.branch) || (devPushes ? `feat/${fid}` : currentBranch(ctx.cwd));
         const resolvedWt = resolveFeatureWorktree(root, fid, branch);
         const wtLabel = worktreeLabel(root, fid, resolvedWt);
         const pr = str(ctx.flags.pr);
-        if (devPushes && pr === undefined)
+        const mergedSha = str(ctx.flags.mergedSha);
+        // A run stopped after its landing removed the branch has nothing left to land.
+        const already = pr === undefined || mergedSha !== undefined
+            ? landedCommit(root, { workflow, fid, month, branch }, pr === undefined ? undefined : mergedSha)
+            : null;
+        const earlier = pr === undefined && already !== null
+            ? { shape: "local", transport: "git", sha: already, prNumber: null, pushAttempts: 0 }
+            : null;
+        if (earlier)
+            ctx.log(`${fid} ${workflow} already landed on ${UPSTREAM} as ${earlier.sha}, and ${branch} is gone — nothing to push`);
+        else if (devPushes && pr === undefined)
             strayCheck(root, month, fid, branch, resolvedWt);
-        const landed = (pr === undefined ? await landDirect(ctx, root, { workflow, fid, month, branch }) : null) ??
+        const landed = earlier ??
+            (pr === undefined ? await landDirect(ctx, root, { workflow, fid, month, branch }) : null) ??
             (await landPr(ctx, root, {
                 workflow,
                 fid,
@@ -2949,12 +2977,11 @@ async function landVerb(ctx) {
                 issue: str(ctx.flags.issue) || undefined,
                 branch,
                 pr,
-                mergedSha: str(ctx.flags.mergedSha),
+                mergedSha,
             }));
         if (typeof landed === "number")
             return landed;
-        fetchDev(root);
-        const localDev = devPushes ? fastForwardDev(root, landed.sha, ctx.log) : null;
+        const fetched = fetchDev(root).ok;
         // The audit: canonical docs on origin/dev, the landed body clean, the transport recorded.
         const docs = canonicalDocs(root, landed.sha, workflow, month, fid);
         const main = `docs/plans/${month}/${fid}-${workflow}.md`;
@@ -2980,7 +3007,8 @@ async function landVerb(ctx) {
             throw new Stop(EXIT_LANDED_UNVERIFIED, `landed commit ${landed.sha} inherited a CI-suppression token in its body`);
         if (missing.length)
             throw new Stop(EXIT_LANDED_UNVERIFIED, `canonical ${workflow} missing on ${UPSTREAM}: ${missing.join(", ")}`);
-        const notLanded = notOnDev(root, branch);
+        // With an earlier landing the branch is gone, so there is nothing to compare.
+        const notLanded = already !== null ? [] : notOnDev(root, branch);
         if (notLanded.length) {
             const inherited = localDevCopies(root, notLanded, (p) => `${branch}:${p}`);
             throw new Stop(EXIT_LANDED_UNVERIFIED, `${branch} carries work ${UPSTREAM} does not — ${branch} and its worktree kept:\n${notLanded.join("\n")}${unpushedDevCause(root, inherited.length, notLanded.length, "; the close landed without it.")}`);
@@ -2993,7 +3021,9 @@ async function landVerb(ctx) {
         }
         else if (devPushes) {
             try {
-                worktree = { ...removeWorktree(root, fid, branch, ctx.log) };
+                // With the branch and the worktree both gone, only git's worktree entry is left to prune.
+                const doomed = already !== null && !fs.existsSync(resolvedWt) ? undefined : branch;
+                worktree = { ...removeWorktree(root, fid, doomed, ctx.log) };
             }
             catch (err) {
                 // The close landed; a leftover worktree is a human's to remove.
@@ -3005,21 +3035,14 @@ async function landVerb(ctx) {
             fid,
             token: str(ctx.flags.token),
         });
-        if (released.removeFailed)
-            throw new Stop(EXIT_LOCK_LEFT, "Lock removal failed");
-        maybePruneDisk(root, ctx.log);
-        ctx.emit({
-            shape: landed.shape,
-            transport: landed.transport,
-            landedSha: landed.sha,
-            prNumber: landed.prNumber,
-            canonicalRef: UPSTREAM,
+        close = {
+            devPushes,
+            landed,
+            fetched,
             scanResult,
-            pushAttempts: landed.pushAttempts,
-            localDev,
             worktree,
-        });
-        return EXIT.OK;
+            lockLeft: released.removeFailed === true,
+        };
     }
     catch (err) {
         if (!(err instanceof Stop))
@@ -3027,6 +3050,27 @@ async function landVerb(ctx) {
         ctx.log(err.message);
         return err.code;
     }
+    // The landing is verified and the exit code is fixed: the sync only reports.
+    const { devPushes, landed, fetched, scanResult, worktree, lockLeft } = close;
+    const localDev = await syncLocalDev(root, { runtimeDevPushes: devPushes, landed: landed.sha, fetched }, ctx.log);
+    ctx.log(localDev.line);
+    if (lockLeft) {
+        ctx.log("Lock removal failed");
+        return EXIT_LOCK_LEFT;
+    }
+    maybePruneDisk(root, ctx.log);
+    ctx.emit({
+        shape: landed.shape,
+        transport: landed.transport,
+        landedSha: landed.sha,
+        prNumber: landed.prNumber,
+        canonicalRef: UPSTREAM,
+        scanResult,
+        pushAttempts: landed.pushAttempts,
+        localDev,
+        worktree,
+    });
+    return EXIT.OK;
 }
 function anchorStampVerb(ctx) {
     const rel = String(ctx.flags.file);
@@ -3349,6 +3393,7 @@ export const branchesCommand = {
                 skipped: "why the push did not run: open-pr | skip-ci | no-run-commits (an in-place run on dev with nothing new to push) (null otherwise)",
                 prNumber: "the open PR that stopped an abort push (null otherwise)",
                 mergedDev: `--require-ci: ${UPSTREAM} was merged in before the push`,
+                localDev: "local dev after a push of dev, or an attempt at one: {state, reason, line, …}; line is the one-sentence report. null otherwise",
                 commit: "--commit: the marker commit's sha",
                 deduped: "--commit: the marker commit was already made this run (not made again)",
             },
@@ -3482,6 +3527,7 @@ export const branchesCommand = {
                 pushed: "the push ran and succeeded",
                 ref: "the branch pushed",
                 sha: "HEAD pushed",
+                localDev: "always null: force-build pushes a feature branch only",
             },
             exitCodes: {
                 [EXIT_DETACHED]: "no branch checked out",
@@ -3529,10 +3575,10 @@ export const branchesCommand = {
         },
         "sync-dev": {
             summary: "After a merge, fast-forward local dev to origin/dev without checking it out or pushing; frozen install when the main checkout is on dev and moved.",
-            use: "workflow",
+            use: "by-hand",
             flags: [],
             output: {
-                devLocal: "fast-forwarded | current | skipped (local dev has commits origin/dev lacks, listed with the publish command, or git refused) | none (no local dev)",
+                localDev: "what happened to local dev: {state: equal | fast-forwarded | ahead | divergent | blocked | unavailable | not-applicable, reason, ahead, behind, from, to, target, installed, line}; line is the one-sentence report",
                 branch: "the branch the main checkout is on (unchanged)",
                 installed: "dependency install result: true, false (failed, exit 16), null (not run: not on dev, dev did not move, or no package.json)",
             },
@@ -3543,7 +3589,7 @@ export const branchesCommand = {
             run: syncDevVerb,
         },
         land: {
-            summary: "Design / plan close: squash the branch onto origin/dev in a throwaway worktree and push it as dev (retrying with backoff when dev moved), else the PR squash-merge; then audit it, fast-forward local dev on a laptop and release the lock.",
+            summary: "Design / plan close: squash the branch onto origin/dev in a throwaway worktree and push it as dev (retrying with backoff when dev moved), else the PR squash-merge; then audit it, fast-forward local dev on a laptop and release the lock. A re-run whose landing is on origin/dev and whose branch is gone pushes nothing: it audits and reports that landing.",
             use: "workflow",
             flags: [
                 { name: "workflow", type: "string", required: true, help: "design | plan" },
@@ -3578,8 +3624,8 @@ export const branchesCommand = {
                 prNumber: "the PR (pr shape), else null",
                 canonicalRef: "origin/dev — where the canonical docs were verified",
                 scanResult: "the landed commit body's scan: clean",
-                pushAttempts: "dev pushes the direct close took (0 for a PR close)",
-                localDev: "fast-forwarded | current | skipped (local commits, or git refused) | none (no local dev) | null (runtime does not push dev)",
+                pushAttempts: "dev pushes the direct close took (0 for a PR close and for an earlier landing, which also reports shape local, transport git, prNumber null)",
+                localDev: "what happened to local dev: {state: equal | fast-forwarded | ahead | divergent | blocked | unavailable | not-applicable, reason, ahead, behind, from, to, target, installed, line}; line is the one-sentence report",
                 worktree: "the worktree removal result (runtime pushes dev), else null",
                 stage: "exit 80 only: open (create the PR via MCP with title / body / base / head) | merge (merge via MCP with subject, empty body)",
             },

@@ -5,7 +5,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { detectOpencodeProvider, detectOpencodeProviders } from "./install.js";
 import { type ModuleFlag } from "../../cli.js";
-import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
+import { isOpencodeProvider } from "../../render/models.js";
+import { OPENCODE_PROVIDERS, OPENCODE_PROVIDER_DEFAULTS } from "../../shared/egress.js";
 import { readDirNames, readJsonFile, readTextFile } from "../../shared/json.js";
 import { LOG_PREFIX, setLogPrefix } from "../../shared/log-prefix.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -295,16 +296,8 @@ export async function runDoctor(
     const providersToCheck =
       allProviders.length > 0 ? allProviders : activeProvider ? [activeProvider] : [];
 
-    // Per-provider cred check (present/absent only — no value echoed).
-    // Every provider names one API key. Any provider absent here falls back to
-    // `BKIT_${PROVIDER}_API_KEY` (see below).
-    const PROVIDER_KEYS: Record<string, string[]> = {
-      openrouter: ["BKIT_OPENROUTER_API_KEY"],
-      ollama: ["BKIT_OLLAMA_API_KEY"], // Ollama cloud endpoint (ollama.com)
-      "opencode-zen": ["BKIT_OPENCODE_API_KEY"], // opencode-native gateway (Zen; https://opencode.ai/zen/v1)
-      "opencode-go": ["BKIT_OPENCODE_API_KEY"], // opencode-native gateway (Go; https://opencode.ai/zen/go/v1)
-    };
-
+    // Per-provider cred check (present/absent only — no value echoed). Every provider names one
+    // API key; opencode also accepts an account connected in opencode, which bkit cannot see.
     if (providersToCheck.length === 0) {
       console.log(
         `${LOG_PREFIX} Provider not detected — run \`bkit install --opencode=<provider>\` first`,
@@ -313,13 +306,13 @@ export async function runDoctor(
       for (const provider of providersToCheck) {
         const roleLabel = provider === activeProvider ? "(active)" : "(installed)";
         console.log(`${LOG_PREFIX} --- ${provider} ${roleLabel} ---`);
-        const keys = PROVIDER_KEYS[provider] ?? [`BKIT_${provider.toUpperCase()}_API_KEY`];
-        for (const key of keys) {
-          const present = Boolean(process.env[key] && process.env[key]!.trim().length > 0);
-          console.log(
-            `${LOG_PREFIX} ${key}: ${present ? "PRESENT" : "ABSENT (required for provider " + provider + ")"}`,
-          );
-        }
+        const key = isOpencodeProvider(provider)
+          ? OPENCODE_PROVIDER_DEFAULTS[provider].envVar
+          : `BKIT_${provider.toUpperCase()}_API_KEY`;
+        const present = Boolean(process.env[key]?.trim());
+        console.log(
+          `${LOG_PREFIX} ${key}: ${present ? "PRESENT" : `ABSENT (required for provider ${provider}, unless \`opencode auth list\` shows it connected)`}`,
+        );
       }
     }
   }
@@ -397,9 +390,15 @@ export async function runDoctor(
   const bkitEnvPath = path.join(process.cwd(), ".bkit", ".env");
   if (fs.existsSync(bkitEnvPath)) {
     const fileVars = new Map(parseDotenv(fs.readFileSync(bkitEnvPath, "utf-8")));
+    const unclosed = [...fileVars].filter(([, value]) => value === null).map(([key]) => key);
+    if (unclosed.length > 0) {
+      console.log(
+        `${LOG_PREFIX} .bkit/.env: a quote never closes in the value of ${unclosed.join(", ")}, so bkit cannot read it. Close the quote.`,
+      );
+    }
     const guiMissing: string[] = [];
     for (const [key, value] of fileVars) {
-      if (!value || value.trim() === "") continue; // skip blank placeholders
+      if (!value || value.trim() === "") continue; // skip blank placeholders and unclosed quotes
       const inProcess = process.env[key] && process.env[key]!.trim().length > 0;
       if (!inProcess) guiMissing.push(key);
     }
@@ -415,7 +414,9 @@ export async function runDoctor(
           `${LOG_PREFIX} verbs exec the binary directly with .bkit/.env merged in.`,
       );
     } else {
-      const nonBlankCount = [...fileVars.values()].filter((v) => v.trim() !== "").length;
+      const nonBlankCount = [...fileVars.values()].filter(
+        (v) => v !== null && v.trim() !== "",
+      ).length;
       if (nonBlankCount > 0) {
         console.log(
           `${LOG_PREFIX} GUI-isolation: all .bkit/.env keys are present in this process env (OK)`,

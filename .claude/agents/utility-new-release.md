@@ -2,7 +2,7 @@
 name: utility-new-release
 description: Senior release engineer promoting a bkit version dev → main and publishing its npm tag.
 effort: medium
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools:
   - Read
   - mcp__serena__*

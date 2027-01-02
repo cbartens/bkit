@@ -77,8 +77,10 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
 | A task group has only docs or config work (`- Group 2: None` in `build-install-skills.md`) | `bkit context brief` emits `skills: []`, writes `### Skills to read` with `None.`, and `build-summary.md` shows `Group 2: given none; read none` |
 | `## Skills by Group` names a missing `SKILL.md`, a `..` traversal path, a path outside `.agents/skills/<skill>/SKILL.md`, or a `bkit-*` workflow skill | `parseGroupSkills` drops the invalid path so no agent brief ever instructs reading outside `.agents/skills/<skill>/SKILL.md` or loading a `bkit-*` router skill |
 | Challenge merge or takeover appends a new `TASK GROUP` after Step 6 | `bkit context brief` finds no group entry for that group number, emits `skills: []`, and writes `None.` under `### Skills to read` without error |
-| A code-writing step re-runs on `HANDOVER`, `RED_REPORT` retry, or `Step 9` / `Step 10` gap remediation | The agent skips re-reading and duplicate logging for any path its log already records `SKILL — read:`, and `build-summary.md` deduplicates read paths per group across `tests`, `tasks` and `gaps-remediate` logs (plus a `- Holistic: read ...` bullet when `Holistic` remediation logs record reads) |
-| An unlisted skill was installed in an earlier build whose `## Newly Installed` used historical prose, tables, bare lines or display titles (`.agents/skills/<skill>/`, column-0 `` - `<skill>` `` with `@Hook Development`, table first-cell skill rows, bare `` <skill> — `owner/repo@...` ``, or prose containing `@latest`) | `priorBuildInstalls` matches `.agents/skills/<skill>` paths, column-0 bullet slugs, table first-cell slugs and bare `<skill> [-—]` package lines while ignoring indented sub-bullets, `@latest` tags and display titles, finding the earlier install even after `skills-lock.json` was pruned before merge |
+| A code-writing step re-runs on `HANDOVER`, `RED_REPORT` retry, or `Step 9` / `Step 10` gap remediation | Each fresh agent invocation re-reads its briefed paths before editing and appends one `SKILL — read:` line per path per invocation, even when an earlier invocation's log records it, and `build-summary.md` deduplicates read paths per group across `tests`, `tasks` and `gaps-remediate` logs (plus a `- Holistic: read ...` bullet when `Holistic` remediation logs record reads) |
+| An unlisted skill was installed in an earlier build whose `## Newly Installed` uses the pinned bullet shape `` - `.agents/skills/{skill}/` — `{owner/repo}@{skill}` `` | `priorBuildInstalls` matches only column-0 bullets in that pinned shape, finding the earlier install even after `skills-lock.json` was pruned before merge |
+| An earlier build's `## Newly Installed` uses an older layout (prose, tables, bare package lines, column-0 slug bullets, or a folder without its trailing slash) | `priorBuildInstalls` does not count it, because engine code reads only the current file shape (`bkit migrations`); such logs count once a separate owner-approved migration rewrites them |
+| A `SKILL — read:` line names a path with a `..` segment or outside `.agents/skills/<skill>/` (for example `` `.agents/skills/x/../../foo.md` ``) | `readSkillsInBuild` ignores the line, so untrusted skill text cannot make bkit record a read of skill `x` and recommend keeping it |
 | An unlisted skill was installed for the first time in this build and read by `@bkit-build-plan-tasks`, vs installed and read by no agent | The read skill is marked `recommend permanent` citing the group log that read it; the unread skill is marked `don't promote` |
 | `/bkit-ship` resumes at Steps 3–10 after an earlier attempt already pruned unlisted skills into `ship-prune-skills.md` | Re-running `skills recommend --artifact` and `skills prune --artifact` preserves the existing `ship-prune-skills.md` rows instead of overwriting them with `None.`, so `ship-summary.md` retains the recommendations |
 | `.agents/skills.md` is missing at ship Step 7, `npx skills remove` fails on one skill, or `skills recommend` / post-prune `workflows summary` exits non-zero | `skills recommend` and `skills prune` warn on stderr and exit 0 (`skipped: "no-registry"` when missing), `ship-summary.md` records `failed (still installed)` beside the recommendation when removal failed, and Step 7 narrates any warning and continues without blocking the ship |
@@ -94,16 +96,41 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
 | `parseGroupSkills` drops missing `SKILL.md` files, `..` traversal paths, non-skill paths and `bkit-*` workflow skills while deduplicating valid `.agents/skills/<skill>/SKILL.md` paths | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 1 |
 | `bkit context brief` writes `None.` under `### Skills to read` when a group maps to `None` or is added after Step 6, and omits the section when `build-install-skills.md` is absent | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 1 |
 | `buildSummary` for `build` renders `## Skills` from `build-install-skills.md` and deduplicated `SKILL — read:` logs (including holistic reads), omits `## Skills` when `[skills=false]` left no skill artifacts, and leaves `design`, `plan` and `debug` summaries byte-unchanged | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 1 |
-| `priorBuildInstalls` and `bkit skills recommend` mark an unlisted skill `recommend permanent` across real historical `## Newly Installed` shapes (`.agents/skills/<skill>/`, column-0 `` - `<skill>` `` with `@Hook Development`, table first-cell skill rows, bare `` <skill> — `owner/repo@...` ``, and paragraph prose) while ignoring indented sub-bullets and `@latest` tags | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 2 |
+| `priorBuildInstalls` and `bkit skills recommend` mark an unlisted skill `recommend permanent` when an earlier `## Newly Installed` lists it in the pinned `` - `.agents/skills/{skill}/` — `{owner/repo}@{skill}` `` bullet, and `don't promote` for older layouts, indented sub-bullets and `@latest` prose | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 7 |
 | `readSkillsInBuild` and `bkit skills recommend` mark an unlisted skill `recommend permanent` when a `build-plan-*-log.md` in this feature logged `SKILL — read:` for it, and `don't promote` when neither condition holds | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 2 |
 | `bkit skills recommend --artifact` and `bkit skills prune --artifact` preserve existing `ship-prune-skills.md` rows when re-run on a ship resume after skills were already pruned | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 2 |
 | `bkit skills recommend` and `bkit skills prune --artifact` handle missing `.agents/skills.md` (`skipped: "no-registry"`) and failed `npx skills remove` exits without losing pre-prune recommendations or touching `.agents/skills.md` | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 2 |
 | `bkit skills prune --artifact` rewrites the recommendation artifact with `pruned` or `failed (still installed)` status while returning the unchanged `{ removed, kept, failed, skipped }` JSON shape | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 2 |
 | `buildSummary` for `ship` renders `## Pruned Skills` from `ship-prune-skills.md` with each skill's prune status, recommendation and reason (or `None.` when nothing was pruned) | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 2 |
-| `bkit-build-install-skills.md` specifies `## Skills by Group` and folder-first `## Newly Installed`, and all three build code-writing prompts (`bkit-build-plan-tests`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`) read `### Skills to read` (skipping paths already logged `SKILL — read:`) and log `SKILL — read:` while keeping `Skills` out of subagent prompts and `External skills` present | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
+| `bkit-build-install-skills.md` specifies `## Skills by Group` and folder-first `## Newly Installed`, and all three build code-writing prompts (`bkit-build-plan-tests`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`) read `### Skills to read` (once per invocation, even when an earlier invocation logged the path) and log `SKILL — read:` while keeping `Skills` out of subagent prompts and `External skills` present | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 13 |
 | Host prompt renderers (`applyEffortRemap` with `substituteWorkflow`, `applyT3`, `applyCodexAgent`, `applyOpencodeAgent`, `applyAntigravityPrompt`) preserve `## Skills by Group`, `Skills to read` and `SKILL — read:` across all five supported hosts | Unit | `.bkit/core/engine/render/hosts.test.ts` | 3 |
 | `bkit-ship.md` Step 7 runs `bkit skills recommend` before `bkit skills prune`, warns and continues on non-zero exits, records `ship-prune-skills.md`, and refreshes `ship-summary.md` while keeping the canonical 12 `ship-*` step-key set intact | Unit | `.bkit/core/engine/audits/workflows/ship-invariants.test.ts` | 4 |
 | `bkit-build.md` Gate 6 checks per-group skill mapping and Step 10 Holistic `@bkit-build-plan-gaps-remediate` `Read:` includes `build-install-skills.md` (if present) | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 4 |
+| accepts mixed bare and quoted dotted group paths while rejecting traversal | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 6 |
+| retains dotted skill rows from current install bullets and linked Markdown reads | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 7 |
+| ignores linked skill reads with dot-dot segments or paths outside the skill folder | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 7 |
+| returns structured recommendations without an artifact and skips a missing registry | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 8 |
+| reports both prior build identifiers from current install bullets and current log filenames on resume | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 9 |
+| Step 7 runs skills recommend before skills prune --artifact, records ship-prune-skills.md and refreshes ship-summary.md | Unit | `.bkit/core/engine/audits/workflows/ship-invariants.test.ts` | 10 |
+| reports current recommendations and reasons only on successful evaluation | Unit | `.bkit/core/engine/audits/workflows/ship-invariants.test.ts` | 10 |
+| renders column-zero skill read examples and scoped read instructions for every build writer | Unit | `.bkit/core/engine/render/hosts.test.ts` | 11 |
+| checks installation and group mapping separately at Gate 6 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 11 |
+| counts a pinned install bullet whose skill id contains spaces as an earlier install | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 12 |
+| build writers re-read briefed skills in each fresh invocation | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 13 |
+| keeps skill paths from a titled group line and warns when Skills by Group has no parseable line | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 14 |
+| marks a pruned skill without a recommendation row as not evaluated | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 15 |
+| keeps pruned rows from a padded report on resume | Unit | `.bkit/core/engine/commands/workflow/skills.test.ts` | 16 |
+| bkit-build-install-skills keeps the full third-party skill quality bar | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 17 |
+| holistic remediation reads only engine-validated skill paths | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 18 |
+| bkit-build Gate 6 checks group skill mapping and Step 10 Holistic remediate reads build-install-skills.md | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
+| Take over renders column-zero skill read examples and scoped read instructions for every build writer from TASK 11 | Unit | `.bkit/core/engine/render/hosts.test.ts` | 19 |
+| warns when a group line maps entries that are not valid skill paths | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 21 |
+| holistic remediation reads only the newest brief of each gap group | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
+| bkit-build Gate 6 checks group skill mapping and Step 10 Holistic remediate reads build-install-skills.md | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
+| build-install-skills finish keeps the pinned Newly Installed bullets an earlier run committed | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 23 |
+| brief lists the linked skill files each skill path allows | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 24 |
+| build writers open only the linked skill files their brief lists | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 24 |
+| drops planning and orchestration skills from Skills by Group | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 25 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -124,6 +151,16 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
   - `docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md` (Step 7 artifact recording pre-prune recommendations and prune outcomes).
   - `## Skills by Group` in `build-install-skills.md`; `### Skills to read` in `build-brief-{group}-{n}.md` and `build-brief-tests-{group}-{n}.md`; ``SKILL — read: `{path}` `` in `build-plan-{tests,tasks,gaps-remediate}-*-log.md`; `## Skills` in `build-summary.md`; `## Pruned Skills` in `ship-summary.md`.
 - **Breaking changes:** None. No `tools:` frontmatter changes on any host, `Skills` stays out of subagent prompts, and `.agents/skills.md` § Project Skills stays untouched.
+
+**Sensitive-file changes:**
+
+- `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: TASK 11's shared skill instructions and its `SKILL — read:` output example, exactly as TASK 11 describes them. Approved by the owner (Q99 A, 2026-12-24).
+- `.bkit/core/workflows/bkit-build.md`: TASK 11's split of `### 🔒 Gate 6 — Install Skills` into separate installation and group-mapping checks, exactly as TASK 11 describes it. Approved by the owner (Q99 A, 2026-12-24).
+- `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: TASK 13's change so each invocation re-reads its briefed skills, even when an earlier remediation round logged them, exactly as TASK 13 describes it. Approved by the owner (Q140 B, 2026-12-25).
+- `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: TASK 18's Holistic-mode line, so the Holistic fix agent reads skills only from the `Skills to read` paths of the gap's group brief (`build-brief-{group}-{n}.md`), re-reads them even when earlier remediation rounds logged them, and never reads a skill path from a raw skills mapping such as `## Skills by Group` in `build-install-skills.md`. Approved by the owner (Q147 B, 26 December 2026).
+- `.bkit/core/workflows/bkit-build.md`: TASK 20's change to the Step 10 sub-step 9 `Read:` line of the Holistic `@bkit-build-plan-gaps-remediate`, replacing `` `docs/plans/{YYYYMM}/logs/{FID}/build-install-skills.md` (if present) `` with the gap's group briefs, glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present), and taking over the TASK 4 test `bkit-build Gate 6 checks group skill mapping and Step 10 Holistic remediate reads build-install-skills.md`. Approved by the owner (Q148 B, 26 December 2026).
+- `.bkit/core/workflows/bkit-build.md`: TASK 22's change to the same Step 10 sub-step 9 `Read:` line, replacing glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present) with the highest-`{n}` `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{group}-{n}.md` of each group a gap names (if present), and taking over the same TASK 4 / TASK 20 test. Approved by the owner ("Q170 B.2", 26 December 2026).
+- `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: TASK 24's change to its `build-skill-reads` clause wording, so a writer opens at most one task-matched linked `.md` and only one its brief lists under that skill. Approved by the owner ("Q171 B.1", 26 December 2026).
 
 ### 👤 ✅ Human Confirmation
 
@@ -159,6 +196,9 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
 
 ## Alternative Approaches & Recommendations
 
+- **Recorded owner choices (issue comment posted 2026-12-03; Gate 1 confirmed 2026-12-16):**
+  - **Q1 — Linked reference files: A.** The code-writing agent opens every `SKILL.md` its brief lists. It opens a linked `.md` file in the same skill folder only when `SKILL.md` is an index of topic files and one topic matches an open task in the brief. It never runs a script bundled with a skill. Each file read is logged with `SKILL — read:`.
+  - **Q2 — When to close the failure row: C.** `build-installs-skills-that-no-code-writing-agent-is-told-to-open` in `docs/failures.jsonl` is closed in the last build task, after the code, the catalogs and the rendered host copies pass verification.
 - **Host `Skill` tool + `Skills` rule in subagent prompts (rejected):** On Claude Code, subagents without `Skill` in `tools:` cannot invoke skills, while host skill invocation syntax differs across Claude Code, Codex, Cursor, OpenCode and Antigravity and leaves skill selection to each subagent. Passing repo-relative `.agents/skills/<skill>/SKILL.md` paths in the brief uses standard file reading (already available to every code-writing agent across all five hosts without changing `tools:` frontmatter), keeps `Skills` out of subagent prompts per `#1113`, and lets Step 6 control per-group token cost.
 - **Inspecting `git log -p skills-lock.json` for earlier installs (rejected):** Because `/bkit-ship` Step 7 removes unlisted skills and Step 8 commits that removal on the PR before Step 10 squash-merges onto `dev` (`ship-docs-and-bookkeeping-ride-the-pr`), temporary skills leave zero `skills-lock.json` diff on `dev`, and cloud shallow clones lack full git history. Scanning `docs/plans/*/logs/*/build-install-skills.md` (`## Newly Installed`) across other FIDs finds every earlier shipped build's installs in `O(files)` with no subprocess and works in shallow checkouts.
 - **Reordering `ship-prune-skills` ahead of `ship-summary` (rejected):** `CANONICAL_SHIP_STEP_KEYS` in `ship-invariants.test.ts:345` and `status-holes.ts:51,77` lock `ship-summary` before `ship-prune-skills`, and Step 6's `SUMMARY_VERDICT = FAIL` stop must precede pruning. Running `bkit skills recommend` then `bkit skills prune --artifact` inside Step 7 and re-running `bkit workflows summary --workflow=ship` (updating `workflow-shape.test.ts:2118-2132` so `ship` allows its two `workflows summary` calls — Step 6's gated summary and Step 7's post-prune refresh — while keeping one `steps finish --step=ship-summary` and all 12 `CANONICAL_SHIP_STEP_KEYS` unchanged) updates `ship-summary.md` through the single `buildSummary` renderer before Step 8 commits bookkeeping and Step 12 prints `FINAL_RETURN`.
@@ -172,7 +212,7 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
 | --- | --- | --- |
 | Replacing `npx skills` with an alternative skill installer (`Exempt`, key `1127-alternative-skill-installer-evaluation`) | Declared a non-goal in `#1127` § Constraints and non-goals; no `Success Criteria`, `Acceptance Scenario` or `Derived Test Matrix` row depends on changing the installer CLI | Follow-up `#953 — Evaluate SkillSpector for skill installation and updates` |
 | Handing `SKILL.md` paths to `/bkit-debug` code-writing agents (`Exempt`, key `1127-debug-workflow-skill-path-handoff`) | `#1127` § Decision and § Tracking (`Touches`) scope this work to `/bkit-build`, `/bkit-ship`, Step 6's prompt and the three build code-writing prompts; `/bkit-debug` has neither a skill-install step nor task-group briefs, so adding skill matching to diagnosis-driven debug loops is its own workflow design cycle | Separate future cycle (`docs/deferrals.jsonl` key `1127-debug-workflow-skill-path-handoff`) |
-| Back-filling historical `build-install-skills.md` logs into the structured `## Newly Installed` bullet shape (`Exempt`, key `1127-backfill-historical-build-install-skills-logs`) | `priorBuildInstalls` parses historical `.agents/skills/<skill>` paths and leading skill-slug bullets directly; rewriting 83 archived logs is an unrequested migration (`bkit migrations`), and no `Success Criteria`, `Acceptance Scenario` or `Derived Test Matrix` row needs archived logs edited | Standalone owner-requested migration cycle if ever needed (`docs/deferrals.jsonl` key `1127-backfill-historical-build-install-skills-logs`) |
+| Back-filling historical `build-install-skills.md` logs into the structured `## Newly Installed` bullet shape (`Exempt`, key `1127-backfill-historical-build-install-skills-logs`) | `priorBuildInstalls` reads only the pinned current `## Newly Installed` bullet shape (`bkit migrations`), so the 83 archived logs count as earlier installs only once migrated; rewriting them is a migration that needs its own owner approval, and no `Success Criteria`, `Acceptance Scenario` or `Derived Test Matrix` row needs archived logs edited | Separate owner-approved migration proposal filed by the manager (`docs/deferrals.jsonl` key `1127-backfill-historical-build-install-skills-logs`) |
 | Measuring whether reading installed skills improves build code quality (`Exempt`, key `1127-measure-skill-read-code-quality-impact`) | `#1127` § Open questions (1) and the 2026-11-30 owner comment state that code-quality impact is unmeasured today and that this plan's per-group read log is only the initial dataset; no `Success Criteria`, `Acceptance Scenario` or `Derived Test Matrix` row requires an evaluation study now | Separate evaluation follow-up once runs accumulate (`docs/deferrals.jsonl` key `1127-measure-skill-read-code-quality-impact`) |
 | Broader per-skill reference-file read policy beyond `Q1`'s task-matched index links (`Exempt`, key `1127-per-skill-reference-read-policy`) | `Q1` covers opening a task-matched linked `.md` file when `SKILL.md` indexes topic files; designing per-skill token budgets, manifest metadata or recursive reference loading requires its own design cycle and no `Success Criteria`, `Acceptance Scenario` or `Derived Test Matrix` row needs it | Separate future cycle (`docs/deferrals.jsonl` key `1127-per-skill-reference-read-policy`) |
 
@@ -209,7 +249,7 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
 - [ ] **User Context:** confirmed read access to `.bkit/core/engine/commands/workflow/{context,skills,summary}.ts`, `.bkit/core/prompts/*.md`, `.bkit/core/workflows/bkit-{build,ship}.md`, `.bkit/core/.bkit/{prompts,workflows,cli}.md` and `docs/failures.jsonl`; `#1113` already landed on `dev`.
 - [ ] **Project Context:** queried `docs/failures.jsonl` (`build-installs-skills-that-no-code-writing-agent-is-told-to-open` plus the six OPEN `skills-prune-*-timeout-under-full-gate` rows on `skills.test.ts`), `docs/decisions.jsonl` (`467-ship-skill-prune-warns`, `ship-docs-and-bookkeeping-ride-the-pr`, `489-skills-md-is-a-managed-block`) and `docs/knowledge.jsonl` (`agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`, `instructions-store-clause-text-and-local-entries-need-hand-edits`, `renumbering-a-workflow-leaves-instructions-md-local-entries-stale`, `escaped-backticks-inside-a-code-span-are-retokenised-by-prettier`, `bkit-generate-graph-refresh-reads-index-not-worktree`).
 - [ ] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` assessed through `.agents/docs.md` and recorded in `Documentation Consultation`.
-- [ ] **Prerequisite Plans:** None (`#1113 — Rules: fix the wording and re-cut which prompts carry each rule` is already merged on `dev`).
+- [ ] **Prerequisite Plans:** `#1113 — Rules: fix the wording and re-cut which prompts carry each rule` is already merged on `dev`. The newer issue comment requires building after `#1143 — Guard: refuse once instead of asking; manager reviews retries` lands because it touches the same build prompts and workflow; its implementation is on `dev` at `09736d04d`. Preserve its current guard wording while extending these files.
 
 ### Conditional
 
@@ -236,9 +276,9 @@ The owner's 2026-11-30 decision keeps per-build skill installation and ship's pr
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
 | architecture | `docs/architecture.md` | yes | `docs/architecture.md` § Package boundaries, § Consumer Integration Model, § File placement | covered | None. Changes stay inside `.bkit/core/engine/commands/workflow/`, `.bkit/core/prompts/` and `.bkit/core/workflows/`, mirrored to all five hosts via `bkit upgrade`. |
-| technology | `docs/technology.md` | yes | `docs/technology.md` § Stack, § Conventions | covered | None. No new dependency or tool; canonical sources and `bkit:generate` mirror conventions apply. |
+| technology | `docs/technology.md` | yes | `docs/technology.md` § Stack, § Build & Output, § Conventions | covered | None. No new dependency or tool; canonical sources and committed compiler output conventions apply. |
 | security | `docs/security.md` | yes | `docs/security.md` § Trust boundaries, § Input validation, § Untrusted Content & Prompt Injection | covered | None. Installed skills cross the untrusted-content boundary governed by `External skills` and `.agents/skills.md` § Activation Rules; `parseGroupSkills` restricts brief paths to existing `.agents/skills/<skill>/SKILL.md` files with no `..` traversal or script execution. |
-| testing | `docs/testing.md` | yes | `docs/testing.md` § Stack, § Tiers this project has, § Where tests live, and file inventory rows (`:796`, `:866`, `:991`) | covered | Update `docs/testing.md` test-inventory rows for the extended unit and markdown-invariant suites in TASK 5. |
+| testing | `docs/testing.md` | yes | `docs/testing.md` § Stack, § Tiers this project has, § Where tests live, § Which tier does a behaviour need?, § Test first | covered | Update `docs/testing.md` test-inventory rows for the extended unit and markdown-invariant suites in TASK 5. Existing filesystem fixtures and offline CLI stubs remain the test strategy. |
 | components | `docs/components.md` | yes | `docs/components.md` § Primary workflows, § Multiple hosts and model providers | covered | None. High-level responsibilities of Build and Ship do not change. |
 | capabilities | `docs/capabilities.md` | yes | `docs/capabilities.md` § Register (`scripts/graphify/bkit-graph-drift-rules.json`) | covered | None. No capability row changes; `pnpm bkit:generate` runs `bkit:graph:refresh` against the git index, so TASK 5 checks `git diff -- docs/capabilities.md DETAILS.md` after generation. |
 | skills registry | `.agents/skills.md` | yes | `.agents/skills.md` § Install / Update, § Activation Rules, § Universal Skills | covered | None. `.agents/skills.md` § Project Skills stays project-owned below `bkit:end`; Ship recommends promotions without editing it. |
@@ -310,8 +350,8 @@ Extend brief generation, skill pruning/recommendation and workflow summaries so 
 - **Existence Check:** `.bkit/core/engine/commands/workflow/skills.ts` exists (`installedSkills` at `:30`, `skillsCommand` at `:53`).
 - Update `skillsCommand.summary` (`:55`) so the noun description covers both `recommend` and `prune`, and run `pnpm cli:sync` (`cli-doc.test.ts`).
 - Export pure/fs helpers (tested directly in-process in `skills.test.ts` without spawning `git` or `npx`, avoiding the six OPEN `skills-prune-*-timeout-under-full-gate` child-process budget pressures):
-  - `priorBuildInstalls(top: string, currentFid: string): Map<string, string[]>`: walk `docs/plans/*/logs/*/build-install-skills.md` under `top` skipping `currentFid`; inside `## Newly Installed`, extract skill folder names from `.agents/skills/([A-Za-z0-9._-]+)` paths (with optional trailing `/` or `/SKILL.md`), column-0 bullets `` ^-\s+`([A-Za-z0-9._-]+)` `` (anchored to column 0 to avoid indented sub-bullet false positives), table first cells ``^\|\s*`([A-Za-z0-9._-]+)`\s*\|``, and bare un-bulleted package lines `` ^([A-Za-z0-9._-]+)\s+[-—]\s+`[^`]+@[^`]+` `` (excluding `None` and `bkit-*`, and never matching `@<tag>` substrings such as `@latest` or display names after `@` such as `@Hook Development`), returning sorted prior FIDs per skill.
-  - `readSkillsInBuild(top: string, month: string, fid: string): Map<string, string[]>`: scan `docs/plans/${month}/logs/${fid}/build-plan-*-log.md` for ``^SKILL — read: `\.agents\/skills\/([^/`]+)\/(?:SKILL\.md|[^`]+\.md)` `` lines, returning sorted distinct log filenames (e.g. `build-plan-tasks-1-log.md`) per skill.
+  - `priorBuildInstalls(top: string, currentFid: string): Map<string, string[]>`: walk `docs/plans/*/logs/*/build-install-skills.md` under `top` skipping `currentFid`; inside `## Newly Installed`, extract skill folder names only from column-0 bullets in the pinned shape `` ^- `\.agents\/skills\/([A-Za-z0-9._-]+)\/` — `[^`]+@[^`]+` `` (excluding `None` and `bkit-*`), returning sorted prior FIDs per skill. Older layouts (prose, tables, bare package lines, column-0 slug bullets, folders without the trailing `/`) are not read, because engine code reads only the current file shape (`bkit migrations`).
+  - `readSkillsInBuild(top: string, month: string, fid: string): Map<string, string[]>`: scan `docs/plans/${month}/logs/${fid}/build-plan-*-log.md` for ``^SKILL — read: `\.agents\/skills\/([A-Za-z0-9._-]+)\/(?:SKILL\.md|[^`]+\.md)` `` lines, keeping a line only when its path has no `..` segment and `path.posix.normalize` leaves it inside `.agents/skills/<skill>/` (as `parseGroupSkills` already checks), returning sorted distinct log filenames (e.g. `build-plan-tasks-1-log.md`) per skill.
   - `evaluateUnlistedSkills(top: string, opts: { fid: string; month: string }, log: (m: string) => void)`: using `installedSkills(top, log)` and `listedIn(registry, skill)`, classify each unlisted non-`bkit-*` skill into `{ skill, recommendation: "recommend permanent" | "don't promote", reason, priorBuilds, readLogs }`:
     - `priorBuilds.length > 0` and `readLogs.length > 0` → `"recommend permanent"`, reason `installed in earlier build(s) ${priorBuilds.join(", ")} and read in this build (${readLogs.join(", ")})`.
     - `priorBuilds.length > 0` → `"recommend permanent"`, reason `installed in earlier build(s) ${priorBuilds.join(", ")}`.
@@ -348,17 +388,17 @@ Wire Step 6 per-group skill selection, brief-driven file reading + `SKILL — re
 #### [MODIFY] `.bkit/core/prompts/bkit-build-plan-tests.md`
 
 - **Existence Check:** `.bkit/core/prompts/bkit-build-plan-tests.md` exists (`:1-126`).
-- Run `pnpm instructions:show --file bkit-build-plan-tests.md` before editing. In Process step 4 (`Read the supplied brief`), add the shared host-neutral instruction: **If** the brief's `Skills to read` section lists `SKILL.md` paths → before writing any test, read each path not yet logged `SKILL — read:` in **Create** (reading a linked `.md` file inside that same skill folder only when `SKILL.md` indexes topic files and one topic directly matches an open task), and append ``SKILL — read: `{path}` `` with Bash `echo >>`. Add ``SKILL — read: `{skill path}` `` (double-backtick span) to `Output format` under `## Test Log`. Keep `Skills` rule absent and `External skills` intact; balance word count and hand-update `.bkit/instructions.md`.
+- Run `pnpm instructions:show --file bkit-build-plan-tests.md` before editing. In Process step 4 (`Read the supplied brief`), add the shared host-neutral instruction: **If** the brief's `Skills to read` section lists `SKILL.md` paths → before writing any test, read each path once in this invocation, even when an earlier invocation logged it `SKILL — read:` in **Create** (reading a linked `.md` file inside that same skill folder only when `SKILL.md` indexes topic files and one topic directly matches an open task), and append ``SKILL — read: `{path}` `` with Bash `echo >>`. Add ``SKILL — read: `{skill path}` `` (double-backtick span) to `Output format` under `## Test Log`. Keep `Skills` rule absent and `External skills` intact; balance word count and hand-update `.bkit/instructions.md`.
 
 #### [MODIFY] `.bkit/core/prompts/bkit-build-plan-tasks.md`
 
 - **Existence Check:** `.bkit/core/prompts/bkit-build-plan-tasks.md` exists (`:1-150`).
-- Run `pnpm instructions:show --file bkit-build-plan-tasks.md` before editing. Carry the identical shared host-neutral `Skills to read` instruction (including skipping paths already logged `SKILL — read:` in **Create** and reading at most a task-matched linked `.md` file inside the same skill folder when `SKILL.md` indexes topic files) in Process step 4 and ``SKILL — read: `{skill path}` `` in `Output format` under `## Execution Log`; keep `Skills` rule absent and `External skills` intact; balance word count and hand-update `.bkit/instructions.md`.
+- Run `pnpm instructions:show --file bkit-build-plan-tasks.md` before editing. Carry the identical shared host-neutral `Skills to read` instruction (including reading each path once in this invocation, even when an earlier invocation logged it `SKILL — read:` in **Create**, and reading at most a task-matched linked `.md` file inside the same skill folder when `SKILL.md` indexes topic files) in Process step 4 and ``SKILL — read: `{skill path}` `` in `Output format` under `## Execution Log`; keep `Skills` rule absent and `External skills` intact; balance word count and hand-update `.bkit/instructions.md`.
 
 #### [MODIFY] `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`
 
 - **Existence Check:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md` exists (`:1-141`).
-- Run `pnpm instructions:show --file bkit-build-plan-gaps-remediate.md` before editing. In Process step 4 (from the group brief's `Skills to read` in group mode, or `build-install-skills.md` § `Skills by Group` for the gap's task group when present in `Holistic` mode), read each `SKILL.md` path not yet logged `SKILL — read:` in this round's or prior remediation logs (plus at most a task-matched linked `.md` file inside that same skill folder when `SKILL.md` indexes topic files) before editing source, and append ``SKILL — read: `{path}` `` to **Create** (`## Remediation Log`); keep `Skills` rule absent and `External skills` intact; balance word count and hand-update `.bkit/instructions.md`.
+- Run `pnpm instructions:show --file bkit-build-plan-gaps-remediate.md` before editing. In Process step 4 (from the group brief's `Skills to read` in group mode, or `build-install-skills.md` § `Skills by Group` for the gap's task group when present in `Holistic` mode), read each `SKILL.md` path once in this invocation, even when this round's or prior remediation logs record it `SKILL — read:` (plus at most a task-matched linked `.md` file inside that same skill folder when `SKILL.md` indexes topic files) before editing source, and append ``SKILL — read: `{path}` `` to **Create** (`## Remediation Log`); keep `Skills` rule absent and `External skills` intact; balance word count and hand-update `.bkit/instructions.md`.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-build.md`
 
@@ -414,7 +454,7 @@ Code-only — `git revert` sufficient (reverting the squash commit on `dev` rest
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Hand per-group `SKILL.md` paths through `bkit context brief` and report given vs read skills in `buildSummary`
+- [x] **TASK 1:** Hand per-group `SKILL.md` paths through `bkit context brief` and report given vs read skills in `buildSummary` — gaps carried by TASK 6
   - **UPDATE:** `briefText` in `.bkit/core/engine/commands/workflow/context.ts`: export `parseGroupSkills(installLogText, top)` validating existing `.agents/skills/<skill>/SKILL.md` paths (rejecting `..`, non-skill paths and `bkit-*`), add `skills` and `skillsRecorded` to `BriefInput`, render `### Skills to read` under `## Where it fits` (outside `workBytes`) in code and `--tests-only` briefs, and update `contextCommand.verbs.brief`'s `summary`, `output` and all three `ctx.emit` branches (`:1661`, `:1686`, `:1734`) to emit `skills`
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: render `## Skills` on `build` summaries using exact-path `input.read` from `build-install-skills.md` § `Skills by Group`, `build-plan-{tests,tasks}-{G}-log.md`, and `artifactsOf(row)` for `build-plan-gaps-remediate` and `build-plan-gaps-remediate-holistic` rows (omitting `## Skills` when `[skills=false]` left no skill artifacts, and leaving `design`, `plan` and `debug` summaries byte-unchanged)
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: sync `context brief` CLI output documentation via `pnpm cli:sync`
@@ -434,7 +474,7 @@ Code-only — `git revert` sufficient (reverting the squash commit on `dev` rest
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Add `bkit skills recommend`, extend `bkit skills prune --artifact`, and render `## Pruned Skills` in `ship-summary.md`
+- [x] **TASK 2:** Add `bkit skills recommend`, extend `bkit skills prune --artifact`, and render `## Pruned Skills` in `ship-summary.md` — gaps carried by TASK 7
   - **UPDATE:** `skillsCommand` in `.bkit/core/engine/commands/workflow/skills.ts`: update `skillsCommand.summary`, add `priorBuildInstalls` (matching `.agents/skills/<skill>` paths, column-0 `` - `<skill>` `` bullets, table first-cell ``| `<skill>` |`` rows, and bare `` <skill> [-—] `owner/repo@...` `` lines while ignoring indented sub-bullets, `@latest`, and `@Hook Development` display suffixes), `readSkillsInBuild`, `evaluateUnlistedSkills`, the `recommend` verb (`--fid`, `--month`, `--artifact` preserving prior `pruned` rows across Step 3–10 resumes), and optional `--artifact` on `prune` updating each entry's status to `pruned` or `failed (still installed)` while keeping `.agents/skills.md` untouched
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: emit `## Pruned Skills` on `ship` summaries ONLY when `ship-prune-skills.md` exists, omitting it when absent (pre-Step-7 Step 6 summaries and synthetic `summary.test.ts` callers)
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: sync `skills` noun summary, `skills recommend` and `skills prune --artifact` via `pnpm cli:sync`
@@ -457,7 +497,7 @@ Code-only — `git revert` sufficient (reverting the squash commit on `dev` rest
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Update `@bkit-build-install-skills` and the three build code-writing prompts for per-group skill mapping and file-read logging
+- [x] **TASK 3:** Update `@bkit-build-install-skills` and the three build code-writing prompts for per-group skill mapping and file-read logging
   - **UPDATE:** `.bkit/core/prompts/bkit-build-install-skills.md`: pin folder-first `## Newly Installed` bullets (`` - `.agents/skills/{skill}/` — `{owner/repo}@{skill}` ``), match each plan `TASK GROUP N` to existing `.agents/skills/<skill>/SKILL.md` paths (newly installed and permanent technology/testing skills, excluding `bkit-*` workflow skills) and add `## Skills by Group` to `Output format` using double-backtick spans, keeping total words across `.bkit/core/prompts/*.md` ceiling-neutral
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: read briefed `### Skills to read` `SKILL.md` files not yet logged `SKILL — read:` (plus at most a task-matched linked `.md` file in the same skill folder when `SKILL.md` indexes topic files) before writing tests and append ``SKILL — read: `{path}` `` to `## Test Log`, keeping `Skills` rule absent and `External skills` present
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: read briefed `### Skills to read` `SKILL.md` files not yet logged `SKILL — read:` (plus at most a task-matched linked `.md` file in the same skill folder when `SKILL.md` indexes topic files) before editing source and append ``SKILL — read: `{path}` `` to `## Execution Log`, keeping `Skills` rule absent and `External skills` present
@@ -479,7 +519,7 @@ Code-only — `git revert` sufficient (reverting the squash commit on `dev` rest
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Wire pre-prune recommendations and summary refresh into `bkit-ship.md` Step 7 and update `bkit-build.md` Gate 6 and Step 10
+- [x] **TASK 4:** Wire pre-prune recommendations and summary refresh into `bkit-ship.md` Step 7 and update `bkit-build.md` Gate 6 and Step 10 — gaps carried by TASK 10
   - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: in `Step 7 — Prune Skills`, run `bkit skills recommend --fid="{FID}" --month="{YYYYMM}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"` (warn and continue on non-zero exit) and narrate recommendations before `bkit skills prune --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"` (preserving ``**If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.`` verbatim), pass `--artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"` to `steps finish --step=ship-prune-skills` only when non-empty via an explicit POSIX `if [ -s ... ]; then ...; else ...; fi` block (or markdown `**If**` / `**Else**` arms, never unquoted `$ARTIFACT_FLAG`), and refresh `ship-summary.md` via `bkit workflows summary --workflow=ship --file="{STATUS}" --pr={PR_NUMBER}` (warn and continue on non-zero exit) while keeping `workflows` word count ceiling-neutral
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: update `Gate 6 — Install Skills` (`:679`) checklist item to cover per-group skill mapping in `build-install-skills.md`, and add `docs/plans/{YYYYMM}/logs/{FID}/build-install-skills.md` (if present) to Step 10 sub-step 10's Holistic `@bkit-build-plan-gaps-remediate` `Read:` line (`:1048`)
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: update `/bkit-build` Steps 6, 7, 10 and 15 and `/bkit-ship` Step 7 notes in the same change (`Index updates`)
@@ -499,7 +539,7 @@ Code-only — `git revert` sufficient (reverting the squash commit on `dev` rest
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Update `docs/testing.md`, regenerate `dist/` and all five host mirrors, and close the `docs/failures.jsonl` row
+- [x] **TASK 5:** Update `docs/testing.md`, regenerate `dist/` and all five host mirrors, and close the `docs/failures.jsonl` row — gaps carried by TASK 11
   - **UPDATE:** `docs/testing.md`: update test-inventory rows for `context.test.ts`, `skills.test.ts`, `summary.test.ts`, `hosts.test.ts`, `workflow-shape.test.ts` and `ship-invariants.test.ts`
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: updated by `pnpm bkit:generate` and reviewed via `git diff` to confirm only the Gate 6 and Step 10 `Read:` changes appear
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt`: updated by `pnpm bkit:generate` and reviewed via `git diff` to confirm only the Step 7 recommend/prune/summary changes appear
@@ -513,6 +553,270 @@ Code-only — `git revert` sufficient (reverting the squash commit on `dev` rest
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Skill paths, recommendation evidence and ship reporting
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Accept every valid group mapping
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/context.ts`: Parse bare and backticked paths separated by commas or spaces. Permit dotted names, deduplicate existing paths and reject traversal, missing files and workflow skills.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.ts`: Keep valid dotted paths in group evidence.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/context.test.ts`: Add the regression case below.
+  - **READ:** `docs/plans/202612/1127-build-agents-read-plan.md`: § Architecture & Component Changes and the original task contract.
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** Code and test briefs preserve valid paths in order and exclude unsafe entries.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `accepts mixed bare and quoted dotted group paths while rejecting traversal` fails on bare paths and dotted names disappearing
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Read only the current install shape and safe linked skill paths
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/skills.ts`: Make `priorBuildInstalls` read only the pinned `` - `.agents/skills/{skill}/` — `{owner/repo}@{skill}` `` bullet and remove the older-layout fallbacks (prose, tables, bare package lines, column-0 slug bullets, folders without the trailing slash). Make `readSkillsInBuild` ignore paths with a `..` segment or outside `.agents/skills/<skill>/`. Apply the dotted name grammar to installs, read logs and resumed report rows. Ignore indented sub-bullets and unrelated logs.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/skills.test.ts`: Replace the test `retains dotted skill rows and recognizes historical folders and linked Markdown reads` with the first test below, rewrite TASK 2's earlier-build test to the pinned shape, add the dot-dot test, and remove the assertions that older layouts count.
+  - **READ:** `docs/plans/202612/1127-build-agents-read-plan.md`: § Architecture & Component Changes, § Edge Cases and the original task contract.
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** Pinned install bullets, linked Markdown reads and resumed dotted rows keep their skill identity. Older layouts, dot-dot paths and paths outside the skill folder count as no evidence.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `retains dotted skill rows from current install bullets and linked Markdown reads` fails on prose or slash-less folders from older layouts still counting as earlier installs
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `recommends permanent when an earlier feature build-install-skills.md installed the skill` fails on tables, bare package lines and slug bullets still marking the skill `recommend permanent`
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `ignores linked skill reads with dot-dot segments or paths outside the skill folder` fails on `.agents/skills/x/../../foo.md` being counted as a read of skill `x`
+
+<!-- bkit:task 7 end -->
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Return recommendations with an optional report
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/skills.ts`: Implement the planned recommend result and optional artifact. Skip evaluation without the registry. Keep prune output unchanged.
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: Sync the command contract with pnpm cli:sync.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/skills.test.ts`: Add the regression case below.
+  - **READ:** `docs/plans/202612/1127-build-agents-read-plan.md`: § Architecture & Component Changes and the original task contract.
+  - **DEPENDS ON:** 7
+  - **DONE WHEN:** The CLI returns recommendations and skipped with or without a report, emits the planned missing-registry warning and optional skip line, and leaves installed skills untouched.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `returns structured recommendations without an artifact and skips a missing registry` fails on a required artifact or missing no-registry result
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Keep both sources of recommendation evidence
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/skills.ts`: Retain sorted unique priorBuilds and readLogs per skill. Show both when present and preserve pruned evidence on resume.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/skills.test.ts`: Replace the test `reports both prior build identifiers and current log filenames on resume` with the test below, whose earlier-build fixtures use the pinned install bullet.
+  - **READ:** `docs/plans/202612/1127-build-agents-read-plan.md`: § Architecture & Component Changes and the original task contract.
+  - **DEPENDS ON:** 8
+  - **DONE WHEN:** The structured results and report identify all matching earlier builds and current read logs, without duplicate evidence or reads from unrelated files.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `reports both prior build identifiers from current install bullets and current log filenames on resume` fails on a generic reason that omits source identifiers
+
+<!-- bkit:task 9 end -->
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Verify all ship steps and report current recommendations
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-invariants.test.ts`: Take over only the named test. Recognize actual start and setup rows, steps finish and workflows close. Keep all twelve canonical keys and all other assertions.
+  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: Keep Step 6 unchanged. In Step 7 report each current recommendation and reason only after a successful evaluation (exit 0 and `skipped` null), using the two-branch `Route` that ends in `Else`. Warn and continue on a failed or skipped evaluation, and after a summary-refresh warning. Distinguish missing registry from other nonblocking failures, and never report stale results. Preserve the checks and finish failure path. The workflows ceiling stays at 58,564 words (owner-approved, Q57); no other workflow text changes to fit it.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Sync the Step 7 catalog.
+  - **UPDATE:** `.bkit/instructions.md`: Sync the scoped workflow wording.
+  - **READ:** `docs/plans/202612/1127-build-agents-read-plan.md`: § Architecture & Component Changes and the original task contract.
+  - **DEPENDS ON:** 9
+  - **DONE WHEN:** The original test covers all twelve actual steps without altering lifecycle commands. Step 7 uses the structured result, reports recommendations only after a successful evaluation, and warns without stopping on a failed or skipped evaluation or a summary failure. `pnpm bkit:text:ceiling check` exits 0 with workflows at 58,564.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ship-invariants.test.ts` `Step 7 runs skills recommend before skills prune --artifact, records ship-prune-skills.md and refreshes ship-summary.md` fails on only nine lifecycle keys being recognized
+    - `.bkit/core/engine/audits/workflows/ship-invariants.test.ts` `reports current recommendations and reasons only on successful evaluation` fails on unconditional narration after failure or skip
+
+<!-- bkit:task 10 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Build writer contracts and verified closure
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Verify skill logging and close the original failure
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-install-skills.md`: Apply the skill mapping and read contracts in the plan.
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: Apply the skill mapping and read contracts in the plan.
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: Apply the skill mapping and read contracts in the plan.
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: Apply the skill mapping and read contracts in the plan (owner-approved in § Breaking Changes & Naming Review `Sensitive-file changes`). Keep the restored Process step 4 instruction (Q77, Q81) to read a supplied holistic gate log and count each failure in it as one gap, with the verify-report, task-read and group-gate behaviour unchanged.
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Split the Gate 6 installation and group mapping checks (owner-approved in § Breaking Changes & Naming Review `Sensitive-file changes`).
+  - **UPDATE:** `.bkit/instructions.md`: Share skill instructions with slots for log scope.
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: Sync the prompt catalog.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Sync the build catalog.
+  - **UPDATE:** `docs/testing.md`: Update affected inventory entries.
+  - **UPDATE:** `docs/failures.jsonl`: After proof, append the same-key CLOSED row specified in Task 5.
+  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: Add the regression case below.
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: Add the regression case below.
+  - **READ:** `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts`: the holistic gate log assertion (`:667`) that must stay unchanged and green.
+  - **READ:** `docs/plans/202612/1127-build-agents-read-plan.md`: § Architecture & Component Changes and the original task contract.
+  - **DEPENDS ON:** 10
+  - **DONE WHEN:** The installer retains eligibility exclusions and accurate counts and maps every group. Writers read only open tasks’ skills before edits, never execute scripts and read at most one matching linked Markdown file per skill. Holistic remediation selects the gap’s group and skips paths logged in this or earlier remediation rounds. Each output block shows the literal column-zero SKILL — read: line with a backticked path. All five hosts, catalogs, generated snapshots and affected tests pass before the original failure is closed. `local-gate-audit.test.ts` passes unchanged. `pnpm bkit:text:ceiling check` exits 0; genuine new wording is raised only through the owner's own `update` command at review, and no other text is trimmed to fit.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/render/hosts.test.ts` `renders column-zero skill read examples and scoped read instructions for every build writer` fails on missing output examples or incomplete log scopes
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `checks installation and group mapping separately at Gate 6` fails on a single combined gate item
+
+<!-- bkit:task 11 end -->
+
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** An earlier build's pinned install bullet for a skill whose id has spaces (`anthropics/claude-code@Hook Development`) counts as no earlier install, so ship Step 7 marks the skill `don't promote`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/skills.ts:58` · **Round:** 1
+  - **DONE WHEN:** `priorBuildInstalls` counts a column-0 pinned bullet whose `{owner/repo}@{skill}` span contains spaces, and still ignores indented sub-bullets, folders without the trailing slash, prose and slug bullets
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `counts a pinned install bullet whose skill id contains spaces as an earlier install` fails on `priorBuildInstalls` returning an empty set for ``- `.agents/skills/hook-development/` — `anthropics/claude-code@Hook Development` ``
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** A HANDOVER re-run, a red-report retry or a later remediation round starts a fresh subagent that skips every skill path an earlier instance logged, so it edits code without ever reading the skill while the log and `build-summary.md` report the skill as read
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:94` · **Round:** 1
+  - **DONE WHEN:** The `build-skill-reads` clause and all three writer prompts, in source and in all five host renders, tell each invocation to read every briefed `SKILL.md` path before its first edit, even when an earlier invocation's log or an earlier remediation round's log records `SKILL — read:` for it, and to append one `SKILL — read:` line per path per invocation; no prompt tells the agent to skip a path an earlier invocation logged; `build-summary.md` still lists each read path once per group
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `build writers re-read briefed skills in each fresh invocation` fails on the three writer prompts skipping paths "not yet logged `SKILL — read:`" in a log that earlier invocations wrote
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build-install-skills maps Skills by Group and build code-writing prompts read Skills to read and log SKILL — read:` fails on the code-writing prompts still requiring `not yet logged` or `already logged` skip wording instead of a once-per-invocation read
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** An installer line such as `- Group 1 (Engine): ...` or `- TASK GROUP 1: ...` matches neither parser, so every brief tells the writers `None.` under Skills to read and the build summary drops `## Skills`, with no warning anywhere
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1205` · **Round:** 1
+  - **DONE WHEN:** A mapping line that names the group with extra text before the colon still yields its paths in both `context.ts` and `summary.ts`, and `context brief` prints a stderr warning naming `build-install-skills.md` when the file exists but its `## Skills by Group` section is missing or holds no parseable group line
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `keeps skill paths from a titled group line and warns when Skills by Group has no parseable line` fails on `skills` = `[]` and an empty stderr for ``- Group 2 (Engine): `.agents/skills/vitest/SKILL.md` ``
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** When `skills recommend` exits non-zero and Step 7 continues as its Route allows, `skills prune --artifact` records every removed skill as `don't promote` with the reason `No prior installation or current build read`, although nothing was evaluated
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/skills.ts:306` · **Round:** 1
+  - **DONE WHEN:** A row that prune creates without a prior recommendation says no recommendation was evaluated (for example `not evaluated`, with a reason naming the missing recommend run) instead of `don't promote`, and rows that recommend wrote keep their recommendation and reason
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `marks a pruned skill without a recommendation row as not evaluated` fails on prune writing `| read-me | pruned | don't promote | No prior installation or current build read |` for a skill that `build-plan-tasks-1-log.md` logged `SKILL — read:`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** A `ship-prune-skills.md` whose table a formatter pads (`| a-good | pruned                   |`) parses to no rows, so a Step 3–10 ship resume rewrites the report without its `pruned` rows and `ship-summary.md` loses their recommendations
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/skills.ts:113` · **Round:** 1
+  - **DONE WHEN:** `reportRows` trims cell padding and skips a `<!-- prettier-ignore -->` line, and `writeReport` puts `<!-- prettier-ignore -->` directly above the table, so a padded report keeps every row on resume
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/skills.test.ts` `keeps pruned rows from a padded report on resume` fails on `skills recommend --artifact` rewriting a report whose only row is a padded `pruned` row as `None.`
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** An unvetted personal-repo skill can be installed at Step 6 and then read as guidance by the code-writing agents, because the installer prompt dropped its "never accept an unverified personal repo" rule in the same change that starts feeding installed skills to those agents
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-install-skills.md:50` · **Round:** 1
+  - **DONE WHEN:** Step 6 of `.bkit/core/prompts/bkit-build-install-skills.md` again accepts a candidate only when an official publisher ships it, or when it has at least 1000 installs and its repo has at least 100 stars, and never from an unverified personal repo, matching `.agents/skills.md`; the `.bkit/instructions.md` local entry and all five host mirrors carry the same text; a test pins it; `pnpm bkit:text:ceiling check` exits 0 after the owner's own `pnpm bkit:text:ceiling update` (the Task 11 ceiling rule, answered in `build-decision-1-3.md` Q1), with no other text trimmed to fit
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build-install-skills keeps the full third-party skill quality bar` fails on Step 6 lacking `Never accept an unverified personal repo` and the exclusive `only when` acceptance rule
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** A `bkit-*` workflow skill or a non-skill path written into `## Skills by Group` reaches the holistic remediation agent unchecked, because Holistic mode reads the raw mapping instead of the `parseGroupSkills`-validated paths group briefs get
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md:88` · **Round:** 1
+  - **DONE WHEN:** Holistic remediation reads only skill paths the engine has validated with the `parseGroupSkills` rules (for example the gap's group brief `### Skills to read`), never a raw `Skills by Group` entry, so a `bkit-*`, traversal, non-skill or missing path in `build-install-skills.md` reaches no remediation agent; decision `1127-build-skills-read-by-path-via-brief` is updated if the holistic source changes; TASK 20 carries the workflow `Read:` line change and the TASK 4 test takeover
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `holistic remediation reads only engine-validated skill paths` fails on the gaps-remediate Holistic line taking paths straight from `build-install-skills.md` § `Skills by Group`
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** Hand the Holistic fix agent the gap's group briefs instead of raw `build-install-skills.md`
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: in Step 10 sub-step 9's Holistic `@bkit-build-plan-gaps-remediate` `Read:` line, replace `` `docs/plans/{YYYYMM}/logs/{FID}/build-install-skills.md` (if present) `` with glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present), the owner-approved change in § Breaking Changes & Naming Review `Sensitive-file changes` (Q148 B)
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the `/bkit-build` Step 10 note, where it describes that `Read:` line (`Index updates`)
+  - **UPDATE:** `.bkit/instructions.md`: the `#### bkit-build` local entry for the changed `Read:` line, then regenerate the host mirrors
+  - **DONE WHEN:** Step 10 sub-step 9's Holistic `Read:` line supplies glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present) and no longer supplies `build-install-skills.md`; Gate 6 keeps its group skill mapping check; the mirrors and `.bkit/version` are regenerated; `pnpm bkit:text:ceiling check` exits 0
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build Gate 6 checks group skill mapping and Step 10 Holistic remediate reads build-install-skills.md` fails on Step 10 sub-step 9's Holistic `Read:` line still supplying `build-install-skills.md` instead of glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present), while Gate 6 keeps its group skill mapping check
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Planned tests the build took over
+
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Take over `renders column-zero skill read examples and scoped read instructions for every build writer` from TASK 11
+  - **DONE WHEN:** `.bkit/core/engine/render/hosts.test.ts` `renders column-zero skill read examples and scoped read instructions for every build writer` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/render/hosts.test.ts` `renders column-zero skill read examples and scoped read instructions for every build writer` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 4 changed the recorded planned test from TASK 11 at blob 411ef1562bf1395ea08599056b30099260e6d00c
+
+<!-- bkit:task 19 end -->
+
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 2 findings
+
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** An installer that lists a group's skills as indented sub-bullets, bare slugs (`vitest`) or folder paths (`.agents/skills/vitest/`) writes a parseable `- Group 1:` line, so `context brief` tells that group's writers `None.` under Skills to read and prints no warning
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1762` · **Round:** 2
+  - **DONE WHEN:** `context brief` prints a stderr warning naming `build-install-skills.md` and the group number whenever a group's mapping is not `None` but yields no valid `SKILL.md` path (empty remainder, slugs, folder paths), and whenever an entry under `## Skills by Group` names a group in a shape `SKILL_GROUP_LINE` does not match (for example bold `**Group 1:**`); valid paths and the existing `None.` handling are unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `warns when a group line maps entries that are not valid skill paths` fails on an empty stderr and `skills` = `[]` for ``- Group 2: `vitest` `` beside `- Group 1: None.`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** A Holistic fix round now receives every brief of every group, including superseded ones such as `build-brief-2-1.md` that still state Task 7's overruled contract, while its prompt no longer says a gap's task block comes from the plan, so a Holistic fix of a revised task can follow the old contract; the round also reads about 300 KB more on every attempt
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/workflows/bkit-build.md:1065` · **Round:** 2
+  - **DONE WHEN:** Step 10 sub-step 9's Holistic `@bkit-build-plan-gaps-remediate` `Read:` line in `.bkit/core/workflows/bkit-build.md` supplies only the newest code brief of each group that has a gap, `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{group}-{n}.md` with the highest `{n}` for each group a gap names (if present), in place of glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present), so no superseded brief reaches the Holistic fix agent (owner's shape (b), "Q170 B.2"); Gate 6 keeps its group skill mapping check; `.bkit/core/.bkit/workflows.md` Step 10 note, the five host renders and `.bkit/version` match; word growth is reported as counts, never trimmed elsewhere
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `holistic remediation reads only the newest brief of each gap group` fails on Step 10 sub-step 9's Holistic `Read:` line supplying glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present) instead of the highest-`{n}` `build-brief-{group}-{n}.md` of each gap group
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build Gate 6 checks group skill mapping and Step 10 Holistic remediate reads build-install-skills.md` fails on its TASK 20 expectation that the Holistic `Read:` line supplies glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-*.md` (if present); it now expects the newest brief of each gap group and no `build-install-skills.md`, while Gate 6 keeps its group skill mapping check
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** A second `/bkit-build` run of a feature re-runs Step 6, whose installer finds the first run's skills already on disk and rewrites `build-install-skills.md` with them under `## Already Installed` and `## Newly Installed` = `None`, so every later feature that re-installs one of those skills gets `don't promote` at ship Step 7
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/skills.ts:54` · **Round:** 2
+  - **DONE WHEN:** `steps finish --step=build-install-skills` keeps, in the committed `build-install-skills.md`, every pinned `## Newly Installed` bullet that the file's committed version already held, so a later Step 6 run of the same feature never drops an earlier run's install record and `skills recommend` in another feature still lists that FID under `priorBuilds`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `build-install-skills finish keeps the pinned Newly Installed bullets an earlier run committed` fails on `steps finish --step=build-install-skills` committing a rewrite whose `## Newly Installed` is `None` after the committed version listed ``- `.agents/skills/keep-me/` — `owner/repo@keep-me` ``
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** A possible security weakness in how code-writing agents follow a skill's links: told privately
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:97` · **Round:** 2
+  - **DONE WHEN:** `bkit context brief` (`.bkit/core/engine/commands/workflow/context.ts`) lists, under each `### Skills to read` path in both code and `--tests-only` briefs, the linked `.md` files that `SKILL.md` links to whose resolved real path stays inside that skill's `.agents/skills/<skill>/` folder, and lists none that resolve elsewhere; the `build-skill-reads` clause in `.bkit/instructions.md` § Clauses and the three writer prompts (`bkit-build-plan-tests`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`) tell writers to open at most one task-matched linked `.md`, and only one their brief lists under that skill (owner's shape (a), "Q171 B.1", which narrows the owner's Q1 A reading rule); the five host renders and `.bkit/version` match; word growth is reported as counts, never trimmed elsewhere
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `brief lists the linked skill files each skill path allows` fails on `brief` listing no linked `.md` under a `Skills to read` path whose `SKILL.md` links one file inside its folder and one that resolves outside it
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `build writers open only the linked skill files their brief lists` fails on the `build-skill-reads` clause and the three writer prompts letting a writer choose a linked `.md` that its brief does not list
+
+<!-- bkit:task 24 end -->
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** An installer that maps an orchestration skill such as `find-skills` or `finishing-a-development-branch` to a task group gets it into every writer's brief, so a code-writing agent is told to follow skill text that installs more third-party skills without Step 6's quality bar, or merges and pushes branches, because the engine drops only `bkit-*` names
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1212` · **Round:** 2
+  - **DONE WHEN:** `parseGroupSkills` in `context.ts` and the given filter in `summary.ts` drop the planning, isolation, delegation and skill-discovery skills that `.agents/skills.md` § Activation Rules leaves to the workflow (`brainstorming`, `writing-plans`, `executing-plans`, `using-git-worktrees`, `finishing-a-development-branch`, `dispatching-parallel-agents`, `subagent-driven-development`, `using-superpowers`, `find-skills`) the same way they drop `bkit-*`, so no brief lists one, and the existing `context.test.ts` brief tests still pass.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `drops planning and orchestration skills from Skills by Group` fails on `brief` emitting `skills` with `.agents/skills/find-skills/SKILL.md` and `.agents/skills/finishing-a-development-branch/SKILL.md` and writing both under `### Skills to read` when the group line maps them and both files exist
+
+<!-- bkit:task 25 end -->
+<!-- bkit:group 7 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

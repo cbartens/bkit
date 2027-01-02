@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { deepContains, type JsonValue } from "../../install/write.js";
+import { CURSOR_HOOK_EVENTS } from "../../install/manifest.js";
 import { extractManagedBlock, stripManagedBlock } from "../../install/managed-block.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { readTemplate } from "../../render/parts.js";
@@ -145,27 +146,6 @@ export function detectOpencodeSubstringFetchGrants(cwd: string): PreflightFindin
   };
 }
 
-const CLOUD_BOOTSTRAP_REL = ".claude/hooks/bkit-cloud-bootstrap.sh";
-const CLOUD_BOOTSTRAP_TEMPLATE_REL = ".bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh";
-
-/**
- * Advisory: an adopted `.claude/hooks/bkit-cloud-bootstrap.sh` never reads
- * `BKIT_CLOUD_ALLOWLIST_FINGERPRINT`, so a stale cloud network allowlist goes unwarned.
- * Matches the variable name, never byte identity, so a customised bootstrap that compares
- * the variable its own way is accepted. Silent when no bootstrap is adopted. Reads only.
- */
-export function detectCloudBootstrapFingerprintMissing(cwd: string): PreflightFinding | null {
-  const abs = path.join(cwd, CLOUD_BOOTSTRAP_REL);
-  if (!fs.existsSync(abs)) return null;
-  if (fs.readFileSync(abs, "utf-8").includes("BKIT_CLOUD_ALLOWLIST_FINGERPRINT")) return null;
-  return {
-    id: "cloud-bootstrap-fingerprint-missing",
-    severity: "advisory",
-    detect: `${CLOUD_BOOTSTRAP_REL} never reads \`BKIT_CLOUD_ALLOWLIST_FINGERPRINT\`, so a cloud session cannot warn when the network allowlist pasted into the cloud dashboard is stale.`,
-    action: `Copy the fingerprint block (the \`EXPECTED_FP\` section after the workspace-trust check) from ${CLOUD_BOOTSTRAP_TEMPLATE_REL} into ${CLOUD_BOOTSTRAP_REL}, or compare \`BKIT_CLOUD_ALLOWLIST_FINGERPRINT\` with the \`fingerprint\` in \`.bkit/allowlist.json\` your own way. Then set the variable in the cloud environment to the fingerprint printed in \`.claude/bkit-cloud.md\` § Network access.`,
-  };
-}
-
 const CLAUDE_SETTINGS_REL = path.join(".claude", "settings.json");
 
 /**
@@ -203,6 +183,46 @@ export function detectTier2JsonDrift(cwd: string, relPath: string): PreflightFin
     detect: `${relPath} is missing bkit-owned content: ${details}.`,
     action:
       "Run `pnpm bkit install` to restore the bkit-owned scope. Consumer-only keys outside the template tree will be preserved.",
+  };
+}
+
+const CURSOR_UNKNOWN_EVENTS_SHOWN = 5;
+const CURSOR_KEY_SHOWN_CHARS = 80;
+
+/** JSON-quote a key, cut to a fixed length, with every character outside printable ASCII shown as an escape. */
+function quoteKey(key: string): string {
+  const cut = key.length > CURSOR_KEY_SHOWN_CHARS;
+  const quoted = JSON.stringify(key.slice(0, CURSOR_KEY_SHOWN_CHARS)).replace(
+    /[^\x20-\x7e]/g,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return cut ? `${quoted.slice(0, -1)}…"` : quoted;
+}
+
+/**
+ * Advisory: detect `hooks` keys in `.cursor/hooks.json` that are no documented Cursor event.
+ * Cursor refuses the whole file while it names one, so no bkit hook runs.
+ */
+export function detectCursorHooksUnknownEvent(cwd: string): PreflightFinding | null {
+  const absPath = path.join(cwd, ".cursor", "hooks.json");
+  if (!fs.existsSync(absPath)) return null;
+  const parsed = parseJson(fs.readFileSync(absPath, "utf-8"));
+  if (!parsed.ok) return null;
+  const doc = parsed.value as JsonValue;
+  const hooks =
+    typeof doc === "object" && doc !== null && !Array.isArray(doc) ? doc["hooks"] : undefined;
+  if (typeof hooks !== "object" || hooks === null || Array.isArray(hooks)) return null;
+  const known: readonly string[] = CURSOR_HOOK_EVENTS;
+  const unknown = Object.keys(hooks).filter((k) => !known.includes(k));
+  if (unknown.length === 0) return null;
+  const shown = unknown.slice(0, CURSOR_UNKNOWN_EVENTS_SHOWN).map((k) => `\`${quoteKey(k)}\``);
+  const rest = unknown.length - shown.length;
+  const names = shown.join(", ") + (rest > 0 ? ` and ${rest} more` : "");
+  return {
+    id: "cursor-hooks-unknown-event",
+    severity: "advisory",
+    detect: `.cursor/hooks.json names ${unknown.length === 1 ? "an event" : "events"} Cursor does not know: ${names}.`,
+    action: `Cursor refuses the whole \`.cursor/hooks.json\` while it names an unknown event, so no bkit hook runs. Rename ${names} to a documented event (\`sessionStop\` → \`sessionEnd\`) or remove ${unknown.length === 1 ? "it" : "them"}.`,
   };
 }
 

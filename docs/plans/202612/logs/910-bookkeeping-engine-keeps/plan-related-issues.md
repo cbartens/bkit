@@ -16,7 +16,7 @@ Filing group: **Planning, delegation and human decisions**.
 
 Related Areas: [Workflows, delegation and decisions](https://github.com/cbartens/bkit/issues/750) · [Workflow reviews, gates and checks](https://github.com/cbartens/bkit/issues/1082).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#development-coordination). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#development-coordination). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 <details><summary>Earlier grouping</summary>
 
@@ -146,7 +146,7 @@ Filing group: **Planning, delegation and human decisions**.
 
 Related Areas: [Workflows, delegation and decisions](https://github.com/cbartens/bkit/issues/750) · [Workflow reviews, gates and checks](https://github.com/cbartens/bkit/issues/1082).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#development-coordination). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#development-coordination). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 <details><summary>Earlier grouping</summary>
 
@@ -160,19 +160,19 @@ Completed issues with no other parent sit under the closed sub-issue #762 — Ma
 
 2026-11-24 · Tracker organisation
 
-This standing Area owns Development coordination. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#development-coordination), and the local component map links back. Delivery work is tracked through native sub-issues.
+This standing Area owns Development coordination. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#development-coordination), and the local component map links back. Delivery work is tracked through native sub-issues.
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 <!-- tracker-organisation-1080-20261124 -->
 
-The Area title now names the workflow engine that coordinates tasks, worktrees, pull requests and resumed runs. The [component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#development-coordination) uses the same title in local commit `43b1ca2f2`.
+The Area title now names the workflow engine that coordinates tasks, worktrees, pull requests and resumed runs. The [component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#development-coordination) uses the same title in local commit `43b1ca2f2`.
 
 File a bug here if resuming Build loses an approval the owner already gave. The matching component-map entry is in local commit `b1a0915cf`.
 
 2026-11-25 · Area filing review
 
-Dispatch agents, coordinate tasks, worktrees, branches and pull requests, and execute retries and resume steps. File a lost approval on resume or a retry on the wrong branch here. The phase defines the decision and quality gates check its evidence. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#development-coordination).
+Dispatch agents, coordinate tasks, worktrees, branches and pull requests, and execute retries and resume steps. File a lost approval on resume or a retry on the wrong branch here. The phase defines the decision and quality gates check its evidence. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#development-coordination).
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -184,7 +184,7 @@ Updated the filing description and related Area links. Dispatch agents, coordina
 
 <!-- area-ownership-history-20261125 -->
 
-The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#development-coordination) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
+The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#development-coordination) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
 
 <!-- bkit-final-area-titles-20261125 -->
 

@@ -21,6 +21,67 @@ function readShip(): string {
   return fs.readFileSync(SHIP_MD, "utf-8");
 }
 
+it("Step 7 runs skills recommend before skills prune --artifact, records ship-prune-skills.md and refreshes ship-summary.md", () => {
+  const source = readShip();
+  const step = source.split(/## .*Step 7 —/)[1]!.split(/^## /m)[0]!;
+  const recommend = step.indexOf("skills recommend");
+  const prune = step.indexOf("skills prune");
+  const finish = step.indexOf("steps finish");
+  const summary = step.indexOf("workflows summary --workflow=ship");
+  expect(recommend).toBeGreaterThanOrEqual(0);
+  expect(prune).toBeGreaterThan(recommend);
+  expect(finish).toBeGreaterThan(prune);
+  expect(summary).toBeGreaterThan(finish);
+  expect(step.slice(recommend, prune)).toContain('--fid="{FID}"');
+  expect(step.slice(recommend, prune)).toContain('--month="{YYYYMM}"');
+  expect(step.slice(prune, finish)).toContain(
+    '--artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"',
+  );
+  expect(step).toMatch(
+    /if \[ -s [^\n]*ship-prune-skills\.md|\*\*If\*\*[^\n]*(?:non-empty|nonempty)/,
+  );
+  expect(step).toContain("--step=ship-prune-skills");
+  expect(step.slice(recommend, prune)).toMatch(/warn|warning/i);
+  expect(step.slice(summary)).toMatch(/warn|warning/i);
+  expect(step).toContain(
+    "**If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.",
+  );
+  const keys = writtenStepKeys(fences(source).flatMap((fence) => fence.split("\n")));
+  expect([...new Set(keys)].sort()).toEqual([...CANONICAL_SHIP_STEP_KEYS].sort());
+});
+
+it("reports current recommendations and reasons only on successful evaluation", () => {
+  const step = readShip()
+    .split(/## .*Step 7 —/)[1]!
+    .split(/^## /m)[0]!;
+  const recommend = step.slice(0, step.indexOf("skills prune"));
+  const command = fences(recommend).join("\n");
+  expect(command).toContain("skills recommend");
+  const narration = recommend
+    .split(/\n\s*\n/)
+    .filter((paragraph) => /\breasons?\b/i.test(paragraph));
+  expect(narration.length).toBeGreaterThan(0);
+  for (const paragraph of narration) {
+    expect(paragraph).toMatch(/\*\*If\*\*[^\n]*(?:exit[ =`]*0\b|success|succeed)/i);
+    expect(paragraph).toMatch(/skipped[^\n]*\bnull\b/i);
+    expect(paragraph).toMatch(/recommendations?/i);
+    expect(paragraph).toMatch(/\bskill\b/i);
+    expect(paragraph).toMatch(/\breason\b/i);
+  }
+  expect(recommend).toMatch(
+    /skipped[^\n]*(?:non-null|not null|no-registry)[^\n]*(?:warn|warning)[^\n]*continue/i,
+  );
+  expect(recommend).toMatch(
+    /skills recommend[^\n]*\|\|[^\n]*(?:warn|WARNING)|(?:non-zero|nonzero|fail(?:s|ure)?)[^\n]*(?:warn|warning)[^\n]*continue/i,
+  );
+  expect(recommend.replace(/```bash[\s\S]*?```/g, "")).not.toMatch(
+    /^\s*(?:Narrate|Report|Show)\b[^\n]*recommendations?[^\n]*reasons?/im,
+  );
+  const finish = step.slice(step.indexOf("steps finish"));
+  expect(finish).toMatch(/steps finish[^\n]*\|\| exit 1/);
+  expect(finish).toMatch(/workflows summary[^\n]*\|\|[^\n]*(?:warn|WARNING)/i);
+});
+
 describe("deferred sweep — disabled-test evidence", () => {
   const sweep = fs.readFileSync(
     path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-deferred-sweep.md"),
@@ -68,6 +129,26 @@ function section(content: string, start: RegExp, end: RegExp): string {
     }
   }
   return lines.slice(startIdx, endIdx + 1).join("\n");
+}
+
+/** Each `**If**` arm routing on the printed `next` = `value`, with its nested lines. */
+function nextArms(block: string, value: string): string[] {
+  const lead = new RegExp(
+    `^(\\s*)- \\*\\*If\\*\\*.*\`(?:next|MERGE_NEXT)\`.*(?<![\\w-])${value}(?![\\w-])`,
+  );
+  return bulletArms(block, lead);
+}
+
+/** Each bullet matching `lead`, whose first group is its indent, with its nested lines. */
+function bulletArms(block: string, lead: RegExp): string[] {
+  const lines = block.split("\n");
+  return lines.flatMap((line, i) => {
+    const indent = lead.exec(line)?.[1]?.length;
+    if (indent === undefined) return [];
+    const after = lines.slice(i + 1);
+    const end = after.findIndex((l) => l !== "" && l.search(/\S/) <= indent);
+    return [[line, ...after.slice(0, end < 0 ? undefined : end)].join("\n")];
+  });
 }
 
 function failurePathBlock(ship: string): string {
@@ -191,18 +272,18 @@ describe("ship reconciliation and retry contracts", () => {
     expect(merge).toMatch(/runs gate[^\n]*--fresh-base/);
     expect(merge).toMatch(/prs merge[^\n]*--ship-retry/);
     expect(merge).toMatch(/(?:exit|code)[^\n]*19[^\n]*(?:stale|base)|(?:stale|base)[^\n]*19/i);
-    for (const destination of ["step-3", "step-9"]) {
-      const routes = fencedLinesByStep(merge)
-        .filter(({ line }) => line.includes("counters route"))
-        .filter(({ line }) => line.includes(`--continue=${destination}`));
-      expect(routes.length, destination).toBeGreaterThan(0);
-      for (const { line } of routes) {
-        expect(line).toContain("--name=MERGE_ATTEMPT");
-        expect(line).toContain("--of=ship-merge-pr:count");
-        expect(line).toContain("--rows=ship-gate-refusal:count");
-        expect(line).toContain("--exceeded=failure-path");
+    for (const [next, destination] of [
+      ["step-3", "Step 3"],
+      ["step-9", "Step 9"],
+    ] as const) {
+      const arms = nextArms(merge, next);
+      expect(arms.length, next).toBeGreaterThan(0);
+      for (const arm of arms) {
+        expect(arm).toContain(destination);
+        expect(arm).not.toContain("Failure Path");
       }
     }
+    expect(merge).not.toContain("counters route");
     expect(merge).toMatch(/(?:exit[^\n]*9|revalidate)[^\n]*(?:Step 9|step-9)/i);
     expect(merge).toMatch(/(?:exit[^\n]*10|integrate)[^\n]*(?:Step 3|step-3)/i);
     expect(merge).not.toContain("--continue=step-11");
@@ -215,22 +296,18 @@ describe("ship reconciliation and retry contracts", () => {
     expect(revalidate).toMatch(/runs revalidate[^\n]*--require-reconciled/);
     expect(revalidate).toMatch(/`reconcileRequired`[^\n]*RECONCILE_REQUIRED/);
     const lateCode = section(revalidate, /^   - \*\*If\*\* exit 21\b/, /^   - \*\*(?:If|Else)\*\*/);
-    const gateMovement = section(
-      step(ship, 10),
-      /^   - \*\*If\*\* exit 17\b/,
-      /^   - \*\*(?:If|Else)\*\*/,
-    );
+    const gate = step(ship, 10);
+    expect(gate).toMatch(/`reconcileRequired`[^\n]*RECONCILE_REQUIRED/);
+    const gateMovement = nextArms(gate, "step-3").join("\n");
     expect(lateCode.length).toBeGreaterThan(0);
-    expect(gateMovement.length).toBeGreaterThan(0);
+    expect(gateMovement).toMatch(/\b17\b/);
+    expect(lateCode).toMatch(/RECONCILE_REQUIRED[^\n]*true/);
+    expect(lateCode).toMatch(/`next`/);
+    expect(lateCode).toContain("Merge Question");
     for (const block of [lateCode, gateMovement]) {
-      expect(block).toMatch(/RECONCILE_REQUIRED[^\n]*true/);
-      expect(block).toMatch(
-        /counters route[^\n]*--name=MERGE_ATTEMPT[^\n]*--of=ship-merge-pr:count[^\n]*--rows=ship-gate-refusal:count/,
-      );
-      expect(block).toContain("--continue=step-3");
-      expect(block).toContain("--exceeded=failure-path");
       expect(block).toContain("Step 3");
-      expect(block).not.toContain("--continue=step-9");
+      expect(block).not.toContain("counters route");
+      expect(block).not.toMatch(/Step 9|step-9/);
       expect(block).not.toContain("Failure Diagnose");
     }
     expect(revalidate.indexOf("exit 21")).toBeLessThan(revalidate.indexOf("Hold `validatedHead`"));
@@ -260,7 +337,7 @@ describe("ship reconciliation and retry contracts", () => {
     const mergeCommands = fencedLinesByStep(ship).filter(({ line }) => /prs merge\b/.test(line));
     expect(mergeCommands.length).toBeGreaterThan(0);
     for (const { line } of mergeCommands) expect(line).not.toContain("--delete-branch");
-    expect(step(ship, 12)).toMatch(/workflows close[^\n]*--flush[^\n]*--branch=/);
+    expect(step(ship, 11)).toMatch(/workflows close[^\n]*--flush[^\n]*--branch=/);
   });
 
   it("routes MCP safety facts through engine decisions with transport accounting", () => {
@@ -325,12 +402,12 @@ describe("ship reconciliation and retry contracts", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FROZEN — canonical 12 ship-* step-key set
+// FROZEN — canonical 11 ship-* step-key set
 // ---------------------------------------------------------------------------
 //
 // Step NUMBERS may move; KEYS may not.
 //
-// 12 keys total (the canonical ship step set), in run order. Keys are added,
+// 11 keys total (the canonical ship step set), in run order. Keys are added,
 // never renamed.
 
 export const CANONICAL_SHIP_STEP_KEYS: readonly string[] = [
@@ -344,7 +421,6 @@ export const CANONICAL_SHIP_STEP_KEYS: readonly string[] = [
   "ship-prune-skills",
   "ship-bookkeeping-push",
   "ship-merge-pr",
-  "ship-switch-to-dev",
   "ship-close-workflow",
 ] as const;
 
@@ -630,14 +706,14 @@ describe("bkit-ship.md — Step 6 SHIPPED row comes from bkit roadmap feature --
 });
 
 // ---------------------------------------------------------------------------
-// POSITIVE — canonical 12 ship-* step-key set
+// POSITIVE — canonical 11 ship-* step-key set
 // ---------------------------------------------------------------------------
 
-describe("bkit-ship.md — canonical 12 ship-* step-key set", () => {
-  it("bkit-ship.md — canonical 12 ship-* step-key set publishes the canonical 12 ship-* step-key set (no invented names)", () => {
+describe("bkit-ship.md — canonical 11 ship-* step-key set", () => {
+  it("bkit-ship.md — canonical 11 ship-* step-key set publishes the canonical 11 ship-* step-key set (no invented names)", () => {
     // Finding 7: agents invent step names. Every canonical key is written, and
     // nothing else is. `ship-close-workflow` is written by `workflows close --flush`
-    // (commands/workflow/workflows.test.ts); every other key by a
+    // (commands/workflow/workflows-close.test.ts); every other key by a
     // `bkit steps done|finish --step=<key>` call.
     const lines = fencedLinesByStep(readShip()).map((l) => l.line);
     const written = writtenStepKeys(lines);
@@ -687,14 +763,26 @@ describe("bkit-ship.md — the merge is pinned to the head the gate passed", () 
 // ---------------------------------------------------------------------------
 
 describe("bkit-ship.md — dev writes live in commands", () => {
-  it("no fence checks out, commits to or pushes dev by hand; sync-dev, close and flush do", () => {
+  it("no fence checks out, commits to or pushes dev by hand; close and flush do", () => {
     const ship = readShip();
     expect(ship).not.toMatch(/locks acquire --kind=dev\b/);
     expect(ship).not.toMatch(/\btrap\b/);
     const lines = fencedLinesByStep(ship).map((l) => l.line);
     expect(lines.some((l) => /\bgit (?:checkout|switch) dev\b/.test(l))).toBe(false);
     expect(lines.some((l) => /\bgit push\b.*\bdev\b/.test(l))).toBe(false);
-    expect(lines.some((l) => /"\{BKIT\}" branches sync-dev\b/.test(l))).toBe(true);
+    expect(
+      lines.some((l) => /"\{BKIT\}" workflows close --workflow=ship\b.*--flush\b/.test(l)),
+    ).toBe(true);
+    expect(
+      lines.some((l) =>
+        /"\{BKIT\}" workflows handover --post --workflow=ship\b.*--flush\b/.test(l),
+      ),
+    ).toBe(true);
+  });
+
+  it("no fence runs branches sync-dev; the close and the flush bring local dev level", () => {
+    const lines = fencedLinesByStep(readShip()).map((l) => l.line);
+    expect(lines.filter((l) => /"\{BKIT\}" branches sync-dev\b/.test(l))).toEqual([]);
     expect(
       lines.some((l) => /"\{BKIT\}" workflows close --workflow=ship\b.*--flush\b/.test(l)),
     ).toBe(true);
@@ -760,10 +848,80 @@ describe("bkit-ship.md — build-challenge remediation regressions", () => {
     expect(idx, "code 11 must have a routing lead-in").toBeGreaterThan(-1);
     expect(lines[idx]).toMatch(/\b14\b/);
     expect(lines[idx]).toMatch(/\b10\b/);
-    const block = lines.slice(idx, idx + 12).join("\n");
-    expect(block, "codes 10/11/14 must route to Step 9, not Failure Path").toMatch(
-      /"\{BKIT\}" counters route --name=MERGE_ATTEMPT .*--continue=step-9 /,
-    );
+    expect(lines[idx], "codes 10/11/14 route on the printed next").toMatch(/`next`.*step-9/);
+    const arm = nextArms(lines.slice(idx).join("\n"), "step-9").slice(0, 1).join("");
+    expect(arm, "codes 10/11/14 must route to Step 9").toContain("Step 9");
+    expect(arm, "codes 10/11/14 must not route to Failure Path").not.toContain("Failure Path");
+    expect(readShip()).not.toMatch(/counters route --name=MERGE_ATTEMPT/);
+  });
+
+  it("Step 10 routes via runs gate and prs merge next output with zero counters route MERGE_ATTEMPT blocks and fewer than 34 condition lines", () => {
+    const ship = readShip();
+    const revalidate = section(ship, /^## .*Step 9 —/, /^## /);
+    const merge = section(ship, /^## .*Step 10 —/, /^## /);
+    expect(ship).not.toMatch(/counters route --name=MERGE_ATTEMPT/);
+    expect(
+      merge.split("\n").filter((line) => /\*\*(?:If|Else)\*\*/.test(line)).length,
+    ).toBeLessThan(34);
+
+    const calls = (command: RegExp) => fences(merge).filter((block) => command.test(block));
+    const gates = calls(/"\{BKIT\}" runs gate\b/);
+    const merges = calls(/"\{BKIT\}" prs merge\b/);
+    expect(gates).toHaveLength(2);
+    expect(merges).toHaveLength(2);
+    for (const call of gates) expect(call).toContain('--record="{STATUS}"');
+    for (const call of merges) {
+      expect(call).toContain("--ship-retry");
+      expect(call).toContain('--file="{STATUS}"');
+    }
+
+    for (const [next, destination] of [
+      ["merge", "GATE_HEAD"],
+      ["step-3", "Step 3"],
+      ["step-9", "Step 9"],
+      ["regenerate", "branches regenerate"],
+      ["ask", "Merge Question"],
+      ["failure", "Failure Path"],
+    ] as const) {
+      expect(nextArms(merge, next).join("\n"), next).toContain(destination);
+    }
+    expect(merge).toMatch(/`limitNext`[^\n]*LIMIT_NEXT/);
+    for (const [name, held] of [
+      ["mergeRounds", "MERGE_ROUNDS"],
+      ["mergeMax", "MERGE_MAX"],
+      ["mergeAsk", "MERGE_ASK"],
+    ] as const) {
+      expect(merge).toMatch(new RegExp(`\`${name}\`.*${held}`));
+    }
+    // A count the engine could not read prints no `next`: that run must not go on to merge.
+    const unrouted = /(?:\bno\b|missing|without)[^\n]*`next`|`next`[^\n]*(?:missing|absent|empty)/i;
+    for (const block of [revalidate, merge]) {
+      const lines = block.split("\n").filter((line) => unrouted.test(line));
+      expect(lines.join("\n")).toContain("Failure Path");
+    }
+  });
+
+  it("Step 10 fails a prs merge result only on its always-printed fields, and holds the limit fields only when printed", () => {
+    const step10 = section(readShip(), /^## .*Step 10 —/, /^## /);
+    const sub2 = section(step10, /^2\. /, /^3\. /);
+    const arm = bulletArms(sub2, /^(\s*)- \*\*If\*\* exit 0, 5\b/).join("\n");
+    expect(arm, "no gh-backed result arm in sub-step 2").not.toBe("");
+    const sentences = arm.split(/\n|(?<=[.;])\s+/);
+
+    // `mergePr` and `mergeRoute` (prs.ts) print these three on a merged, revalidate, integrate
+    // and stop result. The limit fields are left out of a merged PR's result.
+    const failing = sentences
+      .filter((s) => /\b(?:missing|absent|without|no|not printed)\b/i.test(s))
+      .filter((s) => s.includes("Failure Path"));
+    expect(failing, "no rule for a result that lacks a field").not.toEqual([]);
+    for (const sentence of failing) {
+      for (const field of ["`next`", "`verdict`", "`failures`"]) expect(sentence).toContain(field);
+      expect(sentence).not.toMatch(/sub-step 1|`(?:merge(?:Rounds|Max|Ask)|limitNext)`/);
+    }
+
+    const held = sentences.filter((s) => s.includes("sub-step 1")).join(" ");
+    expect(held, "the arm no longer holds the sub-step 1 fields").toMatch(/\bprinted\b/);
+    expect(held).toMatch(/\b(?:not null|non-null)\b/);
   });
 });
 
@@ -808,7 +966,7 @@ describe("bkit-ship.md — Failure Path single-write contract", () => {
   // clearing) is `bkit workflows fail`; the one-commit, one-push flush (reconcile
   // through a throwaway origin/dev checkout, keeping the record in the book root
   // when the push is refused) is `bkit workflows handover
-  // --flush` — both in commands/workflow/workflows.test.ts.
+  // --flush` — in commands/workflow/workflows-close.test.ts and workflows.test.ts.
   it("records the failure through bkit workflows fail, booked where the runtime books", () => {
     const fence = fences(failurePathBlock(readShip())).find((f) =>
       /"\{BKIT\}" workflows fail --post --issue="\{ISSUE_ID\}" --workflow=ship\b/.test(f),
@@ -929,8 +1087,8 @@ describe("bkit-ship.md — issue-less runs and the main guard", () => {
     expect(between).toContain("**Failure Path**");
   });
 
-  it("Step 12.3 labels skip when ISSUE_ID is empty", () => {
-    const lines = section(readShip(), /^## .*Step 12 — Close Workflow/, /^### .*Gate/).split("\n");
+  it("Step 11.3 labels skip when ISSUE_ID is empty", () => {
+    const lines = section(readShip(), /^## .*Step 11 — Close Workflow/, /^### .*Gate/).split("\n");
     const start = lines.findIndex((l) => /^3\. /.test(l));
     const end = nextAfter(lines, start, /^4\. /);
     expect(start).toBeGreaterThanOrEqual(0);
@@ -991,25 +1149,26 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
   it("Step 10 holds /bkit-debug {FID} as NEXT_STEP on every red-run route to the Failure Path or the Merge Question, and on no other", () => {
     const step10 = section(readShip(), /^## .*Step 10 — /, /^## /);
     const sub1 = section(step10, /^1\. Assert the gate/, /^2\. /);
-    const arms = routeArms(sub1);
-    const red = arms.filter((a) => /^ {3}- \*\*If\*\* exit 12\b/.test(a));
-    expect(
-      red.length,
-      "need a regenerable and a non-regenerable exit 12 arm",
-    ).toBeGreaterThanOrEqual(2);
-    for (const arm of red) {
-      expect(arm, "exit 12 arm holds no NEXT_STEP").toMatch(/NEXT_STEP/);
-      expect(arm).toMatch(HOLDS_DEBUG);
-      const redRoutes = redRouteBullets(arm);
-      for (const b of redRoutes) {
-        expect(b, `no NEXT_STEP held on: ${b.split("\n")[0]}`).toMatch(/NEXT_STEP/);
-      }
-    }
-    const regenerable = red.find((a) => /regenerable.*= true/.test(a))!;
+    // The engine prints `nextStep` on red-run routes only (runs.test.ts), so one hold covers them.
+    const hold = /^.*`nextStep`.*`NEXT_STEP`.*$/m;
+    expect(sub1, "sub-step 1 holds the printed nextStep").toMatch(hold);
+    const regenerable = nextArms(sub1, "regenerate").join("\n");
+    const red = [
+      regenerable,
+      nextArms(sub1, "failure").join("\n"),
+      nextArms(sub1, "ask").join("\n"),
+    ];
+    expect(red[1]).toContain("Failure Path");
+    expect(red[2]).toContain("Merge Question");
+    expect(regenerable).toMatch(HOLDS_DEBUG);
     expect(regenerable).toMatch(/unchanged[^\n]*NEXT_STEP|NEXT_STEP[^\n]*unchanged/);
-    expect(regenerable).toMatch(/exit 1[^\n]*NEXT_STEP[^\n]*Merge Question/);
-    for (const arm of arms.filter((a) => !red.includes(a))) {
-      expect(arm, "a non-red arm holds NEXT_STEP").not.toMatch(/NEXT_STEP/);
+    for (const b of redRouteBullets(regenerable)) {
+      expect(b, `no NEXT_STEP held on: ${b.split("\n")[0]}`).toMatch(/NEXT_STEP/);
+    }
+    for (const next of ["merge", "step-3", "step-9"]) {
+      const arm = nextArms(sub1, next).join("\n");
+      expect(arm, `no arm for next = ${next}`).not.toBe("");
+      expect(arm, "a non-red arm holds NEXT_STEP").not.toMatch(/NEXT_STEP|\/bkit-debug/);
     }
   });
 
@@ -1117,8 +1276,8 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
   });
 
   it("Close Workflow routes a red squash capstone to the Failure Path holding NEXT_STEP", () => {
-    const step12 = section(readShip(), /^## .*Step 12 — /, /^## /);
-    const gate = section(step12, /^1\. Assert that the capstone/, /^2\. /);
+    const step11 = section(readShip(), /^## .*Step 11 — /, /^## /);
+    const gate = section(step11, /^1\. Assert that the capstone/, /^2\. /);
     expect(gate, "no Route: after runs gate --capstone-only").toMatch(/Route:/);
     const route = gate.slice(gate.indexOf("Route:"));
     expect(route).toMatch(/Failure Path/);
@@ -1247,7 +1406,7 @@ describe("ship merge limit follows the Decision order when ask is false", () => 
   it("recommended merge Stop records its deciding step without confirming assumed items", () => {
     const mq = mergeQuestion();
     expect(mq, "the asked recommendation names its step").toMatch(
-      /Recommended: A\) Stop — step (?:[1-6]|\{n\})[^\n]*:/,
+      /Recommended: A\) Stop — step (?:\d|\{n\})[^\n]*:/,
     );
     const unattended = mq.slice(mq.search(/`MERGE_ASK` = false/));
     const record = unattended.search(/decisions record[^\n]*--point=ship\.merge/);
@@ -1259,7 +1418,9 @@ describe("ship merge limit follows the Decision order when ask is false", () => 
     // Regression: the unasked route never confirms an assumed item or touches a test exception.
     expect(unattended).not.toMatch(/--confirm|--reject|TEST EXCEPTION|test exception/i);
     const ship = readShip();
-    expect(ship).toContain("Recommended: none — only you can accept it");
-    expect(ship).toContain("Default if unanswered: written as a needs-decision deferral");
+    expect(ship, "assumed items are deferred, never asked").toContain(
+      "Ask nothing and wait for nothing",
+    );
+    expect(ship).toMatch(/decisions pending[^\n]*--defer/);
   });
 });

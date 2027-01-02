@@ -21,5 +21,11 @@ function bkitGateguard(payload) {
   const host = /[\\/]\.cursor[\\/]/.test(process.argv[1] || "") ? "cursor" : "claude";
   const gate = editTierGate(filePath, payload.session_id, payload.agent_id, cwd, host);
   if (gate) return { mode: "deny", context: gate.reason };
-  return firstTouchAdvice(filePath, dedupKey(payload.session_id, payload.agent_id), isNewFile, cwd);
+  return firstTouchAdvice(
+    filePath,
+    dedupKey(payload.session_id, payload.agent_id),
+    isNewFile,
+    cwd,
+    host,
+  );
 }

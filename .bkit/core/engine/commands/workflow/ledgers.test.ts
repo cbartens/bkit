@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -18,18 +18,39 @@ import {
   ledgersCommand,
   listRecords,
   newRecord,
+  ownSet,
   readParkedCommits,
   readRecord,
   removeParkedCommits,
+  retriggerCommit,
   unionLedgers,
   writeParkedCommits,
   writeRecord,
 } from "./ledgers";
 import { COMMANDS } from "../registry";
 import { NO_MARKERS_REASON } from "./plan-blocks";
+import { localLimit } from "../../../../../vitest.timeout-budget";
+
+// Set by one test: a commit then waits this many seconds for a foreign `index.lock`.
+const fault = vi.hoisted(() => ({ indexLockWaitS: undefined as number | undefined }));
+
+vi.mock("../../shared/timeouts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../shared/timeouts")>();
+  const real: Record<string, number> = actual.TIMEOUTS;
+  return {
+    ...actual,
+    TIMEOUTS: {
+      ...actual.TIMEOUTS,
+      get OWN_COMMIT_INDEX_LOCK_WAIT_S() {
+        return fault.indexLockWaitS ?? real.OWN_COMMIT_INDEX_LOCK_WAIT_S;
+      },
+    },
+  };
+});
 
 const dirs: string[] = [];
 afterEach(() => {
+  fault.indexLockWaitS = undefined;
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -755,6 +776,462 @@ describe("commitOwnSet", () => {
     git(r, "commit", "-q", "-m", "ignore");
     const res = commitOwnSet(r, { plain: ["secret.env"], ledgers: [] }, "m");
     expect(res).toEqual({ ok: false, error: expect.stringContaining("gitignored") });
+  });
+
+  const row = (id: string) => `${JSON.stringify({ id })}\n`;
+
+  it("a foreign index.lock stays in place and nothing is committed", () => {
+    const r = repo();
+    put(r, "a.txt", "a\n");
+    commitAll(r);
+    const before = head(r);
+    const lock = path.join(r, ".git/index.lock");
+    fs.writeFileSync(lock, "theirs");
+    fault.indexLockWaitS = 0.3;
+
+    const res = commitOwnSet(r, { plain: [], ledgers: [] }, "m", { allowEmpty: true });
+
+    expect(res).toEqual({ ok: false, error: expect.stringContaining("another git process holds") });
+    expect(fs.readFileSync(lock, "utf-8")).toBe("theirs");
+    expect(head(r)).toBe(before);
+  });
+
+  /** A checked-out dev, and a branch `incoming` one commit ahead of it that adds z.txt. */
+  function devWithIncoming() {
+    const r = repo();
+    git(r, "switch", "-q", "-c", "dev");
+    put(r, ".bkit/issues.jsonl", row("base"));
+    commitAll(r);
+    git(r, "switch", "-q", "-c", "incoming");
+    put(r, "z.txt", "z\n");
+    commitAll(r, "feat: landed elsewhere");
+    git(r, "switch", "-q", "dev");
+    return r;
+  }
+
+  /**
+   * Run `act` with a `git` first on PATH that, just before the first `git commit`
+   * (or `commit-tree`), fast-forwards the checkout to `incoming` as the sync does,
+   * on the checkout's own index. Returns what `act` made and what that merge did.
+   */
+  function fastForwardBeforeCommit<T>(act: () => T) {
+    const bin = tmp();
+    const status = path.join(bin, "ff-status");
+    const stderr = path.join(bin, "ff-stderr");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        "subcommand() {",
+        '  while [ $# -gt 0 ]; do case "$1" in -c|-C) shift 2 ;; -*) shift ;; *) break ;; esac; done',
+        '  echo "$1"',
+        "}",
+        'case "$(subcommand "$@")" in',
+        "  commit|commit-tree)",
+        `    if [ ! -e "${status}" ]; then`,
+        `      env -u GIT_INDEX_FILE "${real}" merge --ff-only -q incoming >/dev/null 2>"${stderr}"`,
+        `      echo $? > "${status}"`,
+        "    fi ;;",
+        "esac",
+        `exec "${real}" "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    try {
+      const made = act();
+      expect(fs.existsSync(status), "the stand-in tried the fast-forward").toBe(true);
+      const landed = fs.readFileSync(status, "utf-8").trim() === "0";
+      // The only accepted refusal is a lock the run holds on the checkout.
+      const refusal = landed ? "no lock refusal" : fs.readFileSync(stderr, "utf-8");
+      expect(refusal).toMatch(/lock|index/i);
+      return { made, landed };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /** The landed file, when the fast-forward moved dev and HEAD no longer holds it. */
+  function lostFiles(r: string, landed: boolean): string[] {
+    const inHead = git(r, "ls-tree", "-r", "--name-only", "HEAD").split("\n");
+    return landed && !inHead.includes("z.txt") ? ["z.txt"] : [];
+  }
+
+  /**
+   * What is wrong with what the run made: a commit must be HEAD and change only
+   * `own` against its parent; a refusal must say why and leave HEAD where the
+   * fast-forward (or nothing) put it.
+   */
+  function wrongWith(
+    r: string,
+    made: ReturnType<typeof commitOwnSet>,
+    { landed, before, own }: { landed: boolean; before: string; own: string },
+  ): string[] {
+    if (!made.ok) {
+      const at = landed ? git(r, "rev-parse", "incoming") : before;
+      return [
+        ...(made.error.trim() === "" ? ["refused with no message"] : []),
+        ...(head(r) === at ? [] : ["refused, but HEAD moved"]),
+      ];
+    }
+    const changed = git(r, "diff", "--name-only", "HEAD~1", "HEAD");
+    return [
+      ...(made.sha === head(r) ? [] : ["HEAD is not the run's commit"]),
+      ...(changed === own ? [] : [`the commit changes: ${changed}`]),
+    ];
+  }
+
+  /** The ledger HEAD should hold: the run's row only when the commit was made. */
+  const rowsInHead = (made: ReturnType<typeof commitOwnSet>) =>
+    `${row("base")}${made.ok ? row("run") : ""}`.trimEnd();
+
+  it("a fast-forward of dev between the read and the commit keeps the landed file", () => {
+    const r = devWithIncoming();
+    add(r, ".bkit/issues.jsonl", row("foreign"));
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    add(r, ".bkit/issues.jsonl", row("run"));
+    const set = ownSet(r, readRecord(r, "849-own")!);
+    expect(set.ledgers.map((l) => l.path)).toEqual([".bkit/issues.jsonl"]);
+    const before = head(r);
+
+    const { made, landed } = fastForwardBeforeCommit(() => commitOwnSet(r, set, "chore: rows"));
+
+    expect(lostFiles(r, landed)).toEqual([]);
+    expect(wrongWith(r, made, { landed, before, own: ".bkit/issues.jsonl" })).toEqual([]);
+    // A commit holds the run's row and not the one dirty before the run; a refusal adds neither.
+    expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+    expect(fs.readFileSync(path.join(r, ".bkit/issues.jsonl"), "utf-8")).toBe(
+      `${row("base")}${row("foreign")}${row("run")}`,
+    );
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("a fast-forward of dev during a re-trigger commit keeps the landed file", () => {
+    const r = devWithIncoming();
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    const rec = readRecord(r, "849-own")!;
+    const before = head(r);
+
+    const { made, landed } = fastForwardBeforeCommit(() =>
+      retriggerCommit(r, rec, "chore: retrigger"),
+    );
+
+    expect(lostFiles(r, landed)).toEqual([]);
+    expect(wrongWith(r, made, { landed, before, own: "" })).toEqual([]);
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  /**
+   * Run `act` with a `git` first on PATH that runs the shell command `theirs`
+   * just before a `git commit` of the run: before the first one, or before every
+   * one. `theirs` stands for a commit that holds no `index.lock` at that moment,
+   * as a plain `git commit` does while its pre-commit hook runs. `$REAL` is git.
+   */
+  function headMovesBeforeCommit<T>(theirs: string, act: () => T, every = false) {
+    const bin = tmp();
+    const moved = path.join(bin, "moved");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        `REAL="${real}"`,
+        'if [ "$1" = commit ]; then',
+        `  if ${every ? "true" : `[ ! -e "${moved}" ]`}; then`,
+        `    ( unset GIT_INDEX_FILE; ${theirs} ) || exit 99`,
+        `    echo x >> "${moved}"`,
+        "  fi",
+        "fi",
+        'exec "$REAL" "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    try {
+      const made = act();
+      const moves = fs.readFileSync(moved, "utf-8").trim().split("\n").length;
+      return { made, moves };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /** Move dev to `incoming`, as the last step of somebody else's commit of z.txt does. */
+  const THEIR_COMMIT = '"$REAL" update-ref refs/heads/dev incoming HEAD';
+  /** An empty commit of somebody else's on top of HEAD. */
+  const COMMIT_ON_TOP =
+    '"$REAL" update-ref HEAD "$("$REAL" commit-tree "HEAD^{tree}" -p HEAD -m theirs)" HEAD';
+
+  /**
+   * devWithIncoming with a row dirty before the run and the run's row, so that
+   * the ledger commit goes through the temporary index, and the run's own set.
+   */
+  function runRowOnDev() {
+    const r = devWithIncoming();
+    add(r, ".bkit/issues.jsonl", row("foreign"));
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    add(r, ".bkit/issues.jsonl", row("run"));
+    const set = ownSet(r, readRecord(r, "849-own")!);
+    expect(set.ledgers.map((l) => l.path)).toEqual([".bkit/issues.jsonl"]);
+    return { r, set };
+  }
+
+  it("builds the rows commit again when somebody else's commit moves dev under the lock", () => {
+    const { r, set } = runRowOnDev();
+    put(r, "theirs-staged.txt", "s\n");
+    git(r, "add", "theirs-staged.txt");
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_COMMIT, () => commitOwnSet(r, set, "chore: rows"));
+
+    expect(made.ok).toBe(true);
+    expect(staged(r).split("\n")).toContain("theirs-staged.txt");
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+    expect(lostFiles(r, true)).toEqual([]);
+    expect(wrongWith(r, made, { landed: true, before, own: ".bkit/issues.jsonl" })).toEqual([]);
+    expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("builds the re-trigger commit again when somebody else's commit moves dev under the lock", () => {
+    const r = devWithIncoming();
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    const rec = readRecord(r, "849-own")!;
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_COMMIT, () =>
+      retriggerCommit(r, rec, "chore: retrigger"),
+    );
+
+    expect(made.ok).toBe(true);
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+    expect(lostFiles(r, true)).toEqual([]);
+    expect(wrongWith(r, made, { landed: true, before, own: "" })).toEqual([]);
+    expect(readRecord(r, "849-own")!.commits).toEqual([head(r)]);
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("refuses and takes its commit back when dev moves on every attempt", () => {
+    const r = devWithIncoming();
+    const before = head(r);
+
+    const { made, moves } = headMovesBeforeCommit(
+      COMMIT_ON_TOP,
+      () => commitOwnSet(r, { plain: [], ledgers: [] }, "chore: retrigger", { allowEmpty: true }),
+      true,
+    );
+
+    expect(made).toEqual({ ok: false, error: expect.stringContaining("nothing committed") });
+    expect(moves).toBe(3);
+    // Only their commits are on dev.
+    expect(git(r, "log", "--format=%s", `${before}..HEAD`)).toBe("theirs\ntheirs\ntheirs");
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("keeps a commit made on top of a wrong one and says how to restore", () => {
+    const { r, set } = runRowOnDev();
+    const hook = path.join(r, ".git/hooks/post-commit");
+    fs.writeFileSync(hook, `#!/bin/sh\nREAL=git\nunset GIT_INDEX_FILE\n${COMMIT_ON_TOP}\n`, {
+      mode: 0o755,
+    });
+
+    const { made } = headMovesBeforeCommit(THEIR_COMMIT, () => commitOwnSet(r, set, "chore: rows"));
+
+    const theirs = git(r, "rev-parse", "incoming");
+    const ours = git(r, "rev-parse", "HEAD~1");
+    expect(git(r, "log", "-1", "--format=%s")).toBe("theirs");
+    expect(git(r, "rev-parse", "HEAD~2")).toBe(theirs);
+    expect(made).toEqual({ ok: false, error: expect.stringContaining(ours) });
+    expect(made).toEqual({ ok: false, error: expect.stringContaining(theirs) });
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  /**
+   * Write `MERGE_HEAD` for `incoming`, as somebody else's `git merge --no-ff` does
+   * when it cannot write the index.
+   */
+  const THEIR_MERGE =
+    '"$REAL" rev-parse incoming > .git/MERGE_HEAD && printf no-ff > .git/MERGE_MODE';
+
+  /** A refusal that names the merge to run again. */
+  const mergeAgain = (r: string) => ({
+    ok: false,
+    error: expect.stringMatching(
+      new RegExp(`run your merge of ${git(r, "rev-parse", "incoming")} again`),
+    ),
+  });
+
+  it("takes back a rows commit that a merge started after the check made a merge commit", () => {
+    const { r, set } = runRowOnDev();
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_MERGE, () => commitOwnSet(r, set, "chore: rows"));
+
+    expect(head(r)).toBe(before);
+    expect(made).toEqual(mergeAgain(r));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("takes back a re-trigger commit that a merge started after the check made a merge commit", () => {
+    const r = devWithIncoming();
+    writeRecord(r, newRecord(r, "849-own", "dev"));
+    const rec = readRecord(r, "849-own")!;
+    const before = head(r);
+
+    const { made } = headMovesBeforeCommit(THEIR_MERGE, () =>
+      retriggerCommit(r, rec, "chore: retrigger"),
+    );
+
+    expect(head(r)).toBe(before);
+    expect(made).toEqual(mergeAgain(r));
+    expect(readRecord(r, "849-own")!.commits).toEqual([]);
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("takes back a commit for which git dropped HEAD from the parents of a merge", () => {
+    const { r, set } = runRowOnDev();
+    const before = head(r);
+    // Without `no-ff`, git drops a parent that is an ancestor of the merged commit.
+    const theirs = '"$REAL" rev-parse incoming > .git/MERGE_HEAD && : > .git/MERGE_MODE';
+
+    const { made } = headMovesBeforeCommit(theirs, () => commitOwnSet(r, set, "chore: rows"));
+
+    expect(head(r)).toBe(before);
+    expect(made).toEqual(mergeAgain(r));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("says how to restore when a merge commit cannot be taken back", () => {
+    const { r, set } = runRowOnDev();
+    const hook = path.join(r, ".git/hooks/post-commit");
+    fs.writeFileSync(hook, `#!/bin/sh\nREAL=git\nunset GIT_INDEX_FILE\n${COMMIT_ON_TOP}\n`, {
+      mode: 0o755,
+    });
+
+    const { made } = headMovesBeforeCommit(THEIR_MERGE, () => commitOwnSet(r, set, "chore: rows"));
+
+    const theirs = git(r, "rev-parse", "incoming");
+    expect(git(r, "log", "-1", "--format=%s")).toBe("theirs");
+    expect(made).toEqual({
+      ok: false,
+      error: expect.stringContaining(`git checkout ${theirs} -- <path>`),
+    });
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("refuses a rows commit while a cherry-pick is in progress", () => {
+    const { r, set } = runRowOnDev();
+    git(r, "update-ref", "CHERRY_PICK_HEAD", "incoming");
+    const before = head(r);
+
+    const made = commitOwnSet(r, set, "chore: rows");
+
+    expect(made).toEqual({
+      ok: false,
+      error: expect.stringContaining("cherry-pick is in progress"),
+    });
+    expect(head(r)).toBe(before);
+    expect(git(r, "rev-parse", "CHERRY_PICK_HEAD")).toBe(git(r, "rev-parse", "incoming"));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  it("refuses a rows commit while a merge is in progress", () => {
+    const { r, set } = runRowOnDev();
+    git(r, "merge", "-q", "--no-ff", "--no-commit", "incoming");
+    const before = head(r);
+
+    const made = commitOwnSet(r, set, "chore: rows");
+
+    expect(made).toEqual({ ok: false, error: expect.stringContaining("merge is in progress") });
+    expect(head(r)).toBe(before);
+    expect(git(r, "rev-parse", "MERGE_HEAD")).toBe(git(r, "rev-parse", "incoming"));
+    expect(fs.existsSync(path.join(r, ".git/index.lock"))).toBe(false);
+  });
+
+  /** Block this process, as `commitOwnSet` does, until `file` exists or 10 seconds pass. */
+  function blockUntil(file: string) {
+    const until = Date.now() + 10_000;
+    while (!fs.existsSync(file) && Date.now() < until)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+
+  it(
+    "a slow fast-forward beside a rows commit lets both end well with a clean tree",
+    async () => {
+      const r = devWithIncoming();
+      git(r, "switch", "-q", "incoming");
+      put(r, ".gitattributes", "z.txt filter=slow\n");
+      commitAll(r, "chore: slow checkout of z.txt");
+      git(r, "switch", "-q", "dev");
+      // No row is dirty before the run, so the tree can end clean; the set names the ledger
+      // as rows, which commits it through the temporary index.
+      add(r, ".bkit/issues.jsonl", row("run"));
+      const set = {
+        plain: [],
+        ledgers: [{ path: ".bkit/issues.jsonl", text: `${row("base")}${row("run")}` }],
+      };
+      // The filter says when it runs, inside the merge's lock, and outlasts a 5 s wait.
+      const running = path.join(tmp(), "smudge-running");
+      git(r, "config", "filter.slow.smudge", `: > "${running}"; sleep 6; cat`);
+
+      const merge = spawn("git", ["merge", "--ff-only", "-q", "incoming"], {
+        cwd: r,
+        stdio: "ignore",
+      });
+      const merged = new Promise<number | null>((resolve) => merge.on("close", resolve));
+      blockUntil(running);
+      expect(fs.existsSync(running), "the merge runs its filter").toBe(true);
+      expect(fs.existsSync(path.join(r, ".git/index.lock")), "the merge holds index.lock").toBe(
+        true,
+      );
+
+      const made = commitOwnSet(r, set, "chore: rows");
+
+      expect(await merged).toBe(0);
+      expect(made).toEqual({ ok: true, sha: head(r) });
+      expect(git(r, "rev-parse", "HEAD~1")).toBe(git(r, "rev-parse", "incoming"));
+      expect(git(r, "show", "HEAD:.bkit/issues.jsonl")).toBe(rowsInHead(made));
+      expect(git(r, "status", "--porcelain")).toBe("");
+    },
+    localLimit(40_000),
+  );
+
+  it("a wrong commit is taken back to its own parent when dev moved without a reflog entry", () => {
+    const { r, set } = runRowOnDev();
+    const logged = head(r);
+    // Both moves write the ref file alone: the first before the run reads HEAD, the second after.
+    const unlogged = (sha: string) => `printf '%s\\n' ${sha} > .git/refs/heads/dev`;
+    const read = git(r, "commit-tree", "HEAD^{tree}", "-p", logged, "-m", "moved before the run");
+    put(r, ".git/refs/heads/dev", `${read}\n`);
+    const theirs = git(r, "commit-tree", "incoming^{tree}", "-p", read, "-m", "theirs");
+    // The reflog's answer for the run's commit is the last commit it knows, not the parent.
+    const reflog = ".git/logs/refs/heads/dev";
+    const rewritten = path.join(r, ".git/reflog-rewritten");
+    fs.writeFileSync(
+      path.join(r, ".git/hooks/post-commit"),
+      [
+        "#!/bin/sh",
+        `[ -e "${rewritten}" ] && exit 0`,
+        `{ sed '$d' ${reflog}; tail -n 1 ${reflog} | sed "s/^[0-9a-f]*/${logged}/"; } > ${reflog}.new`,
+        `mv ${reflog}.new ${reflog}`,
+        `: > "${rewritten}"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const { made } = headMovesBeforeCommit(unlogged(theirs), () =>
+      commitOwnSet(r, set, "chore: rows"),
+    );
+
+    expect(fs.existsSync(rewritten), "the reflog was rewritten").toBe(true);
+    expect(git(r, "rev-list", "dev").split("\n"), "dev holds their commit").toContain(theirs);
+    expect(git(r, "rev-parse", "HEAD~1")).toBe(theirs);
+    expect(made).toEqual({ ok: true, sha: head(r) });
+    expect(git(r, "show", "HEAD:z.txt")).toBe("z");
   });
 });
 
@@ -3422,6 +3899,140 @@ describe("bkit ledgers query", () => {
   });
 });
 
+describe("bkit ledgers query --terms", () => {
+  const row = (kind: string, key: string, ts: number, summary: string) =>
+    JSON.stringify({
+      schema: 3,
+      ts,
+      kind,
+      key,
+      repo: "o/r",
+      bkit: { version: "6.0.0" },
+      by: { workflow: "build", step: "manual" },
+      summary,
+    });
+
+  /** 3 rows holding three words (oldest), 45 holding two, and 1 holding none. */
+  const decisions = () => {
+    const r = repo();
+    put(
+      r,
+      "docs/decisions.jsonl",
+      `${[
+        ...[1, 2, 3].map((n) => row("decision", `strong-${n}`, 1000 + n, "zebra walrus otter")),
+        ...Array.from({ length: 45 }, (_, i) =>
+          row("decision", `weak-${i + 1}`, 2001 + i, "zebra walrus"),
+        ),
+        row("decision", "unmatched", 3000, "unrelated"),
+      ].join("\n")}\n`,
+    );
+    return r;
+  };
+  const q = (r: string, ...flags: string[]) =>
+    run(r, ["query", `--root=${r}`, "--ledger=decisions", ...flags]);
+  const keys = (rows: Array<{ key: string }>) => rows.map((x) => x.key);
+
+  it("query --terms returns the strongest 40 rows with a notice naming the total", async () => {
+    const r = decisions();
+    const res = await q(r, "--terms=zebra walrus otter");
+    expect(res.code, res.err).toBe(0);
+    expect(res.json.rows).toHaveLength(40);
+    expect(keys(res.json.rows).slice(0, 4)).toEqual([
+      "strong-3",
+      "strong-2",
+      "strong-1",
+      "weak-45",
+    ]);
+    expect(res.json.total).toBe(48);
+    expect(res.json.notice).toContain("kept 40 of 48 matching lines");
+    expect(res.json.notice).toContain("Dropped content was NOT read.");
+
+    const one = await q(r, "--terms=zebra walrus", "--key=weak-1", "--status=ACTIVE", "--brief");
+    expect(one.code, one.err).toBe(0);
+    expect(one.json.rows).toEqual([{ key: "weak-1", summary: "zebra walrus" }]);
+    expect(one.json).not.toHaveProperty("notice");
+  });
+
+  it("query --terms searches the knowledge, decisions, deferrals and failures ledgers", async () => {
+    const r = repo();
+    const ledgers = [
+      ["knowledge", "knowledge"],
+      ["decisions", "decision"],
+      ["deferrals", "deferral"],
+      ["failures", "failure"],
+    ] as const;
+    for (const [ledger, kind] of ledgers) {
+      put(
+        r,
+        `docs/${ledger}.jsonl`,
+        `${[
+          row(kind, `${ledger}-hit`, 1001, "zebra walrus"),
+          row(kind, `${ledger}-miss`, 1002, "unrelated"),
+        ].join("\n")}\n`,
+      );
+    }
+    for (const [ledger] of ledgers) {
+      const res = await run(r, [
+        "query",
+        `--root=${r}`,
+        `--ledger=${ledger}`,
+        "--terms=zebra walrus",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      expect(keys(res.json.rows)).toEqual([`${ledger}-hit`]);
+    }
+  });
+
+  it("query --terms pages on and refuses a cursor cut with other words", async () => {
+    const r = decisions();
+    const first = await q(r, "--terms=zebra walrus");
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.rows).toHaveLength(40);
+    expect(first.json.nextCursor).not.toBeNull();
+
+    const next = await q(r, "--terms=zebra walrus", `--cursor=${first.json.nextCursor}`);
+    expect(next.code, next.err).toBe(0);
+    expect(next.json.rows).toHaveLength(8);
+    expect(next.json.nextCursor).toBeNull();
+    expect(next.json).not.toHaveProperty("notice");
+    expect(new Set([...keys(first.json.rows), ...keys(next.json.rows)]).size).toBe(48);
+
+    const other = await q(r, "--terms=zebra otter", `--cursor=${first.json.nextCursor}`);
+    expect(other.code).toBe(2);
+    expect(other.err).toMatch(/stale cursor/);
+    expect(other.json).toBeUndefined();
+  });
+
+  it("query --terms counts the rows of earlier pages in the notice of a later page", async () => {
+    const r = decisions();
+    const page = (...flags: string[]) => q(r, "--terms=zebra walrus", "--limit=20", ...flags);
+    const first = await page();
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.notice).toContain("kept 20 of 48 matching lines");
+
+    const second = await page(`--cursor=${first.json.nextCursor}`);
+    expect(second.code, second.err).toBe(0);
+    expect(second.json.rows).toHaveLength(20);
+    expect(second.json.notice).toContain("kept 40 of 48 matching lines");
+
+    const last = await page(`--cursor=${second.json.nextCursor}`);
+    expect(last.code, last.err).toBe(0);
+    expect(last.json.rows).toHaveLength(8);
+    expect(last.json.nextCursor).toBeNull();
+    expect(last.json).not.toHaveProperty("notice");
+  });
+
+  it("query --terms without a word says it needs one", async () => {
+    const r = decisions();
+    const res = await q(r, "--terms=   ");
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--terms");
+    expect(res.err).toMatch(/\bword\b/i);
+    expect(res.err).not.toContain("unknown flag");
+    expect(res.json).toBeUndefined();
+  });
+});
+
 describe("bkit ledgers append --operation", () => {
   const failure = (o: Record<string, unknown> = {}) => ({
     kind: "failure",
@@ -3954,15 +4565,15 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
   it("append records step and goal in decided", async () => {
     const r = repo();
     // With no verified invocation the append is refused and nothing is written.
-    const unbound = await appendDecisions(r, [dec({ key: "unbound" })], ["--step=6"]);
+    const unbound = await appendDecisions(r, [dec({ key: "unbound" })], ["--step=4"]);
     expect(unbound.code, "an append with no verified invocation is refused").not.toBe(0);
     expect(fs.existsSync(path.join(r, FILE))).toBe(false);
 
-    const res = await appendOwned(r, [dec()], ["--step=6", "--goal=Fewer tokens"]);
+    const res = await appendOwned(r, [dec()], ["--step=4", "--goal=Fewer tokens"]);
     expect(res.code, res.err).toBe(0);
     expect(rowsOf(r)[0]).toMatchObject({
       key: "pick-csv",
-      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+      decided: { by: "owner", step: 4, goal: "Fewer tokens" },
     });
     const plain = await appendOwned(r, [dec({ key: "pick-json" })], ["--step=3"]);
     expect(plain.code, plain.err).toBe(0);
@@ -3974,12 +4585,12 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
     expect(q.code, q.err).toBe(0);
     expect(q.json.rows[0]).toMatchObject({
       key: "pick-csv",
-      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+      decided: { by: "owner", step: 4, goal: "Fewer tokens" },
     });
 
     // An out-of-range step is refused and nothing is written.
     const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
-    for (const step of ["0", "7", "x"]) {
+    for (const step of ["0", "8", "x"]) {
       const bad = await appendOwned(r, [dec({ key: `bad-${step}` })], [`--step=${step}`]);
       expect(bad.code, step).not.toBe(0);
       expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
@@ -3988,7 +4599,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
 
   it("real ledger append refuses supplied attribution without changing bytes", async () => {
     const r = repo();
-    const first = await appendOwned(r, [dec()], ["--step=6", "--goal=Fewer tokens"]);
+    const first = await appendOwned(r, [dec()], ["--step=4", "--goal=Fewer tokens"]);
     expect(first.code, first.err).toBe(0);
     const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
 
@@ -4007,7 +4618,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
     // The canonical row still carries its provenance after the refusals.
     const q = await run(r, ["query", `--root=${r}`, "--ledger=decisions", "--key=pick-csv"]);
     expect(q.json.rows[0]).toMatchObject({
-      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+      decided: { by: "owner", step: 4, goal: "Fewer tokens" },
     });
   });
 
@@ -4148,7 +4759,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
         "--ledger=decisions",
         `--rows=${file}`,
         `--invocation=${id}`,
-        "--step=6",
+        "--step=4",
         "--goal=Fewer tokens",
         ...extra,
       ]);
@@ -4248,7 +4859,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
       const before = await section(r, STATUS_B);
       expect(count(before, "run-b-pick"), before).toBe(1);
       expect(before).toContain("Fewer tokens");
-      expect(before).toMatch(/step 6\b/);
+      expect(before).toMatch(/step 4\b/);
       expect(before).not.toContain("run-a-pick");
       expect(before).not.toContain("legacy-pick");
       expect(before).not.toContain("shared-key");

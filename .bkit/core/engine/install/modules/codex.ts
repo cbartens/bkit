@@ -4,7 +4,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { managedVersionMarker, stampManagedVersion } from "../version-file.js";
-import { applyCodexAgent, applyCodexToolRewrites, parseFrontmatter } from "../../render/hosts.js";
+import {
+  applyCodexAgent,
+  applyCodexToolRewrites,
+  parseFrontmatter,
+  rewritePromptFrontmatter,
+} from "../../render/hosts.js";
 import {
   getCoreRoot,
   getSharedRoot,
@@ -14,8 +19,9 @@ import {
 import { type IssueTracker, DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
-import { writeCodexCloudDoc } from "../cloud-env.js";
+import { CODEX_CLOUD_RELPATH, cloudGuideLogNote, writeCodexCloudDoc } from "../cloud-env.js";
 import { writeCodexRulesArtifact } from "../shell-permissions.js";
+import { writeCodexConfigToml } from "../codex-config.js";
 import type { ModuleContext } from "./index.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
 
@@ -86,8 +92,9 @@ export function applyCodexSkill(
 // Workflows are invoked `$bkit-design` on Codex, not `/bkit-design`, and the skills are
 // visible to every host.
 //
-// NOTE there is no `.codex/config.toml`: `openai` is a RESERVED built-in provider id in
-// Codex; re-stating it is rejected.
+// `.codex/config.toml` is co-owned: bkit merges only its own entries into it
+// (install/codex-config.ts). It writes no provider block: `openai` is a RESERVED built-in
+// provider id in Codex, and re-stating it is rejected.
 // ---------------------------------------------------------------------------
 
 /** Directory holding bkit-generated workflow skills, shared across hosts. */
@@ -126,6 +133,32 @@ export function renderCodexAgentsSkills(ctx: ModuleContext): string[] {
         const rel = path.join(dest, `${stem}.toml`);
         console.log(`${logPrefix} ${tag}write: ${rel}`);
         trackMirrorWrite(ctx, rel, written);
+      }
+    }
+
+    if (ctx.raisedSubagents?.length) {
+      const raisedEfforts = ctx.raisedEffortByHost?.codex ?? ctx.raisedEffortLookup;
+      for (const spec of ctx.raisedSubagents) {
+        const baseFile = `${spec.base}.md`;
+        const raisedToml = `${spec.raised}.toml`;
+        sourceNames.add(raisedToml);
+        const raisedEffort = raisedEfforts?.get(spec.raised);
+        const transform = (c: string) => {
+          const resolved = substituteWorkflow(c, issueTracker).output;
+          const rewritten = rewritePromptFrontmatter(resolved, {
+            name: spec.raised,
+            ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+          });
+          return (
+            `${managedVersionMarker(version, "hash")}\n` +
+            applyCodexAgent(rewritten, codexModelLookup, effortMap)
+          );
+        };
+        if (installFile(path.join(src, baseFile), path.join(dest, raisedToml), transform, dryRun)) {
+          const rel = path.join(dest, raisedToml);
+          console.log(`${logPrefix} ${tag}write: ${rel}`);
+          trackMirrorWrite(ctx, rel, written);
+        }
       }
     }
 
@@ -233,14 +266,21 @@ export function runCodexModule(ctx: ModuleContext): void {
     }
   }
 
-  // Generated copy-paste-ready Codex Cloud setup doc — `.codex/bkit-cloud.md`. Twin of
-  // `.claude/bkit-cloud.md` (runClaudeModule): UNTRACKED + gitignored, inlines REAL secret
-  // values resolved from `.envrc`, never enters ws.writes / canonicalHashes / `bkit check`
-  // drift. Skipped on dry-run (`bkit check`), which never writes secrets. Upgrade
-  // regenerates it via the same helper (see runUpgrade caller).
+  // --- .codex/config.toml — bkit's entries merged in; the consumer's own lines stay, so the
+  // file never gets a canonical hash ---
+  {
+    const art = writeCodexConfigToml(process.cwd(), dryRun);
+    if (art.wrote) {
+      ws.writes.push({ path: art.path, action: "write", unhashed: true });
+      console.log(`${logPrefix} ${tag}codex: ${art.path}`);
+    }
+  }
+
+  // Generated Codex Cloud setup guide, `.codex/bkit-cloud.md`, and its keys file: twins of the
+  // Claude pair (runClaudeModule), under the same rules.
   if (!dryRun && writeCodexCloudDoc(process.cwd(), ctx.tokens)) {
     console.log(
-      `${logPrefix} ${tag}codex: .codex/bkit-cloud.md (generated — gitignored, holds resolved secrets)`,
+      `${logPrefix} ${tag}codex: ${CODEX_CLOUD_RELPATH} (generated — ${cloudGuideLogNote("codex")})`,
     );
   }
 

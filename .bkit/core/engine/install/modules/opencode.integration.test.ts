@@ -335,6 +335,25 @@ describe("runOpencodeModule — clean install writeset (Task 2.2)", () => {
     expect(advisory!.action).toMatch(/BKIT_OLLAMA_API_KEY/);
   });
 
+  it.each([
+    ["anthropic", "BKIT_ANTHROPIC_API_KEY", "https://console.anthropic.com/settings/keys"],
+    ["openai", "BKIT_OPENAI_API_KEY", "https://platform.openai.com/api-keys"],
+    ["google", "BKIT_GOOGLE_API_KEY", "https://aistudio.google.com/apikey"],
+  ])("%s advisory names its own key and key page, not the gateway's", (provider, key, page) => {
+    const ctx = makeOpencodeCtx({
+      opencodeProvider: provider,
+      opencodeModelLookup: buildOpencodeModelLookup(PROMPTS_MD, provider),
+    });
+    runOpencodeModule(ctx);
+
+    const { action } = ctx.advisories.find((a) => a.id === "opencode-setup")!;
+    expect(action).toContain(key);
+    expect(action).toContain(page);
+    expect(action).toContain(`${provider}/<id>`);
+    expect(action).not.toContain("BKIT_OPENCODE_API_KEY");
+    expect(action).not.toContain("https://opencode.ai/auth");
+  });
+
   it("next-steps NOTE names every distinct ollama and opencode-go pin from § Models", () => {
     const ctx = makeOpencodeCtx({ opencodeProvider: "openrouter" });
     runOpencodeModule(ctx);
@@ -432,7 +451,8 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
     const block = parsed.provider?.openrouter;
     expect(block).toBeTruthy();
-    expect(block.npm).toBe("@ai-sdk/openai-compatible");
+    // The generic openai-compatible driver sends no cache_control, so Claude prompts never cache.
+    expect(block.npm).toBe("@openrouter/ai-sdk-provider");
     expect(block.options.baseURL).toBe("https://openrouter.ai/api/v1");
     expect(block.options.apiKey).toBe("{env:BKIT_OPENROUTER_API_KEY}");
     expect(block.api).toBeUndefined(); // an "api" field makes opencode reject the whole config
@@ -787,6 +807,23 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(block.npm).toBe("@ai-sdk/openai-compatible");
     expect(block.options.baseURL).toBe("https://ollama.com/v1");
     expect(block.options.apiKey).toBe("{env:BKIT_OLLAMA_API_KEY}");
+  });
+
+  it.each([
+    ["openai", "BKIT_OPENAI_API_KEY"],
+    ["google", "BKIT_GOOGLE_API_KEY"],
+  ])("%s: direct built-in provider, apiKey only via {env:%s}", (provider, key) => {
+    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", provider));
+    expect(parsed.provider).toEqual({ [provider]: { options: { apiKey: `{env:${key}}` } } });
+  });
+
+  it("anthropic: direct built-in provider with a one-hour prompt cache", () => {
+    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "anthropic"));
+    expect(parsed.provider).toEqual({
+      anthropic: {
+        options: { apiKey: "{env:BKIT_ANTHROPIC_API_KEY}", cache: { ttl: "1h" } },
+      },
+    });
   });
 
   it("opencode-zen / opencode-go: built-in providers (apiKey only — no npm/baseURL)", () => {
@@ -1162,7 +1199,11 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     for (const key of ["sudo *", "curl *", "wget *"]) {
       expect(merged.permission.bash[key], `${key} must not be 'ask'`).not.toBe("ask");
     }
-    expect(JSON.stringify(merged.permission)).not.toContain('"ask"');
+    const shippedAsk = Object.keys(merged.permission.bash).filter(
+      (key) => merged.permission.bash[key] === "ask",
+    );
+    expect(shippedAsk).toEqual([]);
+    expect(JSON.stringify({ ...merged.permission, bash: {} })).not.toContain('"ask"');
   });
 
   it("reconcileOpencodeJson — a webfetch map with a non-allow row survives the shipped plain allow", () => {
@@ -1413,4 +1454,60 @@ describe("renderOpencodeJson — fail closed on shell permission or JSON failure
     fs.writeFileSync(badTemplate, "{ invalid json\n", "utf-8");
     expect(() => renderOpencodeJson(badTemplate, "github", "openrouter")).toThrow();
   });
+});
+
+const OPENCODE_TEMPLATE_PATH = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+function bashPermissionEntries(doc: {
+  permission?: { bash?: Record<string, string> };
+}): [string, string][] {
+  return Object.entries(doc.permission?.bash ?? {});
+}
+
+it("writes no owner-answer policy and keeps consumer policies", () => {
+  const target = path.join(tmpDir, ".opencode", "opencode.json");
+  for (const provider of ["openrouter", "opencode-zen", "ollama"]) {
+    fs.rmSync(target, { force: true });
+    const rendered = renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", provider);
+    const ws = makeWriteSet();
+    reconcileOpencodeJson(rendered, target, false, ws);
+    const doc = JSON.parse(fs.readFileSync(target, "utf-8")) as {
+      policies?: unknown;
+      permission?: { bash?: Record<string, string> };
+    };
+    expect(doc.policies, provider).toBeUndefined();
+    for (const [pattern, effect] of bashPermissionEntries(doc)) {
+      expect(effect, `${provider} ${pattern}`).not.toBe("ask");
+      expect(pattern, `${provider} ${pattern}`).not.toMatch(/decisions\s+apply|--by/);
+    }
+  }
+
+  const consumerPolicies = [
+    { action: "provider.use", resource: "*", effect: "allow" },
+    { action: "experimental.tool.auto", resource: "shell:git push*", effect: "deny" },
+  ];
+  const base = JSON.parse(
+    renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", "openrouter"),
+  ) as Record<string, unknown>;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, `${JSON.stringify({ ...base, policies: consumerPolicies }, null, 2)}\n`);
+
+  const ws = makeWriteSet();
+  reconcileOpencodeJson(
+    renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", "openrouter"),
+    target,
+    false,
+    ws,
+  );
+  const after = JSON.parse(fs.readFileSync(target, "utf-8")) as { policies?: unknown };
+  expect(after.policies).toEqual(consumerPolicies);
+
+  const checkWs = makeWriteSet();
+  reconcileOpencodeJson(
+    renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", "openrouter"),
+    target,
+    true,
+    checkWs,
+  );
+  expect(checkWs.writes).toEqual([]);
 });

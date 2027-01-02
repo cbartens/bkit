@@ -322,6 +322,65 @@ describe("verified incremental push gates", () => {
     expect(fs.existsSync(receipt(cwd, code))).toBe(false);
     expect(fs.existsSync(`${receipt(cwd, code)}.failed`)).toBe(true);
   });
+  describe("a push started with BKIT_PUSH_FAST=1", () => {
+    /**
+     * Runs the gate under `script` on a machine that is always too loaded, with 10 cores and one
+     * second to wait. Returns its exit code, its log and the environment its command saw.
+     */
+    function fastGate(script: string, fast: string) {
+      const report =
+        "node -e \"const e=process.env; require('fs').writeFileSync('.gate-env',[e.BKIT_TEST_WORKERS,e.BKIT_PUSH_FAST,e.LOCAL_STACK_LOCK_WHOLE].join())\"";
+      const { cwd } = fixture(`bash scripts/ci/bkit-machine-lock.sh run --lock tests -- ${report}`);
+      const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
+      pkg.bkit = { testing: { maxLoadPerCore: 0.000001 } };
+      write(cwd, "package.json", JSON.stringify(pkg));
+      const templates = path.join(ROOT, ".bkit/templates/scripts/ci");
+      write(cwd, "scripts/ci/bkit-machine-lock.sh", fs.readFileSync(script, "utf8"));
+      write(
+        cwd,
+        "scripts/ci/bkit-test-awake.mjs",
+        fs.readFileSync(path.join(templates, "bkit-test-awake.mjs"), "utf8"),
+      );
+      write(cwd, ".gate-bin/getconf", "#!/bin/sh\necho 10\n");
+      fs.chmodSync(path.join(cwd, ".gate-bin/getconf"), 0o755);
+      vi.stubEnv("PATH", path.join(cwd, ".gate-bin") + path.delimiter + process.env.PATH);
+      vi.stubEnv("XDG_CACHE_HOME", path.join(cwd, ".gate-cache"));
+      for (const name of ["CI", "BKIT_LOAD_CHECKED", "BKIT_TEST_SLOTS", "CLAUDE_CODE_REMOTE"])
+        vi.stubEnv(name, undefined);
+      for (const name of Object.keys(process.env))
+        if (/^LOCAL_STACK_LOCK_(?:OWNER|PID|NAME|WHOLE)/.test(name)) vi.stubEnv(name, undefined);
+      vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+      vi.stubEnv("LOCAL_STACK_LOCK_WAIT_S", "1");
+      vi.stubEnv("BKIT_PUSH_FAST", fast);
+      const log: string[] = [];
+      const status = runPushGate(cwd, UNIT, (line) => log.push(line));
+      const seen = path.join(cwd, ".gate-env");
+      return {
+        status,
+        log: log.join("\n"),
+        env: fs.existsSync(seen) ? fs.readFileSync(seen, "utf8") : null,
+      };
+    }
+    const CURRENT = path.join(ROOT, ".bkit/templates/scripts/ci/bkit-machine-lock.sh");
+    const OLD = path.join(ROOT, "tests/fixtures/machine-lock/machine-lock-6.3.0.sh");
+
+    it("takes the tests lock whole and skips the load wait, and its command sees neither switch", () => {
+      const result = fastGate(CURRENT, "1");
+      expect(result).toMatchObject({ status: 0, env: "9,," });
+      expect(result.log).toContain("BKIT_PUSH_FAST=1: taking the whole machine");
+    });
+    it("runs at normal speed and says so when the lock script is too old", () => {
+      const result = fastGate(OLD, "1");
+      expect(result).toMatchObject({ status: 75, env: null });
+      expect(result.log).toContain("BKIT_PUSH_FAST=1 has no effect");
+      expect(result.log).toContain("bkit upgrade");
+    });
+    it.each(["", "0"])("changes nothing when the variable is '%s'", (fast) => {
+      const result = fastGate(CURRENT, fast);
+      expect(result).toMatchObject({ status: 75, env: null });
+      expect(result.log).not.toContain("BKIT_PUSH_FAST");
+    });
+  });
   it("executes the full gate and carries its proof across bookkeeping and empty commits", async () => {
     const { cwd, code } = fixture();
     expect((await gate(cwd)).status).toBe(0);

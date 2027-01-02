@@ -14,7 +14,7 @@ import { runCommand } from "../lib";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { branchesCommand } from "./branches";
 import { workflowsCommand } from "./workflows";
-import { ownershipMarker, rebaseNoteFile, worktreesCommand } from "./worktrees";
+import { install, ownershipMarker, rebaseNoteFile, worktreesCommand } from "./worktrees";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
 /**
@@ -97,6 +97,7 @@ afterEach(() => {
   fsFaults.symlink = false;
   fsFaults.bkitEnvCopy = false;
   fsFaults.refuseRemove = "";
+  vi.unstubAllEnvs();
   process.env.PATH = savedPath;
   delete process.env.STUB_EXIT;
   delete process.env.DIRENV_EXIT;
@@ -269,7 +270,7 @@ describe("ship feature reconciliation wiring", () => {
     const status = path.join(log, "status.jsonl");
     fs.writeFileSync(
       status,
-      JSON.stringify({ type: "workflow-started", workflow: "ship", at: "2020-01-01T00:00:00Z" }) +
+      JSON.stringify({ type: "workflow-started", workflow: "ship", at: new Date().toISOString() }) +
         "\n",
     );
     const bin = path.join(f.repo, "race-bin");
@@ -579,6 +580,65 @@ describe("bkit worktrees setup — mint (create)", () => {
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.code).toBe(5);
     expect(r.json).toMatchObject({ mode: "created", installed: false });
+    expect(installCalls()).toBe(`${wtOf(f)} install --frozen-lockfile`);
+  });
+
+  /**
+   * Replace the shared package-manager stub with `body`, after it records each
+   * call with the `CI` it was given and whether `node_modules` is there. `CI` is
+   * unset for the test, because a CI runner already sets it.
+   */
+  function stubPnpmRecordingCi(body: string): void {
+    vi.stubEnv("CI", undefined);
+    const modules = "$([ -e node_modules ] && echo present || echo absent)";
+    fs.writeFileSync(
+      path.join(path.dirname(stubLog), PACKAGE_RUNNER),
+      `#!/bin/sh\necho "$PWD $* CI=\${CI-unset} node_modules=${modules}" >> "${stubLog}"\n${body}\n`,
+    );
+  }
+  const noTty = "echo ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY";
+  /** Shell test that holds from the second call of the stub on. */
+  const repeated = () => `[ $(wc -l < "${stubLog}") -gt 1 ]`;
+  /** What the stub records for a call with no `CI` and no `node_modules`. */
+  const cleanCall = (wt: string) => `${wt} install --frozen-lockfile CI=unset node_modules=absent`;
+
+  it("setup removes its own node_modules and repeats the install without CI when pnpm has no terminal", async () => {
+    const f = fixture();
+    stubPnpmRecordingCi(`${repeated()} && exit 0\nmkdir -p node_modules/pkg\n${noTty}\nexit 1`);
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(installCalls().split("\n")).toEqual([cleanCall(wtOf(f)), cleanCall(wtOf(f))]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ mode: "created", installed: true });
+    expect(process.env.CI).toBeUndefined();
+    const notice = r.err
+      .split("\n")
+      .filter((line) => /node_modules/.test(line))
+      .find((line) => /rebuil/i.test(line));
+    expect(notice).toMatch(/terminal|TTY/i);
+  });
+
+  it("setup exits 5 when the repeated install fails too", async () => {
+    const f = fixture();
+    stubPnpmRecordingCi(`mkdir -p node_modules\n${noTty} >&2\nexit 1`);
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(5);
+    expect(r.json).toMatchObject({ mode: "created", installed: false });
+    expect(installCalls().split("\n")).toEqual([cleanCall(wtOf(f)), cleanCall(wtOf(f))]);
+    expect(r.err).toContain("ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY");
+  });
+
+  it("an install with a time limit repeats once inside the same limit", () => {
+    const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-limit-")));
+    dirs.push(wt);
+    // The first try uses 2s of the 5s limit; the second needs 4s: more than is
+    // left, less than the whole limit.
+    stubPnpmRecordingCi(
+      `${repeated()} && { sleep 4; exit 0; }\nmkdir -p node_modules\nsleep 2\n${noTty}\nexit 1`,
+    );
+    const status = install(wt, () => {}, { timeoutMs: 5000 });
+    expect(status).toBe(124);
+    expect(installCalls().split("\n")).toEqual([cleanCall(wt), cleanCall(wt)]);
+    expect(process.env.CI).toBeUndefined();
   });
 
   it("reports a package manager that could not run (127) apart from a failed install", async () => {
@@ -587,6 +647,78 @@ describe("bkit worktrees setup — mint (create)", () => {
     const r = await setup(f.repo, "ship", "--worktrees");
     expect(r.code).toBe(6);
     expect(r.err).toContain("could not run");
+  });
+
+  /** A fresh folder under the system temp directory, removed after the test. */
+  function scratchDir(prefix: string): string {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+    dirs.push(dir);
+    return dir;
+  }
+
+  it("an install does not repeat when the worktree has no node_modules", () => {
+    const wt = scratchDir("bkit-wt-bare-");
+    stubPnpmRecordingCi(`${noTty}\nexit 1`);
+    const logged: string[] = [];
+    const status = install(wt, (m) => logged.push(m));
+    expect(installCalls().split("\n")).toEqual([cleanCall(wt)]);
+    expect(status).toBe(1);
+    const notice = logged.filter((line) => /node_modules/.test(line)).join("\n");
+    expect(notice).toMatch(/not exist|missing|no node_modules|absent/i);
+  });
+
+  it("setup does not repeat the install when node_modules is a link", async () => {
+    const f = fixture();
+    const outside = scratchDir("bkit-wt-outside-");
+    fs.writeFileSync(path.join(outside, "keep.txt"), "keep\n");
+    stubPnpmRecordingCi(`ln -s "${outside}" node_modules\n${noTty}\nexit 1`);
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(installCalls().split("\n")).toEqual([cleanCall(wtOf(f))]);
+    expect(r.code).toBe(5);
+    expect(r.json).toMatchObject({ mode: "created", installed: false });
+    const notice = r.err
+      .split("\n")
+      .filter((line) => /node_modules/.test(line))
+      .join("\n");
+    expect(notice).toMatch(/\blink\b|symlink/i);
+    expect(fs.lstatSync(path.join(wtOf(f), "node_modules")).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(path.join(outside, "keep.txt"), "utf-8")).toBe("keep\n");
+  });
+
+  it("removing node_modules keeps a file outside the worktree that a link inside it points to", () => {
+    const wt = scratchDir("bkit-wt-inner-");
+    const outside = scratchDir("bkit-wt-outside-");
+    const file = path.join(outside, "single.txt");
+    const nested = path.join(outside, "folder", "nested.txt");
+    fs.writeFileSync(file, "single\n");
+    fs.mkdirSync(path.dirname(nested));
+    fs.writeFileSync(nested, "nested\n");
+    stubPnpmRecordingCi(
+      [
+        `${repeated()} && exit 0`,
+        "mkdir node_modules",
+        `ln -s "${file}" node_modules/file-link`,
+        `ln -s "${path.dirname(nested)}" node_modules/folder-link`,
+        noTty,
+        "exit 1",
+      ].join("\n"),
+    );
+    const status = install(wt, () => {});
+    expect(installCalls().split("\n")).toEqual([cleanCall(wt), cleanCall(wt)]);
+    expect(status).toBe(0);
+    expect(fs.readFileSync(file, "utf-8")).toBe("single\n");
+    expect(fs.readFileSync(nested, "utf-8")).toBe("nested\n");
+  });
+
+  it("an install does not repeat when node_modules cannot be removed", () => {
+    const wt = scratchDir("bkit-wt-stuck-");
+    fsFaults.refuseRemove = path.join(wt, "node_modules");
+    stubPnpmRecordingCi(`mkdir -p node_modules\n${noTty}\nexit 1`);
+    const logged: string[] = [];
+    const status = install(wt, (m) => logged.push(m));
+    expect(installCalls().split("\n")).toEqual([cleanCall(wt)]);
+    expect(status).toBe(1);
+    expect(logged.join("\n")).toContain("EPERM: operation not permitted, remove");
   });
 });
 
@@ -798,7 +930,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     expect(r.err).toContain("1 commit(s) of unpushed dev");
     expect(r.err).toContain(`tip ${tip}`);
     expect(r.err).toContain("this branch cannot land");
-    expect(r.err).toContain("git push origin dev");
+    expect(r.err).toContain("git log --oneline origin/dev..dev");
 
     // The same worktree resumes for build, whose PR carries dev's work by design.
     const build = await setup(f.repo, "build", "--worktrees");

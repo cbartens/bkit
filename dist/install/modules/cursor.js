@@ -3,11 +3,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { stampManagedVersion } from "../version-file.js";
-import { applyT1, applyT2, applyT3 } from "../../render/hosts.js";
+import { applyT1, applyT2, applyT3, rewritePromptFrontmatter } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
+export { CURSOR_HOOK_EVENTS } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
-import { writeCursorCloudDoc, writeCursorCliPermissionsArtifact } from "../cloud-env.js";
+import { CURSOR_CLOUD_RELPATH, cloudGuideLogNote, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, } from "../cloud-env.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
 import { reconcileMcpJson } from "./claude.js";
@@ -51,6 +52,28 @@ export function renderCursorAgentsCommands(ctx) {
                 const rel = path.join(dest, f);
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.cursor ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedFile = `${spec.raised}.md`;
+                sourceSet.add(raisedFile);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    return stampManagedVersion(applyT3(rewritten, modelLookup, effortMap), version);
+                };
+                if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+                    const rel = path.join(dest, raisedFile);
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         for (const f of removeOrphans(dest, sourceSet, dryRun, BKIT_PREFIX)) {
@@ -170,14 +193,9 @@ export function runCursorModule(ctx) {
             'Alternative: `launchctl setenv BKIT_GH_TOKEN "$BKIT_GH_TOKEN"` (session-scoped; must re-run after reboot) ' +
             "then relaunch from Dock.",
     });
-    // Generated copy-paste-ready Cursor Background Agents setup doc — `.cursor/bkit-cloud.md`.
-    // Twin of `.claude/bkit-cloud.md` (runClaudeModule): UNTRACKED + gitignored, inlines REAL
-    // secret values resolved from `.envrc` — the same tracker-independent set as the Claude
-    // doc. Never enters ws.writes / canonicalHashes / `bkit check` drift — values are
-    // machine-local and expected to differ. Skipped on dry-run (`bkit check`) so a read-only
-    // check never writes secrets. Upgrade regenerates it via the same helper (see runUpgrade
-    // caller).
+    // Generated Cursor Cloud Agents setup guide, `.cursor/bkit-cloud.md`, and its keys file:
+    // twins of the Claude pair (runClaudeModule), under the same rules.
     if (!dryRun && writeCursorCloudDoc(process.cwd(), tokens)) {
-        console.log(`${logPrefix} ${tag}cursor: .cursor/bkit-cloud.md (generated — gitignored, holds resolved secrets)`);
+        console.log(`${logPrefix} ${tag}cursor: ${CURSOR_CLOUD_RELPATH} (generated — ${cloudGuideLogNote("cursor")})`);
     }
 }

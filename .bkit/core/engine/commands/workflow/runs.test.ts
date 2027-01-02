@@ -1976,6 +1976,264 @@ describe("bkit runs gate", () => {
     });
   });
 
+  /** A ship status log: one run, `refusals` earlier refused arrivals, and its frozen limit. */
+  function mergeLog(refusals = 0, limit?: { ask: boolean; max: number }): string {
+    const file = path.join(tmp(), "status.jsonl");
+    const rows = [
+      {
+        type: "workflow-started",
+        workflow: "ship",
+        at: "2026-10-01T00:00:00Z",
+        // An undefined limit is dropped from the row: the run froze none.
+        limits: { "ship.merge": limit },
+      },
+      ...Array.from({ length: refusals }, (_, i) => ({
+        type: "ship-gate-refusal",
+        workflow: "ship",
+        at: `2026-10-01T00:0${i + 1}:00Z`,
+        exitCode: 10,
+      })),
+    ];
+    fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    return file;
+  }
+  /** `freshBaseFixture().run` passes its own `--fid`, so it takes `logged` alone. */
+  const logged = (file: string) => [`--file=${file}`, `--record=${file}`];
+  const recording = (file: string) => [...logged(file), "--fid=7-x"];
+
+  /** Red CI whose only failed step `bkit:generate` fixes. */
+  function regenerableRed(): string {
+    fixtureRun("stale-register", { status: "completed", conclusion: "failure" }, [
+      {
+        name: "bkit-tests-static",
+        status: "completed",
+        conclusion: "failure",
+        steps: [{ name: "Check Capability Register", conclusion: "failure" }],
+      },
+      capstone("completed", "failure"),
+    ]);
+    return "stale-register";
+  }
+
+  /** A PR head one source commit past the validated head, for exit 17. */
+  function codePastValidated() {
+    const f = freshBaseFixture();
+    fs.writeFileSync(path.join(f.cwd, "late.ts"), "export const late = true;\n");
+    gitIn(f.cwd, "add", "late.ts");
+    gitIn(f.cwd, "commit", "-qm", "feat: late code");
+    f.configurePr("example/example", gitIn(f.cwd, "rev-parse", "HEAD"));
+    return f;
+  }
+
+  it("runs gate emits next, nextStep, and limitNext for merge, step-3, step-9, regenerate, ask, and failure across all exit codes", async () => {
+    env({ BKIT_RUNTIME: "LOCAL" });
+    fixtureGh();
+    const routed = {
+      mergeRounds: 1,
+      mergeMax: 3,
+      mergeAsk: false,
+      limitNext: null,
+      nextStep: null,
+    };
+    const terminal = { next: "failure", nextStep: null, limitNext: null };
+
+    let r = await gate(tmp(), "--head=green-capstone", ...recording(mergeLog()));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ next: "merge", nextStep: null, limitNext: null });
+    r = await gate(tmp(), "--head=green-capstone", `--file=${mergeLog()}`);
+    expect(r.json).toMatchObject({ next: "merge" });
+
+    for (const [code, args] of [
+      [10, ["--head=conflicting-no-run"]],
+      [11, ["--head=in-progress"]],
+      [14, ["--head=superseded-green-target", "--branch=feat/superseded"]],
+    ] as const) {
+      r = await gate(tmp(), ...args, ...recording(mergeLog()));
+      expect(r.code, String(code)).toBe(code);
+      expect(r.json, String(code)).toMatchObject({
+        next: "step-9",
+        revalidateReason: "gate-refusal",
+        ...routed,
+      });
+    }
+
+    for (const [code, head, nextStep] of [
+      [13, "no-capstone", null],
+      [15, "cancelled", null],
+      [12, "failed", "/bkit-debug 7-x"],
+    ] as const) {
+      r = await gate(tmp(), `--head=${head}`, ...recording(mergeLog()));
+      expect(r.code, String(code)).toBe(code);
+      expect(r.json, String(code)).toMatchObject({ ...terminal, nextStep });
+    }
+
+    const skipping = tmp();
+    fs.writeFileSync(
+      path.join(skipping, "package.json"),
+      JSON.stringify({ bkit: { testing: { ciRequired: ["test"] } } }),
+    );
+    r = await gate(skipping, "--head=skipped-lane", ...recording(mergeLog()));
+    expect(r.code).toBe(16);
+    expect(r.json).toMatchObject(terminal);
+
+    env({ BKIT_FAKE_GH_API_ERROR: "1" });
+    r = await gate(tmp(), "--head=green-capstone", ...recording(mergeLog()));
+    expect(r.code).toBe(20);
+    expect(r.json).toMatchObject(terminal);
+    env({ BKIT_FAKE_GH_API_ERROR: undefined });
+
+    const head = regenerableRed();
+    r = await gate(tmp(), `--head=${head}`, ...recording(mergeLog()));
+    expect(r.code).toBe(12);
+    expect(r.json).toMatchObject({ next: "regenerate", ...routed });
+    // The arrival that reaches the limit is still within it; the next one is not.
+    r = await gate(tmp(), `--head=${head}`, ...recording(mergeLog(2)));
+    expect(r.json).toMatchObject({ next: "regenerate", mergeRounds: 3, mergeMax: 3 });
+    r = await gate(tmp(), `--head=${head}`, ...recording(mergeLog(3)));
+    expect(r.code).toBe(12);
+    expect(r.json).toMatchObject({
+      next: "ask",
+      limitNext: "sub-step-1",
+      nextStep: "/bkit-debug 7-x",
+      mergeRounds: 4,
+      mergeMax: 3,
+    });
+
+    for (const extra of [[], [`--record=${mergeLog()}`, "--capstone-only"]]) {
+      r = await gate(tmp(), "--head=conflicting-no-run", ...extra);
+      expect(r.code).toBe(10);
+      expect(r.json).not.toHaveProperty("next");
+      expect(r.json).not.toHaveProperty("mergeRounds");
+    }
+
+    const stale = freshBaseFixture();
+    stale.advance();
+    r = await stale.run("--fresh-base", ...logged(mergeLog()));
+    expect(r.code, r.err).toBe(19);
+    expect(r.json).toMatchObject({ next: "step-3", ...routed });
+
+    const late = codePastValidated();
+    r = await late.run(...logged(mergeLog()));
+    expect(r.code, r.err).toBe(17);
+    expect(r.json).toMatchObject({ next: "step-3", reconcileRequired: true, ...routed });
+
+    prThenFixtureGh(openPr({ title: "feat(7-x): thing [skip ci]" }));
+    r = await gate(tmp(), "--pr=7", ...recording(mergeLog()));
+    expect(r.code).toBe(18);
+    expect(r.json).toMatchObject(terminal);
+  });
+
+  const slow = { timeout: localLimit(30_000) };
+  it(
+    "runs gate prints next ask for every used-up limit with mergeAsk false when ask is off or headless",
+    slow,
+    async () => {
+      for (const [runtime, ask, mergeAsk] of [
+        ["LOCAL", true, true],
+        ["LOCAL", false, false],
+        ["GITHUB_ACTION", true, false],
+      ] as const) {
+        env({ BKIT_RUNTIME: runtime });
+        const label = `${runtime} ask=${String(ask)}`;
+        const used = () => recording(mergeLog(1, { ask, max: 1 }));
+        const asked = { next: "ask", mergeRounds: 2, mergeMax: 1, mergeAsk };
+        fixtureGh();
+        for (const [code, args] of [
+          [10, ["--head=conflicting-no-run"]],
+          [11, ["--head=in-progress"]],
+          [14, ["--head=superseded-green-target", "--branch=feat/superseded"]],
+        ] as const) {
+          const r = await gate(tmp(), ...args, ...used());
+          expect(r.code, label).toBe(code);
+          expect(r.json, `${label} ${code}`).toMatchObject({
+            ...asked,
+            limitNext: "step-9",
+            revalidateReason: "gate-refusal",
+            nextStep: null,
+          });
+        }
+        const red = await gate(tmp(), `--head=${regenerableRed()}`, ...used());
+        expect(red.code, label).toBe(12);
+        expect(red.json, label).toMatchObject({
+          ...asked,
+          limitNext: "sub-step-1",
+          nextStep: "/bkit-debug 7-x",
+        });
+
+        const stale = freshBaseFixture();
+        stale.advance();
+        const file = () => logged(mergeLog(1, { ask, max: 1 }));
+        const behind = await stale.run("--fresh-base", ...file());
+        expect(behind.code, label).toBe(19);
+        expect(behind.json, label).toMatchObject({ ...asked, limitNext: "step-3", nextStep: null });
+
+        const late = await codePastValidated().run(...file());
+        expect(late.code, label).toBe(17);
+        expect(late.json, label).toMatchObject({
+          ...asked,
+          limitNext: "step-3",
+          reconcileRequired: true,
+          nextStep: null,
+        });
+      }
+    },
+  );
+
+  it("exit 80 prints next null from runs gate and runs revalidate, and an unreadable PR head prints failure with no refusal row", async () => {
+    env({ BKIT_RUNTIME: "LOCAL" });
+    const file = mergeLog();
+    const before = fs.readFileSync(file, "utf-8");
+    prThenFixtureGh(null);
+    let r = await gate(tmp(), "--pr=7", ...recording(file));
+    expect(r.code).toBe(20);
+    expect(r.json).toMatchObject({ next: "failure", nextStep: null, limitNext: null });
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+
+    const revalidate = () =>
+      cli(tmp(), [
+        "revalidate",
+        "--pr=7",
+        "--branch=feat/7-x",
+        "--month=202610",
+        "--fid=7-x",
+        "--repo=example/example",
+        "--entry-head=a",
+        "--code-head=a",
+        `--file=${file}`,
+      ]);
+    fakeGhBin({ "pr-view": "EXIT:4" });
+    r = await revalidate();
+    expect(r.code).toBe(80);
+    expect(r.json).toMatchObject({ next: null });
+    // A `gh` that answers the PR query once and is gone when the probe polls.
+    const vanishing = tmp("bkit-vanishing-gh-");
+    const script = path.join(vanishing, "response.sh");
+    fs.writeFileSync(
+      script,
+      [
+        "#!/bin/sh",
+        '[ "$1 $2" = "pr view" ] || exit 1',
+        `/bin/rm "${vanishing}/gh"`,
+        `printf '%s' '${JSON.stringify(openPr({ headRefOid: "moved-head" }))}'`,
+      ].join("\n"),
+    );
+    fs.symlinkSync(FIXTURE_GH, path.join(vanishing, "gh"));
+    // The fixture `gh` starts through `env bash`.
+    fs.symlinkSync("/bin/bash", path.join(vanishing, "bash"));
+    env({ PATH: vanishing, BKIT_FAKE_TOOL_SCRIPT: script });
+    r = await revalidate();
+    expect(r.code).toBe(80);
+    expect(r.json).toMatchObject({ next: null, revalidated: true });
+
+    env({ PATH: tmp() });
+    for (const args of [["--head=green-capstone"], ["--pr=7"]]) {
+      r = await gate(tmp(), ...args, ...recording(file));
+      expect(r.code, args[0]).toBe(80);
+      expect(r.json, args[0]).toMatchObject({ next: null });
+    }
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
   describe("--validated carry-forward (17)", { timeout: localLimit(20_000) }, () => {
     /** Tags double as fixture SHAs: green-capstone / failed are the validated commit. */
     const carryTemplate = repoTemplates((repo) => {
@@ -2967,6 +3225,47 @@ describe(
       });
     });
 
+    /** `runs dispatch` on a gh that never shows a run, so the gate re-triggers once. */
+    async function dispatchWithRetrigger(cwd: string) {
+      fakeGhBin({ "pr-list": "[]", "run-list": "[]" });
+      const { id } = await issueInvocation(cwd);
+      return cli(cwd, [
+        "dispatch",
+        `--fid=${FID}`,
+        `--invocation=${id}`,
+        "--budget-s=1",
+        "--interval-s=1",
+      ]);
+    }
+
+    it("empty re-trigger via landEmptyOwnCommits emits localDev", async () => {
+      const { cwd, remoteTip } = devRepo({ record: true });
+      const r = await dispatchWithRetrigger(cwd);
+      expect(r.code, r.err).toBe(0);
+      // Local dev keeps its foreign commit and both originals; origin holds the two copies.
+      expect(r.json.localDev).toMatchObject({ state: "divergent", ahead: 3, behind: 2 });
+      expect(r.json.localDev.line).toContain(remoteTip().slice(0, 7));
+    });
+
+    it("non-empty re-trigger via pushBranch emits localDev", async () => {
+      const { cwd, remote, remoteTip } = devRepo({ record: true });
+      fs.writeFileSync(path.join(cwd, "fix.txt"), "fix\n");
+      // A landing with content needs a declared full gate.
+      const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8")) as {
+        scripts: Record<string, string>;
+      };
+      pkg.scripts["bkit:gate:static-unit"] = pkg.scripts["bkit:gate:min"]!;
+      fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify(pkg));
+      gitIn(cwd, "add", "fix.txt", "package.json");
+      gitIn(cwd, "commit", "-q", "-m", `fix(${FID}): content`);
+      appendRecordCommit(cwd, FID, gitIn(cwd, "rev-parse", "HEAD"));
+      const r = await dispatchWithRetrigger(cwd);
+      expect(r.code, r.err).toBe(0);
+      expect(gitIn(remote, "show", "dev:fix.txt")).toBe("fix");
+      expect(r.json.localDev).toMatchObject({ state: "divergent", ahead: 4, behind: 3 });
+      expect(r.json.localDev.line).toContain(remoteTip().slice(0, 7));
+    });
+
     it("re-trigger on dev with a record pushes through the own-commit push", async () => {
       const { cwd, remote, remoteTip, remoteLog } = devRepo({ record: true });
       const r = await ciDispatchGate(gateBase(cwd), {
@@ -3601,6 +3900,50 @@ describe("bkit runs revalidate", () => {
       probe: null,
     });
     expect(fs.readFileSync(file, "utf-8")).toBe("");
+  });
+
+  it("runs revalidate exit 21 emits next and limitNext against ship.merge limit", async () => {
+    const limit = { ask: true, max: 1 };
+    for (const [runtime, refusals, frozen, expected] of [
+      ["LOCAL", 0, undefined, { next: "step-3", limitNext: null, mergeRounds: 1, mergeMax: 3 }],
+      ["LOCAL", 0, limit, { next: "step-3", limitNext: null, mergeRounds: 1, mergeAsk: true }],
+      ["LOCAL", 1, limit, { next: "ask", limitNext: "step-3", mergeRounds: 2, mergeAsk: true }],
+      [
+        "GITHUB_ACTION",
+        1,
+        limit,
+        { next: "ask", limitNext: "step-3", mergeRounds: 2, mergeAsk: false },
+      ],
+    ] as const) {
+      env({ BKIT_RUNTIME: runtime });
+      const { cwd, code, file } = shipRepo();
+      const rows = [
+        {
+          type: "workflow-started",
+          workflow: "ship",
+          at: "2026-10-01T00:00:00Z",
+          // An undefined limit is dropped from the row: the run froze none.
+          limits: { "ship.merge": frozen },
+        },
+        ...Array.from({ length: refusals }, () => ({
+          type: "ship-gate-refusal",
+          workflow: "ship",
+          at: "2026-10-01T00:01:00Z",
+          exitCode: 21,
+        })),
+      ];
+      fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+      prThenFixtureGh(openPr({ headRefOid: "moved-head" }));
+      const r = await revalidate(
+        cwd,
+        `--entry-head=${code}`,
+        `--code-head=${code}`,
+        `--file=${file}`,
+        "--require-reconciled",
+      );
+      expect(r.code, r.err).toBe(21);
+      expect(r.json).toMatchObject({ reconcileRequired: true, nextStep: null, ...expected });
+    }
   });
 
   it("exits 1 when the PR head cannot be read, 80 when gh needs auth", async () => {

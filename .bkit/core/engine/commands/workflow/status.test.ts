@@ -9,6 +9,354 @@ import { CommandError, resolveInvocation, runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import { runStatusRows, stepsBlock } from "./run-facts";
 import { readRuns, readStatusEvents, readStatusRows } from "./status";
+import { loopFixture } from "../../../../../tests/fixtures/loop-router.js";
+
+const recoveryPause = (from: string) =>
+  `Question: CHALLENGE\nFrom: ${from}\nGroup: 1\n${from === "verify" ? "Verify attempt: 1\n" : from === "holistic" ? "Holistic attempt: 1\n" : ""}`;
+const recoveryCounts = (f: ReturnType<typeof loopFixture>, file: string) =>
+  f.row("decision-counts", {
+    file,
+    sourceChanged: false,
+    gate: "FAIL",
+    loop: {
+      title: "Verify",
+      options: ["Try again", "Stop"],
+      recommended: "Try again",
+      reason: "step 3: progress",
+    },
+  });
+
+it("status resume suppresses gate rerun during verification recovery", async () => {
+  for (const from of ["verify", "holistic"]) {
+    const f = loopFixture();
+    dirs.push(f.root);
+    f.check(from, "PASS", 0, { parentSha: "f".repeat(40) });
+    recoveryCounts(f, f.report("build-decision-1-1.md", recoveryPause(from)));
+    const result = await f.command(["status", "resume", "--workflow=build", `--file=${f.file}`]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.verificationRecovery).not.toBeNull();
+    expect(result.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+    const ordinary = loopFixture();
+    dirs.push(ordinary.root);
+    ordinary.check(from, "PASS", 0);
+    recoveryCounts(ordinary, ordinary.report("build-decision-1-1.md", recoveryPause(from)));
+    ordinary.git("add", ".");
+    ordinary.git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "verify",
+    );
+    const resumed = await ordinary.command([
+      "status",
+      "resume",
+      "--workflow=build",
+      `--file=${ordinary.file}`,
+    ]);
+    expect(resumed.json).toMatchObject({
+      verificationRecovery: null,
+      gateRerun: true,
+      rerunFrom: from,
+    });
+  }
+});
+
+it("status resume reruns the gate after a lone rerun answer before build-decision finish", async () => {
+  for (const from of ["verify", "holistic"]) {
+    const f = loopFixture();
+    dirs.push(f.root);
+    f.check(from, "PASS", 0);
+    f.gate(from, "FAIL");
+    const decision = f.report("build-decision-1-1.md", recoveryPause(from));
+    f.row("decision-counts", {
+      file: decision,
+      sourceChanged: false,
+      gate: "FAIL",
+      loop: {
+        title: "Verify",
+        options: ["Try again", "Stop"],
+        recommended: "Try again",
+        reason: "step 3: progress",
+      },
+    });
+    f.git("add", ".");
+    f.git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "verify",
+    );
+    const routed = await f.command([
+      "decisions",
+      "route",
+      `--file=${path.join(f.root, decision)}`,
+      "--rerun",
+    ]);
+    expect(routed.code, routed.err).toBe(0);
+    const persisted = fs.readFileSync(f.file, "utf8");
+    expect(persisted).toContain('"why":"rerun"');
+    expect(persisted).not.toContain('"step":"build-decision"');
+    const result = await f.command(["status", "resume", "--workflow=build", `--file=${f.file}`]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      gateRerun: true,
+      rerunFrom: from,
+      verificationRecovery: null,
+    });
+  }
+});
+
+it("decisions route --rerun repeated after an interrupted gate rerun routes to the gate without a second answer", async () => {
+  const cases = [
+    { from: "verify", step: "build-plan-verify", subStep: 7 },
+    { from: "holistic", step: "build-plan-verify-holistic", subStep: 4 },
+  ];
+  for (const { from, step, subStep } of cases) {
+    const f = loopFixture();
+    dirs.push(f.root);
+    f.check(from, "PASS", 0);
+    f.gate(from, "FAIL");
+    const decision = f.report("build-decision-1-1.md", recoveryPause(from));
+    f.row("decision-counts", {
+      file: decision,
+      sourceChanged: false,
+      gate: "FAIL",
+      loop: {
+        title: "Verify",
+        options: ["Try again", "Stop"],
+        recommended: "Try again",
+        reason: "step 3: progress",
+      },
+    });
+    f.git("add", ".");
+    f.git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "verify",
+    );
+    const args = ["decisions", "route", `--file=${path.join(f.root, decision)}`, "--rerun"];
+    const first = await f.command(args);
+    expect(first.code, first.err).toBe(0);
+    const answersAfterFirst = fs.readFileSync(f.file, "utf8").split('"decision-answer"').length;
+    const resumed = await f.command(["status", "resume", "--workflow=build", `--file=${f.file}`]);
+    expect(resumed.code, resumed.err).toBe(0);
+    expect(resumed.json).toMatchObject({ gateRerun: true, rerunFrom: from });
+    const second = await f.command(args);
+    expect(second.code, second.err).toBe(0);
+    expect(second.json).toMatchObject({
+      route: from,
+      record: from,
+      step,
+      subStep,
+      gateRerun: true,
+    });
+    const persisted = fs.readFileSync(f.file, "utf8");
+    expect(persisted.split('"decision-answer"').length).toBe(answersAfterFirst);
+    expect(persisted).not.toContain('"step":"build-decision"');
+    expect(persisted).not.toContain('"type":"allowance-granted"');
+  }
+});
+
+const restoreRuntime = (prev: string | undefined) => {
+  if (prev === undefined) delete process.env.BKIT_RUNTIME;
+  else process.env.BKIT_RUNTIME = prev;
+};
+
+it("status resume and repeated decisions route --rerun recover an interrupted gate rerun after a headless automatic Stop", async () => {
+  const cases: Array<{
+    from: "verify" | "holistic" | "tests";
+    step: string;
+    subStep: number;
+    verdict: string;
+    failures: number;
+    addGate: (f: ReturnType<typeof loopFixture>) => void;
+  }> = [
+    {
+      from: "verify",
+      step: "build-plan-verify",
+      subStep: 7,
+      verdict: "PASS",
+      failures: 0,
+      addGate: (f) => f.gate("verify", "FAIL"),
+    },
+    {
+      from: "holistic",
+      step: "build-plan-verify-holistic",
+      subStep: 4,
+      verdict: "PASS",
+      failures: 0,
+      addGate: (f) => f.gate("holistic", "FAIL"),
+    },
+    {
+      from: "tests",
+      step: "build-run-tests",
+      subStep: 1,
+      verdict: "FAIL",
+      failures: 1,
+      addGate: () => {},
+    },
+  ];
+  const prevRuntime = process.env.BKIT_RUNTIME;
+  try {
+    for (const { from, step, subStep, verdict, failures, addGate } of cases) {
+      const f = loopFixture(false, 2);
+      dirs.push(f.root);
+      f.check(from, verdict, failures);
+      addGate(f);
+      const decision = f.report("build-decision-1-1.md", recoveryPause(from));
+      f.row("decision-counts", {
+        file: decision,
+        sourceChanged: false,
+        gate: "FAIL",
+        loop: {
+          title: "Verify",
+          options: ["Try again", "Stop"],
+          recommended: "Stop",
+          reason: "step 3: the limit is used up and nobody can be asked",
+          step: 3,
+          attempt: "2",
+          max: "2",
+        },
+      });
+      f.git("add", ".");
+      f.git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "verify",
+      );
+      const decisionPath = path.join(f.root, decision);
+      process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+      const applied = await f.command([
+        "decisions",
+        "apply",
+        "--by=worker",
+        `--file=${decisionPath}`,
+        `--point=build.${from}`,
+      ]);
+      expect(applied.code, applied.err).toBe(0);
+      expect(fs.readFileSync(f.file, "utf8")).toContain('"by":"worker"');
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const args = ["decisions", "route", `--file=${decisionPath}`, "--rerun"];
+      const first = await f.command(args);
+      expect(first.code, first.err).toBe(0);
+      const answersAfterFirst = fs.readFileSync(f.file, "utf8").split('"decision-answer"').length;
+      const resumed = await f.command(["status", "resume", "--workflow=build", `--file=${f.file}`]);
+      expect(resumed.code, resumed.err).toBe(0);
+      expect(resumed.json).toMatchObject({ gateRerun: true, rerunFrom: from });
+      const second = await f.command(args);
+      expect(second.code, second.err).toBe(0);
+      expect(second.json).toMatchObject({
+        route: from,
+        record: from,
+        step,
+        subStep,
+        gateRerun: true,
+      });
+      const persisted = fs.readFileSync(f.file, "utf8");
+      expect(persisted.split('"decision-answer"').length).toBe(answersAfterFirst);
+      expect(persisted).not.toContain('"step":"build-decision"');
+      expect(persisted).not.toContain('"type":"allowance-granted"');
+    }
+  } finally {
+    restoreRuntime(prevRuntime);
+  }
+});
+
+it("status resume ignores an unfinished rerun answer from a superseded pause when no pause or a newer pause is open", async () => {
+  const f = loopFixture();
+  dirs.push(f.root);
+  f.check("verify", "PASS", 0);
+  f.gate("verify", "FAIL");
+  const oldDecision = f.report("build-decision-1-1.md", recoveryPause("verify"));
+  f.row("decision-counts", {
+    file: oldDecision,
+    sourceChanged: false,
+    gate: "FAIL",
+    loop: {
+      title: "Verify",
+      options: ["Try again", "Stop"],
+      recommended: "Try again",
+      reason: "step 3: progress",
+    },
+  });
+  f.git("add", ".");
+  f.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "verify");
+  const first = await f.command([
+    "decisions",
+    "route",
+    `--file=${path.join(f.root, oldDecision)}`,
+    "--rerun",
+  ]);
+  expect(first.code, first.err).toBe(0);
+  expect(fs.readFileSync(f.file, "utf8")).toContain('"why":"rerun"');
+  expect(fs.readFileSync(f.file, "utf8")).not.toContain('"step":"build-decision"');
+
+  // Supersede build-decision-1-1.md with a higher-attempt group-1 verification row without overwriting the rerun answer.
+  fs.appendFileSync(
+    f.file,
+    `${JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      status: "DONE",
+      at: new Date().toISOString(),
+      parentSha: f.sha,
+      artifacts: [],
+      verdict: "PASS",
+      failures: 0,
+      attempt: 2,
+      group: 1,
+    })}\n`,
+  );
+  expect(fs.readFileSync(f.file, "utf8")).toContain('"why":"rerun"');
+
+  const resumedNoOpen = await f.command([
+    "status",
+    "resume",
+    "--workflow=build",
+    `--file=${f.file}`,
+  ]);
+  expect(resumedNoOpen.code, resumedNoOpen.err).toBe(0);
+  expect(resumedNoOpen.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+
+  const newerDecision = f.report(
+    "build-decision-1-2.md",
+    "Question: CHALLENGE\nFrom: challenge\nPause step: 11\n\n**Q1 — Challenge finding:** Fix it?\nA) Accept\nB) Fix now\nRecommended: B) Fix now\n",
+  );
+  fs.appendFileSync(
+    f.file,
+    `${JSON.stringify({
+      type: "decision-counts",
+      workflow: "build",
+      at: new Date().toISOString(),
+      file: newerDecision,
+      sourceChanged: false,
+    })}\n`,
+  );
+
+  const resumedNewerOpen = await f.command([
+    "status",
+    "resume",
+    "--workflow=build",
+    `--file=${f.file}`,
+  ]);
+  expect(resumedNewerOpen.code, resumedNewerOpen.err).toBe(0);
+  expect(resumedNewerOpen.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -202,7 +550,7 @@ describe("debug evidence state", () => {
       ciFixDone: false,
       ciReproduced: false,
       debugMode: "NORMAL",
-      budget: "1/2 fix, 2/2 soak",
+      budget: "1/2 fix, 3/3 soak",
     });
     fs.appendFileSync(
       file,
@@ -969,6 +1317,7 @@ describe("bkit status resume gate re-run", () => {
       `Status: ${o.status ?? "OPEN"}`,
       `From: ${o.from ?? "verify"}`,
       "Group: 1",
+      `${o.from === "holistic" ? "Holistic" : "Verify"} attempt: 1`,
       "Gate: FAIL",
       "",
       "build verify: attempt 3 of 3",
@@ -1011,12 +1360,32 @@ describe("bkit status resume gate re-run", () => {
     const root = tmp();
     spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
     fs.writeFileSync(path.join(root, "package.json"), "{}");
+    spawnSync("git", ["add", "package.json"], { cwd: root });
+    const committed = spawnSync(
+      "git",
+      [
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "baseline",
+      ],
+      { cwd: root },
+    );
+    expect(committed.status).toBe(0);
+    const baseline = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).stdout.trim();
     const logs = path.join(root, "logs");
     fs.mkdirSync(logs);
     const orchestrator = [
       "Question: VERIFY_GAPS",
       "From: verify",
       "Group: 1",
+      "Verify attempt: 1",
       "",
       "**Q2 — Task 3 gap:** accept it?",
       "A) Accept — the item is recorded as accepted",
@@ -1029,7 +1398,11 @@ describe("bkit status resume gate re-run", () => {
     const decision = "logs/build-decision-1-1.md";
     const rows = [
       started("build", "2026-11-01T00:00:00Z"),
-      done("build", "build-plan-verify", "2026-11-01T00:10:00Z", { group: 1, verdict: "PASS" }),
+      done("build", "build-plan-verify", "2026-11-01T00:10:00Z", {
+        group: 1,
+        verdict: "PASS",
+        parentSha: baseline,
+      }),
       {
         type: "decision-counts",
         workflow: "build",
@@ -1056,6 +1429,22 @@ describe("bkit status resume gate re-run", () => {
     ];
     const status = path.join(logs, "status.jsonl");
     fs.writeFileSync(status, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    spawnSync("git", ["add", "."], { cwd: root });
+    expect(
+      spawnSync(
+        "git",
+        [
+          "-c",
+          "user.name=test",
+          "-c",
+          "user.email=test@example.invalid",
+          "commit",
+          "-qm",
+          "verification",
+        ],
+        { cwd: root },
+      ).status,
+    ).toBe(0);
     expect(fs.existsSync(path.join(logs, "build-decision-1-1-engine.md"))).toBe(false);
     const r = await run(["status", "resume", "--workflow=build", `--file=${status}`], root);
     expect(r.code).toBe(0);
@@ -1105,6 +1494,7 @@ describe("bkit status resume gate re-run", () => {
           `Question: ${question}`,
           `From: ${from}`,
           "Group: 1",
+          `${from[0]!.toUpperCase()}${from.slice(1)} attempt: 1`,
           "",
           `**Q${first} — Task 3 gap:** accept it?`,
           "A) Accept — the item is recorded as accepted",
@@ -1257,15 +1647,29 @@ describe("bkit status route --prompt-file (debug Step 1)", () => {
     fs.writeFileSync(f, text);
     return f;
   };
+  /** A folder whose settings allow two fix and two soak rounds, whatever this repo's own limits are. */
+  const twoRoundLimits = () => {
+    const cwd = tmp();
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        bkit: { workflows: { debug: { fix: { maxAttempts: 2 }, soak: { maxAttempts: 2 } } } },
+      }),
+    );
+    return cwd;
+  };
   const route = (file: string, promptText = "/bkit-debug 7-x", ...extra: string[]) =>
-    run([
-      "status",
-      "route",
-      `--file=${file}`,
-      "--workflow=debug",
-      `--prompt-file=${prompt(promptText)}`,
-      ...extra,
-    ]);
+    run(
+      [
+        "status",
+        "route",
+        `--file=${file}`,
+        "--workflow=debug",
+        `--prompt-file=${prompt(promptText)}`,
+        ...extra,
+      ],
+      twoRoundLimits(),
+    );
   const fixRound = (at: string) => done("debug", "debug-failure-remediate", at);
   const closed = (at: string) => ({ type: "workflow-done", workflow: "debug", at });
   const soak = (at: string) => done("debug", "debug-failure-soak", at);
@@ -1801,6 +2205,24 @@ describe("bkit status row", () => {
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
   });
 
+  it("refuses hand-written test-replay-receipt and test-proof rows with tests replay owner hints", async () => {
+    const file = log([started("build", "2026-10-01T00:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    for (const type of ["test-replay-receipt", "test-proof"] as const) {
+      const r = await run([
+        "status",
+        "row",
+        `--file=${file}`,
+        "--workflow=build",
+        `--type=${type}`,
+        "--field=task=1",
+      ]);
+      expect(r.code).toBe(2);
+      expect(`${JSON.stringify(r.json)}${r.err}`).toContain("tests replay");
+      expect(fs.readFileSync(file, "utf-8")).toBe(before);
+    }
+  });
+
   it("refuses --type=auto-decision and names bkit decisions record", async () => {
     const file = log([started("design", "2026-10-01T00:00:00Z")]);
     const before = fs.readFileSync(file, "utf-8");
@@ -2005,15 +2427,6 @@ describe("bkit status row owner-pause friction", () => {
     fs.writeFileSync(file, `${JSON.stringify(started(workflow, at(0)))}\n`);
     return { root, file };
   }
-  const friction = (root: string) => {
-    const f = path.join(root, ".bkit", "friction.jsonl");
-    if (!fs.existsSync(f)) return [];
-    return fs
-      .readFileSync(f, "utf-8")
-      .trim()
-      .split("\n")
-      .map((l) => JSON.parse(l) as Record<string, unknown>);
-  };
   const row = (root: string, file: string, workflow: string, type: string, ...fields: string[]) =>
     run(
       [
@@ -2026,88 +2439,18 @@ describe("bkit status row owner-pause friction", () => {
       ],
       root,
     );
-  const pause = (root: string, file: string, workflow: string, reason: string) =>
-    row(root, file, workflow, "owner-pause", `reason=${reason}`);
-  const stepDone = (file: string, workflow: string, step: string) =>
-    fs.appendFileSync(file, `${JSON.stringify(done(workflow, step, at(30)))}\n`);
 
-  it("status row owner-pause appends one human-confirm friction row", async () => {
+  it("an owner pause writes no friction row", async () => {
     const { root, file } = book("debug");
-    const r = await pause(root, file, "debug", "foreign-path");
+    const r = await row(root, file, "debug", "owner-pause", "reason=foreign-path");
     expect(r.code).toBe(0);
     expect(r.json.row).toMatchObject({
       type: "owner-pause",
       workflow: "debug",
       reason: "foreign-path",
     });
-    const rows = friction(root);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      kind: "friction",
-      key: "owner-pause/debug.foreign-path",
-      category: "human-confirm",
-      by: { workflow: "debug", step: "owner-pause" },
-      recurrenceCount: 1,
-    });
-  });
-
-  it("status row owner-pause skips the friction row when no step-done follows the last owner-pause with the same reason", async () => {
-    const { root, file } = book("build");
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    expect((await row(root, file, "build", "owner-answer")).code).toBe(0);
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    expect(friction(root)).toHaveLength(1);
-    const pauses = readStatusRows(file).filter((r) => r.type === "owner-pause");
-    expect(pauses).toHaveLength(3);
-  });
-
-  it("status row owner-pause with a new reason appends its own row with no step-done in between", async () => {
-    const { root, file } = book("design");
-    for (const reason of ["grill", "grill", "draft", "grill", "draft"]) {
-      expect((await pause(root, file, "design", reason)).code).toBe(0);
-    }
-    const rows = friction(root);
-    expect(rows.map((r) => r["key"])).toEqual([
-      "owner-pause/design.grill",
-      "owner-pause/design.draft",
-    ]);
-    expect(rows.map((r) => r["recurrenceCount"])).toEqual([1, 1]);
-  });
-
-  it("status row owner-pause in a later pause appends a same-key recurrence", async () => {
-    const { root, file } = book("build");
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    stepDone(file, "build", "build-decisions");
-    expect((await pause(root, file, "build", "decision")).code).toBe(0);
-    const rows = friction(root);
-    expect(rows.map((r) => r["key"])).toEqual([
-      "owner-pause/build.decision",
-      "owner-pause/build.decision",
-    ]);
-    expect(rows.map((r) => r["recurrenceCount"])).toEqual([1, 2]);
-    expect(rows[0]).not.toHaveProperty("lastConfirmed");
-    expect(rows[1]!["lastConfirmed"]).toBe(rows[1]!["ts"]);
-  });
-
-  it("status row writes no friction row for other types or with BKIT_ENGINE_JOURNAL=off", async () => {
-    const { root, file } = book("ship");
-    expect((await row(root, file, "ship", "ship-gate-refusal", "exitCode=11")).code).toBe(0);
-    expect((await row(root, file, "ship", "owner-answer")).code).toBe(0);
-    expect(friction(root)).toHaveLength(0);
-    vi.stubEnv("BKIT_ENGINE_JOURNAL", "off");
-    expect((await pause(root, file, "ship", "merge")).code).toBe(0);
-    expect(friction(root)).toHaveLength(0);
-    expect(readStatusRows(file).filter((r) => r.type === "owner-pause")).toHaveLength(1);
-  });
-
-  it("status row owner-pause keeps the status row and exits 4 when the friction row cannot be written", async () => {
-    const { root, file } = book("build");
-    fs.writeFileSync(path.join(root, ".bkit"), "not a directory");
-    const r = await pause(root, file, "build", "decision");
-    expect(r.code).toBe(4);
-    expect(r.err).toContain("friction");
-    expect(readStatusRows(file).filter((r) => r.type === "owner-pause")).toHaveLength(1);
+    expect(readStatusRows(file).filter((x) => x.type === "owner-pause")).toHaveLength(1);
+    expect(fs.existsSync(path.join(root, ".bkit", "friction.jsonl"))).toBe(false);
   });
 });
 
@@ -2388,6 +2731,53 @@ describe("bkit status invocation", () => {
     expect(fs.readFileSync(statusFile, "utf-8")).toBe(after);
   });
 
+  /** Issues a build invocation for the run's status log, in the log folder as it is. */
+  const issueBuild = async (root: string) => {
+    const r = await run(
+      ["status", "invocation", "--workflow=build", "--step=build-branch-sync", `--file=${REL}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    return { id: String(r.json.invocation), receipt: String(r.json.receipt) };
+  };
+
+  /** Adds a Git folder's files to the log folder, with that folder as its own work tree. */
+  const addGitFolder = (root: string) => {
+    const folder = path.dirname(path.join(root, REL));
+    fs.writeFileSync(path.join(folder, "HEAD"), "ref: refs/heads/main\n");
+    // Git reads `worktree` only next to the format version.
+    fs.writeFileSync(
+      path.join(folder, "config"),
+      "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n",
+    );
+    fs.mkdirSync(path.join(folder, "objects"));
+    fs.mkdirSync(path.join(folder, "refs"));
+  };
+
+  it("refuses an invocation whose log folder is a Git folder with its own work tree", async () => {
+    const root = runRepo();
+    const { id } = await issueBuild(root);
+    // The normal log folder passes the same check.
+    expect(resolveInvocation(root, id, {})).toMatchObject({ id });
+    addGitFolder(root);
+
+    expect(() => resolveInvocation(root, id, {})).toThrow("resolves outside this checkout");
+  });
+
+  it("rebuilds no receipt from a log folder that is a Git folder with its own work tree", async () => {
+    const root = runRepo();
+    const { id, receipt } = await issueBuild(root);
+    // The normal log folder passes the same check: the receipt is rebuilt.
+    fs.rmSync(receipt);
+    expect(resolveInvocation(root, id, {})).toMatchObject({ id });
+    expect(fs.existsSync(receipt)).toBe(true);
+    fs.rmSync(receipt);
+    addGitFolder(root);
+
+    expect(() => resolveInvocation(root, id, {})).toThrow("not issued in this repository");
+    expect(fs.existsSync(receipt)).toBe(false);
+  });
+
   it("binds group and attempt and registers setup, remediation and ship steps", async () => {
     const root = runRepo([
       started("build", "2026-11-09T10:00:00Z"),
@@ -2545,6 +2935,7 @@ describe("bkit status resume with an unticked takeover task", () => {
     "Status: OPEN",
     "From: holistic",
     "Group: 1",
+    "Holistic attempt: 1",
     "Gate: FAIL",
     "",
     "build holistic: attempt 3 of 3",
@@ -2676,6 +3067,7 @@ describe("bkit status resume with an unticked takeover task", () => {
       "Status: OPEN",
       `From: ${from}`,
       "Group: 1",
+      `${from === "holistic" ? "Holistic" : "Verify"} attempt: 1`,
       "Source changed: false",
       "",
       "**Q1 — Task 1 gap:** accept it?",

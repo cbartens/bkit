@@ -177,7 +177,9 @@
       "WebFetch(domain:*.yaml.org)",
       "mcp__claude_ai_github__*",
       "mcp__serena__*",
-      "mcp__claude_ai_serena__*"
+      "mcp__claude_ai_serena__*",
+      "WebFetch(domain:generativelanguage.googleapis.com)",
+      "WebFetch(domain:*.generativelanguage.googleapis.com)"
     ],
     "deny": [
       "Bash(git push --force)",
@@ -236,7 +238,6 @@
       "Bash(npm publish:*)",
       "Bash(bun publish:*)",
       "Bash(gh repo delete:*)",
-      "Bash(pnpm bkit:text:ceiling update:*)",
       "Bash(bkit manage end:*)",
       "Bash(pnpm bkit manage end:*)",
       "Bash(rm -rf /)",
@@ -276,8 +277,7 @@
       "Bash(git -* stash clear*)",
       "Read(./**/*.pem)",
       "Read(./**/*.p12)",
-      "Read(./**/id_rsa)",
-      "Bash(pnpm bkit:text:ceiling raise:*)"
+      "Read(./**/id_rsa)"
     ],
     "defaultMode": "acceptEdits"
   },

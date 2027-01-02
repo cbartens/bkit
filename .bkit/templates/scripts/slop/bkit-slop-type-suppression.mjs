@@ -282,7 +282,7 @@ export default {
             severity: "medium",
             scope: "file",
             path: file.path,
-            message: `Found ${hits.length} gate-suppression${hits.length === 1 ? "" : "s"} (skipped/focused test or blanket lint disable); fix the cause, never silence the gate — see .agents/rules.md § "Fix the code, never the gate"`,
+            message: `Found ${hits.length} gate-suppression${hits.length === 1 ? "" : "s"} (skipped/focused test or blanket lint disable); fix the cause, never silence the gate — see .agents/rules.md § "Fix code not gates"`,
             evidence: hits.map((h) => `line ${h.line}: ${h.kind} — ${h.snippet}`),
             score,
             locations: hits.map((h) => ({ path: file.path, line: h.line, column: h.column })),

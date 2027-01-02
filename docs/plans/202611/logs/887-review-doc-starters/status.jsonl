@@ -660,3 +660,5 @@
 {"type":"owner-pause","workflow":"build","at":"2026-11-15T03:24:13Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2026-11-16T11:03:19Z","noun":"ci","verb":"prose","flags":["glob"]}
 {"type":"engine-call","workflow":"build","at":"2026-11-16T11:03:21Z","noun":"ci","verb":"slop","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T12:51:18Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
+{"type":"workflow-failed","workflow":"build","at":"2026-12-29T23:11:37Z"}

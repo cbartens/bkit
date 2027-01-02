@@ -369,6 +369,32 @@ export const BKIT_OPTIONAL_GATES: ReadonlyArray<{
   },
 ];
 
+// Every hook event Cursor documents at https://cursor.com/docs/agent/hooks.
+// Cursor refuses a whole hooks.json that names any other event.
+export const CURSOR_HOOK_EVENTS = [
+  "sessionStart",
+  "sessionEnd",
+  "workspaceOpen",
+  "preToolUse",
+  "postToolUse",
+  "postToolUseFailure",
+  "subagentStart",
+  "subagentStop",
+  "beforeShellExecution",
+  "afterShellExecution",
+  "beforeMCPExecution",
+  "afterMCPExecution",
+  "beforeReadFile",
+  "afterFileEdit",
+  "beforeTabFileRead",
+  "afterTabFileEdit",
+  "beforeSubmitPrompt",
+  "preCompact",
+  "stop",
+  "afterAgentResponse",
+  "afterAgentThought",
+] as const;
+
 const CURSOR_MANIFEST: ManifestEntry[] = [
   { path: ".cursor/hooks.json", format: "json", module: "cursor" },
   { path: ".cursor/hooks/bkit-preflight.sh", format: "markered-text", module: "cursor" },
@@ -456,10 +482,8 @@ export const OPENCODE_MANIFEST: ManifestEntry[] = [
   // Uninstall uses the BKIT_PREFIX filter for .opencode/agents/ and .opencode/commands/.
 ];
 
-// --codex: Codex CLI host. NOTE there is no `.codex/config.toml` here — `openai` is a
-// RESERVED built-in provider id in Codex (alongside `ollama` and `lmstudio`); re-stating it
-// under `[model_providers.openai]` is rejected.
-// Codex reads project config from `.codex/`, and hooks load only once that layer is TRUSTED.
+// --codex: Codex CLI host. Codex reads project config from `.codex/`, and hooks load only once
+// that layer is TRUSTED.
 export const CODEX_MANIFEST: ManifestEntry[] = [
   // hooks.json — Tier-2 json (deep-contained): bkit owns the PreToolUse GateGuard entry,
   // consumers may add their own event groups alongside it.
@@ -491,6 +515,11 @@ export const CODEX_MANIFEST: ManifestEntry[] = [
   // bkit.rules — the hard-deny table as Codex prefix rules (`buildCodexRules`), written whole
   // like `.cursor/cli.json`; Codex loads it once the project `.codex/` layer is trusted.
   { path: ".codex/rules/bkit.rules", format: "byte-equal-text", module: "codex", generated: true },
+  // config.toml — co-owned: bkit merges its own entries, and strips them and the `bkit` profile
+  // (install/codex-config.ts), so uninstall and the stale-marker scan treat it apart from the
+  // whole-file rows. It writes no provider block: `openai` is a RESERVED built-in provider id in
+  // Codex.
+  { path: ".codex/config.toml", format: "byte-equal-text", module: "codex", generated: true },
   // bkit-rules.cjs — Tier-2 markered-text. Delivers the rules-read advisory once per
   // session as `additionalContext` on the first tool call (Codex has no session-start
   // event). Registered on two single-value matchers, `apply_patch` and `Bash`.

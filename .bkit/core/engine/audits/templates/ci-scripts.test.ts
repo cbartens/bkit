@@ -481,3 +481,233 @@ describe("template verbose marker step (manual run)", () => {
     }
   });
 });
+
+// Every script that compared an unresolved `process.argv[1]` with its own path, and a pattern
+// only its main part prints when it is started with `args`.
+interface StartCheck {
+  file: string;
+  args: string[];
+  ran: RegExp;
+}
+
+const START_CHECKS: Record<"template" | "own", StartCheck[]> = (() => {
+  const shared = (dir: string): StartCheck[] => [
+    {
+      file: `${dir}/ci/bkit-check-capstone.mjs`,
+      args: [],
+      ran: /bkit-tests-check FAILED|✅|::warning::/,
+    },
+    {
+      file: `${dir}/ci/bkit-check-dependency-audit.mjs`,
+      args: ["--unreachable=sometimes"],
+      ran: /--unreachable takes fail or warn/,
+    },
+    {
+      file: `${dir}/ci/bkit-test-awake.mjs`,
+      args: [],
+      ran: /name a command, or --shell/,
+    },
+    {
+      file: `${dir}/ci/lanes/bkit-resolve-push-base.mjs`,
+      args: [],
+      ran: /\[resolve-push-base\] base=/,
+    },
+    {
+      file: `${dir}/cleanup/bkit-tmp-prune.mjs`,
+      args: ["--days=none"],
+      ran: /\(n >= 1, default 7\)/,
+    },
+  ];
+  // `notes.txt` is in every scratch folder the gate may take as its checkout.
+  const gate = (file: string): StartCheck => ({
+    file,
+    args: ["notes.txt"],
+    ran: /\[bkit:gate:changed\]/,
+  });
+  const template = ".bkit/templates/scripts";
+  return {
+    template: [
+      ...shared(template),
+      {
+        file: `${template}/ci/bkit-check-accepted-divergences.mjs`,
+        args: [],
+        ran: /\[accepted-divergences\] no registry/,
+      },
+      gate(`${template}/ci/bkit-gate-changed.mjs`),
+      {
+        file: `${template}/ci/bkit-unit-budget.mjs`,
+        args: [],
+        ran: /Expected --packages=/,
+      },
+    ],
+    own: [
+      ...shared("scripts"),
+      { file: "scripts/ci/bkit-test-file.mjs", args: [], ran: /name the test file to run/ },
+      { file: "scripts/ci/bkit-test-powers.mjs", args: [], ran: /name a command to run/ },
+      gate("scripts/gate/bkit-gate-changed.mjs"),
+      {
+        file: "scripts/harvest/bkit-harvest.mjs",
+        args: [],
+        ran: /run in bkit's own checkout/,
+      },
+    ],
+  };
+})();
+
+// Scripts whose start check already resolved `process.argv[1]` before this list was made.
+const ALREADY_RESOLVED = [
+  "gate/bkit-text-ceiling.mjs",
+  "prettier/bkit-insert-ignore.mjs",
+  "secrets/bkit-secrets.mjs",
+];
+
+/** The non-test scripts under `dir` that hold a start check on `process.argv[1]`. */
+function scriptsWithStartCheck(dir: string): string[] {
+  const found: string[] = [];
+  for (const file of fs.readdirSync(dir, { recursive: true }) as string[]) {
+    if (!file.endsWith(".mjs") || file.endsWith(".test.mjs")) continue;
+    if (ALREADY_RESOLVED.includes(file)) continue;
+    const source = fs.readFileSync(path.join(dir, file), "utf-8");
+    if (/^\s*if \((?:.*|[^{]*)process\.argv\[1\]/m.test(source)) found.push(`${dir}/${file}`);
+  }
+  return found.sort();
+}
+
+/**
+ * A scratch folder holding a copy of the scripts in `real/` and `link/`, a symlink to it, so that
+ * no script acts on this checkout.
+ */
+function linkedScripts(): string {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "start-check-")));
+  tmpDirs.push(scratch);
+  const real = path.join(scratch, "real");
+  for (const dir of ["scripts", ".bkit/templates/scripts"]) {
+    fs.cpSync(path.resolve(dir), path.join(real, dir), { recursive: true });
+  }
+  fs.copyFileSync("vitest.timeout-budget.ts", path.join(real, "vitest.timeout-budget.ts"));
+  // The harvest script imports engine sources at load; they have no start check of their own.
+  fs.symlinkSync(path.resolve(".bkit/core"), path.join(real, ".bkit/core"));
+  fs.writeFileSync(path.join(real, "package.json"), JSON.stringify({ type: "module" }));
+  for (const dir of [scratch, real]) fs.writeFileSync(path.join(dir, "notes.txt"), "notes\n");
+  fs.symlinkSync(real, path.join(scratch, "link"));
+  fs.mkdirSync(path.join(scratch, "no-tools"));
+  const git = (...args: string[]) => {
+    const res = spawnSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args],
+      { cwd: scratch, encoding: "utf-8" },
+    );
+    expect(res.status, `git ${args.join(" ")}: ${res.stderr}`).toBe(0);
+  };
+  git("init", "-q");
+  git("add", "notes.txt", "real/notes.txt");
+  git("commit", "-q", "-m", "baseline");
+  return scratch;
+}
+
+/** Start `script` from `scratch`, with `nodeArgs` before it. */
+function startScript(scratch: string, check: StartCheck, script: string, nodeArgs: string[] = []) {
+  const tsx = check.file.endsWith("bkit-harvest.mjs")
+    ? ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/loader.mjs")).href]
+    : [];
+  const res = spawnSync(process.execPath, [...tsx, ...nodeArgs, script, ...check.args], {
+    cwd: scratch,
+    encoding: "utf-8",
+    env: {
+      // The push-base resolver would ask GitHub through `gh`.
+      PATH: check.file.endsWith("bkit-resolve-push-base.mjs")
+        ? path.join(scratch, "no-tools")
+        : process.env.PATH,
+      HOME: scratch,
+    },
+  });
+  return { status: res.status, out: res.stdout + res.stderr };
+}
+
+/** The starts through the symlinked folder that never reached the main part. */
+function silentStarts(checks: StartCheck[]): string[] {
+  const scratch = linkedScripts();
+  const silent: string[] = [];
+  for (const check of checks) {
+    const full = path.join(scratch, "link", check.file);
+    const starts: Array<[string, string, string[]]> = [
+      ["full path", full, []],
+      ["relative path", path.join("link", check.file), []],
+      ["full path with --preserve-symlinks-main", full, ["--preserve-symlinks-main"]],
+    ];
+    for (const [label, script, nodeArgs] of starts) {
+      const { status, out } = startScript(scratch, check, script, nodeArgs);
+      if (!check.ran.test(out))
+        silent.push(`${check.file} (${label}): exit ${status}, output ${JSON.stringify(out)}`);
+    }
+  }
+  return silent;
+}
+
+/**
+ * The starts that did not end with the resolve error when `fs.realpathSync` refused the called
+ * path. It refuses only for the called script itself, so that Node can still load it.
+ */
+function startsPastRefusedPath(checks: StartCheck[]): string[] {
+  const scratch = linkedScripts();
+  const preload = path.join(scratch, "refuse-realpath.mjs");
+  fs.writeFileSync(
+    preload,
+    [
+      'import fs from "node:fs";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'import path from "node:path";',
+      "const original = fs.realpathSync;",
+      "const refusing = (target, options) => {",
+      "  const called = process.argv[1];",
+      "  if (String(target) === called && new Error().stack.includes(path.basename(called)))",
+      '    throw new Error("bkit-test: realpath refused");',
+      "  return original(target, options);",
+      "};",
+      "fs.realpathSync = Object.assign(refusing, { native: original.native });",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"),
+  );
+  const passed: string[] = [];
+  for (const check of checks) {
+    const called = path.join(scratch, "link", check.file);
+    const { status, out } = startScript(scratch, check, called, [
+      "--import",
+      pathToFileURL(preload).href,
+    ]);
+    if (status === 0 || check.ran.test(out) || !out.includes("bkit-test: realpath refused"))
+      passed.push(`${check.file}: exit ${status}, output ${JSON.stringify(out)}`);
+  }
+  return passed;
+}
+
+describe("start checks of the shipped and own scripts", () => {
+  it(
+    "every template script with a start check runs through a symlinked folder",
+    { timeout: localLimit(60_000) },
+    () => {
+      expect(START_CHECKS.template.map((c) => c.file).sort()).toEqual(
+        scriptsWithStartCheck(".bkit/templates/scripts"),
+      );
+      expect(silentStarts(START_CHECKS.template)).toEqual([]);
+    },
+  );
+
+  it(
+    "every bkit-own script with a start check runs through a symlinked folder",
+    { timeout: localLimit(60_000) },
+    () => {
+      expect(START_CHECKS.own.map((c) => c.file).sort()).toEqual(scriptsWithStartCheck("scripts"));
+      expect(silentStarts(START_CHECKS.own)).toEqual([]);
+    },
+  );
+
+  it(
+    "a start check that cannot resolve its path does not pass",
+    { timeout: localLimit(60_000) },
+    () => {
+      expect(startsPastRefusedPath([...START_CHECKS.template, ...START_CHECKS.own])).toEqual([]);
+    },
+  );
+});

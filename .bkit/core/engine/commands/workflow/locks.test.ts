@@ -4,13 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { runCommand } from "../lib";
 import { EXIT_LOCK_BUSY, WORKFLOW_LOCK_IDLE_S, locksCommand, monthBuckets } from "./locks";
 import * as publicationLocks from "./locks";
 
 // Real git repos and worktrees per test; a busy machine needs more than the default 5s.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: localLimit(30_000) });
 
 const dirs: string[] = [];
 afterEach(() => {

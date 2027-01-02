@@ -3,9 +3,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { findLineAnchoredMarkers, selectMarkers } from "../install/managed-block.js";
+import { readTextFile } from "../shared/json.js";
 import { LOG_PREFIX } from "../shared/log-prefix.js";
 import { OPENCODE_PROVIDERS, OPENCODE_PROVIDER_DEFAULTS, } from "../shared/egress.js";
-import { ANTIGRAVITY_AGENTS_DIR, parseFrontmatter } from "./hosts.js";
+import { ANTIGRAVITY_AGENTS_DIR, clampAntigravityEffort, clampOpencodeVariant, opencodeEffortProgram, parseFrontmatter, } from "./hosts.js";
 /**
  * Parse .bkit/prompts.md § Models table → Map<name, columnValue>.
  * columnHeader is the column header label to extract (e.g. "Cursor model", "opencode model").
@@ -80,8 +81,8 @@ export function parseModelLookup(subagentsMdPath) {
  * Gateway key → its prompts.md § Models column header.
  *
  * § Models is keyed on GATEWAY, never on program — a gateway shared by two programs is one
- * column, not two. `anthropic` and `cursor` are the pinned gateways of the claude and cursor
- * programs.
+ * column, not two. `anthropic`, `openai`, `google` and `cursor` are the pinned gateways of the
+ * claude, codex, antigravity and cursor programs; opencode can also run on the first three.
  *
  * Cells hold the BARE, gateway-scoped model id. Any prefix a program's config format needs
  * is added at render time by formatModelPin — never stored in the table.
@@ -137,47 +138,296 @@ export function buildAntigravityModelLookup(subagentsMdPath) {
     return parseModelLookupForColumn(subagentsMdPath, GATEWAY_COLUMN.google);
 }
 /**
- * Parse the consumer-owned `## Model Overrides` table (below the `bkit:end` marker)
- * from an installed prompts.md. Rows are `| Prompt | Provider | Model |`. Best-effort:
- * returns [] when the file, the marker, the section, or the rows are absent.
- * Only the region after the line-anchored `bkit:end` is read — the bkit-managed block is
- * never an override, even when its prose quotes the marker.
+ * Parse .bkit/prompts.md § Models "Anthropic" column → Map<name, claudeModel>.
  */
-export function parseModelOverrides(promptsMdPath) {
-    if (!fs.existsSync(promptsMdPath))
-        return [];
-    const content = fs.readFileSync(promptsMdPath, "utf-8");
-    const endIdx = findLineAnchoredMarkers(content, selectMarkers("html-comment")[1])[0];
-    const region = endIdx === undefined ? "" : content.slice(endIdx);
-    const ovIdx = region.indexOf("## Model Overrides");
-    if (ovIdx === -1)
-        return [];
-    const out = [];
+export function parseAnthropicModelLookup(subagentsMdPath) {
+    return parseModelLookupForColumn(subagentsMdPath, GATEWAY_COLUMN.anthropic);
+}
+/**
+ * Parse .bkit/prompts.md § Models "Effort" column → Map<name, effort>.
+ */
+export function parseAgentEffortLookup(subagentsMdPath) {
+    return parseModelLookupForColumn(subagentsMdPath, "Effort");
+}
+const EFFORT_LADDER = ["low", "medium", "high", "xhigh"];
+const RAISED_AGENT_NAME_RE = /^bkit-[a-z0-9-]+$/;
+/**
+ * Read and validate `### Raised subagent pins` in `prompts.md` without throwing.
+ * Returns `{ ok: false, error }` when the file, section, table, required columns,
+ * or referenced `§ Models` / `Effort` rows are missing, or when rows are malformed or duplicate.
+ */
+export function readRaisedSubagents(promptsMdPath) {
+    if (!fs.existsSync(promptsMdPath)) {
+        return {
+            ok: false,
+            error: `${LOG_PREFIX} Raised subagent pins: file not found: ${promptsMdPath}`,
+        };
+    }
+    const read = readTextFile(promptsMdPath);
+    if (!read.ok) {
+        return {
+            ok: false,
+            error: `${LOG_PREFIX} Raised subagent pins: could not read ${promptsMdPath}`,
+        };
+    }
+    const content = read.text;
+    const sectionMatch = /^### Raised subagent pins\b/m.exec(content);
+    if (!sectionMatch) {
+        return {
+            ok: false,
+            error: `${LOG_PREFIX} Could not find ### Raised subagent pins section in ${promptsMdPath}`,
+        };
+    }
+    const rest = content.slice(sectionMatch.index + sectionMatch[0].length);
+    const nextHeading = rest.search(/^#{1,3} /m);
+    const sectionBody = nextHeading === -1 ? rest : rest.slice(0, nextHeading);
+    const lines = sectionBody.split("\n");
     let inTable = false;
-    for (const line of region.slice(ovIdx).split("\n")) {
-        const t = line.trim();
-        if (!t.startsWith("|")) {
+    let colBase = -1;
+    let colRaised = -1;
+    let colModelFrom = -1;
+    let colEffortFrom = -1;
+    const specs = [];
+    const seenBase = new Set();
+    const seenRaised = new Set();
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("|")) {
             if (inTable)
                 break;
             continue;
         }
         inTable = true;
-        const cells = t
+        const cells = trimmed
             .replace(/^\||\|$/g, "")
             .split("|")
-            .map((s) => s.trim().replace(/^`|`$/g, ""));
-        if (cells.length < 3)
+            .map((c) => c.trim().replace(/^`|`$/g, ""));
+        if (colBase === -1) {
+            if (/^[|\s:-]+$/.test(trimmed))
+                continue;
+            const lower = cells.map((c) => c.toLowerCase());
+            colBase = lower.indexOf("base agent");
+            colRaised = lower.indexOf("raised agent");
+            colModelFrom = lower.indexOf("model pins from");
+            colEffortFrom = lower.indexOf("effort from");
+            if (colBase === -1 || colRaised === -1 || colModelFrom === -1 || colEffortFrom === -1) {
+                return {
+                    ok: false,
+                    error: `${LOG_PREFIX} Malformed ### Raised subagent pins header in ${promptsMdPath}`,
+                };
+            }
             continue;
-        const [prompt, provider, model] = cells;
-        if (!prompt || !provider || !model)
+        }
+        if (/^[|\s:-]+$/.test(trimmed))
             continue;
-        if (prompt.toLowerCase() === "prompt")
-            continue; // header row
-        if (/^-+$/.test(prompt))
-            continue; // separator row
-        out.push({ prompt, provider, model });
+        if (cells.length < 4) {
+            return {
+                ok: false,
+                error: `${LOG_PREFIX} Malformed row in ### Raised subagent pins in ${promptsMdPath}: ${trimmed}`,
+            };
+        }
+        const base = cells[colBase] ?? "";
+        const raised = cells[colRaised] ?? "";
+        const modelFrom = cells[colModelFrom] ?? "";
+        const effortFrom = cells[colEffortFrom] ?? "";
+        if (!base || !raised || !modelFrom || !effortFrom) {
+            return {
+                ok: false,
+                error: `${LOG_PREFIX} Empty cell in ### Raised subagent pins in ${promptsMdPath}: ${trimmed}`,
+            };
+        }
+        if (!RAISED_AGENT_NAME_RE.test(raised)) {
+            return {
+                ok: false,
+                error: `${LOG_PREFIX} Invalid raised agent name "${raised}" in ### Raised subagent pins in ${promptsMdPath}`,
+            };
+        }
+        if (seenBase.has(base) || seenRaised.has(raised)) {
+            return {
+                ok: false,
+                error: `${LOG_PREFIX} Duplicate raised subagent entry "${base}" / "${raised}" in ${promptsMdPath}`,
+            };
+        }
+        seenBase.add(base);
+        seenRaised.add(raised);
+        specs.push({ base, raised, modelFrom, effortFrom });
+    }
+    if (specs.length === 0) {
+        return {
+            ok: false,
+            error: `${LOG_PREFIX} ### Raised subagent pins table is empty in ${promptsMdPath}`,
+        };
+    }
+    const models = parseAnthropicModelLookup(promptsMdPath);
+    const efforts = parseAgentEffortLookup(promptsMdPath);
+    for (const spec of specs) {
+        if (models.has(spec.raised) || efforts.has(spec.raised)) {
+            return {
+                ok: false,
+                error: `${LOG_PREFIX} ### Raised subagent pins raised agent "${spec.raised}" collides with existing § Models entry in ${promptsMdPath}`,
+            };
+        }
+        for (const ref of [spec.base, spec.modelFrom, spec.effortFrom]) {
+            if (!models.has(ref) || !efforts.has(ref)) {
+                return {
+                    ok: false,
+                    error: `${LOG_PREFIX} ### Raised subagent pins references unknown agent "${ref}" in ${promptsMdPath}`,
+                };
+            }
+        }
+    }
+    return { ok: true, specs };
+}
+/**
+ * Parse `### Raised subagent pins` in `prompts.md` strictly.
+ * Throws when the section, table, required columns, or referenced `§ Models` / `Effort` rows are missing,
+ * or when rows are malformed or duplicate.
+ */
+export function parseRaisedSubagents(promptsMdPath) {
+    const result = readRaisedSubagents(promptsMdPath);
+    if (!result.ok)
+        throw new Error(result.error);
+    return result.specs;
+}
+function resolveHostEffort(program, provider, model, sourceEffort, effortMap) {
+    if (program === "opencode") {
+        if (provider === "ollama")
+            return null;
+        return clampOpencodeVariant(provider, model, lookupEffort(effortMap, opencodeEffortProgram(model), sourceEffort));
+    }
+    const mapped = lookupEffort(effortMap, program, sourceEffort);
+    if (program === "antigravity")
+        return clampAntigravityEffort(model, mapped);
+    return mapped;
+}
+function clampSteppedEffort(program, provider, model, effort) {
+    if (program === "opencode") {
+        if (provider === "ollama")
+            return null;
+        return clampOpencodeVariant(provider, model, effort);
+    }
+    if (program === "antigravity")
+        return clampAntigravityEffort(model, effort);
+    return effort;
+}
+/**
+ * Extend base model and effort lookups with synthesized raised subagent twin entries from
+ * `### Raised subagent pins` in `prompts.md`.
+ *
+ * When a provider's resolved raised `(model, effort)` equals its normal `(model, effort)`,
+ * effort steps up one rung (`low` → `medium` → `high` → `xhigh`, clamped to the model's cap).
+ * Providers that write no effort setting (`ollama`) skip the step-up and record `null`.
+ * § Model Overrides rows for a raised twin apply to every program but `claude`, whose pins are
+ * prompt frontmatter.
+ */
+export function extendLookupsWithRaised(promptsMdPath, options) {
+    const specs = parseRaisedSubagents(promptsMdPath);
+    const effortMap = parseEffortMap(promptsMdPath);
+    const modelLookup = new Map(options.modelLookup);
+    const effortLookup = new Map(options.effortLookup);
+    const directRaisedOverrides = new Map();
+    if (options.overridesPath && options.program !== "claude") {
+        const raisedSet = new Set(specs.map((s) => s.raised));
+        for (const o of parseModelOverrides(options.overridesPath)) {
+            if (o.provider.toLowerCase() === options.provider.toLowerCase() && raisedSet.has(o.prompt)) {
+                directRaisedOverrides.set(o.prompt, o.model);
+            }
+        }
+    }
+    for (const spec of specs) {
+        const baseModel = modelLookup.get(spec.base);
+        const baseSourceEffort = options.effortLookup.get(spec.base);
+        const directOverride = directRaisedOverrides.get(spec.raised);
+        const raisedModelRaw = directOverride ?? modelLookup.get(spec.modelFrom);
+        const raisedSourceEffort = options.effortLookup.get(spec.effortFrom);
+        if (!baseModel || !baseSourceEffort || !raisedModelRaw || !raisedSourceEffort) {
+            throw new Error(`${LOG_PREFIX} Missing base/source pin for raised subagent "${spec.raised}" (${spec.base})`);
+        }
+        if (options.program === "opencode" && options.provider === "ollama") {
+            modelLookup.set(spec.raised, raisedModelRaw);
+            effortLookup.set(spec.raised, null);
+            continue;
+        }
+        const normalEffort = resolveHostEffort(options.program, options.provider, baseModel, baseSourceEffort, effortMap);
+        let raisedEffort = resolveHostEffort(options.program, options.provider, raisedModelRaw, raisedSourceEffort, effortMap);
+        let raisedModel = options.program === "cursor" && directOverride === undefined && raisedEffort
+            ? raisedModelRaw.replace(/-(low|medium|high|xhigh)$/, `-${raisedEffort}`)
+            : raisedModelRaw;
+        if (raisedModel === baseModel && raisedEffort !== null && raisedEffort === normalEffort) {
+            const idx = EFFORT_LADDER.indexOf(raisedEffort);
+            if (idx !== -1 && idx < EFFORT_LADDER.length - 1) {
+                raisedEffort = clampSteppedEffort(options.program, options.provider, raisedModel, EFFORT_LADDER[idx + 1]);
+                if (options.program === "cursor" && directOverride === undefined && raisedEffort) {
+                    raisedModel = raisedModel.replace(/-(low|medium|high|xhigh)$/, `-${raisedEffort}`);
+                }
+            }
+        }
+        modelLookup.set(spec.raised, raisedModel);
+        effortLookup.set(spec.raised, raisedEffort);
+    }
+    return { specs, modelLookup, effortLookup };
+}
+/** Strict single-line model-identifier charset for consumer `## Model Overrides` cells. */
+const MODEL_OVERRIDE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
+/**
+ * Every filled row of the consumer-owned `## Model Overrides` table (below the `bkit:end`
+ * marker) in an installed prompts.md. Rows are `| Prompt | Provider | Model |`. Best-effort:
+ * returns [] when the file, the marker, the section, or the rows are absent.
+ * Only the region after the line-anchored `bkit:end` is read — the bkit-managed block is
+ * never an override, even when its prose quotes the marker.
+ */
+function modelOverrideRows(promptsMdPath) {
+    if (!fs.existsSync(promptsMdPath))
+        return [];
+    const content = fs.readFileSync(promptsMdPath, "utf-8");
+    const endIdx = findLineAnchoredMarkers(content, selectMarkers("html-comment")[1])[0];
+    const region = endIdx === undefined ? "" : content.slice(endIdx);
+    const out = [];
+    const headingRe = /^## Model Overrides\b/gm;
+    let match;
+    while ((match = headingRe.exec(region)) !== null) {
+        let inTable = false;
+        const lines = region.slice(match.index).split(/\r?\n/);
+        for (let i = 1; i < lines.length; i++) {
+            const t = lines[i].trim();
+            if (!t.startsWith("|")) {
+                if (inTable)
+                    break;
+                if (/^#{1,6}(?:\s|$)/.test(t))
+                    break;
+                continue;
+            }
+            inTable = true;
+            const cells = t
+                .replace(/^\||\|$/g, "")
+                .split("|")
+                .map((s) => s.trim().replace(/^`|`$/g, ""));
+            if (cells.length < 3)
+                continue;
+            const [prompt, provider, model] = cells;
+            if (!prompt || !provider || !model)
+                continue;
+            if (prompt.toLowerCase() === "prompt")
+                continue; // header row
+            if (/^-+$/.test(prompt))
+                continue; // separator row
+            out.push({ prompt, provider, model });
+        }
     }
     return out;
+}
+/** The `## Model Overrides` rows whose model ID is a single-line model identifier. */
+export function parseModelOverrides(promptsMdPath) {
+    return modelOverrideRows(promptsMdPath).filter((o) => MODEL_OVERRIDE_ID_RE.test(o.model));
+}
+/**
+ * Override rows whose model ID is not accepted, as `prompt (provider)` in file order.
+ * `parseModelOverrides` drops such rows, so they are reported, not applied.
+ */
+export function rejectedModelOverrides(overridesPath) {
+    return modelOverrideRows(overridesPath)
+        .filter((o) => !MODEL_OVERRIDE_ID_RE.test(o.model))
+        .map((o) => `${o.prompt} (${o.provider})`);
 }
 /**
  * Merge consumer overrides (from `overridesPath`, an installed prompts.md) into a

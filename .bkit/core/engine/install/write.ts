@@ -652,11 +652,30 @@ export const RETIRED_SETTINGS_ENTRIES: readonly RetiredSettingsEntry[] = [
     path: "permissions.deny",
     value: `Bash(${cmd})`,
   })),
+  // v6.3.0, dropped in v6.4.0: `bkit:text:ceiling` has no `raise` command.
+  {
+    file: OPENCODE_FILE,
+    path: "permission.bash",
+    key: "pnpm bkit:text:ceiling raise*",
+    value: "deny",
+  },
+  {
+    file: ".claude/settings.json",
+    path: "permissions.deny",
+    value: "Bash(pnpm bkit:text:ceiling raise:*)",
+  },
   // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
   {
     file: ".claude/settings.json",
     path: "permissions.allow",
     value: "Bash(git push --force-with-lease:*)",
+  },
+  // Cursor, v2.0.0-v6.3.0: `sessionStop` is no Cursor event, so Cursor refused the whole file.
+  {
+    file: ".cursor/hooks.json",
+    path: "hooks.sessionStop",
+    value: "echo '[bkit] session stopped'",
+    hook: true,
   },
   // v3.0.0-v5.4.0, dropped in v5.5.0.
   { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
@@ -977,7 +996,11 @@ export function pruneRetiredSettingsEntries(
         if (!Array.isArray(child)) return node;
         if (entry.hook === true) {
           const stripped = stripHookCommands(child, (c) => c === entry.value);
-          return stripped.changed ? { ...node, [keys[i]!]: stripped.entries } : node;
+          if (!stripped.changed) return node;
+          if (stripped.entries.length === 0) {
+            return Object.fromEntries(Object.entries(node).filter(([k]) => k !== keys[i]));
+          }
+          return { ...node, [keys[i]!]: stripped.entries };
         }
         if (!child.includes(entry.value)) return node;
         return { ...node, [keys[i]!]: child.filter((x) => x !== entry.value) };
@@ -1476,8 +1499,9 @@ export interface WriteEntry {
   path: string;
   action: "write" | "update" | "append";
   /**
-   * A copy-and-own file a brand migration rewrote (`docs/migrations.md`). It stays in the
-   * write set for dry-run parity and `bkit check`, and never gets a canonical hash.
+   * A copy-and-own file a brand migration rewrote (`docs/migrations.md`), or
+   * `.codex/config.toml`, which bkit shares with the consumer. It stays in the write set for
+   * dry-run parity and `bkit check`, and never gets a canonical hash.
    */
   unhashed?: true;
 }

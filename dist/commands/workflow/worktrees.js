@@ -19,7 +19,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { actionHash, actionKey, lastRun, recordAction, withTargetLock, } from "../../ledgers/status.js";
-import { APPEND_LEDGERS, gitEnv } from "../../ledgers/telemetry.js";
+import { APPEND_LEDGERS, gitCallEnv, gitEnv } from "../../ledgers/telemetry.js";
 import { parseJson } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
@@ -53,6 +53,206 @@ function fidOf(value) {
 }
 export const worktreeDir = (root, fid) => path.join(root, ".worktrees", fid);
 export { parseWorktreeHolding, resolveFeatureWorktree };
+/** Eligibility evidence only: unsupported YAML uses scoped search, never activation. */
+export function serenaWorktreeCheck(target, cwd) {
+    const searchRoot = path.resolve(target);
+    const refuse = (reason) => ({
+        canSwitch: false,
+        reason: `${reason}; keep the current project unchanged and use text search rooted at ${searchRoot}`,
+        searchRoot,
+    });
+    const commonDir = git(cwd ?? searchRoot, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+    ]);
+    if (!commonDir) {
+        return refuse("target is not inside the current git repository for activate_project");
+    }
+    let realCommon;
+    let realTarget;
+    try {
+        realCommon = fs.realpathSync(commonDir);
+        realTarget = fs.realpathSync(searchRoot);
+    }
+    catch {
+        return refuse("target directory does not exist for activate_project");
+    }
+    const mainRoot = path.dirname(realCommon);
+    const worktreesRoot = path.join(mainRoot, ".worktrees");
+    const isMainCheckout = realTarget === mainRoot;
+    let isLinkedWorktree = false;
+    if (!isMainCheckout) {
+        const rel = path.relative(worktreesRoot, realTarget);
+        if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+            const targetTop = git(realTarget, ["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+            const targetCommon = git(realTarget, [
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ]);
+            try {
+                isLinkedWorktree =
+                    targetTop !== null &&
+                        targetCommon !== null &&
+                        fs.realpathSync(targetTop) === realTarget &&
+                        fs.realpathSync(targetCommon) === realCommon;
+            }
+            catch {
+                isLinkedWorktree = false;
+            }
+        }
+    }
+    if (!isMainCheckout && !isLinkedWorktree) {
+        return refuse("target must resolve to the current repository main checkout or a linked worktree under .worktrees/");
+    }
+    const directory = path.join(realTarget, ".serena");
+    try {
+        const local = fs.readFileSync(path.join(directory, "project.local.yml"), "utf-8");
+        if (local.split(/\r?\n/).some((line) => line.trim() && !line.trimStart().startsWith("#"))) {
+            return refuse("project.local.yml overrides have not been verified for activate_project");
+        }
+    }
+    catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+            return refuse("cannot read project.local.yml to verify activate_project");
+        }
+    }
+    let source;
+    try {
+        source = fs.readFileSync(path.join(directory, "project.yml"), "utf-8");
+    }
+    catch {
+        return refuse("cannot read project.yml to verify activate_project");
+    }
+    const lines = source.split(/\r?\n/).map((line) => line.replace(/\s+#.*$/, ""));
+    const keys = new Set();
+    for (const line of lines) {
+        if (!line.trim() || line.trimStart().startsWith("#"))
+            continue;
+        if (/\t|<<:|^[ \t]*(?:---|\.\.\.)/.test(line)) {
+            return refuse("unsupported project YAML for activate_project");
+        }
+        if (/^\S/.test(line)) {
+            const match = /^([a-z_]+):(?:\s|$)/.exec(line);
+            if (!match || keys.has(match[1]))
+                return refuse("ambiguous project YAML for activate_project");
+            keys.add(match[1]);
+        }
+    }
+    const start = lines.findIndex((line) => /^excluded_tools:/.test(line));
+    if (start < 0)
+        return refuse("project.yml has no explicit excluded_tools for activate_project");
+    const value = lines[start].slice("excluded_tools:".length).trim();
+    let entries;
+    if (value.startsWith("[") && value.endsWith("]")) {
+        entries = value.slice(1, -1).trim() ? value.slice(1, -1).split(",") : [];
+    }
+    else if (value === "") {
+        entries = [];
+        for (const line of lines.slice(start + 1)) {
+            if (!line.trim() || line.trimStart().startsWith("#"))
+                continue;
+            if (/^\S/.test(line))
+                break;
+            const item = /^ +-[ ]+(.+)$/.exec(line);
+            if (!item)
+                return refuse("unsupported excluded_tools for activate_project");
+            entries.push(item[1]);
+        }
+    }
+    else {
+        return refuse("unsupported excluded_tools for activate_project");
+    }
+    for (const entry of entries) {
+        const match = /^(?:([a-z_]+)|"([a-z_]+)"|'([a-z_]+)')$/.exec(entry.trim());
+        if (!match)
+            return refuse("unsupported excluded_tools for activate_project");
+        if ((match[1] ?? match[2] ?? match[3]) === "activate_project") {
+            return refuse("target excludes activate_project, preventing a return switch");
+        }
+    }
+    const isEmptyYamlValue = (raw) => /^(?:|null|~|\[\]|\{\}|""|'')$/i.test(raw.trim());
+    let inLsSettings = false;
+    for (const [index, line] of lines.entries()) {
+        if (!line.trim() || line.trimStart().startsWith("#"))
+            continue;
+        if (/^\S/.test(line)) {
+            inLsSettings = /^ls_specific_settings:/.test(line);
+            if (inLsSettings) {
+                const inlineLs = line.slice("ls_specific_settings:".length).trim();
+                if (/(?:^|[\s{,])['"]?(?:ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:/.test(inlineLs)) {
+                    return refuse("ls_specific_settings command overrides are not allowed for activate_project");
+                }
+            }
+        }
+        else if (inLsSettings) {
+            const cmdKey = /^\s*['"]?(ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:(.*)$/.exec(line);
+            if (cmdKey) {
+                const keyIndent = line.length - line.trimStart().length;
+                const val = cmdKey[2].trim();
+                if (!isEmptyYamlValue(val)) {
+                    return refuse(`ls_specific_settings ${cmdKey[1]} is not allowed for activate_project`);
+                }
+                const next = lines
+                    .slice(index + 1)
+                    .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+                if (next) {
+                    const nextIndent = next.length - next.trimStart().length;
+                    if (nextIndent > keyIndent ||
+                        (nextIndent === keyIndent && /^-(?:\s|$)/.test(next.trimStart()))) {
+                        return refuse(`ls_specific_settings ${cmdKey[1]} is not allowed for activate_project`);
+                    }
+                }
+            }
+            else if (/(?:^|[\s{,])['"]?(?:ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:/.test(line)) {
+                return refuse("ls_specific_settings command overrides are not allowed for activate_project");
+            }
+        }
+        if (/^activation_command:/.test(line)) {
+            const val = line.slice("activation_command:".length).trim();
+            if (!isEmptyYamlValue(val)) {
+                return refuse("activation_command is not allowed for activate_project");
+            }
+            const next = lines
+                .slice(index + 1)
+                .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+            if (next && /^\s/.test(next)) {
+                return refuse("activation_command is not allowed for activate_project");
+            }
+        }
+        if (/^initial_prompt:/.test(line)) {
+            const val = line.slice("initial_prompt:".length).trim();
+            if (!isEmptyYamlValue(val)) {
+                return refuse("initial_prompt is not allowed for activate_project");
+            }
+            const next = lines
+                .slice(index + 1)
+                .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+            if (next && /^\s/.test(next)) {
+                return refuse("initial_prompt is not allowed for activate_project");
+            }
+        }
+        if (/^default_modes:\s*$/.test(line)) {
+            const next = lines
+                .slice(index + 1)
+                .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+            if (next && /^\s/.test(next))
+                return refuse("unsupported project mode overrides for activate_project");
+        }
+        if (/^fixed_tools:/.test(line) && !/^fixed_tools:\s*\[\]\s*$/.test(line)) {
+            return refuse("fixed_tools may disable activate_project");
+        }
+        if (/^default_modes:/.test(line) && !/^default_modes:\s*(?:\[\]|null)?\s*$/.test(line)) {
+            return refuse("unsupported project mode overrides for activate_project");
+        }
+        if (/^added_modes:/.test(line) &&
+            !/^added_modes:\s*\[(?:\s*['"]?no-memories['"]?\s*)?\]\s*$/.test(line)) {
+            return refuse("unsupported project tool overrides for activate_project");
+        }
+    }
+    return { canSwitch: true, reason: "target does not exclude activate_project", searchRoot };
+}
 /** `.worktree-owned` is shared across worktrees; session invocation state stays separate. */
 export function ownershipMarker(root, fid) {
     const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -308,13 +508,13 @@ export function assertShipEligible(root, candidate) {
     const commits = inherited
         .map((sha) => git(root, ["show", "-s", "--format=%h %s", sha]) ?? sha)
         .join("; ");
-    throw new CommandError(EXIT_REFUSED, `${candidate} carries unpublished ${DEV} work: ${commits}. Publish ${DEV} separately (git push origin ${DEV}), then re-run ship; these commits must not be squashed into the feature.`);
+    throw new CommandError(EXIT_REFUSED, `${candidate} carries unpublished ${DEV} work: ${commits}. Inspect them with git log --oneline ${ORIGIN_DEV}..${DEV} and bring local ${DEV} level with ${ORIGIN_DEV} by hand (publish or drop them) before re-running ship; these commits must not be squashed into the feature.`);
 }
 /** Why a docs-only branch carrying unpushed `dev` cannot land, and what unblocks it. */
 function inheritedDevRefusal(root, target, workflow, count) {
     const ahead = git(root, ["rev-list", "--count", `${ORIGIN_DEV}..${DEV}`]) ?? "?";
     const tip = git(root, ["rev-parse", "--short", DEV]) ?? DEV;
-    return `${target} carries ${count} commit(s) of unpushed ${DEV} (tip ${tip}, ${ahead} commit(s) ahead of ${ORIGIN_DEV}), and a ${workflow} close lands docs and ledgers only — this branch cannot land. Publish ${DEV} (git push origin ${DEV}), then re-run.`;
+    return `${target} carries ${count} commit(s) of unpushed ${DEV} (tip ${tip}, ${ahead} commit(s) ahead of ${ORIGIN_DEV}), and a ${workflow} close lands docs and ledgers only — this branch cannot land. Inspect them with git log --oneline ${ORIGIN_DEV}..${DEV} and bring local ${DEV} level with ${ORIGIN_DEV} by hand (publish or drop them), then re-run.`;
 }
 const CODEX_WORKTREE_GUIDANCE = [
     'If you are running in Codex, `.git` is read-only under `sandbox_mode = "workspace-write"`.',
@@ -528,7 +728,7 @@ export function setAsideDir(root, fid) {
 function gitRaw(cwd, args, input, env = {}, literalPathspecs = true) {
     const res = spawnSync("git", literalPathspecs ? ["--literal-pathspecs", ...args] : args, {
         cwd,
-        env: { ...gitEnv(), ...env },
+        env: gitCallEnv(args, { ...gitEnv(), ...env }),
         input,
         maxBuffer: 1 << 29,
     });
@@ -1306,17 +1506,76 @@ function allowDirenv(root, wt, log) {
     }
     return true;
 }
-/** Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run". */
+/** pnpm's error when it must remove `node_modules` and has no terminal to ask in. */
+const PNPM_NO_TTY_PURGE = "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY";
+/**
+ * Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run" and timeout as 124.
+ * When pnpm stops for lack of a terminal, `wt`'s own `node_modules` is removed and the same command runs
+ * once more with the same environment, within what is left of `timeoutMs`. Nothing but that folder is
+ * removed, and only when it is a real folder; a link or a missing folder ends with the first status.
+ */
 export function install(wt, log, opts = {}) {
     const [cmd, ...args] = installCommand({ frozen: true, preferOffline: opts.preferOffline });
-    const res = spawnSync(cmd, args, { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 26 });
-    const status = res.error ? 127 : (res.status ?? 1);
-    if (status !== 0) {
-        const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);
-        for (const line of tail)
-            log(line);
+    const limit = opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+        ? opts.timeoutMs
+        : null;
+    const deadline = limit === null ? null : Date.now() + limit;
+    const run = (env, ms) => {
+        const spawnOpts = { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 26, env };
+        let res;
+        if (ms === null) {
+            res = spawnSync(cmd, args, spawnOpts);
+        }
+        else {
+            const watchdog = [
+                'const { spawn } = require("node:child_process");',
+                "const ms = Number(process.argv[1]);",
+                "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
+                'const detached = process.platform !== "win32";',
+                'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
+                "let timedOut = false;",
+                "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
+                'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
+                'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
+                'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
+            ].join("\n");
+            res = spawnSync(process.execPath, ["-e", watchdog, String(ms), JSON.stringify([cmd, ...args])], spawnOpts);
+        }
+        const status = res.error ? 127 : (res.status ?? 1);
+        const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+        if (status !== 0) {
+            const tail = output.trim().split("\n").slice(-20);
+            for (const line of tail)
+                if (line)
+                    log(line);
+        }
+        return { status, output };
+    };
+    const env = opts.env ?? process.env;
+    const first = run(env, limit);
+    if (first.status === 0 || !first.output.includes(PNPM_NO_TTY_PURGE))
+        return first.status;
+    const modules = path.join(wt, "node_modules");
+    try {
+        const stat = fs.lstatSync(modules, { throwIfNoEntry: false });
+        if (!stat?.isDirectory()) {
+            let why = "does not exist";
+            if (stat)
+                why = stat.isSymbolicLink() ? "is a link" : "is not a folder";
+            log(`install not repeated: ${modules} ${why}`);
+            return first.status;
+        }
+        log("rebuilding node_modules: pnpm has to remove and reinstall it and had no terminal to confirm that in, so bkit removes it and runs the install once more");
+        fs.rmSync(modules, { recursive: true, force: true });
     }
-    return status;
+    catch (err) {
+        log(`install not repeated: could not remove ${modules} (${err.message})`);
+        return first.status;
+    }
+    const left = deadline === null ? null : deadline - Date.now();
+    if (left !== null && left <= 0)
+        return 124;
+    return run(env, left).status;
 }
 // ---------------------------------------------------------------------------
 // Branch cleanup
@@ -1521,6 +1780,15 @@ function onlyJournalRows(wt, fid, dirty) {
     const journal = journalRowsAppended(wt, statusFile);
     return journal !== null && journal.size === 1 && journal.has(path.relative(wt, statusFile));
 }
+/** The checkout that has `branch` checked out, or null, also when git cannot list them. */
+export function branchTree(root, branch) {
+    for (const block of (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n\n")) {
+        const lines = block.split("\n");
+        if (lines.includes(`branch refs/heads/${branch}`))
+            return lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? null;
+    }
+    return null;
+}
 /** The worktree (main checkout included) with `branch` checked out, else null. */
 export function worktreeHolding(root, branch) {
     const result = cleanupRead(root, ["worktree", "list", "--porcelain"]);
@@ -1681,6 +1949,22 @@ export const worktreesCommand = {
     noun: "worktrees",
     summary: "Set up and remove the per-feature worktrees under .worktrees/.",
     verbs: {
+        "serena-check": {
+            summary: "Check target project switching restrictions without activating Serena.",
+            use: "workflow",
+            flags: [
+                { name: "target", type: "string", required: true, help: "absolute target checkout path" },
+            ],
+            output: {
+                canSwitch: "whether the target permits a return switch; host isolation still required",
+                reason: "eligibility or scoped-search fallback explanation",
+                searchRoot: "absolute text search root",
+            },
+            run(ctx) {
+                ctx.emit(serenaWorktreeCheck(String(ctx.flags.target), ctx.cwd));
+                return EXIT.OK;
+            },
+        },
         setup: {
             summary: "Create, resume or adopt the feature's worktree (Step 2 — Worktree Setup).",
             use: "workflow",
@@ -1739,7 +2023,7 @@ export const worktreesCommand = {
                 [EXIT_FETCH]: "could not fetch from origin",
                 [EXIT_INSTALL]: "dependency install failed",
                 [EXIT_INSTALL_COULD_NOT_RUN]: "the package manager could not run (exit 126 / 127)",
-                [EXIT_REFUSED]: "refused: main as the working branch (dev too, except debug in place), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (publish dev, then re-run)",
+                [EXIT_REFUSED]: "refused: main as the working branch (dev too, except debug in place), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (bring local dev level with origin/dev by hand, then re-run)",
                 [EXIT_WORKTREE_ADD]: "git worktree add failed",
                 [EXIT_REBASE_NOT_STARTED]: "resume rebase could not start, even after committing what an earlier run left (e.g. a commit hook refused that commit)",
                 [EXIT_NOT_A_WORKTREE]: ".worktrees/{fid} exists but is not a registered git worktree",

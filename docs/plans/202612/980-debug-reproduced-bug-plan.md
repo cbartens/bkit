@@ -25,7 +25,8 @@ Make debug outcomes follow evidence: a green suite without a fix does not establ
 - #1012 — Project goals audit (open) — https://github.com/cbartens/bkit/issues/1012
 - #1025 — Build and debug: a fix cannot go green by weakening a test (open) — https://github.com/cbartens/bkit/issues/1025
 - #1013 — Tests in workflows: engine reads the verdict and routes the round (open) — https://github.com/cbartens/bkit/issues/1013
-- #1082 — Area: Workflow reviews, gates and checks (open) — https://github.com/cbartens/bkit/issues/1082
+- #1412 — Area: Workflow reviews, gates and checks (open) — https://github.com/cbartens/bkit/issues/1412
+- #843 — Friction triage (open) — https://github.com/cbartens/bkit/issues/843
 - #964 — Tech debt review (open) — https://github.com/cbartens/bkit/issues/964
 - #927 — Build and debug: prove a passing planned test red on older code (open) — https://github.com/cbartens/bkit/issues/927
 - #750 — Area: Workflows, delegation and decisions (open) — https://github.com/cbartens/bkit/issues/750
@@ -43,8 +44,9 @@ When `/bkit-debug [repro]` reproduces a bug (`Reproduced: YES`) and commits a re
 2. `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts` returns `FAIL` (with handover next step) when `workflow === "debug"`, `debug-failure-reproduce` reported `Reproduced: YES`, `debug-run-tests` ended `PASS`, and no fix step ran.
 3. `buildSummary` returns `CONCERNS` with reason stating nothing was reproduced and nothing was fixed (and next step `/bkit-debug {ref} [repro]`) both when `Reproduced: NO` and when no fix step, no reproduce step, and no selected CI run exist.
 4. Debug runs where a fix step ran and tests pass still end `PASS` recommending `/bkit-ship {ref}`, and runs with a selected CI run are not misclassified as no-fix/no-repro/no-CI.
+5. A debug run whose latest passing test round ran no test ends `CONCERNS`, never `PASS`, and the reason says that no test ran.
 
-The input's additional generated-output alignment requirement is implemented in Task 4 and checked in Verification Plan.
+The input's additional generated-output alignment requirement is implemented in Tasks 4 and 5 and checked in Verification Plan.
 
 ### Process Sketch
 
@@ -77,6 +79,8 @@ The input's additional generated-output alignment requirement is implemented in 
 | No fix row and no reproduce row, but an unrelated step failed (e.g., `debug-failure-diagnose` FAIL) | `verdict` remains `FAIL` and `nextStep` stays `NEXT_STEP.debug.FAIL.line` (handover) — the `[repro]` next-step override applies only when `verdict === "CONCERNS"`. |
 | Debug run with a `debug-failure-reproduce` row carrying `reproduced: "YES"` or `"NO"` on the status row when the artifact file is unread | `buildSummary` checks both `row.reproduced` and `reproText` (`^Reproduced:\s*(YES\|NO)\b`), handling both sources consistently. |
 | Debug run with selected CI evidence (`workflow-meta.ciSelection != null` or `debug-run-tests` row with `source: "ci"` / `scope: "ci:*"`) | Not treated as the no-fix/no-repro/no-CI local-green case. |
+| A fix step ran, and the test command exits 0 while its JUnit reports hold no test (for example a filter that selects nothing) | The round's row carries `testsRun: 0`; `buildSummary` returns `CONCERNS` with the reason that no test ran. |
+| The test command exits 0 and writes no JUnit report | The number of tests is unknown: the row carries no `testsRun`, and the verdict does not change. |
 
 ### Derived Test Matrix
 
@@ -93,6 +97,8 @@ The input's additional generated-output alignment requirement is implemented in 
 | Rendered `bkit-debug.none.txt` snapshot reflects Step 3 `--exceeded=failure-path` routing | Integration | `.bkit/core/engine/render/trackers.test.ts` | 2 |
 | `.bkit/instructions.md` stays synced with `.bkit/core/workflows/bkit-debug.md` Step 3 routing, and the canonical workflow catalog describes the same Failure Path contract | Unit | `.bkit/core/engine/tools/instructions.test.ts` | 3 |
 | Active failures retain FAIL and handover; row and artifact reproduction evidence agree; remediation and soak retain PASS; selected CI evidence in each supported location avoids the local-green concern; proven ALREADY_FIXED retains its existing verdict | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 1 |
+| `tests run` records `testsRun` from the JUnit reports of a run that exits 0, and leaves it out when there is no report | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 5 |
+| `buildSummary` returns `CONCERNS` when a fix step ran and the latest passing round ran no test | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 5 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -104,6 +110,7 @@ The input's additional generated-output alignment requirement is implemented in 
 | Name or behavior | Change |
 | --- | --- |
 | Debug final verdicts | Reproduced-green/no-fix becomes `FAIL` with handover; local `NO` and no-fix/no-repro/no-CI become explicit `CONCERNS`. Passing after a successful fix remains `PASS`, subject to existing unresolved failures. |
+| `testsRun` on the `debug-run-tests` row of `status.jsonl` | New optional field: the number of tests in the round's JUnit reports. A passing round with `testsRun: 0` makes the final verdict `CONCERNS`. |
 
 No application schema, global layout, existing export name or CLI verb is removed.
 
@@ -114,6 +121,8 @@ No application schema, global layout, existing export name or CLI verb is remove
 ## 👤 ⚠️ Open Questions & Assumptions
 
 No scope questions remain: the owner approved the no-fix verdicts and kept default reproduction separate.
+
+- **Decided (owner, 2026-12-29):** This plan also covers a test run that passes without running a test (Success Criterion 5, Task 5). The confirmations dated 2026-12-16 do not cover the wording of that addition.
 
 - **Assumption:** The test-routing plan may land before or after this change → if its router is present, its engine branch must carry the same reproduced-green failure outcome; restoring the deleted counters block would break the single-router contract.
 
@@ -387,6 +396,24 @@ Build Group 1. Each group stays within 5 tasks / 25 `TEST FIRST` entries; each t
   - **TEST FIRST:** n/a — generated build output, rendered mirrors and verification only; behavior tests land in Tasks 1-3.
 
 <!-- bkit:task 4 end -->
+
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** Report a passing test round that ran no test
+  - **READ:** `reportFailures` in `.bkit/core/engine/commands/workflow/tests.ts`: it already reads the JUnit reports of a run; count the tests from the same files.
+  - **READ:** `docs/testing.md`: use Unit tests for both modules.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: on exit 0, record the number of tests in the reports as `testsRun` on the `debug-run-tests` row, and leave the field out when there is no report. The verdict of `tests run` stays as it is, because a build gate may rightly select no test.
+  - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: when `workflow === "debug"` and the latest passing `debug-run-tests` row has `testsRun: 0`, add the concern that no test ran. The rules of Task 1 for a missing fix or reproduction keep their own reasons and next step.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: name `testsRun` where the fields of a test row are described, and the `CONCERNS` case in the debug section.
+  - **UPDATE:** `docs/failures.jsonl`: close key `debug-pass-with-no-tests-run`.
+  - **UPDATE:** `dist/cli.js`: rebuild it, and re-render the installed copies as in Task 4.
+  - **DEPENDS ON:** 1, 4.
+  - **DONE WHEN:** a debug run with a fix and a test command that selects no test ends `CONCERNS` and says so, a run with at least one test keeps its verdict, and `bkit check` reports zero drift.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `a passing run records how many tests its reports hold` fails on the missing `testsRun`
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `debug with a fix and a passing round that ran no test ends CONCERNS` fails on returning `PASS`
+
+<!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
 

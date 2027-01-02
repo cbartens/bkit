@@ -8,11 +8,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: localLimit(60_000) });
 
 const dirs: string[] = [];
 afterEach(() => {

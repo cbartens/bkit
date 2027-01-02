@@ -29,6 +29,7 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 *.swp
+.vscode/
 
 # Tmp / pack artifacts
 tmp/**
@@ -44,7 +45,7 @@ graphify-out/
 
 # <!-- bkit:start -->
 
-# <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+# <!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 # Worktrees, plan logs, per-run sentinels. Sentinels are written mid-run, read by
 # the same run's Failure Path, cleared at next Step 1 — never bookkeeping, so
@@ -71,11 +72,17 @@ docs/plans/*/logs/**/.rebase-failed
 # Claude Code /schedule daemon lock
 .claude/scheduled_tasks.lock
 
-# Cloud setup docs — `bkit install` inlines resolved .envrc secrets; never commit.
-# One per host: .claude/bkit-cloud.md (Claude Code web), .cursor/bkit-cloud.md (Cursor Cloud Agents), .codex/bkit-cloud.md (Codex Cloud)
+# Cloud setup — `bkit install` writes a guide and a keys file per host, for this machine only.
+# `.env.bkit-cloud` holds live keys from the env files `.envrc` loads; never commit.
+# .claude (Claude Code web), .cursor (Cursor Cloud Agents), .codex (Codex Cloud), .agents/plugins/bkit (Antigravity Remote Agents)
 .claude/bkit-cloud.md
+.claude/.env.bkit-cloud
 .cursor/bkit-cloud.md
+.cursor/.env.bkit-cloud
 .codex/bkit-cloud.md
+.codex/.env.bkit-cloud
+.agents/plugins/bkit/bkit-cloud.md
+.agents/plugins/bkit/.env.bkit-cloud
 
 # Claude native worktrees (isolation:worktree / EnterWorktree) — transient full-tree
 # copies; ignore or bkit:slop:delta double-counts the checkout

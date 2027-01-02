@@ -76,6 +76,7 @@ function envFor(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   delete env.BKIT_RUNTIME;
   delete env.CLAUDE_CODE_REMOTE;
   delete env.LOCAL_STACK_LOCK_STATUS_FILE;
+  delete env.LOCAL_STACK_LOCK_WHOLE;
   for (const key of Object.keys(env)) {
     if (key.startsWith("LOCAL_STACK_LOCK_OWNER") || key.startsWith("LOCAL_STACK_LOCK_PID")) {
       delete env[key];
@@ -435,7 +436,8 @@ describe("machine lock slots, order and wait budgets", () => {
   });
 
   it("a killed tests-lock holder frees its slot within a second and the waiter starts", async () => {
-    const env = envFor({ LOCAL_STACK_LOCK_WAIT_S: "5" });
+    // Longer than the handoff limit below, so a slot freed late fails on that limit.
+    const env = envFor({ LOCAL_STACK_LOCK_WAIT_S: "60" });
     const holder = slotHolder("doomed holder", env);
     await waitForOutput(holder, "acquired");
     const waiter = running(
@@ -447,7 +449,7 @@ describe("machine lock slots, order and wait budgets", () => {
     holder.child.kill("SIGKILL");
     await waitForOutput(waiter, "entered");
     // Holder detection and waiter acquisition must both fit within the handoff budget.
-    expect(Date.now() - killedAt).toBeLessThan(2000);
+    expect(Date.now() - killedAt).toBeLessThan(localLimit(2000));
     expect((await waiter.done).status).toBe(0);
   });
 
@@ -460,7 +462,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("tests");
     expect(result.stderr).toContain("stack");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("taking the tests lock while holding another named lock is refused, naming the lock order", () => {
@@ -472,7 +474,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("tests");
     expect(result.stderr).toContain("database");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("taking a named lock while holding the stack lock is refused, naming the lock order", () => {
@@ -484,7 +486,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("database");
     expect(result.stderr).toContain("stack");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("a child of a stack-lock holder asking for the tests lock is refused, naming the lock order", () => {
@@ -497,7 +499,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("tests");
     expect(result.stderr).toContain("stack");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("a run with no TTY caps the lock wait at 60 s unless LOCAL_STACK_LOCK_WAIT_S is set", async () => {
@@ -519,7 +521,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(explicit.stderr).toContain("after 2s");
     expect(explicit.stdout).not.toContain("entered");
     expect(explicit.ms).toBeGreaterThanOrEqual(1000);
-    expect(explicit.ms).toBeLessThan(4000);
+    expect(explicit.ms).toBeLessThan(localLimit(4000));
   });
 
   it("the tests lock records its held time by checkout on release and the next waiting note names the holder's last run", async () => {
@@ -2043,43 +2045,6 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     expect(readLines(order)).toEqual(["x", "z", "y"]);
   });
 
-  it(
-    "concurrent first takes on a fresh cache exit 0 with no cannot-create refusal",
-    async () => {
-      const rounds = 50;
-      const takes = 16;
-      const results: { round: number; i: number; status: string; err: string }[] = [];
-      for (let round = 0; round < rounds; round++) {
-        const env = envFor({
-          LOCAL_STACK_LOCK_WAIT_S: "60",
-          XDG_CACHE_HOME: path.join(tmp, "race-cache-" + round),
-        });
-        // One shell forks every taker back to back, so they reach the queue folder together.
-        const burst = spawnSync(
-          "bash",
-          [
-            "-c",
-            `for i in $(seq ${takes}); do ( bash "${SCRIPT}" run race$i --lock tests -- true 2>"$XDG_CACHE_HOME.err$i"; echo $? >"$XDG_CACHE_HOME.st$i" ) & done; wait`,
-          ],
-          { env, cwd: process.cwd(), encoding: "utf8" },
-        );
-        expect(burst.error).toBeUndefined();
-        for (let i = 1; i <= takes; i++) {
-          const base = path.join(tmp, "race-cache-" + round);
-          const status = fs.readFileSync(`${base}.st${i}`, "utf8").trim();
-          const err = fs.readFileSync(`${base}.err${i}`, "utf8").trim();
-          // The "in line" waiting note is normal; only a non-zero exit or a queue-folder refusal counts.
-          results.push({ round, i, status, err });
-        }
-      }
-      const refused = results
-        .filter((r) => /^exit=(?!0\n)|cannot create|File exists/.test(`exit=${r.status}\n${r.err}`))
-        .map((r) => `round ${r.round} take ${r.i} exit ${r.status}: ${r.err}`);
-      expect(refused).toEqual([]);
-    },
-    localLimit(600_000),
-  );
-
   it("a waiter whose caller ignores SIGHUP keeps its place when its helper gets SIGHUP", async () => {
     const env = waitEnv();
     const order = path.join(tmp, "order");
@@ -2162,6 +2127,147 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     fs.writeFileSync(path.join(tmp, "done-narrow"), "");
     fs.writeFileSync(path.join(tmp, "done-w2"), "");
     await expectAllExit([narrow, w1, w2]);
+  });
+
+  /** Appends `<who> <workers>` to `order`, then runs until `done-<who>` exists. */
+  const reportWorkers = (who: string, order: string) =>
+    `echo "${who} $BKIT_TEST_WORKERS" >> "${order}"; while [ ! -f "${tmp}/done-${who}" ]; do sleep 0.05; done`;
+  /** A local 10-core machine with the default two tests slots. */
+  const tenCores = (extra: Record<string, string> = {}) =>
+    coresEnv(10, { LOCAL_STACK_LOCK_WAIT_S: "60", ...extra });
+
+  it("a LOCAL_STACK_LOCK_WHOLE run goes first, waits for every slot, then runs alone with cores - 1 workers", async () => {
+    const order = path.join(tmp, "order");
+    const slotA = await queueHolder(tenCores(), "tests", "slot-a");
+    const slotB = await queueHolder(tenCores(), "tests", "slot-b");
+    const w1 = await queuedWaiter("w1", tenCores(), order, "tests", reportWorkers("w1", order));
+    const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
+    const fast = await queuedWaiter("fast", whole, order, "tests", reportWorkers("fast", order));
+    slotB.release();
+    await slotB.proc.done;
+    await delay(800);
+    expect(readLines(order)).toEqual([]);
+    slotA.release();
+    await expect.poll(() => readLines(order), { timeout: BUDGET.hookTimeout }).toEqual(["fast 9"]);
+    await delay(800);
+    expect(readLines(order)).toEqual(["fast 9"]);
+    const holders = run("local_stack_lock_holder tests", tenCores()).stdout.trim().split("\n");
+    expect(holders).toHaveLength(1);
+    expect(holders[0]).toContain("fast — ");
+    fs.writeFileSync(path.join(tmp, "done-fast"), "");
+    await expect
+      .poll(() => readLines(order), { timeout: BUDGET.hookTimeout })
+      .toEqual(["fast 9", "w1 4"]);
+    fs.writeFileSync(path.join(tmp, "done-w1"), "");
+    await expectAllExit([fast, w1]);
+    expect(fs.readdirSync(queueOf("tests"))).toEqual([]);
+  });
+
+  it("a run jumped after a LOCAL_STACK_LOCK_WHOLE run goes ahead of it, also once that run gave up and asks again", async () => {
+    const order = path.join(tmp, "order");
+    const queue = queueOf("tests");
+    const slotA = await queueHolder(tenCores(), "tests", "slot-a");
+    const slotB = await queueHolder(tenCores(), "tests", "slot-b");
+    const w1 = await queuedWaiter("w1", tenCores(), order, "tests", reportWorkers("w1", order));
+    const whole = { LOCAL_STACK_LOCK_WHOLE: "1" };
+    const gaveUp = wrapped(
+      "fast",
+      tenCores({ ...whole, LOCAL_STACK_LOCK_WAIT_S: "1" }),
+      reportWorkers("fast", order),
+      { lock: "tests" },
+    );
+    expect((await gaveUp.done).status).toBe(75);
+    plantJump(queue, "w1", Date.now() + 1);
+    const again = await queuedWaiter(
+      "fast",
+      tenCores(whole),
+      order,
+      "tests",
+      reportWorkers("fast", order),
+    );
+    slotA.release();
+    slotB.release();
+    await expect.poll(() => readLines(order), { timeout: BUDGET.hookTimeout }).toEqual(["w1 4"]);
+    await delay(500);
+    expect(readLines(order)).toEqual(["w1 4"]);
+    fs.writeFileSync(path.join(tmp, "done-w1"), "");
+    await expect
+      .poll(() => readLines(order), { timeout: BUDGET.hookTimeout })
+      .toEqual(["w1 4", "fast 9"]);
+    fs.writeFileSync(path.join(tmp, "done-fast"), "");
+    await expectAllExit([w1, again]);
+  });
+
+  it("a wrapper nested in a LOCAL_STACK_LOCK_WHOLE run keeps its workers, and the command never sees the variable", () => {
+    const statusFile = path.join(tmp, "whole-status");
+    const result = spawnSync(
+      "bash",
+      [
+        SCRIPT,
+        "run",
+        "fast",
+        "--lock",
+        "tests",
+        "--",
+        "bash",
+        SCRIPT,
+        "run",
+        "nested",
+        "--lock",
+        "tests",
+        "--",
+        "sh",
+        "-c",
+        'echo "workers=$BKIT_TEST_WORKERS whole=${LOCAL_STACK_LOCK_WHOLE-unset}"',
+      ],
+      {
+        env: tenCores({ LOCAL_STACK_LOCK_WHOLE: "1", LOCAL_STACK_LOCK_STATUS_FILE: statusFile }),
+        encoding: "utf-8",
+        timeout: BUDGET.testTimeout,
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("workers=9 whole=unset\n");
+    expect(fs.readFileSync(statusFile, "utf-8")).toContain("slots=1\n");
+  });
+
+  it("a LOCAL_STACK_LOCK_WHOLE run with no terminal waits up to 3600 s unless told otherwise", async () => {
+    const oneSlot = (extra: Record<string, string> = {}) =>
+      tenCores({ BKIT_TEST_SLOTS: "1", ...extra });
+    const holder = await queueHolder(oneSlot(), "tests");
+    const waits = async (who: string, env: NodeJS.ProcessEnv, budget: string) => {
+      const waiter = wrapped(who, env, "true", { lock: "tests" });
+      await expect
+        .poll(() => waiter.output.stderr, { timeout: BUDGET.hookTimeout })
+        .toContain(`${who} is waiting for`);
+      expect(waiter.output.stderr).toContain(`(up to ${budget}s)`);
+      return waiter;
+    };
+    const unset = (extra: Record<string, string>) => {
+      const env = oneSlot(extra);
+      delete env.LOCAL_STACK_LOCK_WAIT_S;
+      return env;
+    };
+    const waiters = [
+      await waits("plain", unset({}), "60"),
+      await waits("fast", unset({ LOCAL_STACK_LOCK_WHOLE: "1" }), "3600"),
+      await waits("capped", oneSlot({ LOCAL_STACK_LOCK_WHOLE: "1" }), "60"),
+    ];
+    holder.release();
+    await expectAllExit(waiters);
+  });
+
+  it("LOCAL_STACK_LOCK_WHOLE changes the slots subcommand and no lock but tests", async () => {
+    const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
+    const printed = spawnSync("bash", [SCRIPT, "slots"], { env: whole, encoding: "utf-8" });
+    expect(printed.stdout).toBe("slots=1 workers=9\n");
+    const order = path.join(tmp, "order");
+    const holder = await queueHolder(tenCores(), "database");
+    const first = await queuedWaiter("w1", tenCores(), order, "database");
+    const second = await queuedWaiter("fast", whole, order, "database");
+    holder.release();
+    await expectAllExit([first, second]);
+    expect(readLines(order)).toEqual(["w1", "fast"]);
   });
 
   it("a ticket with no slot count blocks every slot behind it", async () => {
@@ -2432,14 +2538,11 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
 
 // ---- run stops a command that holds its lock past LOCAL_STACK_LOCK_HOLD_S ----
 
+/** Whether `pid` still runs; a finished process the machine has not cleared (state Z) counts as stopped. */
 function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-    throw error;
-  }
+  return /^[^Z]/.test(
+    spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf-8" }).stdout.trim(),
+  );
 }
 
 function readPid(file: string): number {

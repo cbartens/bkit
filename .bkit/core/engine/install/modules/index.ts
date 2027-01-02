@@ -10,10 +10,11 @@ import * as path from "node:path";
 import type { WriteSet } from "../write.js";
 import type { TokenMap } from "../placeholders.js";
 import type { ModuleFlag, CloudVariant } from "../../cli.js";
-import type { EffortMap } from "../../render/models.js";
+import type { EffortMap, RaisedSubagentSpec } from "../../render/models.js";
 import type { PreflightFinding } from "../../checks/before/index.js";
 import { getCoreRoot, getSharedRoot } from "../../shared/package-roots.js";
 import { getInstallManifest, type IssueTracker } from "../manifest.js";
+import { CODEX_CONFIG_RELPATH } from "../codex-config.js";
 import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-allowlist.js";
 import {
   BKIT_CANONICAL_DOCS,
@@ -72,6 +73,20 @@ export interface ModuleContext {
    * Shared by Claude / Cursor / opencode transforms. Empty map when prompts.md absent.
    */
   effortMap: EffortMap;
+  /**
+   * Raised subagent twin definitions parsed from `.bkit/prompts.md` `### Raised subagent pins`.
+   * Optional so isolated unit-test harnesses can omit them; production install, upgrade, and
+   * uninstall always populate them.
+   */
+  raisedSubagents?: readonly RaisedSubagentSpec[];
+  /** Anthropic (Claude) model lookup including raised twins, from `.bkit/prompts.md` § Models. */
+  anthropicModelLookup?: Map<string, string>;
+  /** Default/Claude raised effort lookup (`name -> effort | null`). */
+  raisedEffortLookup?: Map<string, string | null>;
+  /** Per-host resolved raised effort lookups (`host -> (name -> effort | null)`). */
+  raisedEffortByHost?: Partial<
+    Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity", Map<string, string | null>>
+  >;
   /**
    * opencode provider chosen via `--opencode=<provider>`. null = not specified.
    * Used by runOpencodeModule to seed the provider block in opencode.json.
@@ -244,8 +259,8 @@ export function listRenderedOutputs(cwd: string): string[] {
  * Every file bkit writes into `cwd` that carries the managed-version marker: the core
  * payload (listCoreTemplateFiles), the non-JSON manifest entries of every module, and the
  * rendered mirrors present on disk (agents, commands, the codex workflow skills). JSON
- * files, including the generated `.json` entries, carry none. Paths only; whether each
- * exists is the caller's to check.
+ * files, including the generated `.json` entries, and the co-owned `.codex/config.toml`
+ * carry none. Paths only; whether each exists is the caller's to check.
  */
 export function listStampedFiles(cwd: string): StampedFile[] {
   const byPath = new Map<string, StampedFile>();
@@ -260,6 +275,7 @@ export function listStampedFiles(cwd: string): StampedFile[] {
   for (const entry of getInstallManifest()) {
     if (entry.format === "json" || (entry.generated && entry.path.endsWith(".json"))) continue;
     if (entry.path === path.join(".bkit", "version")) continue;
+    if (path.normalize(entry.path) === CODEX_CONFIG_RELPATH) continue;
     add(entry.path, entry.format === "markered-text" ? "block" : "whole");
   }
 

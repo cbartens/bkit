@@ -5,6 +5,8 @@
 // GIT_DIR=<main>/.git/worktrees/<name>, which beats a test's `-C` and cwd, so
 // `git -C "$tmp" init -q` rewrites the main checkout's shared config with core.bare=true.
 // Each probe runs the real setup_suite.bash with that GIT_DIR against a throwaway checkout.
+// Two probes put TMPDIR inside the checkout instead, where git would find the checkout from a
+// test's temp dir.
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -43,7 +45,8 @@ interface Run {
 
 // A main checkout with a linked worktree; the probe test runs from the worktree with the
 // GIT_DIR its pre-push hook would export. `suite` false runs the probe without setup_suite.bash.
-function runProbe(body: string, suite = true): Run {
+// `innerTmp` true puts TMPDIR inside the main checkout and leaves GIT_DIR unset.
+function runProbe(body: string, suite = true, innerTmp = false): Run {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-bats-suite-")));
   temps.push(tmp);
   const main = path.join(tmp, "main");
@@ -64,11 +67,15 @@ function runProbe(body: string, suite = true): Run {
   git(main, "worktree", "add", "-q", "-b", "feat", worktree, "dev");
   const probe = path.join(tmp, "probe.bats");
   fs.writeFileSync(probe, `@test "probe" {\n  ${body}\n}\n`);
+  const inner = path.join(main, "tmp");
+  fs.mkdirSync(inner);
   const args = suite ? ["--setup-suite-file", SETUP_SUITE, probe] : [probe];
   const res = spawnSync(BATS, args, {
     cwd: worktree,
     encoding: "utf-8",
-    env: { ...process.env, GIT_DIR: path.join(main, ".git", "worktrees", "feat") },
+    env: innerTmp
+      ? { ...process.env, TMPDIR: inner }
+      : { ...process.env, GIT_DIR: path.join(main, ".git", "worktrees", "feat") },
   });
   return {
     status: res.status,
@@ -105,6 +112,16 @@ describe("tests/shell/setup_suite.bash", () => {
     expect(run.status).not.toBe(0);
     expect(run.output).toMatch(/core\.bare true/);
     expect(configValue(run.config, "core.bare")).toBe("false");
+  });
+
+  it("CONTROL — without it, git finds the checkout from a temp dir when TMPDIR is inside one", () => {
+    const run = runProbe('git -C "$BATS_TEST_TMPDIR" rev-parse --show-toplevel', false, true);
+    expect(run.status, run.output).toBe(0);
+  });
+
+  it("stops git's repo search at the temp folder when TMPDIR is inside a checkout", () => {
+    const run = runProbe('! git -C "$BATS_TEST_TMPDIR" rev-parse --show-toplevel', true, true);
+    expect(run.status, run.output).toBe(0);
   });
 });
 

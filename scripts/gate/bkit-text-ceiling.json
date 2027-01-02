@@ -1,14 +1,17 @@
 {
   "rules": {
-    "ceiling": 5591,
-    "reason": "count rules.md (.bkit/core/.agents/rules.md) under the word ceiling"
+    "ceiling": 6095,
+    "reason": "Q42 A: #1376 lets the manager decide what passes the three-part test (owner, 30 December 2026)"
   },
   "prompts": {
-    "ceiling": 86042,
-    "reason": "#1238 plan and design reviews on shared findings engine"
+    "ceiling": 90062,
+    "reason": "#1448 launches every required reviewer and quotes a refusal word for word (owner, 2 January 2027)"
   },
   "workflows": {
-    "ceiling": 58512,
-    "reason": "#1238 task 21 quotes the design spike evidence file (+5 words)"
+    "ceiling": 59205,
+    "reason": "#1448 launches every required reviewer and quotes a refusal word for word (owner, 2 January 2027)"
+  },
+  "managerRaises": {
+    "1316": 8
   }
 }

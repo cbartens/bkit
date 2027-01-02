@@ -8,13 +8,18 @@ import { testWorkers } from "./vitest.test-lock.ts";
 // `bkit tests run` hands every gate a folder in BKIT_TEST_REPORT_DIR and counts the
 // failing test cases in the JUnit files written there. One file per vitest process,
 // so the unit and integration runs of one gate never overwrite each other.
+// `default` is named in both cases: with no reporters set, Vitest prints only failures when an
+// AI agent starts the run, so a long run is silent and a hung one looks the same.
 const reportDir = process.env.BKIT_TEST_REPORT_DIR;
-const junit = reportDir
+const reporting = reportDir
   ? {
       reporters: ["default", "junit"],
       outputFile: { junit: path.join(reportDir, `vitest-${process.pid}.xml`) },
     }
-  : {};
+  : {
+      reporters:
+        process.env.GITHUB_ACTIONS === "true" ? ["default", "github-actions"] : ["default"],
+    };
 
 export default defineConfig({
   test: {
@@ -32,7 +37,7 @@ export default defineConfig({
     // Unit-tier limits: strict under CI, a fixed multiple elsewhere (vitest.timeout-budget.ts).
     // vitest.setup.ts re-applies the tier per test file.
     ...unitTimeouts(),
-    ...junit,
+    ...reporting,
     // Report-only coverage — dogfoods the bkit-stub:coverage scaffold shipped to
     // consumers. json-summary + json are load-bearing: vitest-coverage-report-action
     // reads coverage-summary.json and coverage-final.json. No thresholds here, so the

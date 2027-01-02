@@ -90,3 +90,101 @@ export function migrateLedgers(root, dryRun) {
     }
     return out;
 }
+const STATUS_LOG = /^docs\/plans\/[^/]+\/logs\/[^/]+\/status\.jsonl$/;
+/** True for a run's `docs/plans/{month}/logs/{FID}/status.jsonl`: append-only data a migration may rewrite. */
+export const isStatusLog = (relPath) => STATUS_LOG.test(relPath.split(path.sep).join("/"));
+/**
+ * `text` with every `decision-answer` row's old `by` rewritten: `headless` becomes
+ * `worker`; `rerun` becomes `owner` with `why: "rerun"`. Any other line stays byte for
+ * byte. An old row whose rewrite is already a line of `text` is dropped and counted in
+ * `dropped`: it is that row's copy from an unmigrated branch.
+ */
+export function migrateStatusAnswerText(text) {
+    let rewritten = 0;
+    let dropped = 0;
+    const rewrite = (row) => {
+        if (row["type"] !== "decision-answer")
+            return undefined;
+        if (row["by"] === "headless")
+            return JSON.stringify({ ...row, by: "worker" });
+        if (row["by"] === "rerun")
+            return JSON.stringify({ ...row, by: "owner", why: "rerun" });
+        return undefined;
+    };
+    const raw = text.split("\n");
+    const bodies = raw.map((line) => line.replace(/\r$/, ""));
+    const present = new Set(bodies);
+    const lines = raw.flatMap((line, i) => {
+        const body = bodies[i] ?? "";
+        if (body.trim() === "")
+            return [line];
+        const row = rowOf(body);
+        const next = row === undefined ? undefined : rewrite(row);
+        if (next === undefined)
+            return [line];
+        if (present.has(next)) {
+            dropped++;
+            return [];
+        }
+        rewritten++;
+        return [next + line.slice(body.length)];
+    });
+    return { text: lines.join("\n"), rewritten, dropped };
+}
+/**
+ * Rewrite (or drop, as {@link migrateStatusAnswerText} does) the old `decision-answer`
+ * `by` values of every run status log under `root`; with `dryRun`, only count them.
+ * Returns the files changed, by checkout-relative path. Writes via temp file + rename.
+ */
+export function migrateStatusLogs(root, dryRun) {
+    const out = [];
+    const plans = path.join(root, "docs", "plans");
+    const dirs = (dir) => {
+        try {
+            return fs
+                .readdirSync(dir, { withFileTypes: true })
+                .filter((d) => d.isDirectory())
+                .map((d) => d.name)
+                .sort();
+        }
+        catch (err) {
+            const code = err.code;
+            if (code === "ENOENT" || code === "ENOTDIR")
+                return [];
+            throw err;
+        }
+    };
+    for (const month of dirs(plans)) {
+        for (const fid of dirs(path.join(plans, month, "logs"))) {
+            const file = path.join("docs", "plans", month, "logs", fid, "status.jsonl");
+            const abs = path.join(root, file);
+            if (!fs.lstatSync(abs, { throwIfNoEntry: false })?.isFile())
+                continue;
+            const migrate = () => {
+                const { text, rewritten, dropped } = migrateStatusAnswerText(fs.readFileSync(abs, "utf-8"));
+                if (rewritten + dropped === 0)
+                    return undefined;
+                if (!dryRun) {
+                    const pending = pendingLedgerIntentsFor(root, file);
+                    if (pending.length > 0)
+                        throw new Error(`${file} has ledger operation(s) with bytes but no receipt (${pending.map((p) => p.operation).join(", ")}); replay them before migrating`);
+                    const tmp = `${abs}.bkit-migrate.tmp`;
+                    try {
+                        fs.writeFileSync(tmp, text, { encoding: "utf-8", flag: "wx" });
+                    }
+                    catch (err) {
+                        if (err.code === "EEXIST")
+                            throw new Error(`${file}: temporary path ${tmp} already exists; remove it before migrating`);
+                        throw err;
+                    }
+                    fs.renameSync(tmp, abs);
+                }
+                return { file, rewritten, dropped };
+            };
+            const done = dryRun ? migrate() : withTargetLock(abs, migrate);
+            if (done !== undefined)
+                out.push(done);
+        }
+    }
+    return out;
+}

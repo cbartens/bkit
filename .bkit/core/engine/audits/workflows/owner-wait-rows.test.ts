@@ -109,6 +109,39 @@ describe("the debug sensitive-file wait", () => {
   });
 });
 
+describe("an owner wait the manager opens", () => {
+  const MANAGE_FILES = [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/skills/manage/SKILL.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+  ];
+  const ENDING =
+    "As soon as the owner replies to a question that has no decision file, write `bkit status row --file={STATUS} --workflow={WORKFLOW} --type=owner-answer --field=by=owner --field=via=manager`.";
+
+  /** How `rel` breaks the one-pause-line, one-ending-line-below-it shape; empty when it holds. */
+  const violations = (rel: string) => {
+    const lines = fs
+      .readFileSync(path.join(REPO_ROOT, rel), "utf-8")
+      .split("\n")
+      .map((l) => l.trim().replace(/^- /, ""));
+    const pauseAt = lines.findIndex((l) => l.includes("--type=owner-pause"));
+    if (pauseAt < 0) return [`${rel}: no owner-pause line`];
+    const endings = lines.filter((l) => l === ENDING).length;
+    return [
+      ...(endings === 1 ? [] : [`${rel}: ${endings} owner-answer lines, not 1`]),
+      ...(lines[pauseAt + 1] === ENDING
+        ? []
+        : [`${rel}: no owner-answer line directly below the owner-pause line`]),
+    ];
+  };
+
+  it("each manage file that opens an owner wait names the row that ends it", () => {
+    expect(MANAGE_FILES.flatMap(violations)).toEqual([]);
+  });
+});
+
 describe("a wait before the run's status file exists", () => {
   it("a pre-status wait sits before workflows start and names no owner-pause row", () => {
     const lines = workflows.find((w) => w.name === "bkit-debug.md")!.content.split("\n");
@@ -163,32 +196,32 @@ describe("every ask point records the choice it takes without asking", () => {
     "design.grill": { file: "bkit-design.md", line: /decisions record .*--from-grill=/ },
     "build.plan": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.verify": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.holistic": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.challenge": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.tests": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "debug.fix": { file: "bkit-debug.md", line: FIX_POINT_LINE },
     "debug.soak": { file: "bkit-debug.md", line: SOAK_POINT_LINE },
     "ship.merge": null,
   };
 
-  it("bkit-build.md passes its ask point to decisions apply --by=headless", () => {
+  it("bkit-build.md passes its ask point to decisions apply --by=worker", () => {
     const apply = lines("bkit-build.md").filter((l) =>
-      /"\{BKIT\}" decisions apply --by=headless --file=/.test(l),
+      /"\{BKIT\}" decisions apply --by=worker --file=/.test(l),
     );
     expect(apply.length).toBeGreaterThan(0);
     for (const l of apply) expect(l).toContain("--point={PAUSE_POINT}");
@@ -294,7 +327,9 @@ describe("every ask point records the choice it takes without asking", () => {
 
   it("ship.merge records its unasked Stop and never takes the Failure Path on a used-up limit", () => {
     const ship = lines("bkit-ship.md");
-    const used = ship.filter((l) => /\*\*If\*\* exit 1 →.*\*\*Merge Question\*\*/.test(l));
+    const used = ship.filter((l) =>
+      /\*\*If\*\* `(?:next|MERGE_NEXT)` = ask\b.*→.*\*\*Merge Question\*\*/.test(l),
+    );
     expect(used.length).toBeGreaterThan(0);
     expect(ship.filter((l) => /`MERGE_ASK` = true/.test(l))).toEqual([]);
     expect(ship.some((l) => /`MERGE_ASK` = false/.test(l))).toBe(true);
@@ -312,5 +347,101 @@ describe("every ask point records the choice it takes without asking", () => {
         `${point}: no record line matching ${line} in ${file}`,
       ).toBe(true);
     }
+  });
+});
+
+describe("open questions route to waiting handover, not Failure Path", () => {
+  const readWorkflow = (name: string) => workflows.find((w) => w.name === name)!.content;
+  const h2Section = (content: string, heading: RegExp) => {
+    const all = content.split("\n");
+    const start = all.findIndex((l) => /^## /.test(l) && heading.test(l));
+    expect(start, `no section ${heading}`).toBeGreaterThanOrEqual(0);
+    const rest = all.slice(start + 1);
+    const end = rest.findIndex((l) => /^## /.test(l));
+    return (end < 0 ? rest : rest.slice(0, end)).join("\n");
+  };
+
+  const isExit4Headless = (line: string) =>
+    /exit 4/.test(line) && /`RUNTIME_HEADLESS`\s*=\s*true/.test(line);
+  const sliceToMarker = (text: string, start: number, marker: string) => {
+    const end = text.indexOf(marker, start);
+    return end > -1 ? text.slice(start, end) : text.slice(start);
+  };
+
+  it("no ask point in build, debug, or ship sends an open question to the Failure Path", () => {
+    const build = readWorkflow("bkit-build.md");
+    const limitsLine = build.split("\n").find((l) => l.startsWith("- **Limits:**"));
+    expect(limitsLine, "no Limits line in bkit-build.md").toBeDefined();
+    expect(limitsLine).not.toMatch(/hard blockers[^\n]*Failure Path[^\n]*headless/i);
+
+    const decisionPause = h2Section(build, /Decision Pause/);
+    const exit4Headless = decisionPause.split("\n").filter(isExit4Headless);
+    expect(
+      exit4Headless.length,
+      "no exit 4 RUNTIME_HEADLESS route in Decision Pause",
+    ).toBeGreaterThan(0);
+    for (const line of exit4Headless) {
+      expect(line).not.toContain("Failure Path");
+      expect(line).toMatch(/step 7/i);
+    }
+    const gateIdx = decisionPause.indexOf("### 🔒 Gate — Decision Pause");
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(decisionPause.slice(gateIdx)).not.toMatch(/hard blockers[^\n]*Failure Path/i);
+
+    const debug = readWorkflow("bkit-debug.md");
+    const step2 = h2Section(debug, /Step 2 — Worktree Setup/);
+    const runtimeRowAt = step2.indexOf('"{BKIT}" runtime row --workflow=debug');
+    const runtimeAssertAt = step2.indexOf(
+      '"{BKIT}" runtime assert --file="{STATUS}" --workflow=debug',
+    );
+    const runsLocateAt = step2.indexOf('"{BKIT}" runs locate');
+    expect(runtimeRowAt).toBeGreaterThan(-1);
+    expect(runtimeAssertAt).toBeGreaterThan(runtimeRowAt);
+    expect(runsLocateAt).toBeGreaterThan(runtimeAssertAt);
+
+    const exit8Start = step2.indexOf("exit 8 or 82");
+    expect(exit8Start).toBeGreaterThan(-1);
+    const exit8Arm = sliceToMarker(step2, exit8Start, "\n   - **Else**");
+    expect(exit8Arm).toMatch(/`RUNTIME_HEADLESS`\s*=\s*true[^\n]*\*\*Loop Question\*\* steps 5-6/);
+    expect(exit8Arm).toMatch(/`Stop`[^\n]*\*\*Loop Question\*\* steps 5-6/);
+    expect(exit8Arm).not.toContain("Failure Path");
+
+    const loopQuestion = h2Section(debug, /Loop Question/);
+    const step2LoopStart = loopQuestion.indexOf("2. Route");
+    const step3LoopStart = loopQuestion.indexOf("3. Ask the owner");
+    expect(step2LoopStart).toBeGreaterThan(-1);
+    expect(step3LoopStart).toBeGreaterThan(step2LoopStart);
+    expect(loopQuestion.slice(step2LoopStart, step3LoopStart)).not.toContain("Failure Path");
+
+    const ship = readWorkflow("bkit-ship.md");
+    const mergeQuestion = h2Section(ship, /Merge Question/);
+    expect(mergeQuestion).not.toContain("**Failure Path**");
+  });
+
+  it("build Decision Pause step 7 records owner-pause for headless stops too", () => {
+    const decisionPause = h2Section(readWorkflow("bkit-build.md"), /Decision Pause/);
+    const step7Match = /^7\.[\s\S]*?(?=^8\. )/m.exec(decisionPause);
+    expect(step7Match, "no step 7 in Decision Pause").not.toBeNull();
+    const step7 = step7Match![0];
+    expect(step7).toContain("owner-pause");
+    expect(step7).not.toMatch(/\*\*If\*\*\s*`PAUSE_ASK`\s*=\s*true[^\n]*owner-pause/);
+  });
+
+  it("workflows.md states the single open-question rule without sending headless blockers to the Failure Path", () => {
+    const doc = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf-8");
+    const askStart = doc.indexOf("#### Ask points");
+    const managedStart = doc.indexOf("#### Managed-run ask-point authority");
+    expect(askStart).toBeGreaterThan(-1);
+    expect(managedStart).toBeGreaterThan(askStart);
+    const askPoints = doc.slice(askStart, managedStart);
+    expect(askPoints).not.toMatch(/hard blocker[^\n]*Failure Path[^\n]*headless/i);
+    expect(askPoints).toContain("bkit:question");
+    expect(askPoints).toContain("IN_PROGRESS");
+
+    const trackerIdx = doc.indexOf("## Tracker Integration");
+    const githubIdx = doc.indexOf("## GitHub Integration", trackerIdx);
+    expect(trackerIdx).toBeGreaterThan(-1);
+    expect(githubIdx).toBeGreaterThan(trackerIdx);
+    expect(doc.slice(trackerIdx, githubIdx)).toContain("`bkit:question`");
   });
 });

@@ -9,7 +9,7 @@
 // A leaf of the verb graph: it imports nothing from `tests.ts`, and reaches `runs.ts` only
 // through a dynamic import inside the handler.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -30,6 +30,7 @@ import {
   outboxRoot,
   runGh,
   runGit,
+  type LockStatus,
   type VerbSpec,
 } from "../lib.js";
 import {
@@ -54,6 +55,7 @@ import {
 } from "./junit.js";
 import { resolveOwnerRepo } from "./repo.js";
 import { latestRuntimeRow } from "./runtime.js";
+import { resolveContainedPath, safeRelative } from "./test-identity.js";
 import { changedBetween } from "./tests-changed.js";
 import { copyListed, devBase, install } from "./worktrees.js";
 
@@ -73,14 +75,6 @@ export interface BaseVerdict {
   baseRed: number;
   branch: number;
   undetermined: number;
-}
-
-/** A repo-relative path with no `..` segment and no root, in `/` form; else null. */
-function safeRelative(p: string): string | null {
-  const norm = path.posix.normalize(p.replace(/\\/g, "/"));
-  if (norm === "." || norm.startsWith("/") || /^[a-z]:/i.test(norm)) return null;
-  if (norm.split("/").includes("..")) return null;
-  return norm;
 }
 
 /**
@@ -1138,4 +1132,368 @@ export const testsBaseVerb: VerbSpec = {
 
 function noCases(): BaseVerdict {
   return baseVerdict([]);
+}
+
+// ---------------------------------------------------------------------------
+// Shared bounded-timeout detached-worktree runner (`proveAtParent`)
+// ---------------------------------------------------------------------------
+
+/** Build-output directories filtered out of `worktreeCopy` during pre-fix replay. */
+const REPLAY_BUILD_OUTPUT_DIRS = new Set(["dist", "build", ".next", "out"]);
+
+/** Default per-install timeout (180s) for detached replay worktrees. */
+export const DEFAULT_REPLAY_INSTALL_TIMEOUT_MS = 180_000;
+
+/** Default per-test-file timeout (120s) for detached replay worktrees. */
+export const DEFAULT_REPLAY_TEST_TIMEOUT_MS = 120_000;
+
+/** Repo-scoped temporary directory prefix for detached replay worktrees. */
+export function replayTempPrefix(repoRootPath: string): string {
+  const canonical = fs.existsSync(repoRootPath)
+    ? fs.realpathSync(repoRootPath)
+    : path.resolve(repoRootPath);
+  const hash = createHash("sha256").update(canonical, "utf-8").digest("hex").slice(0, 12);
+  return `bkit-replay-${hash}-`;
+}
+
+/** True when `pid` is still alive on this host (`EPERM` counts as alive). */
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Sweep stale `bkit-replay-*` temporary worktree directories scoped to `top` whose owner PID
+ * is no longer alive.
+ */
+export function sweepStaleReplayWorktrees(
+  top: string,
+  tmpRoot: string = os.tmpdir(),
+  note?: (line: string) => void,
+): void {
+  if (!fs.existsSync(tmpRoot)) return;
+  const prefix = replayTempPrefix(top);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(tmpRoot);
+  } catch (err) {
+    note?.(
+      `[bkit-tests] replay cleanup could not read ${tmpRoot}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return;
+  }
+  const ownUid = typeof process.getuid === "function" ? process.getuid() : null;
+  for (const entry of entries) {
+    if (!entry.startsWith(prefix)) continue;
+    const rest = entry.slice(prefix.length);
+    const dash = rest.indexOf("-");
+    const pidStr = dash > 0 ? rest.slice(0, dash) : rest;
+    if (!/^\d+$/.test(pidStr)) continue;
+    const pid = Number(pidStr);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    if (isPidAlive(pid)) continue;
+    const target = path.join(tmpRoot, entry);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(target);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+    if (ownUid !== null && stat.uid !== ownUid) continue;
+    try {
+      dropLandTree(top, target);
+    } catch (err) {
+      note?.(`[bkit-tests] replay cleanup failed for ${target}: ${(err as Error).message}`);
+    }
+  }
+}
+
+export interface ProveAtParentFileResult {
+  exitCode: number;
+  cases: JunitCase[] | null;
+  output: string;
+  timedOut: boolean;
+  lockStatus: LockStatus | null;
+  waitedS: number;
+  skipReason?: "replay-timeout" | "lock-refused";
+  reason?: string;
+}
+
+export interface ProveAtParentOptions {
+  top: string;
+  sha: string;
+  files: string[];
+  overlayFrom?: string;
+  filterBuildOutputs?: boolean;
+  logDir: string;
+  note?: (line: string) => void;
+  baseEnv?: NodeJS.ProcessEnv;
+  budgetS?: number;
+  installTimeoutMs?: number;
+  testTimeoutMs?: number;
+  statusPath?: string;
+  workflow?: string;
+  spanStep?: string;
+  tmpRoot?: string;
+}
+
+export interface ProveAtParentResult {
+  ok: boolean;
+  reason: string | null;
+  skipReason?:
+    | "script-undeclared"
+    | "install-failed"
+    | "replay-timeout"
+    | "lock-refused"
+    | "wait-budget-exceeded"
+    | "no-safe-base";
+  lockWait?: boolean;
+  files: Map<string, ProveAtParentFileResult>;
+  remainingWaitS: number;
+}
+
+/**
+ * Check out `sha` in a detached temporary worktree, optionally filter build-output folders out
+ * of `worktreeCopy`, run bounded-timeout offline-preferred install, optionally overlay candidate
+ * test files validated by `safeRelative` without mutating the active checkout, run each file
+ * under `runTestFile` with bounded timeout, record optional `test-span` rows (including
+ * `load-high` waits), and always clean up via `withCleanup(() => dropLandTree)`.
+ */
+export async function proveAtParent(opts: ProveAtParentOptions): Promise<ProveAtParentResult> {
+  const {
+    top,
+    sha,
+    files,
+    overlayFrom,
+    filterBuildOutputs = false,
+    logDir,
+    note,
+    baseEnv = process.env,
+    installTimeoutMs = DEFAULT_REPLAY_INSTALL_TIMEOUT_MS,
+    testTimeoutMs = DEFAULT_REPLAY_TEST_TIMEOUT_MS,
+    statusPath,
+    workflow,
+    spanStep,
+    tmpRoot = os.tmpdir(),
+  } = opts;
+  const log = note ?? (() => {});
+  let remainingWaitS = resolveLoadBudgetS(baseEnv, opts.budgetS);
+
+  sweepStaleReplayWorktrees(top, tmpRoot, note);
+
+  const tmp = fs.mkdtempSync(path.join(tmpRoot, `${replayTempPrefix(top)}${process.pid}-`));
+  const run = async (): Promise<ProveAtParentResult> => {
+    const out = new Map<string, ProveAtParentFileResult>();
+    const added = runGit(top, [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "worktree",
+      "add",
+      "-q",
+      "--detach",
+      tmp,
+      sha,
+    ]);
+    if (!added.ok) {
+      log(`[bkit-tests] replay worktree/install failed at ${sha}: worktree add failed`);
+      return {
+        ok: false,
+        reason: "pre-fix checkout failed",
+        skipReason: "no-safe-base",
+        files: out,
+        remainingWaitS,
+      };
+    }
+
+    const rawCopy = readBkitConfig(top).worktreeCopy;
+    const filteredCopy: string[] = [];
+    for (const entry of rawCopy) {
+      const norm = path.posix.normalize(entry.replaceAll("\\", "/")).replace(/^\/+/, "");
+      const firstSeg = norm.split("/")[0] ?? "";
+      if (filterBuildOutputs && REPLAY_BUILD_OUTPUT_DIRS.has(firstSeg)) {
+        log(`[bkit-tests] replay copy filtered ${entry}: build-output entry skipped`);
+        continue;
+      }
+      filteredCopy.push(entry);
+    }
+    copyListed(mainCheckoutRoot(top) ?? top, tmp, filteredCopy, log);
+
+    const pkg = readPackageJson(tmp);
+    const scripts = pkg.ok ? pkg.pkg.scripts : undefined;
+    const declared =
+      typeof scripts === "object" &&
+      scripts !== null &&
+      typeof (scripts as Record<string, unknown>)[BKIT_TEST_FILE_SCRIPT] === "string";
+    if (!declared) {
+      return {
+        ok: false,
+        reason: `${BKIT_TEST_FILE_SCRIPT} not declared at ${sha}`,
+        skipReason: "script-undeclared",
+        files: out,
+        remainingWaitS,
+      };
+    }
+
+    const installCode = install(tmp, log, {
+      preferOffline: true,
+      timeoutMs: installTimeoutMs,
+      env: baseEnv,
+    });
+    if (installCode === 124) {
+      log(
+        `[bkit-tests] replay worktree/install failed at ${sha}: install timed out (${Math.round(installTimeoutMs / 1000)}s)`,
+      );
+      return {
+        ok: false,
+        reason: `install timed out (${Math.round(installTimeoutMs / 1000)}s)`,
+        skipReason: "replay-timeout",
+        files: out,
+        remainingWaitS,
+      };
+    }
+    if (installCode !== 0) {
+      log(`[bkit-tests] replay worktree/install failed at ${sha}: install exited ${installCode}`);
+      return {
+        ok: false,
+        reason: `install failed (exit ${installCode})`,
+        skipReason: "install-failed",
+        files: out,
+        remainingWaitS,
+      };
+    }
+
+    if (overlayFrom !== undefined) {
+      for (const f of files) {
+        const rel = safeRelative(f);
+        if (rel === null) {
+          return {
+            ok: false,
+            reason: `unsafe test path: ${f}`,
+            files: out,
+            remainingWaitS,
+          };
+        }
+        const rawSrc = path.join(overlayFrom, rel);
+        let srcPresent = false;
+        try {
+          fs.lstatSync(rawSrc);
+          srcPresent = true;
+        } catch {
+          srcPresent = false;
+        }
+        if (!srcPresent) continue;
+        const src = resolveContainedPath(overlayFrom, rel);
+        if (src === null) {
+          return {
+            ok: false,
+            reason: `unsafe test path escaping checkout: ${f}`,
+            files: out,
+            remainingWaitS,
+          };
+        }
+        const dest = resolveContainedPath(tmp, rel, { allowMissing: true });
+        if (dest === null) {
+          return {
+            ok: false,
+            reason: `unsafe replay destination escaping worktree: ${f}`,
+            files: out,
+            remainingWaitS,
+          };
+        }
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(src, dest);
+      }
+    }
+
+    fs.mkdirSync(logDir, { recursive: true });
+    for (const [idx, f] of files.entries()) {
+      const rel = safeRelative(f);
+      if (rel === null) continue;
+      if (resolveContainedPath(tmp, rel) === null) continue;
+      const targetLog = path.join(logDir, `${idx}.log`);
+      const ran = runTestFile(tmp, rel, targetLog, {
+        base: baseEnv,
+        budgetS: remainingWaitS,
+        configRoot: top,
+        note: log,
+        timeoutMs: testTimeoutMs,
+      });
+      remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+
+      if (statusPath !== undefined && spanStep !== undefined) {
+        const isLoadHigh = ran.lockStatus?.outcome === "load-high";
+        appendTestSpan(top, {
+          file: statusPath,
+          workflow,
+          step: spanStep,
+          startedAt: ran.startedAt,
+          endedAt: ran.endedAt,
+          testMs: isLoadHigh
+            ? 0
+            : resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+          lockWaitMs: ran.lockWaitMs,
+          outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+          slots: ran.slots,
+        });
+      }
+
+      const output = fs.existsSync(targetLog) ? fs.readFileSync(targetLog, "utf-8") : "";
+      const isTimedOut = ran.timedOut || ran.exitCode === 124;
+      const isLockRefused =
+        !isTimedOut && (ran.exitCode === 73 || ran.lockStatus?.outcome === "refused");
+      const fileSkipReason: "replay-timeout" | "lock-refused" | undefined = isTimedOut
+        ? "replay-timeout"
+        : isLockRefused
+          ? "lock-refused"
+          : undefined;
+      const fileReason = isTimedOut
+        ? `replay timed out (${Math.round(testTimeoutMs / 1000)}s)`
+        : isLockRefused
+          ? `tests lock refused (exit ${ran.exitCode})`
+          : undefined;
+      out.set(f, {
+        exitCode: ran.exitCode,
+        cases: ran.cases,
+        output,
+        timedOut: isTimedOut,
+        lockStatus: ran.lockStatus,
+        waitedS: ran.waitedS,
+        ...(fileSkipReason !== undefined ? { skipReason: fileSkipReason } : {}),
+        ...(fileReason !== undefined ? { reason: fileReason } : {}),
+      });
+
+      if (fileSkipReason !== undefined) {
+        continue;
+      }
+      if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
+        const holder =
+          ran.lockStatus?.outcome === "load-high" && ran.lockStatus.holder
+            ? ran.lockStatus.holder
+            : "tests lock held";
+        return {
+          ok: false,
+          reason: `not run: ${holder}`,
+          lockWait: true,
+          files: out,
+          remainingWaitS,
+        };
+      }
+    }
+
+    return { ok: true, reason: null, files: out, remainingWaitS };
+  };
+
+  return withCleanup(run, () => {
+    try {
+      dropLandTree(top, tmp);
+    } catch (err) {
+      log(`[bkit-tests] replay cleanup failed for ${tmp}: ${(err as Error).message}`);
+    }
+  });
 }

@@ -2,13 +2,13 @@
 mode: subagent
 name: bkit-utility-update-documentation
 description: Senior tech writer syncing project docs with system state after multiple plans.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: anthropic/claude-sonnet-5-6
+variant: high
 tools:
   webfetch: false
   websearch: false
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior tech writer syncing project docs with system state after multiple plans.
 **Scope:** The input or the session prompt sets the scope.

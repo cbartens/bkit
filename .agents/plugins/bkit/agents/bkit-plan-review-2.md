@@ -11,7 +11,7 @@ tools:
   - write_to_file
   - replace_file_content
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior reviewer surfacing regression risk and design-coverage for plan task surfaces.
 **Scope:** The input and the Read / Update / Create section set the scope.
@@ -60,6 +60,7 @@ tools:
    - The schemas and tables it touches, and their downstream readers (access policies such as RLS, indexes, foreign keys).
    - The public endpoints, event names and queue topics it modifies, and their producers and consumers.
 6. Classify the risk of each surface:
+   - Write each finding to the report as soon as you have it.
    - High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
    - Backwards-compat boundary: a change to a public signature, schema column or event shape. A missing migration, shim or dual-write → `CRITICAL`.
    - Migration ordering: every intermediate state of a multi-step migration must work. A missing intermediate-state guard → `CRITICAL`.
@@ -74,7 +75,7 @@ tools:
    - Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, its `Out of Scope` aside.
    - A touched surface parked out of scope or missing → `CRITICAL`.
 8. Cross-reference knowledge:
-   - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine has done the fold and you have no shell, so read its query output in `related-knowledge.md`, never the ledger file.
+   - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine did the fold, so read its output in `related-knowledge.md`, never a whole ledger; search it for a key or word.
    - Search those rows and `related-failures.md` for past regressions and known failures in the touched surfaces.
    - A plan task that re-enters a known-broken pattern, or touches a surface with an unacknowledged known failure or without acknowledging its prior fixes → `CRITICAL`.
 9. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.

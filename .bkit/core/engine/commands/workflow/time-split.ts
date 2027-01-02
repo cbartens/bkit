@@ -73,6 +73,10 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "decision-answer",
   "compaction-advice",
   "finding-check",
+  "test-replay-receipt",
+  "test-proof",
+  "test-proof-apply",
+  "failure-handover",
 ]);
 
 function msOf(iso: unknown): number {
@@ -173,8 +177,17 @@ function spansTotalMs(spans: Span[]): number {
   return total;
 }
 
+function endsOwnerStop(r: Record<string, unknown>): boolean {
+  if (r.type === "owner-answer") return true;
+  return (
+    r.type === "decision-answer" && (r.by === "owner" || r.by === "manager") && r.why !== "rerun"
+  );
+}
+
 /**
- * Owner pause stops from `owner-pause` / `owner-answer` rows.
+ * Owner pause stops. A stop runs from an `owner-pause` row to the next `owner-answer` row, or to
+ * the next `decision-answer` row by the owner or the manager that is not an automatic re-run,
+ * whichever comes first.
  * Consecutive `owner-pause` rows while already paused coalesce into the same stop.
  * When `closeOpenAtMs` is provided, an unanswered stop closes at that timestamp (still marked `open: true`).
  */
@@ -191,7 +204,7 @@ export function ownerStops(
       if (open === null) {
         open = { start: at, reason: typeof r.reason === "string" ? r.reason : null };
       }
-    } else if (r.type === "owner-answer" && open !== null) {
+    } else if (open !== null && endsOwnerStop(r)) {
       const end = Math.max(open.start, at);
       stops.push({
         start: open.start,
@@ -266,7 +279,7 @@ export function testAndLockSpans(rows: Array<Record<string, unknown>>): {
     if (endMs <= startMs) continue;
 
     const outcome = typeof r.outcome === "string" ? r.outcome : null;
-    const isWaitOnly = outcome === "lock-wait" || outcome === "gave-up";
+    const isWaitOnly = outcome === "lock-wait" || outcome === "gave-up" || outcome === "load-high";
 
     if (isWaitOnly) {
       const waitEnd = lockWaitMs > 0 ? Math.min(endMs, startMs + lockWaitMs) : endMs;

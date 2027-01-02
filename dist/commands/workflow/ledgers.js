@@ -14,14 +14,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { readBkitVersion } from "../../install/version-file.js";
+import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { APPEND_LEDGERS, COMPOSITE_KEY_KINDS, SCHEMA, UNJUSTIFIED_REASON, gitEnv, normalize, parse, queryLedger, resolvedRowKey, mintTs, resolveRepoSlug, decidedByWriter, defaultStatus, validate, withLineage, writerProblem, } from "../../ledgers/telemetry.js";
+import { TIMEOUTS } from "../../shared/timeouts.js";
+import { APPEND_LEDGERS, COMPOSITE_KEY_KINDS, SCHEMA, SEARCH_KEEP, UNJUSTIFIED_REASON, compareTs, cutNotice, gitCallEnv, gitEnv, normalize, parse, queryLedger, resolvedRowKey, mintTs, resolveRepoSlug, decidedByWriter, defaultStatus, validate, withLineage, writerProblem, } from "../../ledgers/telemetry.js";
 import { COMPACT_LEDGERS, compactLedgers } from "../../ledgers/compact.js";
 import { CORRECTION_REJECTED_ROW, CORRECTION_SUCCEEDED_ROW, DECISION_LEDGER_APPEND_ROW, actionHash, appendHeld, appendLine, correctionScope, ledgerEffect, ledgerIntent, ledgerOperation, ledgerOperationsFile, pendingLedgerIntentsFor, recordLedgerIntent, recordLedgerOperation, statusTimestamp, withTargetLock, writePrepared, } from "../../ledgers/status.js";
 import { CommandError, CorrectionExhausted, EXIT, INVOCATION_FLAG, invocationDir, isIgnoredPath, isSharedBranch, NoWriteRejection, parseJson, UncertainEffect, wholeNumber, } from "../lib.js";
 import { CORRECTION_LIMIT, spendCorrection } from "./counters.js";
 import { auditLedgerRows, auditTotals, checkPriorKeys, ledgerKeys, parseAuditReport, } from "./audit-report.js";
-import { FID_PATTERNS } from "./fids.js";
+import { FID_PATTERNS, issueIdOf, issueRefs, issueScope, readIssueTracker } from "./fids.js";
 import { readStatusRows, str } from "./status.js";
 import { NO_MARKERS_REASON, outOfScope, parsePlanBlocks, rawSpans, reuseInventory, } from "./plan-blocks.js";
 /** Root is not a directory or repo, git is too old, or a ref does not resolve. */
@@ -90,7 +92,7 @@ export function gitRaw(cwd, args, env = {}, input) {
     const res = spawnSync("git", args, {
         cwd,
         encoding: "utf-8",
-        env: { ...gitEnv(), ...env },
+        env: gitCallEnv(args, { ...gitEnv(), ...env }),
         maxBuffer: 1 << 28,
         ...(input === undefined ? {} : { input }),
     });
@@ -563,11 +565,203 @@ function restageLedger(top, rel) {
         return;
     gitRaw(top, ["update-index", "--cacheinfo", `100644,${blob.stdout.trim()},${rel}`]);
 }
+/** How often a commit looks whether another git process dropped `index.lock`. */
+const INDEX_LOCK_RETRY_MS = 100;
+const STOP_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
+/**
+ * Hold back a hangup, interrupt or terminate signal while work blocks the event
+ * loop, until the returned function has been called after that work. A signal that
+ * arrived runs `cleanup` first and then ends the process as it would have.
+ */
+export function holdStopSignals(cleanup) {
+    const unlisten = () => {
+        for (const sig of STOP_SIGNALS)
+            process.removeListener(sig, onSignal);
+    };
+    const onSignal = (sig) => {
+        cleanup?.();
+        unlisten();
+        // With no other listener, the signal ends the process as it would have.
+        if (process.listenerCount(sig) === 0)
+            process.kill(process.pid, sig);
+    };
+    for (const sig of STOP_SIGNALS)
+        process.on(sig, onSignal);
+    // A signal that arrives while the work blocks is delivered on a later turn of the
+    // event loop, so the listeners stay until that turn has passed.
+    return () => {
+        setImmediate(() => setImmediate(unlisten));
+    };
+}
+/**
+ * Create the checkout's own `index.lock`, so that no other git process (a merge,
+ * a fast-forward, a commit) moves this checkout until `release`. A lock somebody
+ * else holds is waited for up to `OWN_COMMIT_INDEX_LOCK_WAIT_S` seconds and never
+ * removed. A hangup, interrupt or terminate signal removes this lock before it
+ * ends the process.
+ */
+function lockIndex(top) {
+    const res = gitRaw(top, ["rev-parse", "--git-path", "index.lock"]);
+    if (res.status !== 0)
+        return { ok: false, error: `'git rev-parse' failed: ${res.stderr}` };
+    const file = path.resolve(top, res.stdout.trim());
+    let held = false;
+    const drop = () => {
+        if (held)
+            fs.rmSync(file, { force: true });
+        held = false;
+    };
+    const letSignalsPass = holdStopSignals(drop);
+    const release = () => {
+        drop();
+        letSignalsPass();
+    };
+    const until = Date.now() + TIMEOUTS.OWN_COMMIT_INDEX_LOCK_WAIT_S * 1000;
+    for (;;) {
+        try {
+            fs.closeSync(fs.openSync(file, "wx"));
+            held = true;
+            return { ok: true, release };
+        }
+        catch (err) {
+            const busy = err instanceof Error && "code" in err && err.code === "EEXIST";
+            if (!busy || Date.now() >= until) {
+                release();
+                const why = busy
+                    ? `another git process holds ${file} — nothing committed; let it finish, then re-run (if no git process is running, delete the file yourself)`
+                    : `could not create ${file}: ${err instanceof Error ? err.message : String(err)}`;
+                return { ok: false, error: why };
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, INDEX_LOCK_RETRY_MS);
+        }
+    }
+}
+/** How many times a commit is built while other commits keep moving HEAD under it. */
+const OWN_COMMIT_ATTEMPTS = 3;
+/** The commit `rev` names, or null when there is none. */
+function commitAt(top, rev) {
+    const res = gitRaw(top, ["rev-parse", "-q", "--verify", `${rev}^{commit}`]);
+    return res.status === 0 ? res.stdout.trim() : null;
+}
+/** The parents of commit `sha`, in order. */
+function parentsOf(top, sha) {
+    return gitRaw(top, ["rev-list", "--parents", "-n", "1", sha]).stdout.trim().split(" ").slice(1);
+}
+/**
+ * What HEAD named before it moved to `sha`, from the reflog of its branch (or of a
+ * detached HEAD); null when the reflog does not tell.
+ */
+function headBefore(top, sha) {
+    const ref = gitRaw(top, ["symbolic-ref", "-q", "HEAD"]).stdout.trim() || "HEAD";
+    return commitAt(top, `${ref}@{0}`) === sha ? commitAt(top, `${ref}@{1}`) : null;
+}
+/**
+ * Commit through the temporary index in `env`: HEAD, plus the plain files named in
+ * `list` and the ledger texts of `set`. The caller holds the checkout's
+ * `index.lock`. Neither a `git commit` that already wrote its index nor a
+ * `MERGE_HEAD` needs that lock, so the finished commit must have the commit that
+ * was read as its only parent. Otherwise it is taken back by compare-and-swap,
+ * then built again, or refused when a merge added a parent.
+ * `sha` is the run's commit when git committed, else empty.
+ */
+function commitFromHead(top, set, list, env, tail, o) {
+    for (let attempt = 1; attempt <= OWN_COMMIT_ATTEMPTS; attempt++) {
+        // git would give this commit a merge's parent or a cherry-pick's author, and
+        // drop that state.
+        const busy = [
+            ["MERGE_HEAD", "merge"],
+            ["CHERRY_PICK_HEAD", "cherry-pick"],
+        ].find(([ref]) => commitAt(top, ref) !== null);
+        if (busy !== undefined) {
+            return {
+                ok: false,
+                error: `a ${busy[1]} is in progress in this checkout — nothing committed; finish or abort it, then re-run`,
+            };
+        }
+        const base = commitAt(top, "HEAD");
+        const read = gitRaw(top, ["read-tree", base ?? "--empty"], env);
+        if (read.status !== 0)
+            return { ok: false, error: `'git read-tree' failed: ${read.stderr}` };
+        if (set.plain.length > 0) {
+            const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], env);
+            if (add.status !== 0)
+                return { ok: false, error: `'git add' failed: ${add.stderr}` };
+        }
+        for (const l of set.ledgers) {
+            // `ownSet` built the text on the HEAD of its own time; HEAD may have moved since.
+            const onBase = base === null ? null : gitRaw(top, ["show", `${base}:${l.path}`]);
+            if (onBase?.status === 0 && !l.text.startsWith(onBase.stdout)) {
+                return {
+                    ok: false,
+                    error: `${l.path} changed on HEAD after the run's rows were read — nothing committed; re-run`,
+                };
+            }
+            const blob = gitRaw(top, ["hash-object", "-w", "--stdin"], env, l.text);
+            const upd = gitRaw(top, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${l.path}`], env);
+            if (blob.status !== 0 || upd.status !== 0) {
+                return { ok: false, error: `'git update-index' failed: ${upd.stderr || blob.stderr}` };
+            }
+        }
+        if (o.skipIfEmpty === true && gitRaw(top, ["diff", "--cached", "--quiet"], env).status === 0)
+            return { ok: true, sha: null };
+        const made = gitRaw(top, ["commit", ...(o.allowEmpty === true ? ["--allow-empty"] : []), ...tail], env);
+        if (made.status !== 0)
+            return { made, sha: "" };
+        // HEAD may already hold a later commit, so take the run's own from git's summary line.
+        const summary = /^\[.*? ([0-9a-f]{4,64})\] /m.exec(made.stdout)?.[1];
+        const sha = summary === undefined ? null : commitAt(top, summary);
+        if (sha === null) {
+            return {
+                ok: false,
+                error: `git committed, but its output names no commit, so its parent is unchecked — see 'git log': ${made.stdout.trim()}`,
+            };
+        }
+        const parents = parentsOf(top, sha);
+        if (parents.join(" ") === (base ?? ""))
+            return { made, sha };
+        // git drops the old HEAD from a merge's parents when it is an ancestor of the merged commit.
+        // A ref written without a reflog entry makes the reflog name an older commit, so
+        // its answer counts only when it is a parent or the commit that was read.
+        const logged = headBefore(top, sha);
+        const was = logged !== null && (parents.includes(logged) || logged === base)
+            ? logged
+            : (parents[0] ?? null);
+        const merged = parents.filter((p) => p !== was);
+        const undo = gitRaw(top, was === null
+            ? ["update-ref", "-d", "HEAD", sha]
+            : ["update-ref", "-m", "bkit: take back a commit with wrong parents", "HEAD", was, sha]);
+        if (undo.status !== 0) {
+            const kept = `it could not be taken back (${undo.stderr}) and nothing else was changed`;
+            return {
+                ok: false,
+                error: merged.length > 0
+                    ? `commit ${sha} is a merge commit without the files of ${merged.join(" and ")}, so git counts them as merged; ${kept} — ${merged
+                        .map((m) => `list what is missing with 'git diff --stat ${was ?? ""}...${m}' and restore it with 'git checkout ${m} -- <path>'`)
+                        .join("; ")}`
+                    : `commit ${sha} was built from ${base ?? "no commit"}, but git put it on ${was ?? "no commit"}, so it may delete files that commit holds; ${kept} — list what it changed with 'git diff --stat ${was ?? ""} ${sha}' and restore what it removed with 'git checkout ${was ?? ""} -- <path>'`,
+            };
+        }
+        // git removed MERGE_HEAD with the commit, so only its owner can start the merge again.
+        if (merged.length > 0) {
+            return {
+                ok: false,
+                error: `a merge started while the commit was being made and turned it into a merge commit without the merged files — it was taken back, nothing committed; run your merge of ${merged.join(" and ")} again, then re-run`,
+            };
+        }
+    }
+    return {
+        ok: false,
+        error: `HEAD moved ${OWN_COMMIT_ATTEMPTS} times while the commit was being made — nothing committed; let the other commits finish, then re-run`,
+    };
+}
 /**
  * Commit `set` and nothing else: foreign index entries stay staged and foreign
- * files stay out. Plain files go through a pathspec commit; ledger rows, or an
- * empty set, go through a temporary index read from HEAD. With `skipIfEmpty`, no
- * change against HEAD makes no commit (`sha` null). The caller records the SHA.
+ * files stay out. Plain files go through a pathspec commit, for which git itself
+ * holds this checkout's `index.lock`; ledger rows, or an empty set, go through a
+ * temporary index read from HEAD while the lock is held here. A commit whose only
+ * parent is not the commit its files were read from is taken back, or reported
+ * when git refuses that. With `skipIfEmpty`, no change against HEAD makes no commit
+ * (`sha` null). The caller records the SHA.
  */
 export function commitOwnSet(cwd, set, message, o = {}) {
     const top = topOf(cwd);
@@ -586,6 +780,7 @@ export function commitOwnSet(cwd, set, message, o = {}) {
         const stagedBefore = new Set(nulList(gitRaw(top, ["diff", "--cached", "--name-only", "-z"]).stdout));
         const tail = ["-m", message];
         let made;
+        let sha = null;
         if (set.ledgers.length === 0 && set.plain.length > 0) {
             const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
             if (add.status !== 0)
@@ -602,27 +797,21 @@ export function commitOwnSet(cwd, set, message, o = {}) {
             ]);
         }
         else {
-            const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
-            if (gitRaw(top, ["rev-parse", "-q", "--verify", "HEAD"]).status === 0) {
-                const read = gitRaw(top, ["read-tree", "HEAD"], env);
-                if (read.status !== 0)
-                    return { ok: false, error: `'git read-tree' failed: ${read.stderr}` };
+            // git takes this lock itself for a pathspec commit; a temporary index needs it taken here.
+            const lock = lockIndex(top);
+            if (!lock.ok)
+                return lock;
+            let from;
+            try {
+                const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
+                from = commitFromHead(top, set, list, env, tail, o);
             }
-            if (set.plain.length > 0) {
-                const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], env);
-                if (add.status !== 0)
-                    return { ok: false, error: `'git add' failed: ${add.stderr}` };
+            finally {
+                lock.release();
             }
-            for (const l of set.ledgers) {
-                const blob = gitRaw(top, ["hash-object", "-w", "--stdin"], env, l.text);
-                const upd = gitRaw(top, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${l.path}`], env);
-                if (blob.status !== 0 || upd.status !== 0) {
-                    return { ok: false, error: `'git update-index' failed: ${upd.stderr || blob.stderr}` };
-                }
-            }
-            if (o.skipIfEmpty === true && gitRaw(top, ["diff", "--cached", "--quiet"], env).status === 0)
-                return { ok: true, sha: null };
-            made = gitRaw(top, ["commit", ...(o.allowEmpty === true ? ["--allow-empty"] : []), ...tail], env);
+            if ("ok" in from)
+                return from;
+            ({ made, sha } = from);
             if (made.status === 0 && all.length > 0) {
                 // The real index still holds the pre-commit entries; bring the run's own
                 // (unstaged-by-anyone-else) paths level with the new HEAD.
@@ -645,7 +834,7 @@ export function commitOwnSet(cwd, set, message, o = {}) {
                 gitRaw(top, ["reset", "-q", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
             return { ok: false, error: made.stderr || made.stdout.trim() };
         }
-        return { ok: true, sha: gitRaw(top, ["rev-parse", "HEAD"]).stdout.trim() };
+        return { ok: true, sha: sha ?? gitRaw(top, ["rev-parse", "HEAD"]).stdout.trim() };
     }
     finally {
         fs.rmSync(tmp, { recursive: true, force: true });
@@ -805,12 +994,12 @@ export const ledgersCommand = {
                 {
                     name: "step",
                     type: "string",
-                    help: "decisions ledger: the Decision order step (1-6) that decided each row, stored in its decided block",
+                    help: "decisions ledger: the number of the Decision order step that decided each row, stored in its decided block",
                 },
                 {
                     name: "goal",
                     type: "string",
-                    help: "decisions ledger: the Project Goals goal that decided at step 6 (needs --step=6)",
+                    help: "decisions ledger: the Project Goals goal, when one decided (with that step in --step)",
                 },
                 {
                     name: "correction-of",
@@ -850,6 +1039,11 @@ export const ledgersCommand = {
                 },
                 { name: "status", type: "string", help: "only winners whose status is this (e.g. ACTIVE)" },
                 {
+                    name: "terms",
+                    type: "string",
+                    help: "space-separated search words: only keys with a version holding two of them (or the sole word), most words first",
+                },
+                {
                     name: "brief",
                     type: "boolean",
                     help: "print each row as its key, status and summary only, on any ledger; a row with no summary lists the start of its description or a synthesized stats summary; read one whole row with --key",
@@ -857,7 +1051,7 @@ export const ledgersCommand = {
                 {
                     name: "limit",
                     type: "string",
-                    help: `rows per page (default ${QUERY_PAGE}, at least 1)`,
+                    help: `rows per page (default ${QUERY_PAGE}, ${SEARCH_KEEP} with --terms, at least 1)`,
                 },
                 {
                     name: "cursor",
@@ -868,10 +1062,11 @@ export const ledgersCommand = {
             output: {
                 ledger: "the ledger read",
                 file: "its path, relative to --root",
-                rows: "this page of fold winners, oldest ts first (equal ts by identity); with --brief each row holds only the key, status and summary it carries, the summary being the first 200 characters of the description where the row has none",
+                rows: "this page of fold winners, oldest ts first (equal ts by identity), or with --terms the strongest match first; with --brief each row holds only the key, status and summary it carries, the summary being the first 200 characters of the description where the row has none",
                 nextCursor: "pass as --cursor for the next page, or null on the last page",
                 snapshot: "digest of the bytes read; every page of one scan shares it",
                 total: "winners that pass the filter, across all pages",
+                notice: "with --terms, present only when matching rows remain after this page",
                 diagnostics: "each unreadable line: {line, reason}; on every page",
                 coverage: "{status: clean|incomplete|partial|missing|unreadable, clean, malformedLines, lines}; clean is true only for a finished scan (nextCursor null) with no unreadable line, so a page with a nextCursor is incomplete",
             },
@@ -1800,12 +1995,12 @@ function append(ctx) {
     if (stepFlag !== undefined || goalFlag !== undefined) {
         if (ledger !== "decisions")
             throw new CommandError(EXIT.USAGE, "--step and --goal apply to --ledger=decisions only");
-        if (stepNo === undefined || !/^[0-9]+$/.test(stepFlag ?? "") || stepNo < 1 || stepNo > 6)
-            throw new CommandError(EXIT.USAGE, `--step must be a Decision order step from 1 to 6 (got: ${stepFlag ?? "none"})`);
-        if (stepNo === 6 && (goalFlag === undefined || goalFlag.trim() === ""))
-            throw new CommandError(EXIT.USAGE, "--step=6 needs --goal naming the Project Goals goal");
-        if (stepNo !== 6 && goalFlag !== undefined)
-            throw new CommandError(EXIT.USAGE, "--goal belongs to --step=6 only");
+        if (stepNo === undefined || !/^[0-9]+$/.test(stepFlag ?? "") || !isDecisionStep(stepNo))
+            throw new CommandError(EXIT.USAGE, `--step must be a Decision order step from 1 to ${LAST_DECISION_STEP} (got: ${stepFlag ?? "none"})`);
+        if (stepNo === DECISION_STEP.goals && (goalFlag === undefined || goalFlag.trim() === ""))
+            throw new CommandError(EXIT.USAGE, `--step=${stepNo} needs --goal naming the Project Goals goal`);
+        if (stepNo !== DECISION_STEP.goals && goalFlag !== undefined)
+            throw new CommandError(EXIT.USAGE, `--goal belongs to --step=${DECISION_STEP.goals} only`);
     }
     const operationFlag = str(ctx.flags.operation);
     // An in-run decision append always gets a durable operation, so a failed run link is finished by repeating the call.
@@ -1998,7 +2193,7 @@ function statsFallbackSummary(norm) {
 }
 /** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole.
  * A row with no summary lists the start of its description (or a fallback summary on older stats rows). */
-function briefRow(row) {
+export function briefRow(row) {
     const stored = plainObj(row);
     const norm = normalize(stored);
     const brief = {};
@@ -2035,9 +2230,17 @@ function query(ctx) {
         throw new CommandError(EXIT.USAGE, `--ledger must be one of ${Object.keys(QUERY_LEDGERS).join(", ")} (got '${ledger}')`);
     }
     const { file } = QUERY_LEDGERS[ledger];
-    const filter = { key: str(ctx.flags.key), status: str(ctx.flags.status) };
-    const limit = wholeNumber(ctx.flags.limit, "limit", QUERY_PAGE, 1);
-    const filterId = JSON.stringify([filter.key ?? null, filter.status ?? null]);
+    const terms = str(ctx.flags.terms);
+    if (terms !== undefined && terms.trim() === "")
+        throw new CommandError(EXIT.USAGE, "--terms needs at least one word");
+    const filter = { key: str(ctx.flags.key), status: str(ctx.flags.status), terms };
+    const page1 = terms === undefined ? QUERY_PAGE : SEARCH_KEEP;
+    const limit = wholeNumber(ctx.flags.limit, "limit", page1, 1);
+    const filterId = JSON.stringify([
+        filter.key ?? null,
+        filter.status ?? null,
+        ...(terms === undefined ? [] : [terms]),
+    ]);
     const cursorText = str(ctx.flags.cursor);
     const cursor = cursorText === undefined ? null : decodeCursor(cursorText);
     if (cursorText !== undefined && cursor === null)
@@ -2070,6 +2273,9 @@ function query(ctx) {
         nextCursor: next === null ? null : encodeCursor({ s: snapshot, f: filterId, o: next }),
         snapshot,
         total: result.rows.length,
+        ...(terms !== undefined && next !== null
+            ? { notice: cutNotice(offset + whole.length, result.rows.length) }
+            : {}),
         diagnostics: result.diagnostics,
         coverage: {
             status,
@@ -2381,6 +2587,45 @@ export function featureDeferrals(rows, fid) {
     }
     return kept;
 }
+const OPEN_STATUSES = new Set(["OPEN", "TRIAGED", "ACTIVE"]);
+/**
+ * The open rows that name the feature or its issue in `key` or `references`, or name in
+ * `references`, `remediation` or `source` one of `files` or a folder above one. `source` is one
+ * path, read without its `:line` or `#…` suffix. A reference also names
+ * the issue as `ISSUE-N` or by its URL in the tracker configured at `cwd`. Issue rows come
+ * first, then exact files, then folders from nearest to farthest, newest first within each.
+ */
+export function rowsNamingPlan(rows, { fid, files, cwd }) {
+    const feature = fid.toLowerCase();
+    const issue = (issueIdOf(fid, "any") ?? "").toLowerCase();
+    const changed = files.map((f) => path.posix.normalize(f));
+    const tracker = readIssueTracker(cwd);
+    const scope = issueScope(cwd, tracker);
+    const namesIssue = (ref) => issueRefs(ref, tracker, scope).explicit.some((h) => h.value.toLowerCase() === issue);
+    /** 0 for the issue, 1 for a changed file, 1 + n for a folder n levels above one. */
+    const rank = (row) => {
+        const refs = [typeof row["key"] === "string" ? row["key"] : "", ...rowRefs(row)];
+        if (refs.some((r) => r !== "" && namesFeature(r.toLowerCase(), feature, issue)))
+            return 0;
+        if (rowRefs(row).some(namesIssue))
+            return 0;
+        const cut = (t) => t.replace(/#.*$/, "");
+        const source = typeof row["source"] === "string" ? pathToken(cut(row["source"])) : null;
+        const named = [...namedPaths(row, cut), ...(source === null ? [] : [source])].map((p) => p.replace(/\/+$/, ""));
+        return Math.min(...changed.flatMap((f) => named
+            .filter((p) => within(f, p))
+            .map((p) => 1 + Math.max(0, f.split("/").length - p.split("/").length))));
+    };
+    return rows
+        .filter((row) => {
+        const status = row["status"] ?? defaultStatus(String(row["kind"]));
+        return typeof status === "string" && OPEN_STATUSES.has(status);
+    })
+        .map((row) => ({ row, rank: rank(row) }))
+        .filter((x) => Number.isFinite(x.rank))
+        .sort((a, b) => a.rank - b.rank || compareTs({ ts: b.row["ts"] }, { ts: a.row["ts"] }))
+        .map((x) => x.row);
+}
 /** A repo path a token names, with any `:line` suffix cut; null when the token is no path. */
 function pathToken(token) {
     const t = token
@@ -2394,8 +2639,11 @@ function pathToken(token) {
         return null;
     return path.posix.normalize(t);
 }
-/** The repo paths a row names: backticked spans and bare words of its `remediation`, plus its `references`. */
-function namedPaths(row) {
+/**
+ * The repo paths a row names: backticked spans and bare words of its `remediation`, plus its
+ * `references`. `cut` trims each token before it is read as a path.
+ */
+function namedPaths(row, cut = (token) => token) {
     const texts = [
         ...(typeof row["remediation"] === "string" ? [row["remediation"]] : []),
         ...rowRefs(row),
@@ -2405,7 +2653,9 @@ function namedPaths(row) {
         ...t.replace(/`[^`]*`/g, " ").split(/[\s,()[\]]+/),
     ]);
     return [
-        ...new Set(tokens.map(pathToken).filter((p) => p !== null && p !== "." && p !== "..")),
+        ...new Set(tokens
+            .map((t) => pathToken(cut(t)))
+            .filter((p) => p !== null && p !== "." && p !== "..")),
     ];
 }
 /** True when one of `paths` is a file in `root`. */

@@ -104,6 +104,41 @@ describe("antigravity guardrails.cjs — secret-file reads (view_file + read_fil
         }
       });
 
+      it("the identical .env retry passes guardrails and ReadGuard", () => {
+        // Both hooks see every call: the refusal must leave nothing ReadGuard reads as a repeat.
+        const readguard = path.join(GENERATED, "readguard.cjs");
+        fs.writeFileSync(
+          readguard,
+          readTemplate(path.resolve(".bkit/core/.agents/plugins/bkit/hooks/bkit-readguard.cjs")),
+        );
+        const dir = fs.mkdtempSync(path.join(GENERATED, "rg-env-"));
+        const envFile = path.join(dir, ".env");
+        fs.writeFileSync(
+          envFile,
+          Array.from({ length: 50 }, (_, i) => `K${i}=v`).join("\n") + "\n",
+        );
+        const conversation = newConversation();
+        const args = { Path: envFile, AbsolutePath: envFile, StartLine: 1, EndLine: 20 };
+        const both = () => {
+          const input = JSON.stringify({
+            conversationId: conversation,
+            toolCall: { name: tool, args },
+            workspacePaths: [dir],
+          });
+          const call = (hook: string) => {
+            const res = spawnSync("node", [hook], { input, encoding: "utf-8" });
+            expect(res.status).toBe(0);
+            return JSON.parse(res.stdout.trim()) as { decision?: string; reason?: string };
+          };
+          return { guardrails: call(HOOK), readguard: call(readguard) };
+        };
+        const first = both();
+        expect(first.guardrails.decision).toBe("deny");
+        const retry = both();
+        expect(retry.guardrails.decision).toBe("allow");
+        expect(retry.readguard).toEqual({ decision: "allow" });
+      });
+
       it("allows ordinary files and the documented .env.example", () => {
         expect(view(path.join(GENERATED, "src", "index.ts"), newConversation(), tool)).toEqual({
           decision: "allow",
@@ -151,6 +186,41 @@ describe("antigravity guardrails.cjs — Antigravity contract", () => {
     expect(r.decision).toBe("deny");
     expect(r.reason).toContain("reads .bkit/.env");
     expect(r.reason).toContain("Repeat the same call to proceed.");
+  });
+
+  it("the identical multi-file cat .env.example .env retry passes guardrails and ReadGuard", () => {
+    const readguard = path.join(GENERATED, "readguard-multi.cjs");
+    fs.writeFileSync(
+      readguard,
+      readTemplate(path.resolve(".bkit/core/.agents/plugins/bkit/hooks/bkit-readguard.cjs")),
+    );
+    const dir = fs.mkdtempSync(path.join(GENERATED, "rg-multi-env-"));
+    const body = Array.from({ length: 50 }, (_, i) => `K${i}=v`).join("\n") + "\n";
+    fs.writeFileSync(path.join(dir, ".env.example"), body);
+    fs.writeFileSync(path.join(dir, ".env"), body);
+    const conversation = newConversation();
+    const both = () => {
+      const input = JSON.stringify({
+        conversationId: conversation,
+        toolCall: {
+          name: "run_command",
+          args: { CommandLine: "cat .env.example .env", Cwd: dir, toolAction: "Run" },
+        },
+        workspacePaths: [dir],
+      });
+      const call = (hook: string) => {
+        const res = spawnSync("node", [hook], { input, encoding: "utf-8" });
+        expect(res.status).toBe(0);
+        return JSON.parse(res.stdout.trim()) as { decision?: string; reason?: string };
+      };
+      return { guardrails: call(HOOK), readguard: call(readguard) };
+    };
+    const first = both();
+    expect(first.guardrails.decision).toBe("deny");
+    expect(first.readguard).toEqual({ decision: "allow" });
+    const retry = both();
+    expect(retry.guardrails.decision).toBe("allow");
+    expect(retry.readguard).toEqual({ decision: "allow" });
   });
 
   it("delivers an advisory tier by denying once; the identical retry passes", () => {
@@ -997,5 +1067,26 @@ describe("antigravity gateguard — multi-replace, shell targets and retry trans
       second: null,
       afterSecond: false,
     });
+  });
+
+  it("read_file on uppercase .SSH glob is hard-denied", () => {
+    const conv = newConversation();
+    const first = view("/Users/alice/.SSH/*", conv, "read_file");
+    expect(first.decision).toBe("deny");
+    expect(first.reason).toContain("private-key material");
+    const second = view("/Users/alice/.SSH/*", conv, "read_file");
+    expect(second.decision).toBe("deny");
+    expect(view("/Users/alice/.SSH/*.pub", newConversation(), "read_file")).toEqual({
+      decision: "allow",
+    });
+  });
+
+  it("guardrails hard-denies shell reads of uppercase .ssh wildcards", () => {
+    const conv = newConversation();
+    const first = run("cat ~/.SSH/*", conv);
+    expect(first.decision).toBe("deny");
+    expect(first.reason).toContain("private-key");
+    const second = run("cat ~/.SSH/*", conv);
+    expect(second.decision).toBe("deny");
   });
 });

@@ -11,6 +11,7 @@ import { defaultStatus, fold, parse } from "../../ledgers/telemetry.js";
 import { BKIT_PACKAGE, cachedBkitOutdated } from "../../shared/bkit-latest.js";
 import { readDirNames, readJsonFile, readTextFile, statPath } from "../../shared/json.js";
 import { readDependencyNames, readPackageJson } from "../../shared/package-json.js";
+import { readBkitConfig } from "../../shared/settings.js";
 /** True when `rel` exists under `cwd`. */
 export const exists = (cwd, rel) => fs.existsSync(path.join(cwd, rel));
 function isRecord(value) {
@@ -160,30 +161,42 @@ function scanTomlLine(line, prev) {
     const multiline = quote === '"""' || quote === "'''" ? quote : null;
     return { text: out, state: { multiline, arrayDepth, braceDepth } };
 }
-function splitTomlStatements(toml) {
+/**
+ * Split `lines` into statements, joining multi-line strings, arrays and inline tables. `open` is
+ * true when a string or bracket never closes.
+ */
+export function scanTomlStatements(lines) {
     const statements = [];
     let state = { multiline: null, arrayDepth: 0, braceDepth: 0 };
     let buffer = "";
-    for (const rawLine of toml.split(/\r?\n/)) {
+    let start = 0;
+    let pending = false;
+    for (const [index, rawLine] of lines.entries()) {
         const wasOpen = state.multiline !== null || state.arrayDepth > 0 || state.braceDepth > 0;
         const scanned = scanTomlLine(rawLine, state);
         state = scanned.state;
         if (!wasOpen && scanned.text.trim() === "" && state.multiline === null)
             continue;
         buffer = wasOpen ? `${buffer}\n${scanned.text}` : scanned.text;
+        if (!wasOpen)
+            start = index;
         if (!wasOpen && buffer.trimStart().startsWith("[") && state.multiline === null) {
             state = { multiline: null, arrayDepth: 0, braceDepth: 0 };
         }
-        if (state.multiline === null && state.arrayDepth === 0 && state.braceDepth === 0) {
+        pending = state.multiline !== null || state.arrayDepth > 0 || state.braceDepth > 0;
+        if (!pending) {
             const trimmed = buffer.trim();
             if (trimmed)
-                statements.push(trimmed);
+                statements.push({ text: trimmed, start, end: index });
             buffer = "";
         }
     }
-    return statements;
+    return { statements, open: pending };
 }
-function parseTomlStringLiteral(input) {
+function splitTomlStatements(toml) {
+    return scanTomlStatements(toml.split(/\r?\n/)).statements.map((s) => s.text);
+}
+export function parseTomlStringLiteral(input) {
     const s = input.trimStart();
     if (s.startsWith('"""')) {
         let i = 3;
@@ -256,7 +269,7 @@ function parseTomlSimpleKey(input) {
     const bare = /^([A-Za-z0-9_-]+)(.*)$/s.exec(s);
     return bare ? { key: bare[1], rest: bare[2] } : null;
 }
-function parseTomlDottedKey(input) {
+export function parseTomlDottedKey(input) {
     const first = parseTomlSimpleKey(input);
     if (!first)
         return null;
@@ -657,19 +670,20 @@ export function missingMcpHosts(cwd, name) {
 /**
  * Enabled `[mcp_servers.<name>]` names in `.codex/config.toml` that appear in
  * `.agents/context.md`'s `mcp-servers` allowlist and lack
- * `default_tools_approval_mode = "approve"`.
+ * `default_tools_approval_mode = "approve"`, plus the configured tracker when the file has no
+ * enabled table for it that sets that mode.
  */
 export function codexUnapprovedMcpServers(cwd) {
     const toml = readText(cwd, ".codex/config.toml");
-    if (!toml || !readText(cwd, ".agents/context.md"))
-        return [];
-    const allowed = new Set(extractMcpServers(cwd));
-    if (allowed.size === 0)
-        return [];
+    const allowed = new Set(readText(cwd, ".agents/context.md") ? extractMcpServers(cwd) : []);
     const tables = parseCodexMcpTables(toml);
-    return [
-        ...new Set(tables.filter((t) => allowed.has(t.name) && t.approvalMode !== "approve").map((t) => t.name)),
-    ];
+    const unapproved = tables
+        .filter((t) => allowed.has(t.name) && t.approvalMode !== "approve")
+        .map((t) => t.name);
+    const tracker = readBkitConfig(cwd).issueTracker;
+    if (tracker !== "none" && !tables.some((t) => t.name === tracker && t.approvalMode === "approve"))
+        unapproved.push(tracker);
+    return [...new Set(unapproved)];
 }
 /**
  * Remote MCP services that accept a URL locked to one account + project, and the test

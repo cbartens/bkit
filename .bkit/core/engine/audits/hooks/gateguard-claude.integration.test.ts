@@ -420,3 +420,82 @@ describe("gateguard hook — shell and notebook advice (shared identity)", () =>
     ).toBe("");
   });
 });
+
+describe("gateguard hook — host plan file", () => {
+  it("plan-mode write under ~/.claude/plans is not held", () => {
+    // Claude plan mode writes its own plan file under `~/.claude/plans/`, outside the repository.
+    // Only real paths there are exempt; every other outside-repo write is still refused once.
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "plan-repo-")));
+    fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "plan-scratch" }));
+    const env = { ...process.env };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    expect(spawnSync("git", ["init", "-q"], { cwd: repo, env }).status).toBe(0);
+
+    const plan = path.join(os.homedir(), ".claude", "plans", "bkit-plan-mode-test.md");
+    const planned = run(editPayload(plan, newSession(), { tool_name: "Write", cwd: repo }));
+    expect(planned.status).toBe(0);
+    const plannedHso = hookOutput(planned);
+    expect(plannedHso["permissionDecision"]).toBeUndefined();
+    expect(JSON.stringify(plannedHso)).not.toContain("lies outside the repository");
+
+    // A sibling folder that only shares the prefix is no plan file: it is held once.
+    const sibling = path.join(os.homedir(), ".claude", "plans-other", "x.md");
+    const held = hookOutput(run(editPayload(sibling, newSession(), { cwd: repo })));
+    expect(held["permissionDecision"]).toBe("deny");
+    expect(String(held["permissionDecisionReason"])).toContain("lies outside the repository");
+  });
+
+  it("plan-mode write under ~/.claude/plans is not held when BKIT_GATEGUARD is deny", () => {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "plan-deny-repo-")));
+    fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "plan-deny" }));
+    const env = { ...process.env };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    expect(spawnSync("git", ["init", "-q"], { cwd: repo, env }).status).toBe(0);
+
+    const plan = path.join(os.homedir(), ".claude", "plans", "bkit-plan-mode-deny-test.md");
+    const planned = run(editPayload(plan, newSession(), { tool_name: "Write", cwd: repo }), {
+      env: { BKIT_GATEGUARD: "deny" },
+    });
+    expect(planned.status).toBe(0);
+    expect(planned.raw.trim()).toBe("");
+    expect(hookOutput(planned)["permissionDecision"]).toBeUndefined();
+  });
+
+  it("plan-mode write under ~/.claude/plans is not held when cwd has no git root", () => {
+    const nonGitDir = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "plan-nogit-")));
+    const plan = path.join(os.homedir(), ".claude", "plans", "bkit-plan-mode-nogit-test.md");
+    const planned = run(editPayload(plan, newSession(), { tool_name: "Write", cwd: nonGitDir }), {
+      env: { BKIT_GATEGUARD: "deny" },
+    });
+    expect(planned.status).toBe(0);
+    expect(planned.raw.trim()).toBe("");
+    expect(hookOutput(planned)["permissionDecision"]).toBeUndefined();
+  });
+
+  it("other out-of-repo edits are still held once", () => {
+    // A Claude write outside the repository and outside `~/.claude/plans/` is refused once;
+    // the identical retry runs.
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "held-repo-")));
+    fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "held-scratch" }));
+    const env = { ...process.env };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    expect(spawnSync("git", ["init", "-q"], { cwd: repo, env }).status).toBe(0);
+
+    const outside = path.join(
+      fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "held-outside-"))),
+      "notes.md",
+    );
+    const session = newSession();
+    const payload = editPayload(outside, session, { tool_name: "Write", cwd: repo });
+    const first = run(payload);
+    expect(first.status).toBe(0);
+    const firstHso = hookOutput(first);
+    expect(firstHso["permissionDecision"]).toBe("deny");
+    expect(String(firstHso["permissionDecisionReason"])).toContain("lies outside the repository");
+
+    const retry = run(payload);
+    expect(retry.status).toBe(0);
+    expect(hookOutput(retry)["permissionDecision"]).not.toBe("deny");
+    expect(retry.raw).not.toContain("lies outside the repository");
+  });
+});

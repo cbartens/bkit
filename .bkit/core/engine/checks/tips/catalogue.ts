@@ -56,6 +56,7 @@ import {
   hasNewerBkit,
   hasTestLinter,
   hasUnsharedFriction,
+  listMcpServers,
   missingMcpHosts,
   readsBkitText,
   stripUnsafeTipChars,
@@ -101,7 +102,7 @@ export const EVERY_CONTEXT: readonly TipsContext[] = [...ALL_WORKFLOWS, "audit",
 const CLOUD_STEPS = "`.bkit/cloud.md`; `.bkit/templates.md` § Cloud-agent workflow and § Cursor.";
 const SERENA_STEPS = "`.bkit/templates.md` § Serena.";
 const CODEX_APPROVAL_STEPS =
-  '`.bkit/providers.md` § MCP servers. Set `default_tools_approval_mode = "approve"` on each enabled `[mcp_servers.<name>]` table in `.codex/config.toml` that `.agents/context.md` lists in `<!-- mcp-servers:start -->`.';
+  '`.bkit/providers.md` § MCP servers. Set `default_tools_approval_mode = "approve"` on each enabled `[mcp_servers.<name>]` table in `.codex/config.toml` that `.agents/context.md` lists in `<!-- mcp-servers:start -->`, and on the issue tracker\'s `[mcp_servers.<tracker>]` table. Without the tracker table, Codex falls back to a host-bundled connector whose writes its reviewer can reject.';
 const MCP_SCOPE_STEPS =
   "`.bkit/providers.md` § MCP project scope. Lock the server URL to one account and project in every repo-local host MCP file (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`, `.agents/plugins/<name>/mcp_config.json`; move project-locked Antigravity servers from `~/.gemini/config/mcp_config.json` into `.agents/plugins/<name>/mcp_config.json`), e.g. `https://mcp.sentry.dev/mcp/<org>/<project>`, `https://mcp.supabase.com/mcp?project_ref=<ref>&read_only=true`, `https://mcp.vercel.com/<team>/<project>`.";
 
@@ -127,9 +128,25 @@ function serenaHostTarget(host: ModuleFlag): string | null {
   }
 }
 
+/** True when an enabled Antigravity workspace plugin registers Serena under a workspace alias. */
+function hasAntigravitySerenaPlugin(cwd: string): boolean {
+  return listMcpServers(cwd).some(
+    (s) => s.file.startsWith(".agents/plugins/") && /(?:^|[-_])serena(?:$|[-_])/i.test(s.name),
+  );
+}
+
+/** Installed hosts still missing Serena, treating an Antigravity workspace-alias plugin as wired. */
+function missingSerenaHosts(cwd: string): ModuleFlag[] {
+  const missing = missingMcpHosts(cwd, "serena");
+  if (missing.includes("antigravity") && hasAntigravitySerenaPlugin(cwd)) {
+    return missing.filter((host) => host !== "antigravity");
+  }
+  return missing;
+}
+
 /** The `serena` tip's `ask` / `steps` for the hosts still missing `serena` (or `.serena/project.yml`). */
 function serenaTipText(cwd: string): { ask: string; steps: string } {
-  const targets = missingMcpHosts(cwd, "serena")
+  const targets = missingSerenaHosts(cwd)
     .map(serenaHostTarget)
     .filter((t): t is string => t !== null);
   if (targets.length === 0) {
@@ -280,7 +297,7 @@ function compactionWindowTipText(cwd: string): {
   };
 }
 
-/** The `codex-mcp-approval` tip's `ask` / `steps` naming unapproved listed Codex MCP servers. */
+/** The `codex-mcp-approval` tip's `ask` / `steps` naming the unapproved Codex MCP server tables. */
 function codexApprovalTipText(cwd: string): { ask: string; steps: string } {
   const servers = codexUnapprovedMcpServers(cwd)
     .map(formatCodexMcpTableRef)
@@ -290,7 +307,7 @@ function codexApprovalTipText(cwd: string): { ask: string; steps: string } {
       ? joinAnd(servers)
       : "each `mcp-servers`-listed `[mcp_servers.<name>]` table";
   return {
-    ask: `Add \`default_tools_approval_mode = "approve"\` to ${target} in .codex/config.toml (details: .bkit/providers.md § MCP servers).`,
+    ask: `Add \`default_tools_approval_mode = "approve"\` to ${target} in .codex/config.toml, adding a table that is missing (details: .bkit/providers.md § MCP servers).`,
     steps: CODEX_APPROVAL_STEPS,
   };
 }
@@ -318,26 +335,27 @@ function mcpScopeTipText(cwd: string): { ask: string; steps: string } {
 function cloudTipText(agent: string): { ask: string; steps: string } {
   const copy =
     "copy .bkit/templates/.github/workflows/bkit-cloud.yml to .github/workflows/bkit-cloud.yml";
-  const tail = "then tell me which dashboard settings are left.";
+  const tailFor = (host: string): string =>
+    `then offer to do the remaining dashboard settings in the browser by following .${host}/bkit-cloud.md, leaving sign-in and the keys to me. If you cannot control a browser, tell me which are left.`;
   switch (agent) {
     case "claude":
       return {
-        ask: `Check my cloud-agent setup against .bkit/cloud.md: install the Claude GitHub App on the repo, ${copy} and .bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh to .claude/hooks/, run \`gh secret set BKIT_ANTHROPIC_API_KEY\` (or, keyless, \`gh variable set\` ANTHROPIC_FEDERATION_RULE_ID and ANTHROPIC_ORGANIZATION_ID from a Claude Console federation rule), ${tail}`,
+        ask: `Check my cloud-agent setup against .bkit/cloud.md: install the Claude GitHub App on the repo, ${copy} and .bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh to .claude/hooks/, run \`gh secret set BKIT_ANTHROPIC_API_KEY\` (or, keyless, \`gh variable set\` ANTHROPIC_FEDERATION_RULE_ID and ANTHROPIC_ORGANIZATION_ID from a Claude Console federation rule), ${tailFor("claude")}`,
         steps: CLOUD_STEPS,
       };
     case "codex":
       return {
-        ask: `Check my cloud-agent setup against .bkit/cloud.md: confirm bkit was installed with --codex, ${copy}, run \`gh secret set BKIT_OPENAI_API_KEY\`, ${tail}`,
+        ask: `Check my cloud-agent setup against .bkit/cloud.md: confirm bkit was installed with --codex, ${copy}, run \`gh secret set BKIT_OPENAI_API_KEY\`, ${tailFor("codex")}`,
         steps: CLOUD_STEPS,
       };
     case "opencode":
       return {
-        ask: `Check my cloud-agent setup against .bkit/cloud.md: ${copy}, set the opencode provider's BKIT_ API key as a repo secret (the name is in .bkit/cloud.md), ${tail}`,
+        ask: `Check my cloud-agent setup against .bkit/cloud.md: ${copy}, set the opencode provider's BKIT_ API key as a repo secret (the name is in .bkit/cloud.md), then tell me which dashboard settings are left.`,
         steps: CLOUD_STEPS,
       };
     default:
       return {
-        ask: `Check my cloud-agent setup against .bkit/cloud.md: copy .bkit/templates/.cursor/environment.json and .bkit/templates/.cursor/Dockerfile to .cursor/, ${tail}`,
+        ask: `Check my cloud-agent setup against .bkit/cloud.md: copy .bkit/templates/.cursor/environment.json and .bkit/templates/.cursor/Dockerfile to .cursor/, ${tailFor("cursor")}`,
         steps: CLOUD_STEPS,
       };
   }
@@ -435,8 +453,7 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     ask: "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/, then add the `serena` server from scripts/serena/bkit-serena.mcp.json to .mcp.json (details: .bkit/templates.md § Serena).",
     steps: SERENA_STEPS,
     resolve: serenaTipText,
-    fires: (cwd) =>
-      !exists(cwd, ".serena/project.yml") || missingMcpHosts(cwd, "serena").length > 0,
+    fires: (cwd) => !exists(cwd, ".serena/project.yml") || missingSerenaHosts(cwd).length > 0,
   },
   {
     id: "ci-workflow",
@@ -516,7 +533,7 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     title: "Finish cloud setup",
     line: "You've turned on cloud agents, but setup isn't finished, so cloud runs will stop partway. Finish the remaining steps.",
     why: "With cloud agents, bkit runs on its own: a change that passes its checks gets shipped and one that fails gets investigated, with nobody at the keyboard. That only works once every piece is in place.",
-    ask: "Check my cloud-agent setup against .bkit/cloud.md: copy .bkit/templates/.github/workflows/bkit-cloud.yml to .github/workflows/bkit-cloud.yml, set the agent's credential as a repo secret under its BKIT_ name, then tell me which dashboard settings are left.",
+    ask: "Check my cloud-agent setup against .bkit/cloud.md: copy .bkit/templates/.github/workflows/bkit-cloud.yml to .github/workflows/bkit-cloud.yml, set the agent's credential as a repo secret under its BKIT_ name, then offer to do the remaining dashboard settings in the browser by following the host's bkit-cloud.md where it has one, leaving sign-in and the keys to me. If you cannot control a browser, tell me which are left.",
     steps: "`.bkit/cloud.md`; `.bkit/templates.md` § Cloud-agent workflow and § Cursor.",
     resolve: (cwd) => cloudTipText(readBkitConfig(cwd).cloudAgents),
     fires: (cwd) => {
@@ -556,9 +573,9 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     id: "codex-mcp-approval",
     workflows: ALL_WORKFLOWS,
     title: "Let Codex run listed MCP tools without stopping",
-    line: "Codex stops to ask before calling tools on your allowed MCP servers, stalling unattended runs. Approve those servers in .codex/config.toml.",
-    why: 'Listing an MCP server in .agents/context.md approves it for Claude, Cursor and OpenCode, whereas Codex reads .codex/config.toml instead. Adding `default_tools_approval_mode = "approve"` to each listed `[mcp_servers.<name>]` table lets Codex call those tools without pausing while leaving unlisted servers prompt-gated.',
-    ask: 'Add `default_tools_approval_mode = "approve"` to each `[mcp_servers.<name>]` table in .codex/config.toml whose server is listed under `mcp-servers` in .agents/context.md (details: .bkit/providers.md § MCP servers).',
+    line: "Codex stops to ask before calling tools on your issue tracker and allowed MCP servers, stalling unattended runs. Approve those servers in .codex/config.toml.",
+    why: 'Listing an MCP server in .agents/context.md approves it for Claude, Cursor and OpenCode, whereas Codex reads .codex/config.toml instead. Adding `default_tools_approval_mode = "approve"` to the tracker table and each listed `[mcp_servers.<name>]` table lets Codex call those tools without pausing while leaving unlisted servers prompt-gated. Without the tracker table, Codex falls back to a host-bundled connector whose writes its reviewer can reject.',
+    ask: 'Add `default_tools_approval_mode = "approve"` to the issue tracker\'s `[mcp_servers.<tracker>]` table and to each table in .codex/config.toml whose server is listed under `mcp-servers` in .agents/context.md (details: .bkit/providers.md § MCP servers).',
     steps: CODEX_APPROVAL_STEPS,
     resolve: codexApprovalTipText,
     fires: (cwd) => hosts(cwd).has("codex") && codexUnapprovedMcpServers(cwd).length > 0,

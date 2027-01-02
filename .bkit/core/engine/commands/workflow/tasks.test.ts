@@ -14,16 +14,181 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { CONFIG_DEFAULTS } from "../../shared/settings";
 import { runCommand } from "../lib";
 import { parsePlanBlocks } from "./plan-blocks";
-import { addTakeoverTasks, gappedTasks, tasksCommand } from "./tasks";
+import { addTakeoverTasks, containedPlanInput, gappedTasks, tasksCommand } from "./tasks";
 import { checkPlanText, planTakeovers } from "./tests";
 
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const readFileSync = vi.fn(actual.readFileSync);
+  return { ...actual, readFileSync, default: { ...actual, readFileSync } };
+});
+
 const dirs: string[] = [];
+async function taskContainmentMatrix() {
+  const body = planText(group(1, task(1)));
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  const decision = "Status: DECIDED\nQuestion: VERIFY_GAPS\nFrom: verify\nGroup: 1\n";
+  cwd = repo({ "plan.md": body, "green.md": green, "decision.md": decision, "execute.md": "" });
+  const outside = tmp();
+  for (const [name, text] of Object.entries({
+    "plan.md": body,
+    "green.md": green,
+    "decision.md": decision,
+  }))
+    fs.writeFileSync(path.join(outside, name), text);
+  fs.symlinkSync(outside, path.join(cwd, "parent"));
+  for (const name of ["plan", "green", "decision"])
+    fs.symlinkSync(path.join(outside, `${name}.md`), path.join(cwd, `link-${name}.md`));
+  const readSpy = vi.mocked(fs.readFileSync);
+  try {
+    for (const flag of ["plan", "green", "decision"]) {
+      const target = path.join(outside, `${flag}.md`);
+      for (const escaped of [
+        path.relative(cwd, target),
+        target,
+        `link-${flag}.md`,
+        `parent/${flag}.md`,
+      ]) {
+        const commands =
+          flag === "plan"
+            ? [
+                ["tick", "--tasks=1"],
+                ["open", "--log=execute.md"],
+                ["takeover", "--pending", "--file=status.jsonl"],
+                ["currency", "--base=HEAD", "--against=HEAD"],
+              ]
+            : [["tick", "--tasks=1"]];
+        for (const command of commands) {
+          const before = git(cwd, "status", "--porcelain");
+          const head = git(cwd, "rev-parse", "HEAD");
+          readSpy.mockClear();
+          const result = await run([
+            ...command,
+            "--group=1",
+            `--plan=${flag === "plan" ? escaped : "plan.md"}`,
+            ...(flag === "plan" ? [] : [`--${flag}=${escaped}`]),
+          ]);
+          const reads = readSpy.mock.calls.map((call) => String(call[0]));
+          expect(result.code, `${command[0]} ${flag} ${escaped}: ${result.err}`).toBe(2);
+          expect(
+            reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target),
+          ).toEqual([]);
+          expect(read(target)).toBe(flag === "plan" ? body : flag === "green" ? green : decision);
+          expect(read(path.join(cwd, "plan.md"))).toBe(body);
+          expect(git(cwd, "status", "--porcelain")).toBe(before);
+          expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+        }
+      }
+    }
+    const positive = await run([
+      "tick",
+      `--plan=${path.join(cwd, "plan.md")}`,
+      `--green=${path.join(cwd, "green.md")}`,
+      `--decision=${path.join(cwd, "decision.md")}`,
+      "--group=1",
+      "--tasks=1",
+    ]);
+    expect(positive.code, positive.err).toBe(0);
+    expect(read(path.join(cwd, "plan.md"))).toContain("- [x] **TASK 1:**");
+  } finally {
+    readSpy.mockClear();
+  }
+}
+it("tasks rejects escaped plan green and decision inputs before reading or ticking", async () => {
+  await expect(taskContainmentMatrix()).resolves.toBeUndefined();
+});
+
+const readsMatchingTarget = (reads: string[], target: string) =>
+  reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target);
+
+it("containedPlanInput and tasks tick refuse nested linked worktree and .git paths from main checkout", async () => {
+  const body = planText(group(1, task(1)));
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  cwd = repo({ "plan.md": body, "green.md": green });
+  const nested = path.join(cwd, ".worktrees/child");
+  git(cwd, "worktree", "add", "-q", "-b", "feat/child", nested);
+  const nestedPlan = path.join(nested, "plan.md");
+  const nestedGreen = path.join(nested, "green.md");
+  const gitHead = path.join(cwd, ".git/HEAD");
+  const readSpy = vi.mocked(fs.readFileSync);
+
+  expect(containedPlanInput(cwd, "plan.md")).toBe(path.join(cwd, "plan.md"));
+  expect(containedPlanInput(nested, "plan.md")).toBe(nestedPlan);
+  for (const blocked of [
+    ".worktrees/child/plan.md",
+    nestedPlan,
+    ".worktrees/child/green.md",
+    ".git/HEAD",
+    gitHead,
+  ]) {
+    expect(() => containedPlanInput(cwd, blocked), blocked).toThrowError(
+      expect.objectContaining({ code: 2 }),
+    );
+  }
+
+  try {
+    for (const [args, target] of [
+      [["tick", "--group=1", "--tasks=1", "--plan=.worktrees/child/plan.md"], nestedPlan],
+      [["tick", "--group=1", "--tasks=1", `--plan=${nestedPlan}`], nestedPlan],
+      [
+        ["tick", "--group=1", "--tasks=1", "--plan=plan.md", "--green=.worktrees/child/green.md"],
+        nestedGreen,
+      ],
+      [["tick", "--group=1", "--tasks=1", "--plan=.git/HEAD"], gitHead],
+    ] as const) {
+      readSpy.mockClear();
+      const result = await run([...args]);
+      const reads = readSpy.mock.calls.map((call) => String(call[0]));
+      expect(result.code, `${args.join(" ")}: ${result.err}`).toBe(2);
+      expect(readsMatchingTarget(reads, target)).toEqual([]);
+      expect(read(nestedPlan)).toBe(body);
+      expect(read(path.join(cwd, "plan.md"))).toBe(body);
+    }
+  } finally {
+    readSpy.mockClear();
+  }
+});
+
+it("tasks accepts absolute plan green and decision paths through a symlinked checkout root", async () => {
+  const body = planText(group(1, task(1)));
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  const decision = "Status: DECIDED\nQuestion: VERIFY_GAPS\nFrom: verify\nGroup: 1\n";
+  const realRoot = repo({ "plan.md": body, "green.md": green, "decision.md": decision });
+  const linkParent = tmp();
+  const symlinkRoot = path.join(linkParent, "checkout-link");
+  fs.symlinkSync(realRoot, symlinkRoot);
+
+  cwd = realRoot;
+  const fromReal = await run([
+    "tick",
+    `--plan=${path.join(symlinkRoot, "plan.md")}`,
+    `--green=${path.join(symlinkRoot, "green.md")}`,
+    `--decision=${path.join(symlinkRoot, "decision.md")}`,
+    "--group=1",
+    "--tasks=1",
+  ]);
+  expect(fromReal.code, fromReal.err).toBe(0);
+  expect(read(path.join(realRoot, "plan.md"))).toContain("- [x] **TASK 1:**");
+
+  fs.writeFileSync(path.join(realRoot, "plan.md"), body);
+  cwd = symlinkRoot;
+  const fromSymlink = await run([
+    "tick",
+    `--plan=${path.join(realRoot, "plan.md")}`,
+    `--green=${path.join(realRoot, "green.md")}`,
+    `--decision=${path.join(realRoot, "decision.md")}`,
+    "--group=1",
+    "--tasks=1",
+  ]);
+  expect(fromSymlink.code, fromSymlink.err).toBe(0);
+  expect(read(path.join(realRoot, "plan.md"))).toContain("- [x] **TASK 1:**");
+});
 const tmp = () => {
   const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tasks-")));
   dirs.push(d);
@@ -226,6 +391,7 @@ describe("bkit tasks tick", () => {
         "Question: VERIFY_GAPS",
         "From: verify",
         "Group: 1",
+        "Verify attempt: 1",
         "",
         ...question(1),
         ...question(2),
@@ -248,7 +414,7 @@ describe("bkit tasks tick", () => {
         { type: "decision-counts", workflow: "build", at: "2026-11-01T00:00:00Z", file: decision },
         answer(1, "Accept — minor"),
         answer(2, "Fix now — add a test", { fixTask: 2 }),
-        answer(3, "Accept (assumed) — headless", { assumed: true, by: "headless" }),
+        answer(3, "Accept (assumed) — headless", { assumed: true, by: "worker" }),
       ]
         .map((row) => JSON.stringify(row))
         .join("\n") + "\n",
@@ -757,7 +923,7 @@ describe("bkit tasks currency", () => {
     expect(r.json.tasks.map((t: { task: number }) => t.task)).toEqual([4]);
     expect(r.json.tasks[0].paths).toEqual(["src/money.ts"]);
     expect(r.json.tasks[0].needles).toEqual(["total"]);
-    expect(r.json.tasks[0].hunks.join("\n")).toContain("total");
+    expect((r.json.files as FileDiff[]).flatMap((f) => f.hunks).join("\n")).toContain("total");
   });
 
   it("currency leaves run logs out: a symbol named only in another plan's log matches no task", async () => {
@@ -786,7 +952,7 @@ describe("bkit tasks currency", () => {
     const plan = write("currency-hunks.md", refPlan("`alpha` in `src/matched.ts`: value changed"));
     const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
     expect(r.code).toBe(0);
-    const hunks = r.json.tasks[0].hunks.join("\n");
+    const hunks = (r.json.files as FileDiff[]).flatMap((f) => f.hunks).join("\n");
     expect(hunks).toContain("src/matched.ts");
     expect(hunks).not.toContain("src/other.ts");
   });
@@ -811,6 +977,7 @@ describe("bkit tasks currency", () => {
     const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
     expect(r.code).toBe(0);
     expect(r.json.tasks).toEqual([]);
+    expect(r.json.files).toEqual([]);
   });
 
   it("currency judges base...against (origin/dev), not base...HEAD", async () => {
@@ -836,7 +1003,78 @@ describe("bkit tasks currency", () => {
     const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=dev"]);
     expect(r.code).toBe(0);
     expect(r.json.tasks[0].paths).toEqual(["src/dev-moved.ts"]);
-    expect(r.json.tasks[0].hunks.join("\n")).not.toContain("branch-moved");
+    expect((r.json.files as FileDiff[]).flatMap((f) => f.hunks).join("\n")).not.toContain(
+      "branch-moved",
+    );
+  });
+
+  /** One `files` entry of the `currency` output. */
+  type FileDiff = { path: string; hunks: string[] };
+
+  it("currency prints a shared file's diff once", async () => {
+    cwd = repo({ "src/shared.ts": "export const alpha = 1;\n" });
+    const base = git(cwd, "rev-parse", "HEAD");
+    writeIn(cwd, "src/shared.ts", "export const alpha = 2;\n");
+    commit(cwd, "shared changes");
+    const sharedTask = (n: number) => [
+      `<!-- bkit:task ${n} start -->`,
+      `- [ ] **TASK ${n}:** Currency task.`,
+      "  - **UPDATE:** `alpha` in `src/shared.ts`: value changed",
+      "  - **DONE WHEN:** done",
+      "  - **TEST FIRST:** n/a — docs only",
+      `<!-- bkit:task ${n} end -->`,
+    ];
+    const plan = write(
+      "currency-shared.md",
+      planText(group(1, sharedTask(4), sharedTask(5), sharedTask(6))),
+    );
+    const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
+    expect(r.code).toBe(0);
+    expect(r.json.tasks.map((t: { task: number }) => t.task)).toEqual([4, 5, 6]);
+    expect(JSON.stringify(r.json).split("+export const alpha = 2;")).toHaveLength(2);
+  });
+
+  it("currency lists the diff of a matched task under its file", async () => {
+    cwd = repo({
+      "src/one.ts": "export const alpha = 1;\n",
+      "src/two.ts": "export const beta = 1;\n",
+    });
+    const base = git(cwd, "rev-parse", "HEAD");
+    writeIn(cwd, "src/one.ts", "export const alpha = 2;\n");
+    writeIn(cwd, "src/two.ts", "export const beta = 2;\n");
+    commit(cwd, "both change");
+    const plan = write(
+      "currency-files.md",
+      refPlan("`alpha` in `src/one.ts`: value changed", "`beta` in `src/two.ts`: value changed"),
+    );
+    const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
+    expect(r.code).toBe(0);
+    expect(r.json.tasks[0].paths).toEqual(["src/one.ts", "src/two.ts"]);
+    expect(r.json.tasks[0]).not.toHaveProperty("hunks");
+    const diffs = new Map(
+      (r.json.files as FileDiff[]).map((f) => [f.path, f.hunks.join("\n")] as const),
+    );
+    expect(diffs.get("src/one.ts")).toContain("+export const alpha = 2;");
+    expect(diffs.get("src/one.ts")).not.toContain("src/two.ts");
+    expect(diffs.get("src/two.ts")).toContain("+export const beta = 2;");
+    expect(diffs.get("src/two.ts")).not.toContain("src/one.ts");
+  });
+
+  it("currency lists no file outside the matched set", async () => {
+    cwd = repo({
+      "src/matched.ts": "export const alpha = 1;\n",
+      "src/other.ts": "export const beta = 1;\n",
+    });
+    const base = git(cwd, "rev-parse", "HEAD");
+    writeIn(cwd, "src/matched.ts", "export const alpha = 2;\n");
+    writeIn(cwd, "src/other.ts", "export const beta = 2;\n");
+    commit(cwd, "both change");
+    const plan = write("currency-set.md", refPlan("`alpha` in `src/matched.ts`: value changed"));
+    const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
+    expect(r.code).toBe(0);
+    expect((r.json.files as FileDiff[] | undefined)?.map((f) => f.path)).toEqual([
+      "src/matched.ts",
+    ]);
   });
 });
 

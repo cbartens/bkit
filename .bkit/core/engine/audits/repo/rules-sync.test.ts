@@ -76,6 +76,21 @@ describe("bkit-rules-sync — managed block byte-equality gate (WS7-T1, D3)", ()
     expect(block).toContain("**External input:**");
   });
 
+  it("managed rules block names bkit:question alongside bkit:failed", () => {
+    const installed = extractManagedBlock(
+      agentsRulesPath,
+      fs.readFileSync(agentsRulesPath, "utf8"),
+    );
+    const source = extractManagedBlock(
+      templateRulesPath,
+      fs.readFileSync(templateRulesPath, "utf8"),
+    );
+    for (const block of [installed, source]) {
+      expect(block).toContain("`bkit:question`");
+      expect(block).toContain("`bkit:failed`");
+    }
+  });
+
   it("the token-scope rule is present in the managed block", () => {
     // No prompt carries this rule, so the managed block is the only place an agent reads it.
     const block = extractManagedBlock(agentsRulesPath, fs.readFileSync(agentsRulesPath, "utf-8"));

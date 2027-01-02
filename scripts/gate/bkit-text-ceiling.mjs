@@ -5,11 +5,17 @@
  * (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`, `.bkit/core/.agents/rules.md`),
  * kept in a committed record.
  *   check   exit 1 when a total is above or below its ceiling, 0 when equal
- *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling
- *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down; owner only,
- *           refuses unless stdin and stdout are a terminal and the person types the confirmation;
- *           refuses before asking when no total is above its ceiling, and names each other worktree
- *           of the repo whose total on disk is above its own record, with a cd command
+ *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling;
+ *           --worktree counts the *.md files on disk instead of the index, so unstaged edits need no git add
+ *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down.
+ *           The first try writes nothing: it prints each old ceiling, change and new ceiling to
+ *           show the owner, and the command to run after the owner's yes in chat, which adds
+ *           --approved <source>=<new ceiling>,... ; refuses when those are not the current totals.
+ *           Refuses when no total is above its ceiling, and names each other worktree of the repo
+ *           whose total on disk is above its own record, with a cd command.
+ *           --manager-issue <N> marks a raise the manager approves for issue N's in-scope wording:
+ *           the words added are counted per issue in the record's managerRaises, and a raise that
+ *           would take that count past 250 is refused
  * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and update count
  *   them as staged in the index, name each file whose unstaged changes they leave out and each
  *   counted file whose staged change is not yet in HEAD, and refuse before any count while a
@@ -28,6 +34,8 @@
  *   merge --squash, checkout -m, any of these while a rebase is paused unless it replays REBASE_HEAD,
  *   anything unknown):
  *   min(ours, ours + theirs - base) words.
+ *   managerRaises: a merge or rebase adds up what both sides added to each issue (ours + theirs -
+ *   base); every other conflict takes min(ours, ours + theirs - base).
  *   A total at most that becomes the ceiling, with the reason of the higher side in a merge or
  *   rebase (ours on a tie) and of ours otherwise; above it, lower refuses. lower never runs git add.
  * Options: --root <dir> (default: repo root), --record <file> (default: scripts/gate/bkit-text-ceiling.json).
@@ -36,7 +44,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -59,6 +66,9 @@ const counted = (rel) =>
     s.folder ? path.posix.dirname(rel) === s.folder && rel.endsWith(".md") : rel === s.file,
   );
 const UPDATE = 'pnpm bkit:text:ceiling update --reason "<why>"';
+/** The most words the manager may add to the ceilings for one issue. */
+const MANAGER_CAP = 250;
+const RAISE = `Only the owner approves a raise, except that in an active managed run the manager may approve one for in-scope wording, up to ${MANAGER_CAP} words per issue. For the counts to show the owner, and the command to run after the owner's yes in chat, run: pnpm bkit:text:ceiling update --reason`;
 const RECORD_REL = "scripts/gate/bkit-text-ceiling.json";
 
 class CeilingError extends Error {}
@@ -107,14 +117,19 @@ const names = (out) => out.split("\0").filter(Boolean);
  * `uncommitted` (staged changes not in HEAD; every staged file before the first commit).
  * Refuses while a counted file is unmerged, before any count. Outside a work tree, null.
  */
-function stagedLister(root, command) {
-  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return null;
+function requireNoUnmergedText(root, command) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return;
   const text = unmergedText(root);
   if (text.length > 0) {
     throw new CeilingError(
       `${command} refused: ${text.join(", ")} still unmerged; resolve the text conflicts first, because conflict markers would be counted as words. The record is unchanged.`,
     );
   }
+}
+
+function stagedLister(root, command) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return null;
+  requireNoUnmergedText(root, command);
   const read = (args) => {
     const out = git(root, args);
     if (out === null) {
@@ -273,10 +288,11 @@ function settleConflict(root, recordPath, ctx) {
     const valid =
       rec !== null &&
       typeof rec === "object" &&
-      Object.keys(SOURCES).every((n) => rec[n] === undefined || validCeiling(rec[n]?.ceiling));
+      Object.keys(SOURCES).every((n) => rec[n] === undefined || validCeiling(rec[n]?.ceiling)) &&
+      validRaises(rec.managerRaises);
     if (!valid) {
       throw new CeilingError(
-        `lower refused: the ${side} side of ${shown} is missing or holds a ceiling that is not a whole number; the record is unchanged.`,
+        `lower refused: the ${side} side of ${shown} is missing or holds a ceiling or a managerRaises count that is not a whole number; the record is unchanged.`,
       );
     }
     sides[side] = rec;
@@ -304,7 +320,7 @@ function settleConflict(root, recordPath, ctx) {
     if (total > allowed) {
       over.push(
         `${name}: ${total} words is above the allowed ${allowed}, ${how}.\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
+          `  Shorten the text, or ask for a raise. ${RAISE}`,
       );
     }
     const kept = (merge && t > o ? theirs[name] : ours[name]) ?? theirs[name] ?? ours[name];
@@ -316,19 +332,35 @@ function settleConflict(root, recordPath, ctx) {
       : "this conflict is not a merge or a rebase bringing in its own commit, and only a merge or a rebase carries a raise from the other side";
     throw new CeilingError(`lower refused: ${what}; the record is unchanged.\n${over.join("\n")}`);
   }
-  writeRecord(recordPath, rec);
+  const raises = {};
+  for (const issue of Object.keys({ ...ours.managerRaises, ...theirs.managerRaises })) {
+    const [b, o, t] = [base, ours, theirs].map((r) => r.managerRaises?.[issue] ?? 0);
+    const count = merge ? o + t - b : Math.min(o, o + t - b);
+    if (count > 0) raises[issue] = count;
+  }
+  writeRecord(recordPath, withRaises(rec, raises));
   return { shown, merge };
 }
+
+/** True for an absent managerRaises, or one whole number per issue. */
+const validRaises = (raises) =>
+  raises === undefined ||
+  (raises !== null && typeof raises === "object" && Object.values(raises).every(validCeiling));
+
+/** `rec` with `raises` as its managerRaises; without the key when no issue has a count. */
+const withRaises = (rec, raises) =>
+  Object.keys(raises ?? {}).length > 0 ? { ...rec, managerRaises: raises } : rec;
 
 function writeRecord(recordPath, rec) {
   const ordered = {};
   const known = Object.keys(SOURCES).filter((n) => rec[n]);
   const other = Object.keys(rec)
-    .filter((n) => !(n in SOURCES))
+    .filter((n) => !(n in SOURCES) && n !== "managerRaises")
     .sort();
   for (const k of [...known, ...other]) {
     ordered[k] = { ceiling: rec[k].ceiling, reason: rec[k].reason };
   }
+  if (rec.managerRaises) ordered.managerRaises = rec.managerRaises;
   fs.mkdirSync(path.dirname(recordPath), { recursive: true });
   fs.writeFileSync(recordPath, `${JSON.stringify(ordered, null, 2)}\n`);
 }
@@ -337,8 +369,9 @@ function writeRecord(recordPath, rec) {
  * `staged` names the command (lower, update) that counts the index inside a git work tree and the
  * files on disk outside one; without it, the files on disk.
  */
-function load(root, recordPath, { allowConflict = false, staged } = {}) {
+function load(root, recordPath, { allowConflict = false, staged, rejectUnmerged } = {}) {
   const record = loadRecord(root, recordPath, allowConflict);
+  if (rejectUnmerged) requireNoUnmergedText(root, rejectUnmerged);
   const lister = staged ? stagedLister(root, staged) : null;
   const state = {};
   const empty = [];
@@ -405,7 +438,7 @@ function problems(root, recordPath, ctx) {
         .join("\n");
       out.push(
         `${name}: ${total} words is above the ceiling of ${ceiling}, over the ceiling by ${total - ceiling} words. Files that grew most:\n${grown}\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
+          `  Shorten the text, or ask for a raise. ${RAISE}`,
       );
     } else if (total < ceiling) {
       out.push(
@@ -426,7 +459,7 @@ function next(ctx, reasonFor) {
       reason: old && old.ceiling === total ? old.reason : (reasonFor ?? old?.reason ?? ""),
     };
   }
-  return rec;
+  return withRaises(rec, ctx.record?.managerRaises);
 }
 
 /** `s` quoted for a POSIX shell. */
@@ -488,13 +521,13 @@ function nothingToRaise(root, ctx, why) {
 }
 
 /**
- * The write path of `update`. Refuses before asking when no total is above its ceiling, and names
- * any other worktree of the repo where one is. `confirm` receives one aligned line per source with its old ceiling,
- * the signed change and the new ceiling, and resolves true only when the person typed the
- * confirmation; the record is written only then.
- * Returns true when written.
+ * The write path of `update`. Refuses when no total is above its ceiling, and names any other
+ * worktree of the repo where one is. Refuses with the counts and the command to run next unless
+ * `approved` names every changed source's new ceiling. Returns one aligned line per source with its
+ * old ceiling, the signed change and the new ceiling. With `managerIssue`, the words added also go
+ * to that issue's managerRaises count, which may not pass MANAGER_CAP.
  */
-export async function updateCeilings({ root, record, reason, confirm }) {
+export function updateCeilings({ root, record, reason, approved, managerIssue }) {
   const recordPath = path.resolve(record ?? path.join(root, RECORD_REL));
   const ctx = load(path.resolve(root), recordPath, { staged: "update" });
   noteStaged(ctx);
@@ -510,7 +543,33 @@ export async function updateCeilings({ root, record, reason, confirm }) {
   if (rising.length === 0) {
     throw new CeilingError(nothingToRaise(path.resolve(root), ctx, why));
   }
+  if (managerIssue !== undefined && !/^[1-9][0-9]*$/.test(managerIssue)) {
+    throw new CeilingError(
+      `update refused: --manager-issue takes the issue number, not "${managerIssue}".`,
+    );
+  }
   const proposed = next(ctx, why);
+  let counted = "";
+  if (managerIssue !== undefined) {
+    const raises = ctx.record?.managerRaises;
+    if (!validRaises(raises)) {
+      throw new CeilingError(
+        "update refused: the record's managerRaises holds a count that is not a whole number; the record is unchanged.",
+      );
+    }
+    const before = raises?.[managerIssue] ?? 0;
+    const added = rising.reduce(
+      (sum, n) => sum + ctx.state[n].total - (ctx.record?.[n]?.ceiling ?? 0),
+      0,
+    );
+    counted = `Manager words for issue ${managerIssue}: ${before} + ${added} = ${before + added} of ${MANAGER_CAP}`;
+    if (before + added > MANAGER_CAP) {
+      throw new CeilingError(
+        `update refused: the manager may add at most ${MANAGER_CAP} words per issue. ${counted}. The record is unchanged. Shorten the text, or ask the owner and run without --manager-issue.`,
+      );
+    }
+    proposed.managerRaises = { ...raises, [managerIssue]: before + added };
+  }
   const rows = Object.keys(SOURCES).map((n) => {
     const old = ctx.record?.[n]?.ceiling;
     const now = proposed[n].ceiling;
@@ -530,29 +589,26 @@ export async function updateCeilings({ root, record, reason, confirm }) {
         `${r.delta.padStart(width("delta"))} -> ${r.now.padStart(width("now"))}`,
     )
     .join("\n");
-  if (!(await confirm(shown))) {
+  const counts = Object.keys(SOURCES)
+    .filter((n) => ctx.record?.[n]?.ceiling !== proposed[n].ceiling)
+    .map((n) => `${n}=${proposed[n].ceiling}`)
+    .join(",");
+  if (approved !== counts) {
+    const cause = approved
+      ? `the counts differ from the approved ones: approved ${approved}, now ${counts}`
+      : "the owner approves the counts first";
+    const issueFlag = managerIssue === undefined ? "" : ` --manager-issue ${managerIssue}`;
     throw new CeilingError(
-      "update cancelled: the confirmation was not given; the record is unchanged.",
+      `update refused: ${cause}. The record is unchanged.\n${shown}\n${counted === "" ? "" : `${counted}\n`}` +
+        `Show the owner these counts and ask for approval. In an active managed run, the manager may approve the counts for in-scope wording, up to ${MANAGER_CAP} words per issue, with --manager-issue <N>; a raise whose added wording all carries out an owner decision has no cap, passes no --manager-issue, and --reason names that decision. After approval (the owner's yes in chat, or the manager's), run:\n` +
+        `  pnpm bkit:text:ceiling update --reason ${shellQuote(why)}${issueFlag} --approved ${counts}`,
     );
   }
   writeRecord(recordPath, proposed);
-  return true;
+  return counted === "" ? shown : `${shown}\n${counted}`;
 }
 
-/** Shows the old ceiling, change and new ceiling on `output` and resolves true only when `input` answers UPDATE. */
-export async function typedConfirm(shown, { input = process.stdin, output = process.stdout } = {}) {
-  const rl = readline.createInterface({ input, output });
-  const closed = new Promise((resolve) => rl.once("close", () => resolve("")));
-  try {
-    output.write(`Update the text ceilings (owner only):\n${shown}\n`);
-    const answer = await Promise.race([rl.question("Type UPDATE to write the record: "), closed]);
-    return answer.trim() === "UPDATE";
-  } finally {
-    rl.close();
-  }
-}
-
-async function main(argv) {
+function main(argv) {
   const command = argv[0];
   const opt = (name) => {
     const i = argv.indexOf(`--${name}`);
@@ -578,7 +634,12 @@ async function main(argv) {
         .join(", ")}`,
     );
   } else if (command === "lower") {
-    const ctx = load(root, recordPath, { allowConflict: true, staged: "lower" });
+    const worktree = argv.includes("--worktree");
+    const ctx = load(root, recordPath, {
+      allowConflict: true,
+      staged: worktree ? undefined : "lower",
+      rejectUnmerged: worktree ? "lower" : undefined,
+    });
     noteStaged(ctx);
     requireFolders(ctx);
     if (ctx.record === CONFLICT) {
@@ -596,33 +657,29 @@ async function main(argv) {
     );
     if (above || grew) {
       console.error(
-        "[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
+        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. ${RAISE}`,
       );
       process.exit(1);
     }
     writeRecord(recordPath, next(ctx, undefined));
     console.log("[bkit:text:ceiling] ceilings lowered to the current totals");
   } else if (command === "update") {
-    const ctx = load(root, recordPath, { staged: "update" });
-    requireFolders(ctx);
-    if (!(opt("reason") ?? "").trim()) {
-      throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
-    }
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    if (argv.some((arg) => arg.startsWith("--manager-issue="))) {
       throw new CeilingError(
-        "update refused: it runs only at a terminal (stdin and stdout) and the owner types the confirmation.",
+        "update refused: write the issue number as its own argument, --manager-issue <N>.",
       );
     }
-    await updateCeilings({
+    const shown = updateCeilings({
       root,
       record: recordPath,
       reason: opt("reason"),
-      confirm: typedConfirm,
+      approved: opt("approved"),
+      managerIssue: opt("manager-issue"),
     });
-    console.log("[bkit:text:ceiling] ceilings updated to the current totals");
+    console.log(`[bkit:text:ceiling] ceilings updated to the current totals\n${shown}`);
   } else {
     console.error(
-      "Usage: bkit-text-ceiling.mjs check|lower|update [--reason <why>] [--root <dir>] [--record <file>]",
+      "Usage: bkit-text-ceiling.mjs check|lower|update [--worktree] [--reason <why>] [--approved <counts>] [--manager-issue <N>] [--root <dir>] [--record <file>]",
     );
     process.exit(1);
   }
@@ -639,11 +696,11 @@ function isEntryScript() {
 }
 
 if (isEntryScript()) {
-  main(process.argv.slice(2)).catch((e) => {
-    if (e instanceof CeilingError) {
-      console.error(`[bkit:text:ceiling] ${e.message}`);
-      process.exit(1);
-    }
-    throw e;
-  });
+  try {
+    main(process.argv.slice(2));
+  } catch (e) {
+    if (!(e instanceof CeilingError)) throw e;
+    console.error(`[bkit:text:ceiling] ${e.message}`);
+    process.exit(1);
+  }
 }

@@ -21,6 +21,7 @@ import {
   type ClampRecord,
 } from "./context";
 import { parseContextFetchStart } from "../../checks/before/context-fetch";
+import { gitEnv } from "../../ledgers/telemetry";
 
 const FOOTER_2 = "> Dropped content was NOT read. Its absence is not evidence.";
 
@@ -247,6 +248,30 @@ describe("bkit context clamp (#427 T1)", () => {
       keptBytes: 51200,
     });
     expect(read(f)).toContain("> [bkit] TRUNCATED — kept 50 of 100 lines (50 KB of 100 KB);");
+  });
+
+  it("the byte cap keeps every leading row that fits when a large row follows", async () => {
+    const small = lines(30, 1000, "lead-");
+    const f = write("large-row-after.md", small + lines(1, 40_000, "large-") + lines(10, 1000));
+    const r = await clamp(f, "ledger");
+    expect(r.json).toMatchObject({
+      clamped: true,
+      origLines: 41,
+      keptLines: 30,
+      keptBytes: 30_000,
+    });
+    const out = read(f);
+    expect(out.startsWith(small)).toBe(true);
+    expect(out).not.toContain("large-1");
+    expect(out).toContain("> [bkit] TRUNCATED — kept 30 of 41 lines (29 KB of 78 KB);");
+  });
+
+  it("a first row over the byte cap on its own is still kept", async () => {
+    const large = lines(1, 60_000, "large-");
+    const f = write("large-row-first.md", large + lines(10, 1000));
+    const r = await clamp(f, "ledger");
+    expect(r.json).toMatchObject({ clamped: true, origLines: 11, keptLines: 1, keptBytes: 60_000 });
+    expect(read(f).startsWith(`${large}> [bkit] TRUNCATED — kept 1 of 11 lines`)).toBe(true);
   });
 
   it("a ledger over its cap with no final newline is cut whole-line, sized as on disk", async () => {
@@ -655,7 +680,15 @@ describe("humanBytes", () => {
 // ---------------------------------------------------------------------------
 
 describe("bkit context ledger-scan (#427 T3)", () => {
-  const row = (n: number, text: string) => JSON.stringify({ key: `DE-${n}`, note: text });
+  const row = (n: number, text: string, fields: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 3,
+      ts: 1000 + n,
+      kind: "deferral",
+      key: `DE-${n}`,
+      note: text,
+      ...fields,
+    });
 
   async function scan(terms: string, srcLines: string[] | null, ...extra: string[]) {
     const dir = fs.mkdtempSync(path.join(tmpDir, "ledger-"));
@@ -707,13 +740,6 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     const { out } = await scan("clamp artifact", rows);
     expect(out).not.toContain("TRUNCATED");
     expect(out.split("\n").filter(Boolean)).toEqual([rows[2], rows[0]]);
-  });
-
-  it("keeps a literal tab inside a matching JSONL line intact", async () => {
-    const tabbed = '{"key":"DE-9","note":"clamp\tartifact\tsplit"}';
-    expect((await scan("clamp artifact", [tabbed])).out.split("\n").filter(Boolean)).toEqual([
-      tabbed,
-    ]);
   });
 
   it("writes None. when nothing matches and when the ledger is absent", async () => {
@@ -793,6 +819,401 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     expect(help).toMatch(/\bwhole\b/i);
     expect(help).toContain("--brief");
     expect(help).toMatch(/reader|subagent|downstream|field|full|omit/i);
+  });
+
+  const FID = "1156-update-step-engine";
+  /** The six compound words of the #1156 plan run: no fixture row below holds two of them. */
+  const RUN_WORDS =
+    "finding-results verdict update-results apply-review review-findings steps-finish";
+  const CHANGED = ".bkit/core/workflows/bkit-plan.md";
+  /** Changes, creates and deletes one file each, reads another, and ends in a stray marker. */
+  const PLAN = [
+    "# Plan",
+    "",
+    "## Agent Execution Runbook",
+    "",
+    "<!-- bkit:group 1 start -->",
+    "### TASK GROUP 1: Judge findings",
+    "",
+    "<!-- bkit:task 1 start -->",
+    "- [ ] **TASK 1:** Judge each finding",
+    "  - **CREATE:** `src/engine/new-search.ts`: the search",
+    `  - **UPDATE:** \`Step 4\` in \`${CHANGED}\`: the searches`,
+    "  - **DELETE:** `src/engine/old-search.ts`: the old search",
+    "  - **READ:** `docs/security.md`: input checks",
+    "<!-- bkit:task 1 end -->",
+    "",
+    "<!-- bkit:group 1 end -->",
+    "",
+    "<!-- bkit:task 9 end -->",
+    "",
+  ].join("\n");
+
+  const deferral = (key: string, ts: number, fields: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 3,
+      ts,
+      kind: "deferral",
+      key,
+      summary: `Summary of ${key}.`,
+      description: "Long description that a one-line entry leaves out.",
+      status: "OPEN",
+      ...fields,
+    });
+
+  const planScan = (srcLines: string[], terms = RUN_WORDS, fid = FID) =>
+    scan(
+      terms,
+      srcLines,
+      `--plan=${write("plans/plan.md", PLAN)}`,
+      `--fid=${fid}`,
+      "--log=clamp.jsonl",
+    );
+  const linesWith = (out: string, text: string) => out.split("\n").filter((l) => l.includes(text));
+
+  it("writes every matching key once as its current row, words in an older version included", async () => {
+    const versions = Array.from({ length: 45 }, (_, i) =>
+      row(1, `clamp artifact version ${i}`, { ts: 2000 + i }),
+    );
+    const single = row(3, "clamp artifact single");
+    const renamed = row(2, "renamed since", { ts: 3000 });
+    const { out, json } = await scan("clamp artifact", [
+      single,
+      row(2, "clamp artifact before the rename"),
+      ...versions,
+      renamed,
+    ]);
+    expect(out).toBe(`${versions[44]}\n${renamed}\n${single}\n`);
+    expect(json).toMatchObject({ total: 3, kept: 3 });
+  });
+
+  it("ledger-scan --status=ACTIVE leaves out a key whose current row is replaced", async () => {
+    const decision = (n: number, text: string, fields: Record<string, unknown> = {}) =>
+      row(n, text, { kind: "decision", ...fields });
+    const active = decision(2, "clamp artifact kept", { status: "ACTIVE" });
+    const unmarked = decision(3, "clamp artifact with no status");
+    const { out } = await scan(
+      "clamp artifact",
+      [
+        decision(1, "clamp artifact first", { status: "ACTIVE" }),
+        active,
+        unmarked,
+        decision(1, "clamp artifact replaced", { status: "SUPERSEDED", ts: 2000 }),
+      ],
+      "--status=ACTIVE",
+    );
+    expect(out).toBe(`${unmarked}\n${active}\n`);
+  });
+
+  it("ledger-scan --plan lists the open deferrals that name the plan's issue or a file its tasks change", async () => {
+    const issueKeys = [
+      "883-oos-update-steps-applied-check",
+      "1156-oos-build-fix-loop-update-check",
+      "1156-oos-owner-answer-rounds-engine-verdict",
+    ];
+    const fileKeys = ["names-changed-file", "names-created-file", "names-deleted-file"];
+    const { out, json } = await planScan([
+      deferral(issueKeys[0]!, 1, {
+        status: "TRIAGED",
+        references: ["883", "1156", "#1156 — Update step"],
+      }),
+      deferral(issueKeys[1]!, 2, { references: ["#1156 § Constraints and non-goals", "#1000"] }),
+      deferral(issueKeys[2]!, 3, { references: ["#1156", CHANGED] }),
+      deferral(fileKeys[0]!, 4, { remediation: `Update \`${CHANGED}:402\` with it.` }),
+      deferral(fileKeys[1]!, 5, { references: ["src/engine/new-search.ts"] }),
+      deferral(fileKeys[2]!, 6, { remediation: "Remove `src/engine/old-search.ts`." }),
+      deferral("names-folder-above", 100, { references: [".bkit/core/workflows/"] }),
+      deferral("names-another-issue", 101, { references: ["#11560", "docs/other.md"] }),
+    ]);
+
+    const at = (key: string) => {
+      const found = linesWith(out, key);
+      expect(found, `${key} is listed once`).toHaveLength(1);
+      return out.indexOf(found[0]!);
+    };
+    for (const key of [...issueKeys, ...fileKeys, "names-folder-above"]) {
+      expect(linesWith(out, key)[0], key).toContain(`Summary of ${key}.`);
+    }
+    expect(linesWith(out, issueKeys[0]!)[0]).toContain("TRIAGED");
+    expect(Math.max(...issueKeys.map(at))).toBeLessThan(Math.min(...fileKeys.map(at)));
+    expect(Math.max(...fileKeys.map(at))).toBeLessThan(at("names-folder-above"));
+    expect(out).not.toContain("names-another-issue");
+    expect(out).not.toContain("Long description");
+    expect(json).toMatchObject({ total: 0, named: 7 });
+
+    const keyed = await planScan(
+      [
+        deferral("upper-case-reference", 1, { references: ["ENG-123"] }),
+        deferral("lower-case-reference", 2, { references: ["eng-123"] }),
+        deferral("longer-issue-reference", 3, { references: ["ENG-1234"] }),
+      ],
+      RUN_WORDS,
+      "eng-123-slug",
+    );
+    expect(keyed.out).toContain("upper-case-reference");
+    expect(keyed.out).toContain("lower-case-reference");
+    expect(keyed.out).not.toContain("longer-issue-reference");
+  });
+
+  it("ledger-scan --plan leaves out closed rows and rows naming only a file a task reads", async () => {
+    const { out, json } = await planScan([
+      deferral("closed-issue-row", 1, { status: "CLOSED", references: ["#1156"] }),
+      deferral("closed-file-row", 2, { status: "CLOSED", references: [CHANGED] }),
+      deferral("read-file-row", 3, { references: ["docs/security.md"] }),
+      deferral("closed-later-row", 4, { references: ["#1156"] }),
+      deferral("open-issue-row", 5, { references: ["#1156"] }),
+      deferral("no-status-row", 6, { status: undefined, references: ["#1156"] }),
+      deferral("closed-later-row", 7, { status: "CLOSED", references: ["#1156"] }),
+    ]);
+    expect(out).toContain("open-issue-row");
+    expect(out).toContain("no-status-row");
+    for (const key of [
+      "closed-issue-row",
+      "closed-file-row",
+      "read-file-row",
+      "closed-later-row",
+    ]) {
+      expect(out).not.toContain(key);
+    }
+    expect(json).toMatchObject({ total: 0, named: 2 });
+  });
+
+  it("ledger-scan --plan cuts its list with a notice and keeps the issue's rows first", async () => {
+    // The issue's rows are the oldest, so a list ordered by age alone would drop them.
+    const { out, json } = await planScan([
+      ...[1, 2, 3].map((n) => deferral(`issue-row-${n}`, n, { references: ["#1156"] })),
+      ...Array.from({ length: 250 }, (_, i) =>
+        deferral(`file-row-${String(i).padStart(3, "0")}`, 100 + i, { references: [CHANGED] }),
+      ),
+    ]);
+    const entries = linesWith(out, "-row-");
+    expect(entries.length).toBeGreaterThan(3);
+    expect(entries.length).toBeLessThanOrEqual(200);
+    expect(entries.slice(0, 3).every((l) => l.includes("issue-row-"))).toBe(true);
+    expect(Buffer.byteLength(out)).toBeLessThan(52_000);
+    expect(out).toMatch(/\[bkit\][^\n]*\b253\b/);
+    expect(json).toMatchObject({ named: entries.length });
+  });
+
+  it("ledger-scan --plan keeps its whole list when the word matches exceed the 50 KB cut", async () => {
+    const issueKeys = ["issue-row-1", "issue-row-2", "issue-row-3"];
+    const { out, json } = await planScan(
+      [
+        ...issueKeys.map((key, i) => deferral(key, i + 1, { references: ["#1156"] })),
+        ...Array.from({ length: 45 }, (_, i) =>
+          deferral(`match-${i}`, 100 + i, {
+            summary: "clamp artifact",
+            description: "x".repeat(2000),
+          }),
+        ),
+      ],
+      "clamp artifact",
+    );
+    const whole = out.split("\n").filter((l) => l.startsWith("{"));
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.length).toBeLessThan(40);
+    const notice = out.indexOf(`kept ${whole.length} of 45 matching lines`);
+    expect(notice).toBeGreaterThan(-1);
+    for (const key of issueKeys) expect(out.indexOf(key)).toBeGreaterThan(notice);
+    expect(json).toMatchObject({ total: 45, named: 3 });
+  });
+
+  it("ledger-scan --plan writes a row that also matches by words once, whole", async () => {
+    const both = deferral("words-and-issue-row", 1, {
+      summary: "clamp artifact",
+      references: ["#1156"],
+    });
+    const { out, json } = await planScan(
+      [both, deferral("issue-only-row", 2, { references: ["#1156"] })],
+      "clamp artifact",
+    );
+    expect(linesWith(out, "words-and-issue-row")).toEqual([both]);
+    expect(linesWith(out, "issue-only-row")).toHaveLength(1);
+    expect(json).toMatchObject({ total: 1, named: 1 });
+  });
+
+  it("ledger-scan --plan refuses a missing plan file or a missing --fid and writes nothing", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "ledger-refused-"));
+    fs.writeFileSync(path.join(dir, "src.jsonl"), `${row(1, "clamp artifact")}\n`);
+    fs.writeFileSync(path.join(dir, "related.md"), "previous\n");
+    fs.writeFileSync(path.join(dir, "clamp.jsonl"), '{"stale":true}\n');
+    fs.writeFileSync(path.join(dir, "plan.md"), PLAN);
+    const refused = async (...flags: string[]) => {
+      const r = await run(
+        [
+          "ledger-scan",
+          "--terms=clamp artifact",
+          "--source=src.jsonl",
+          "--artifact=related.md",
+          "--log=clamp.jsonl",
+          "--reset-log",
+          ...flags,
+        ],
+        dir,
+      );
+      expect(r.code).toBe(2);
+      expect(r.err).not.toContain("unknown flag");
+      expect(read(path.join(dir, "related.md"))).toBe("previous\n");
+      expect(read(path.join(dir, "clamp.jsonl"))).toBe('{"stale":true}\n');
+      return r.err;
+    };
+    expect(await refused("--plan=missing-plan.md", `--fid=${FID}`)).toContain("missing-plan.md");
+    expect(await refused("--plan=plan.md")).toContain("--fid");
+  });
+
+  it("ledger-scan reports a malformed matching line and does not write it, and still writes a row with a bad timestamp", async () => {
+    const good = row(1, "clamp artifact");
+    const badTime = row(4, "clamp artifact", { ts: "yesterday" });
+    const { out, err } = await scan("clamp artifact", [
+      good,
+      '{"key":"DE-9","note":"clamp\tartifact\tsplit"}',
+      '["clamp artifact"]',
+      badTime,
+    ]);
+    expect(out.split("\n").filter(Boolean).sort()).toEqual([good, badTime].sort());
+    for (const line of [2, 3, 4]) expect(err).toMatch(new RegExp(`(?:line |:)${line}\\b`));
+  });
+
+  /** A repo whose origin is `o/r`, set to one tracker, so a tracker URL can be told apart. */
+  async function trackerScan(
+    tracker: Record<string, unknown>,
+    fid: string,
+    srcLines: string[],
+  ): Promise<string> {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "ledger-tracker-"));
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", "https://github.com/o/r.git"],
+    ]) {
+      expect(spawnSync("git", args, { cwd: dir, env: gitEnv() }).status).toBe(0);
+    }
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ bkit: { tracker } }));
+    fs.writeFileSync(path.join(dir, "src.jsonl"), `${srcLines.join("\n")}\n`);
+    fs.writeFileSync(path.join(dir, "plan.md"), PLAN);
+    const r = await run(
+      [
+        "ledger-scan",
+        `--terms=${RUN_WORDS}`,
+        "--source=src.jsonl",
+        "--artifact=related.md",
+        "--plan=plan.md",
+        `--fid=${fid}`,
+        "--log=clamp.jsonl",
+      ],
+      dir,
+    );
+    expect(r.code).toBe(0);
+    return read(path.join(dir, "related.md"));
+  }
+
+  it("ledger-scan --plan lists the open rows that name the issue as ISSUE-N or by its tracker URL", async () => {
+    const github = await trackerScan({ default: "github" }, FID, [
+      deferral("named-as-issue-n", 1, { references: ["ISSUE-1156"] }),
+      deferral("named-by-github-url", 2, { references: ["https://github.com/o/r/issues/1156"] }),
+      deferral("longer-issue-n", 3, { references: ["ISSUE-11560"] }),
+      deferral("longer-url-number", 4, { references: ["https://github.com/o/r/issues/11560"] }),
+      deferral("other-repo-url", 5, {
+        references: ["https://github.com/other/repo/issues/1156"],
+      }),
+    ]);
+    expect(linesWith(github, "named-as-issue-n")).toHaveLength(1);
+    expect(linesWith(github, "named-by-github-url")).toHaveLength(1);
+    for (const key of ["longer-issue-n", "longer-url-number", "other-repo-url"]) {
+      expect(github).not.toContain(key);
+    }
+
+    const linear = await trackerScan(
+      { default: "linear", linear: { team: "ENG" } },
+      "eng-123-slug",
+      [
+        deferral("named-by-linear-url", 1, {
+          references: ["https://linear.app/acme/issue/ENG-123/title"],
+        }),
+        deferral("longer-linear-url", 2, {
+          references: ["https://linear.app/acme/issue/ENG-1234/title"],
+        }),
+      ],
+    );
+    expect(linesWith(linear, "named-by-linear-url")).toHaveLength(1);
+    expect(linear).not.toContain("longer-linear-url");
+  });
+
+  it("ledger-scan --plan lists a row that names a symbol or heading of a changed file after a #", async () => {
+    const { out, json } = await planScan([
+      deferral("names-heading", 1, { references: [`${CHANGED}#Step 4`] }),
+      deferral("names-symbol", 2, {
+        remediation: "Fix `src/engine/new-search.ts#searchRows` too.",
+      }),
+      deferral("names-folder-above", 100, { references: [".bkit/core/workflows/"] }),
+      deferral("names-read-file-heading", 101, { references: ["docs/security.md#Input"] }),
+    ]);
+    const at = (key: string) => {
+      const found = linesWith(out, key);
+      expect(found, `${key} is listed once`).toHaveLength(1);
+      return out.indexOf(found[0]!);
+    };
+    // Named as the exact file, so both come before the newer row that names only a folder.
+    expect(Math.max(at("names-heading"), at("names-symbol"))).toBeLessThan(
+      at("names-folder-above"),
+    );
+    expect(out).not.toContain("names-read-file-heading");
+    expect(json).toMatchObject({ named: 3 });
+  });
+
+  it("ledger-scan --plan lists a row that names a changed file only in its source field", async () => {
+    const { out, json } = await planScan([
+      deferral("source-line", 1, { severity: "LOW", source: `${CHANGED}:402` }),
+      deferral("source-heading", 2, {
+        severity: "HIGH",
+        source: "src/engine/new-search.ts#Search rows",
+      }),
+      deferral("names-folder-above", 100, { references: [".bkit/core/workflows/"] }),
+      deferral("source-read-file", 101, { source: "docs/security.md:12" }),
+    ]);
+    const at = (key: string) => {
+      const found = linesWith(out, key);
+      expect(found, `${key} is listed once`).toHaveLength(1);
+      return out.indexOf(found[0]!);
+    };
+    // Named as the exact file, so both come before the newer row that names only a folder.
+    expect(Math.max(at("source-line"), at("source-heading"))).toBeLessThan(
+      at("names-folder-above"),
+    );
+    expect(out).not.toContain("source-read-file");
+    expect(json).toMatchObject({ named: 3 });
+  });
+
+  it("ledger-scan --plan reads an issue link with text after the number", async () => {
+    const url = "https://github.com/o/r/issues";
+    const out = await trackerScan({ default: "github" }, FID, [
+      deferral("link-to-comment", 1, { references: [`${url}/1156#issuecomment-1`] }),
+      deferral("link-with-slash", 2, { references: [`${url}/1156/`] }),
+      deferral("link-to-longer-number", 3, { references: [`${url}/11560`] }),
+    ]);
+    expect(linesWith(out, "link-to-comment")).toHaveLength(1);
+    expect(linesWith(out, "link-with-slash")).toHaveLength(1);
+    expect(out).not.toContain("link-to-longer-number");
+  });
+
+  it("ledger-scan --plan lists a word match that names the issue when the 50 KB cut drops it", async () => {
+    // The oldest of 31 equal word matches ranks last: inside the 40 kept, past the 50 KB cut.
+    const { out, json } = await planScan(
+      [
+        deferral("cut-issue-row", 1, { summary: "clamp artifact", references: ["#1156"] }),
+        ...Array.from({ length: 30 }, (_, i) =>
+          deferral(`match-${i}`, 100 + i, {
+            summary: "clamp artifact",
+            description: "x".repeat(2000),
+          }),
+        ),
+      ],
+      "clamp artifact",
+    );
+    const notice = out.indexOf("TRUNCATED");
+    expect(notice).toBeGreaterThan(-1);
+    expect(linesWith(out, "cut-issue-row")).toHaveLength(1);
+    expect(out.indexOf("cut-issue-row")).toBeGreaterThan(notice);
+    expect(json).toMatchObject({ total: 31, named: 1 });
   });
 });
 
@@ -1826,6 +2247,233 @@ describe("bkit context brief", () => {
     return { dir, plan, logs };
   }
 
+  it("parses Skills by Group from build-install-skills.md into code and tests briefs and emits skills", async () => {
+    const { dir, plan, logs } = setupWithTests("skill-handoff");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(skill)), { recursive: true });
+    fs.writeFileSync(path.join(dir, skill), "# Vitest\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: \`${skill}\`\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const args = ["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra];
+      const withSkills = await run(args, dir);
+      expect(withSkills.code).toBe(0);
+      expect(withSkills.json.skills).toEqual([skill]);
+      const body = read(withSkills.json.artifact);
+      expect(body).toContain("### Skills to read");
+      expect(body.slice(0, body.indexOf("## The work"))).toContain(skill);
+      fs.renameSync(path.join(logs, "build-install-skills.md"), path.join(logs, "saved-skills.md"));
+      const withoutSkills = await run(args, dir);
+      expect(withoutSkills.code).toBe(0);
+      expect(withSkills.json.workBytes).toBe(withoutSkills.json.workBytes);
+      expect(read(withoutSkills.json.artifact)).not.toContain("### Skills to read");
+      fs.renameSync(path.join(logs, "saved-skills.md"), path.join(logs, "build-install-skills.md"));
+    }
+  });
+
+  it("drops missing files, traversal paths, non-skill paths and bkit-* skills from Skills by Group", async () => {
+    const { dir, plan, logs } = setupWithTests("invalid-skills");
+    const good = ".agents/skills/vitest/SKILL.md";
+    for (const rel of [good, ".agents/skills/bkit-build/SKILL.md", "docs/SKILL.md"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    const paths = [
+      good,
+      good,
+      ".agents/skills/missing/SKILL.md",
+      ".agents/skills/../skills/vitest/SKILL.md",
+      "docs/SKILL.md",
+      ".agents/skills/bkit-build/SKILL.md",
+    ];
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${paths.map((p) => `\`${p}\``).join(", ")}\n`,
+    );
+    const r = await testsOnly(plan, logs, dir);
+    expect(r.code).toBe(0);
+    expect(r.json.skills).toEqual([good]);
+    const section = read(r.json.artifact).split("### Skills to read")[1]!.split("\n## ")[0]!;
+    expect(section).toContain(good);
+    for (const invalid of paths.slice(2)) expect(section).not.toContain(invalid);
+  });
+
+  it("accepts mixed bare and quoted dotted group paths while rejecting traversal", async () => {
+    const { dir, plan, logs } = setupWithTests("mixed-skill-paths");
+    const expected = [
+      ".agents/skills/bare.name/SKILL.md",
+      ".agents/skills/quoted.name/SKILL.md",
+      ".agents/skills/plain-skill/SKILL.md",
+    ];
+    const excluded = [
+      ".agents/skills/../skills/bare.name/SKILL.md",
+      ".agents/skills/../../outside/SKILL.md",
+      ".agents/skills/missing.name/SKILL.md",
+      ".agents/skills/bkit-build/SKILL.md",
+      "docs/SKILL.md",
+    ];
+    for (const rel of [...expected, excluded[3]!, excluded[4]!]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    const mapping = `${expected[0]} \`${expected[1]}\`, ${[expected[2], expected[0], ...excluded].join(" ")}`;
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${mapping}\n- Group 1: None.\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const result = await run(
+        ["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra],
+        dir,
+      );
+      expect(result.code).toBe(0);
+      expect(result.json.skills).toEqual(expected);
+      const section = read(result.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      expect(section.match(/^- `[^`]+`$/gm)).toEqual(expected.map((p) => `- \`${p}\``));
+      for (const invalid of excluded) expect(section).not.toContain(invalid);
+    }
+  });
+
+  it("keeps skill paths from a titled group line and warns when Skills by Group has no parseable line", async () => {
+    const { dir, plan, logs } = setupWithTests("titled-skill-group");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(skill)), { recursive: true });
+    fs.writeFileSync(path.join(dir, skill), "# Vitest\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2 (Engine): \`${skill}\`\n`,
+    );
+    const titled = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(titled.code).toBe(0);
+    expect(titled.json.skills).toEqual([skill]);
+    expect(titled.err).not.toContain("build-install-skills.md");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      "## Skills by Group\n\n- Engine stuff without a group number\n",
+    );
+    const unparsed = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(unparsed.code).toBe(0);
+    expect(unparsed.json.skills).toEqual([]);
+    expect(unparsed.err).toContain("build-install-skills.md");
+    fs.writeFileSync(path.join(logs, "build-install-skills.md"), "## Newly Installed\n\nNone.\n");
+    const missing = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(missing.err).toContain("build-install-skills.md");
+  });
+
+  it("warns when a group line maps entries that are not valid skill paths", async () => {
+    const { dir, plan, logs } = setupWithTests("invalid-skill-entries");
+    const good = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(good)), { recursive: true });
+    fs.writeFileSync(path.join(dir, good), "# Vitest\n");
+    const cases = [
+      "- Group 2: `vitest`\n- Group 1: None.",
+      "- Group 2: `.agents/skills/vitest/`\n- Group 1: None.",
+      "- Group 2:\n- Group 1: None.",
+      "- Group 2:\n  - `vitest`\n- Group 1: None.",
+      `- **Group 2:** \`${good}\`\n- Group 1: None.`,
+    ];
+    for (const mapping of cases) {
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+      expect(r.code, mapping).toBe(0);
+      expect(r.json.skills, mapping).toEqual([]);
+      expect(r.err, mapping).toContain("build-install-skills.md");
+      expect(r.err, mapping).toMatch(/group 2/i);
+    }
+    // A valid path and an explicit None. stay quiet.
+    for (const mapping of [`- Group 2: \`${good}\``, "- Group 2: None."]) {
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const quiet = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+      expect(quiet.code, mapping).toBe(0);
+      expect(quiet.err, mapping).not.toContain("build-install-skills.md");
+    }
+  });
+
+  it("brief lists the linked skill files each skill path allows", async () => {
+    const { dir, plan, logs } = setupWithTests("linked-skill-files");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    const inside = ".agents/skills/vitest/reference/mocking.md";
+    const outside = "docs/elsewhere-topic.md";
+    for (const rel of [skill, inside, outside]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(dir, skill),
+      "# Vitest\n\n- [Mocking](reference/mocking.md)\n- [Elsewhere](../../../docs/elsewhere-topic.md)\n",
+    );
+    fs.writeFileSync(path.join(dir, inside), "# Mocking\n");
+    fs.writeFileSync(path.join(dir, outside), "# Elsewhere\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: \`${skill}\`\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra], dir);
+      expect(r.code).toBe(0);
+      const section = read(r.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      expect(section).toContain(skill);
+      expect(section).toContain(inside);
+      expect(section).not.toContain("elsewhere-topic.md");
+    }
+  });
+
+  it("drops planning and orchestration skills from Skills by Group", async () => {
+    const { dir, plan, logs } = setupWithTests("orchestration-skills");
+    const good = ".agents/skills/vitest/SKILL.md";
+    const dropped = [
+      ".agents/skills/find-skills/SKILL.md",
+      ".agents/skills/finishing-a-development-branch/SKILL.md",
+    ];
+    for (const rel of [good, ...dropped]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${[good, ...dropped].map((p) => `\`${p}\``).join(", ")}\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra], dir);
+      expect(r.code).toBe(0);
+      expect(r.json.skills).toEqual([good]);
+      const section = read(r.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      for (const rel of dropped) expect(section).not.toContain(rel);
+    }
+  });
+
+  it("writes None. under Skills to read when a group maps to None or is unmapped, and omits the section without build-install-skills.md", async () => {
+    for (const mapping of ["- Group 2: None.", "- Group 1: None."]) {
+      const { dir, plan, logs } = setupWithTests(`empty-skills-${mapping.includes("2")}`);
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const r = await testsOnly(plan, logs, dir);
+      expect(r.code).toBe(0);
+      expect(r.json.skills).toEqual([]);
+      expect(read(r.json.artifact)).toMatch(/### Skills to read\s+None\./);
+      fs.unlinkSync(path.join(logs, "build-install-skills.md"));
+      const absent = await testsOnly(plan, logs, dir);
+      expect(absent.code).toBe(0);
+      expect(absent.json.skills).toEqual([]);
+      expect(read(absent.json.artifact)).not.toContain("### Skills to read");
+    }
+  });
+
   it("brief --next picks the first group with an open task", async () => {
     const { dir, plan, logs } = setup("next");
     const r = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
@@ -1879,6 +2527,7 @@ describe("bkit context brief", () => {
       artifact: null,
       bytes: 0,
       group: null,
+      skills: [],
       tasks: [],
       tests: 0,
       workBytes: 0,
@@ -1929,6 +2578,7 @@ describe("bkit context brief", () => {
       "artifact",
       "bytes",
       "group",
+      "skills",
       "tasks",
       "tests",
       "workBytes",
@@ -2017,6 +2667,148 @@ describe("bkit context brief", () => {
     );
     expect(r.json.workBytes).toBeLessThanOrEqual(8192);
     expect(r.err).toBe("");
+  });
+
+  /** The setup plan with a Documentation Updates table of `rows` before the runbook. */
+  function setupWithDocs(name: string, rows: string[]) {
+    const s = setup(name);
+    const section = [
+      "## Documentation Updates",
+      "",
+      "<!-- prettier-ignore -->",
+      "| Doc | Change required |",
+      "| --- | --- |",
+      ...rows,
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(s.plan, PLAN.replace("## Agent Execution Runbook", section));
+    return s;
+  }
+
+  it("briefText includes matching Documentation Updates rows for the group's open tasks", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-match", [
+      "| `docs/api.md` | Task 3: describe the status setter. |",
+      "| `docs/log.md` | Task 5: describe the change log. |",
+      "| `src/t5.ts` | Keep the log wording aligned. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("| Doc | Change required |");
+    expect(docs).toContain("| `docs/api.md` | Task 3: describe the status setter. |");
+    expect(docs).toContain("| `docs/log.md` | Task 5: describe the change log. |");
+    // A row whose Doc is a file an open task names is a referenced doc.
+    expect(docs).toContain("| `src/t5.ts` | Keep the log wording aligned. |");
+    expect(r.err).toBe("");
+  });
+
+  it("briefText omits missing or unmatched Documentation Updates", async () => {
+    const none = setup("docs-none");
+    const a = await run(
+      ["brief", `--plan=${none.plan}`, "--group=2", `--dir=${none.logs}`],
+      none.dir,
+    );
+    expect(a.code).toBe(0);
+    expect(read(a.json.artifact)).not.toContain("Documentation Updates");
+
+    const unmatched = setupWithDocs("docs-unmatched", [
+      "| `docs/other.md` | Task 9: nothing in this plan. |",
+    ]);
+    const b = await run(
+      ["brief", `--plan=${unmatched.plan}`, "--group=2", `--dir=${unmatched.logs}`],
+      unmatched.dir,
+    );
+    expect(b.code).toBe(0);
+    const body = read(b.json.artifact);
+    expect(body).not.toContain("### Documentation Updates");
+    expect(body).not.toContain("docs/other.md");
+  });
+
+  it("briefText excludes documentation belonging only to closed tasks or other groups", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-scope", [
+      "| `docs/api.md` | Task 3: describe the status setter. |",
+      "| `docs/closed.md` | Task 4: validation already done. |",
+      "| `docs/schema.md` | Task 1: the column. |",
+      "| `docs/ui.md` | Task 6: the badge. |",
+      "| `src/t6.ts` | Show the badge. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/api.md");
+    expect(docs).not.toContain("docs/closed.md");
+    expect(docs).not.toContain("docs/schema.md");
+    expect(docs).not.toContain("docs/ui.md");
+    expect(docs).not.toContain("src/t6.ts");
+  });
+
+  it("briefText reads task ranges and keeps task-numbered rows off the file match", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-range", [
+      "| `docs/range.md` | Tasks 1–6: a range covering open tasks. |",
+      "| `docs/dash.md` | Tasks 3-4: an ASCII range. |",
+      "| `docs/later.md` | Tasks 7–8: a range past every open task. |",
+      "| `src/t5.ts` | Task 4: a closed-task row whose Doc an open task lists. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/range.md");
+    expect(docs).toContain("docs/dash.md");
+    expect(docs).not.toContain("docs/later.md");
+    expect(docs).not.toContain("src/t5.ts");
+  });
+
+  it("briefText budgets Documentation Updates within BRIEF_WORK_WARN_BYTES without starving Reuse Inventory", async () => {
+    const { dir, plan, logs } = setupWithSections("docs-budget", smallArch);
+    const oversizedRows = Array.from(
+      { length: 20 },
+      (_, i) => `| \`docs/doc-${i}.md\` | Task 3: ${"d".repeat(500)} |`,
+    );
+    const docsSection = [
+      "## Documentation Updates",
+      "",
+      "<!-- prettier-ignore -->",
+      "| Doc | Change required |",
+      "| --- | --- |",
+      ...oversizedRows,
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      plan,
+      fs.readFileSync(plan, "utf-8").replace("## Agent Execution Runbook", docsSection),
+    );
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    expect(r.json.workBytes).toBeLessThanOrEqual(8192);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    expect(work).toContain("| set status | `src/t3.ts` |");
+    expect(work).toContain("| log change | `./src/t5.ts` |");
+    expect(work).not.toContain("docs/doc-19.md");
+    expect(work).toContain("§ Documentation Updates");
+    expect(work).toContain(plan);
+    expect(r.err).toBe("");
+  });
+
+  it("briefText matches trailing tasks in Oxford-comma Documentation Updates lists", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-oxford", [
+      "| `docs/oxford-and.md` | Tasks 1, 2, and 3: trailing open task after Oxford comma. |",
+      "| `docs/oxford-amp.md` | Tasks 1, 2, & 3: trailing open task after comma ampersand. |",
+      "| `docs/oxford-range.md` | Tasks 1–2, and 5: trailing open task after range and Oxford comma. |",
+      "| `docs/oxford-closed.md` | Tasks 1, 2, and 4: only closed or earlier-group tasks. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/oxford-and.md");
+    expect(docs).toContain("docs/oxford-amp.md");
+    expect(docs).toContain("docs/oxford-range.md");
+    expect(docs).not.toContain("docs/oxford-closed.md");
   });
 
   /** The sections plan with TEST FIRST tests on tasks 3 and 5 and a Derived Test Matrix. */
@@ -2357,6 +3149,7 @@ describe("bkit context brief", () => {
       artifact: null,
       bytes: 0,
       group: 2,
+      skills: [],
       tasks: [],
       tests: 0,
       workBytes: 0,
@@ -2522,6 +3315,103 @@ describe("bkit context brief", () => {
     const inlineAdjacentBeforeWork = read(rInlineAdjacent.json.artifact).split("## The work")[0]!;
     expect(inlineAdjacentBeforeWork).toContain("**Sensitive-file changes:** None");
     expect(inlineAdjacentBeforeWork).not.toContain("Breaking Changes confirmed");
+  });
+
+  it("brief omits Sensitive-file changes when Breaking Changes confirmed is unticked", async () => {
+    const unticked = setupWithTests("sensitive-unticked");
+    const untickedSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml`: add cache step",
+      "",
+      "### 👤 ✅ Human Confirmation",
+      "",
+      "- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      unticked.plan,
+      read(unticked.plan).replace("## Agent Execution Runbook", untickedSection),
+    );
+
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(
+        ["brief", `--plan=${unticked.plan}`, "--group=2", `--dir=${unticked.logs}`, ...extra],
+        unticked.dir,
+      );
+      expect(r.code).toBe(0);
+      const beforeWork = read(r.json.artifact).split("## The work")[0]!;
+      expect(beforeWork).not.toContain("### Sensitive-file changes");
+      expect(beforeWork).not.toContain(".github/workflows/ci.yml");
+    }
+
+    const noCheckbox = setupWithTests("sensitive-no-checkbox");
+    const noCheckboxSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      noCheckbox.plan,
+      read(noCheckbox.plan).replace("## Agent Execution Runbook", noCheckboxSection),
+    );
+    const rNoBox = await run(
+      ["brief", `--plan=${noCheckbox.plan}`, "--group=2", `--dir=${noCheckbox.logs}`],
+      noCheckbox.dir,
+    );
+    expect(rNoBox.code).toBe(0);
+    const noBoxBeforeWork = read(rNoBox.json.artifact).split("## The work")[0]!;
+    expect(noBoxBeforeWork).not.toContain("### Sensitive-file changes");
+    expect(noBoxBeforeWork).not.toContain(".github/workflows/ci.yml");
+  });
+
+  it("briefText withholds unconfirmed non-None Sensitive-file changes when Breaking Changes confirmed is unticked", async () => {
+    const unticked = setup("sensitive-unconfirmed-withheld");
+    const untickedSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add deploy job",
+      "",
+      "### 👤 ✅ Human Confirmation",
+      "",
+      "- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      unticked.plan,
+      read(unticked.plan).replace("## Agent Execution Runbook", untickedSection),
+    );
+    const rUnticked = await run(
+      ["brief", `--plan=${unticked.plan}`, "--group=2", `--dir=${unticked.logs}`],
+      unticked.dir,
+    );
+    expect(rUnticked.code).toBe(0);
+    const untickedBeforeWork = read(rUnticked.json.artifact).split("## The work")[0]!;
+    expect(untickedBeforeWork).not.toContain("### Sensitive-file changes");
+    expect(untickedBeforeWork).not.toContain(".github/workflows/ci.yml");
+
+    const ticked = setup("sensitive-confirmed-included");
+    const tickedSection = untickedSection.replace(
+      "- [ ] **Breaking Changes confirmed:**",
+      "- [x] **Breaking Changes confirmed:**",
+    );
+    fs.writeFileSync(
+      ticked.plan,
+      read(ticked.plan).replace("## Agent Execution Runbook", tickedSection),
+    );
+    const rTicked = await run(
+      ["brief", `--plan=${ticked.plan}`, "--group=2", `--dir=${ticked.logs}`],
+      ticked.dir,
+    );
+    expect(rTicked.code).toBe(0);
+    const tickedBeforeWork = read(rTicked.json.artifact).split("## The work")[0]!;
+    expect(tickedBeforeWork).toContain("### Sensitive-file changes");
+    expect(tickedBeforeWork).toContain(".github/workflows/ci.yml");
   });
 
   it("brief refuses a group the plan does not have", async () => {

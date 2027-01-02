@@ -30,7 +30,13 @@ export const WORKFLOW_STEPS = {
         { step: "design-spike", number: 7, title: "Spike" },
         { step: "design-apply-review", number: 8, title: "Apply Review" },
         { step: "design-organise", number: 9, title: "Design Organise" },
-        { step: "design-summary", number: 10, title: "Summary" },
+        // A failing summary stops the run: Step 10 again.
+        {
+            step: "design-summary",
+            number: 10,
+            title: "Summary",
+            resumeOnVerdict: { FAIL: "design-summary" },
+        },
         { step: "design-workstream-suggest", number: 11, title: "Suggest Plans" },
         { step: "design-close-workflow", number: 12, title: "Close Workflow" },
     ],
@@ -92,8 +98,8 @@ export const WORKFLOW_STEPS = {
         // Step 10 when no group is open.
         {
             step: "build-plan-gaps-remediate-holistic",
-            number: 10,
-            title: "Plan Verify Holistic",
+            number: 9,
+            title: "Plan Gaps Remediate",
             resumeAt: "build-plan-tasks",
         },
         // The reports are written: Step 11 continues at `bkit challenge merge`.
@@ -107,6 +113,7 @@ export const WORKFLOW_STEPS = {
             title: "Failure Remediate",
             resumeAt: "build-run-tests",
         },
+        { step: "build-test-proof", number: 15, title: "Test Proof", resumeAt: "build-summary" },
         { step: "build-summary", number: 15, title: "Summary" },
         { step: "build-create-pr", number: 16, title: "Close Workflow & Create PR" },
         { step: "build-close-workflow", number: 16, title: "Close Workflow & Create PR" },
@@ -171,14 +178,13 @@ export const WORKFLOW_STEPS = {
             title: "Merge Gate + Merge PR",
             resumeAt: "ship-merge-pr",
         },
-        { step: "ship-switch-to-dev", number: 11, title: "Update Local Dev" },
-        { step: "ship-close-workflow", number: 12, title: "Close Workflow" },
+        { step: "ship-close-workflow", number: 11, title: "Close Workflow" },
     ],
 };
 /**
- * Rows of steps a workflow no longer has that still place a resume point: the
- * old build challenge steps ran after the reports, so a run stopped in them
- * resumes at Run Tests.
+ * Rows of steps a workflow no longer has that still place a resume point: a run
+ * stopped in an old build challenge step resumes at Run Tests, and a ship run
+ * stopped after the old `dev` sync step resumes at Close Workflow.
  */
 export const RETIRED_STEPS = {
     build: {
@@ -186,6 +192,7 @@ export const RETIRED_STEPS = {
         "build-challenge-remediate": "build-run-tests",
         "build-challenge-tests": "build-run-tests",
     },
+    ship: { "ship-switch-to-dev": "ship-close-workflow" },
 };
 /**
  * Decision Pause rows (`build-decision`, no step number) that place a resume point: the
@@ -267,19 +274,22 @@ export const isResumable = (w) => w in WORKFLOW_STEPS;
 /** A completed numbered position, with build groups expanded in plan order. */
 export function runProgress(input) {
     const table = WORKFLOW_STEPS[input.workflow];
-    const entry = table.find((s) => input.number === undefined ? s.step === input.step : s.number === input.number);
+    const entry = table.find((s) => s.number === input.number && s.step === input.step) ??
+        table.find((s) => s.number === input.number) ??
+        table.find((s) => input.step !== undefined && s.step === input.step);
     if (entry === undefined)
         throw new Error("unknown workflow progress position");
     const steps = new Set(table.map((s) => s.number)).size;
     const groups = input.groups?.length ? input.groups : [1];
     const ordinal = Math.max(1, groups.indexOf(input.group ?? groups[0]) + 1);
-    const grouped = input.workflow === "build" && entry.number >= 7 && entry.number <= 9;
+    const holisticFix = entry.step === "build-plan-gaps-remediate-holistic";
+    const grouped = input.workflow === "build" && entry.number >= 7 && entry.number <= 9 && !holisticFix;
     const total = input.workflow === "build" ? 13 + 3 * groups.length : steps;
     const position = input.workflow !== "build" || entry.number < 7
         ? entry.number
         : grouped
             ? 6 + 3 * (ordinal - 1) + entry.number - 6
-            : 6 + 3 * groups.length + entry.number - 9;
+            : 6 + 3 * groups.length + (holisticFix ? 10 : entry.number) - 9;
     const percent = entry.number === steps ? 100 : Math.min(99, Math.round((100 * position) / total));
     const filled = Math.min(10, Math.max(0, Math.round(percent / 10)));
     let progressLine = `Progress: ${"█".repeat(filled)}${"░".repeat(10 - filled)} ${percent}% · Step ${entry.number}/${steps} ${entry.title}`;

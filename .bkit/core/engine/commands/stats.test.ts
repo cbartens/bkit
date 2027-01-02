@@ -171,7 +171,7 @@ describe("bkit stats", () => {
           {
             role: "subagent",
             host: "codex",
-            model: "gpt-6.1-sol",
+            model: "gpt-6.2-sol",
             effort: "medium",
             agent: "bkit-build-plan-tests",
             source: "read",
@@ -656,5 +656,49 @@ describe("bkit stats", () => {
     );
     expect(section).toContain("| medium | high | claude-opus-4-7 | claude-opus-4-7 | 2 |");
     expect(section).toContain("| high | xhigh | gpt-5.4 | gpt-5.4 | 1 |");
+  });
+
+  it("renderStatsMarkdown renders Test proof table with all 12 counters and omits it when zero runs carry testProof", () => {
+    const emptyPath = path.join(root, ".bkit", "empty-test-proof.jsonl");
+    fs.writeFileSync(
+      emptyPath,
+      row(1_700_000_000_001, "outcome", {
+        run: { parentSha: "a".repeat(40) },
+      }) + "\n",
+    );
+    const emptyMd = renderStatsMarkdown(runAnalysis([emptyPath]), "bkit stats", "header");
+    expect(emptyMd).not.toContain("### Test proof");
+
+    const statsPath = path.join(root, ".bkit", "test-proof-stats.jsonl");
+    fs.writeFileSync(
+      statsPath,
+      row(1_700_000_000_030, "outcome", {
+        run: { parentSha: "d".repeat(40) },
+        build: {
+          testProof: {
+            unprovenInput: 4,
+            replayAttempted: 3,
+            replayRed: 2,
+            replayRejectedFloor: 1,
+            replaySkippedByReason: { "shared-stack": 1 },
+            verdictReplayProven: 2,
+            verdictHistoryEquivalent: 1,
+            verdictOwnerRequired: 1,
+            reviewerErrors: 2,
+            hashDriftRefusals: 3,
+            managerVerifiedClosures: 1,
+            ownerWaivers: 1,
+          },
+        },
+      }) + "\n",
+    );
+
+    const md = renderStatsMarkdown(runAnalysis([statsPath]), "bkit stats", "header");
+    expect(md).toContain("### Test proof");
+    const section = md.split("### Test proof")[1]!.split(/\n##/)[0]!;
+    expect(section).toContain(
+      "| Runs | Unproven | Attempted | Red | Rejected floor | Replay proven | History equivalent | Owner required | Reviewer errors | Hash drift refusals | Manager verified | Owner waivers | Skipped by reason |",
+    );
+    expect(section).toContain("| 1 | 4 | 3 | 2 | 1 | 2 | 1 | 1 | 2 | 3 | 1 | 1 | shared-stack=1 |");
   });
 });

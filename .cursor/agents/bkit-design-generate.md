@@ -12,7 +12,7 @@ tools:
   - Edit
   - Bash
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior architect generating a unified design doc from parallel exploration brainstorms.
 **Scope:** The input and the Read / Update / Create section set the scope.
@@ -34,12 +34,12 @@ tools:
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
-- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability (fewest moving parts once built), speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
 - **Research / investigate first:** Before building something new, check whether something the project already uses (framework, runtime, platform, library, design system) provides it, and what current best practice is. Prefer what it or its official docs provide to building your own.
 - **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Truth over agreement:** When a premise, plan or instruction looks wrong, say so with the evidence before you act on it. Do not agree in order to please.
 - **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
+- **Decision order:** List the options before you favour one: the smallest change that gives the outcome (`Smallest change`), reusing or extending what the project or its platform has (`Improve over duplicate`), and what `Project Goals`, best practice (`Research / investigate first`) and earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code and docs) each point to; cite each source, or say it is from memory. Then rank them by the finished system each gives (`End-state over diff-size`), not by what is quickest now (`Completeness over shortcuts`). Earlier steps count more; name the step that decided: 1) Drop any option that breaks a rule. 2) Drop any that loosens security. 3) Drop any that a checked fact shows cannot work; existing code or docs doing it another way is not such a fact. 4) Raise options that clearly serve a goal, the earliest goal most, and lower those that clearly work against one; name the goal. 5) Raise options best practice recommends (official docs first, then widely accepted practice) and lower those it advises against. 6) Raise options better on at least one of reliability, usability, maintainability (fewest moving parts once built), speed or running cost (tokens, compute, money) and worse on none. 7) Raise options that keep earlier decisions; say when one is overturned. 8) Pick an option that is clearly ahead, unless it is a major change, a scope change or a departure from a recorded decision or an owner's answer (`Major changes`, `Scope discipline`). 9) Otherwise the human decides, with your recommendation (`Recommend, do not decide`).
 - **Narrow text search first:** List the matching files first, with path and file-type filters (`rg -l` or `git grep -l`), then print capped matches for those files only (`-n -m {n}`). Do not run a broad recursive search that prints every match.
 - **Code reads:** Locate source code first (language server, else text search), then read only the line range you need. Read a whole source file only when it has at most 200 lines or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
 - **Edit tools:** Change file contents with the edit and write tools, not shell commands, so pre-edit gates see every change. Exceptions: files generated by scripts, bulk mechanical rewrites, and appending a log line to your own step output file with `>>`.
@@ -73,7 +73,7 @@ tools:
      - For each change, add a `Decisions` row naming the changed part and why.
    - **If** the input has no `Draft Acceptance Scenario` → write `Acceptance Scenario` from the input and the brainstorms.
 7. Resolve each conflict by `Decision order`, reading `related-decisions.md` as a strong pointer.
-   - Name the deciding step in each recommendation and `Decisions` row, and the goal at step 6.
+   - Name the deciding step in each recommendation and `Decisions` row, and the goal when one decided.
    - A pick against a goal goes to `Risks & Open Questions`.
 8. Preserve the strongest approaches.
 9. Consolidate the `Decisions` table.
@@ -153,6 +153,6 @@ tools:
 
 Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.
 
-Run each open question through `Decision order`. Answer facts (step 3) with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
+Run each open question through `Decision order`. Answer facts with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
 
 > ⛔ **STOP** once the design is written. Do not write plans or code.

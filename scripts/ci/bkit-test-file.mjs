@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { batsTestTimeoutSeconds, nodeTestLimitArgs } from "./bkit-test-limits.mjs";
+import { startCommand } from "./bkit-test-powers.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const bin = (name) => path.join(ROOT, "node_modules", ".bin", name);
@@ -96,15 +97,19 @@ function runCli() {
     process.exit(2);
   }
   const spec = runnerCommand(kinds[0], files, { report: process.env.BKIT_TEST_REPORT || "" });
-  const res = spawnSync(spec.cmd, spec.args, { stdio: "inherit", env: spec.env });
+  const { cmd, args } = kinds[0] === "vitest" ? startCommand(spec.cmd, spec.args) : spec;
+  const res = spawnSync(cmd, args, { stdio: "inherit", env: spec.env });
   spec.finish?.();
   if (res.error) {
-    console.error(`bkit:test:file: ${spec.cmd} could not run — ${res.error.message}`);
+    console.error(`bkit:test:file: ${cmd} could not run — ${res.error.message}`);
     process.exit(127);
   }
   process.exit(res.status ?? 1);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   runCli();
 }

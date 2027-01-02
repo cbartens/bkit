@@ -106,13 +106,13 @@ Descriptions below are literal TEST FIRST case names. Their tier spelling follow
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] Acceptance Scenario confirmed.
+- [x] Acceptance Scenario confirmed. _(Confirmed by owner on 2026-12-27)_
 
 ## 👤 ⚠️ Breaking Changes & Naming Review
 
 Add `loadWaitMs` to new test-span records and execution results and optional `load_wait_ms` to tests-lock status transport. Add `loadWait` to new run and step splits and percentile output. Readers accept historical missing fields as zero; do not rewrite history. No command, exit-code, threshold or gate-verdict change.
 
-**Sensitive-file changes:** Proposed only; exact owner approval is required before Build edits these files.
+**Sensitive-file changes:** The owner approved the changes listed here on 27 December 2026.
 
 <!-- prettier-ignore -->
 | File | Exact proposed change |
@@ -133,7 +133,7 @@ No permission configuration, hook, lock script, CI workflow or gate configuratio
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] Breaking Changes confirmed.
+- [x] Breaking Changes confirmed. _(Confirmed by owner on 2026-12-27)_
 
 ## 👤 ⚠️ Open Questions & Assumptions
 
@@ -147,6 +147,8 @@ Recommended: A, by Decision order step 1; the Sensitive files rule requires owne
 
 Default if unanswered: the plan stops at Gate 1 until you answer.
 
+Owner answer (Owner, 27 December): A — the listed measurement-only changes are approved.
+
 **[check this first] Assumption:** Exact elapsed milliseconds are captured inside `waitForRoom` before `waitedS` rounding, while the existing seconds-based budget decrement remains unchanged. If wrong, small waits disappear or retry behavior changes.
 
 **[check this first] Assumption:** [#1046 — Measure idle time on Codex, OpenCode, Cursor and Antigravity](https://github.com/cbartens/bkit/issues/1046) may land before this build. Read its current branch or landed dev state and preserve host-aware idle coverage, `chatTimestamps`, `idleByHost`, null-idle behavior and existing tests. If integration overwrites them, idle reporting regresses.
@@ -155,7 +157,7 @@ Default if unanswered: the plan stops at Gate 1 until you answer.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] Open Questions & Assumptions confirmed.
+- [x] Open Questions & Assumptions confirmed. _(Confirmed by owner on 2026-12-27)_
 
 ## Alternative Approaches & Recommendations
 

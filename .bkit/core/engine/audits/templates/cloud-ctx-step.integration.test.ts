@@ -68,6 +68,9 @@ const hasBash = spawnSync("bash", ["--version"]).status === 0;
 const GH_STUB = `#!/usr/bin/env bash
 [ -n "\${STUB_GH_LOG:-}" ] && printf '%s\\n' "$*" >> "$STUB_GH_LOG"
 case "$*" in
+  "run list "*"--json databaseId,headSha,status,conclusion"*)
+    printf '%s' "\${STUB_RUN_LIST_JSON:-[]}"
+    ;;
   "run list "*"--workflow bkit-ci.yml"*)
     printf '%s' "\${STUB_LATEST_CI_SHA:-}"
     ;;
@@ -76,6 +79,9 @@ case "$*" in
     ;;
   "pr list "*"--base dev --state open"*)
     printf '%s' "\${STUB_PR_NUMBER:-}"
+    ;;
+  "pr view "*"--json headRefName,headRefOid,state,url,body"*)
+    printf '%s' "\${STUB_PR_VIEW_JSON:-}"
     ;;
   "pr view "*"--json body"*)
     printf '%s' "\${STUB_PR_BODY:-}"
@@ -1368,6 +1374,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     "BKIT_OPENROUTER_API_KEY",
     "BKIT_OLLAMA_API_KEY",
     "BKIT_OPENAI_API_KEY",
+    "BKIT_GOOGLE_API_KEY",
   ];
   let tmp: string;
 
@@ -1383,6 +1390,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     script: string,
     env: Record<string, string>,
     agent?: string | null,
+    provider?: string,
   ): { stdout: string; outputs: Record<string, string> } {
     const outputFile = path.join(tmp, "github-output");
     fs.writeFileSync(outputFile, "");
@@ -1390,6 +1398,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     fs.mkdirSync(cwd, { recursive: true });
     const bkit: Record<string, unknown> = {};
     if (agent !== undefined && agent !== null) bkit.cloud = { agent };
+    if (provider !== undefined) bkit.providers = { opencode: { default: provider } };
     fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "c", bkit }));
     const base = Object.fromEntries(
       Object.entries(process.env).filter(([k]) => !CREDENTIAL_VARS.includes(k)),
@@ -1412,8 +1421,8 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     return runScript(GATE_SCRIPT, env);
   }
 
-  function runSelect(agent: string | null, env: Record<string, string>) {
-    return runScript(SELECT_SCRIPT, env, agent);
+  function runSelect(agent: string | null, env: Record<string, string>, provider?: string) {
+    return runScript(SELECT_SCRIPT, env, agent, provider);
   }
 
   function selectedJobs(outputs: Record<string, string>): string[] {
@@ -1456,6 +1465,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     ["BKIT_OPENROUTER_API_KEY"],
     ["BKIT_OLLAMA_API_KEY"],
     ["BKIT_OPENAI_API_KEY"],
+    ["BKIT_GOOGLE_API_KEY"],
   ])("%s alone sets enabled true", (name) => {
     expect(runGate({ [name]: "k" }).outputs.enabled).toBe("true");
   });
@@ -1507,6 +1517,31 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     },
   );
 
+  it.each([
+    ["anthropic", "BKIT_ANTHROPIC_API_KEY"],
+    ["openai", "BKIT_OPENAI_API_KEY"],
+    ["google", "BKIT_GOOGLE_API_KEY"],
+  ])("recorded opencode on %s starts on %s and on no other key", (provider, key) => {
+    const { outputs } = runSelect("opencode", { [key]: "k" }, provider);
+    expect(selectedJobs(outputs)).toEqual(["opencode"]);
+
+    const others = Object.fromEntries(
+      CREDENTIAL_VARS.filter((name) => name !== key).map((name) => [name, "k"]),
+    );
+    const wrong = runSelect("opencode", others, provider);
+    expect(selectedJobs(wrong.outputs)).toEqual([]);
+    expect(wrong.stdout).toContain(`missing ${key}`);
+  });
+
+  it("recorded opencode on openrouter does not start on another vendor's key", () => {
+    const { outputs } = runSelect(
+      "opencode",
+      { BKIT_ANTHROPIC_API_KEY: "k", BKIT_OPENAI_API_KEY: "k", BKIT_GOOGLE_API_KEY: "k" },
+      "openrouter",
+    );
+    expect(selectedJobs(outputs)).toEqual([]);
+  });
+
   it("recorded codex selects only codex while BKIT_ANTHROPIC_API_KEY is also set", () => {
     const { outputs } = runSelect("codex", {
       BKIT_ANTHROPIC_API_KEY: "k",
@@ -1532,5 +1567,830 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
       BKIT_OPENCODE_API_KEY: "k",
     });
     expect(selectedJobs(outputs)).toEqual([]);
+  });
+});
+
+describe.skipIf(!hasTools)("bkit-cloud.yml waiting-question gate and build resume", () => {
+  const ISSUE = "1211";
+  const PR_NUMBER = "4821";
+  const FID = "1211-waiting-build";
+  const BRANCH = `feat/${FID}`;
+  const MONTH = "202612";
+  const REL = `docs/plans/${MONTH}/logs/${FID}`;
+  const DECISION_REL = `${REL}/build-decision-1-1.md`;
+  const HANDOVER_REL = `${REL}/build-handover.md`;
+  const WAIT_QUESTION = "Continue build after verify limit?";
+
+  let tmpRoot: string;
+  let fixture: Fixture;
+
+  interface PauseSeed {
+    baseMs?: number;
+    released?: boolean;
+    extraRows?: object[];
+    extraFiles?: Record<string, string>;
+  }
+
+  function isoAt(baseMs: number, offsetSeconds: number): string {
+    return new Date(baseMs + offsetSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
+  function writeText(root: string, rel: string, content: string): void {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  }
+
+  function decisionText(): string {
+    return [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Pause step: 7",
+      "Group: 1",
+      "Verify attempt: 2",
+      "",
+    ].join("\n");
+  }
+
+  function handoverText(): string {
+    return [
+      "# Handover",
+      "",
+      `**Q1 — Verify:** ${WAIT_QUESTION}`,
+      "A) Stop — wait here",
+      "B) Try again — run another round",
+      "",
+      `Stopped by the recommendation; run stays IN_PROGRESS. /bkit-build #${ISSUE} resumes at Step 7.`,
+      "",
+    ].join("\n");
+  }
+
+  function runBkitCli(
+    cwd: string,
+    args: string[],
+    extraEnv: Record<string, string> = {},
+  ): { status: number | null; stdout: string; stderr: string } {
+    const res = spawnSync(path.join(fixture.workspaceDir, "node_modules/.bin/bkit"), args, {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${fixture.stubBinDir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "owner/repo",
+        GH_TOKEN: "dummy",
+        STUB_ISSUE_LABELS: "bkit:auto\nbkit:question",
+        ...extraEnv,
+      },
+    });
+    return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+  }
+
+  function setupWaitingBuild(seed: PauseSeed = {}): {
+    prHeadDir: string;
+    worktreeDir: string;
+    headSha: string;
+  } {
+    const baseMs = seed.baseMs ?? Date.parse("2026-07-01T00:00:00Z");
+    const released = seed.released ?? true;
+
+    // Seed dev with tracker/cloud config, feature row, and a STALE owner answer.
+    writeText(
+      fixture.workspaceDir,
+      "package.json",
+      JSON.stringify({
+        name: "c",
+        bkit: { tracker: { default: "github" }, cloud: { agent: "claude" } },
+      }),
+    );
+    writeText(
+      fixture.workspaceDir,
+      ".bkit/issues.jsonl",
+      JSON.stringify({ schema: 2, kind: "feature", key: FID }) + "\n",
+    );
+    const devHead = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: fixture.workspaceDir,
+      encoding: "utf8",
+    }).stdout.trim();
+    const staleBase = Date.parse("2026-06-01T00:00:00Z");
+    writeText(fixture.workspaceDir, DECISION_REL, decisionText());
+    writeText(fixture.workspaceDir, HANDOVER_REL, handoverText());
+    writeText(
+      fixture.workspaceDir,
+      `${REL}/status.jsonl`,
+      [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: isoAt(staleBase, 0),
+          decisionLayout: "rows",
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: isoAt(staleBase, 1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: devHead,
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: isoAt(staleBase, 2),
+          file: DECISION_REL,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Stop"],
+            recommended: "Stop",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        { type: "owner-pause", workflow: "build", at: isoAt(staleBase, 3), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: isoAt(staleBase, 3),
+          handover: HANDOVER_REL,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(staleBase, 4),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    git(fixture.workspaceDir, "add", "-A");
+    git(fixture.workspaceDir, "commit", "-qm", "seed stale dev answer");
+    git(fixture.workspaceDir, "push", "-q", "origin", "dev");
+
+    // Independent pr-head checkout on feat/{FID} (mirrors actions/checkout path: pr-head).
+    const prHeadDir = path.join(fixture.workspaceDir, "pr-head");
+    git(fixture.workspaceDir, "clone", "-q", "-b", "dev", fixture.originDir, prHeadDir);
+    git(prHeadDir, "config", "user.email", "t@t.co");
+    git(prHeadDir, "config", "user.name", "t");
+    git(prHeadDir, "checkout", "-q", "-b", BRANCH);
+    const featParentSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: prHeadDir,
+      encoding: "utf8",
+    }).stdout.trim();
+
+    const rows: object[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(baseMs, 0), decisionLayout: "rows" },
+      {
+        type: "step-done",
+        workflow: "build",
+        at: isoAt(baseMs, 1),
+        step: "build-start-workflow",
+        status: "DONE",
+        artifacts: [],
+        parentSha: featParentSha,
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        at: isoAt(baseMs, 2),
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 1,
+        artifacts: [],
+        parentSha: featParentSha,
+      },
+    ];
+    if (released) {
+      writeText(prHeadDir, DECISION_REL, decisionText());
+      writeText(prHeadDir, HANDOVER_REL, handoverText());
+      rows.push(
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: isoAt(baseMs, 3),
+          file: DECISION_REL,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Stop"],
+            recommended: "Stop",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        { type: "owner-pause", workflow: "build", at: isoAt(baseMs, 4), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: isoAt(baseMs, 4),
+          handover: HANDOVER_REL,
+        },
+      );
+    } else {
+      fs.rmSync(path.join(prHeadDir, DECISION_REL), { force: true });
+      fs.rmSync(path.join(prHeadDir, HANDOVER_REL), { force: true });
+    }
+    if (seed.extraRows) rows.push(...seed.extraRows);
+    writeText(
+      prHeadDir,
+      `${REL}/status.jsonl`,
+      rows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    );
+    if (seed.extraFiles) {
+      for (const [rel, content] of Object.entries(seed.extraFiles)) {
+        writeText(prHeadDir, rel, content);
+      }
+    }
+    git(prHeadDir, "add", "-A");
+    git(prHeadDir, "commit", "-qm", `chore(${FID}): pause state bkit [auto route]`);
+    git(prHeadDir, "push", "-u", "-q", "origin", BRANCH);
+    const headSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: prHeadDir,
+      encoding: "utf8",
+    }).stdout.trim();
+
+    // Matching feature worktree off the dev workspace (as the runner's worktree model holds).
+    git(fixture.workspaceDir, "fetch", "-q", "origin", BRANCH);
+    const worktreeDir = path.join(fixture.workspaceDir, ".worktrees", FID);
+    git(
+      fixture.workspaceDir,
+      "worktree",
+      "add",
+      "-q",
+      "-B",
+      BRANCH,
+      worktreeDir,
+      `origin/${BRANCH}`,
+    );
+
+    return { prHeadDir, worktreeDir, headSha };
+  }
+
+  function runWaitingCtx(conclusion: "success" | "failure", headSha: string): RunResult {
+    return runCtxStep(fixture, {
+      EVENT: "workflow_run",
+      CONCLUSION: conclusion,
+      BRANCH,
+      COMMIT_MSG: `chore(${FID}): pause state bkit [auto route]`,
+      HEAD_SHA: headSha,
+      HEAD_DIR: "pr-head",
+      STUB_PR_NUMBER: PR_NUMBER,
+      STUB_PR_BODY: `<!-- bkit:issue=#${ISSUE} bkit:fid=${FID} -->`,
+      STUB_ISSUE_LABELS: "bkit:auto\nbkit:question",
+      SEL_AGENT: "claude",
+      SEL_DISPATCHED: "claude",
+    });
+  }
+
+  function verdictMatches(summary: string, verdict: string): boolean {
+    const pattern = new RegExp(`^\\|.*\\|\\s*${verdict}\\s*\\|`, "m");
+    return pattern.test(summary);
+  }
+
+  function pushActiveBuildStep(prHeadDir: string): string {
+    const statusPath = path.join(prHeadDir, `${REL}/status.jsonl`);
+    const nowIso = isoAt(Date.now() - 10_000, 0);
+    const parentSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: prHeadDir,
+      encoding: "utf8",
+    }).stdout.trim();
+    fs.appendFileSync(
+      statusPath,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        at: nowIso,
+        step: "build-decision",
+        status: "DONE",
+        artifacts: [DECISION_REL],
+        parentSha,
+      }) + "\n",
+    );
+    git(prHeadDir, "add", "-A");
+    git(prHeadDir, "commit", "-qm", `chore(${FID}): resumed build active bkit [auto route]`);
+    git(prHeadDir, "push", "-q", "origin", BRANCH);
+    return spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: prHeadDir,
+      encoding: "utf8",
+    }).stdout.trim();
+  }
+
+  function assertAnsweredBuildResumesOnce(conclusion: "success" | "failure"): string {
+    const baseMs = Date.parse("2026-07-01T00:00:00Z");
+    const { prHeadDir, worktreeDir, headSha } = setupWaitingBuild({
+      baseMs,
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(baseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+      ],
+    });
+    const handoverBefore = fs.readFileSync(path.join(worktreeDir, HANDOVER_REL), "utf8");
+
+    const ctxResult = runWaitingCtx(conclusion, headSha);
+    expect(ctxResult.status, ctxResult.stderr).toBe(0);
+    expect(ctxResult.outputs.skip).toBe("false");
+    expect(ctxResult.outputs.phase).toBe("build");
+    expect(ctxResult.outputs.arg).toBe(ISSUE);
+    expect(ctxResult.outputs.issue).toBe(ISSUE);
+    expect(ctxResult.outputs.fid).toBe(FID);
+
+    const autoCtx = runBkitCli(fixture.workspaceDir, [
+      "runs",
+      "context",
+      `--phase=${ctxResult.outputs.phase}`,
+      `--arg=${ctxResult.outputs.arg}`,
+      "--json",
+    ]);
+    expect(autoCtx.status, autoCtx.stderr).toBe(0);
+    const parsedAuto = JSON.parse(autoCtx.stdout) as {
+      phase: string;
+      mode: string;
+      issueId: string;
+    };
+    expect(parsedAuto.phase).toBe("build");
+    expect(parsedAuto.mode).toBe("BRIEF");
+    expect(parsedAuto.issueId).toBe(ISSUE);
+
+    const startRes = runBkitCli(worktreeDir, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${FID}`,
+      `--month=${MONTH}`,
+      "--json",
+    ]);
+    expect(startRes.status, startRes.stderr).toBe(0);
+    const started = JSON.parse(startRes.stdout) as {
+      file: string;
+      resumed: boolean;
+      run: number;
+      openDecision: { file: string } | null;
+    };
+    expect(started.resumed).toBe(true);
+    expect(started.run).toBe(1);
+    expect(fs.realpathSync(started.file)).toBe(
+      fs.realpathSync(path.join(worktreeDir, `${REL}/status.jsonl`)),
+    );
+    expect(started.openDecision?.file).toBe(DECISION_REL);
+
+    const resumeRes = runBkitCli(worktreeDir, [
+      "status",
+      "resume",
+      "--workflow=build",
+      `--file=${started.file}`,
+      "--json",
+    ]);
+    expect(resumeRes.status, resumeRes.stderr).toBe(0);
+    const resumed = JSON.parse(resumeRes.stdout) as {
+      active: boolean;
+      after: string | null;
+      number: number;
+    };
+    expect(resumed.active).toBe(true);
+    expect(resumed.after).toBe("build-plan-tasks");
+    expect(resumed.number).toBeGreaterThan(1);
+
+    const answersRes = runBkitCli(worktreeDir, [
+      "decisions",
+      "answers",
+      `--file=${DECISION_REL}`,
+      "--json",
+    ]);
+    expect(answersRes.status, answersRes.stderr).toBe(0);
+    const answers = JSON.parse(answersRes.stdout) as {
+      items: Array<{ q: number; answer: string; by: string }>;
+    };
+    expect(answers.items).toHaveLength(1);
+    expect(answers.items[0]).toMatchObject({ q: 1, answer: "Try again", by: "owner" });
+
+    const rows = fs
+      .readFileSync(started.file, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { type: string; workflow: string });
+    expect(rows.filter((r) => r.type === "workflow-started")).toHaveLength(1);
+    expect(rows.filter((r) => r.workflow === "ship" || r.workflow === "debug")).toEqual([]);
+    expect(fs.readFileSync(path.join(worktreeDir, HANDOVER_REL), "utf8")).toBe(handoverBefore);
+
+    // Replay the trigger while the resumed build owns the branch: no second dispatch.
+    const activeSha = pushActiveBuildStep(prHeadDir);
+    const replay = runWaitingCtx(conclusion, activeSha);
+    expect(replay.status, replay.stderr).toBe(0);
+    expect(replay.outputs.skip).toBe("true");
+    expect(replay.outputs.phase).toBeUndefined();
+    return ctxResult.outputs.phase ?? "";
+  }
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-cloud-wait-"));
+    fixture = setupFixture(tmpRoot);
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it("both CI triggers skip an unanswered build and report waiting", () => {
+    const { prHeadDir, headSha } = setupWaitingBuild();
+    const handoverBefore = fs.readFileSync(path.join(prHeadDir, HANDOVER_REL), "utf8");
+    const statusBefore = fs.readFileSync(path.join(prHeadDir, `${REL}/status.jsonl`), "utf8");
+
+    for (const conclusion of ["success", "failure"] as const) {
+      const result = runWaitingCtx(conclusion, headSha);
+      expect(result.status, `${conclusion}: ${result.stderr}`).toBe(0);
+      expect(result.outputs.skip, conclusion).toBe("true");
+      expect(result.outputs.phase, conclusion).toBeUndefined();
+      expect(result.outputs.arg, conclusion).toBeUndefined();
+      expect(verdictMatches(result.summary, "waiting"), `${conclusion}: ${result.summary}`).toBe(
+        true,
+      );
+      expect(fs.readFileSync(path.join(prHeadDir, HANDOVER_REL), "utf8"), conclusion).toBe(
+        handoverBefore,
+      );
+      expect(fs.readFileSync(path.join(prHeadDir, `${REL}/status.jsonl`), "utf8"), conclusion).toBe(
+        statusBefore,
+      );
+    }
+  });
+
+  it("CI success routes ship to the answered build", () => {
+    expect(assertAnsweredBuildResumesOnce("success")).toBe("build");
+  });
+
+  it("CI failure routes debug to the answered build", () => {
+    expect(assertAnsweredBuildResumesOnce("failure")).toBe("build");
+  });
+
+  const refusedBaseMs = Date.parse("2026-07-01T00:00:00Z");
+  const refusedAnswers: Array<{ name: string; extraRows: object[] }> = [
+    { name: "stale answer only on dev", extraRows: [] },
+    {
+      name: "automatic Stop answer",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Stop",
+          by: "worker",
+          assumed: true,
+        },
+      ],
+    },
+    {
+      name: "answer for another decision file",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: `${REL}/build-decision-1-9.md`,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+      ],
+    },
+    {
+      name: "rerun answer",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+          why: "rerun",
+        },
+      ],
+    },
+    {
+      name: "manager answer in CI",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "manager",
+          assumed: true,
+          step: 3,
+        },
+      ],
+    },
+  ];
+
+  it.each(refusedAnswers)(
+    "neither trigger accepts a stale, unrelated or unauthorized answer: $name",
+    ({ extraRows }) => {
+      const { prHeadDir, headSha } = setupWaitingBuild({ baseMs: refusedBaseMs, extraRows });
+      const statusBefore = fs.readFileSync(path.join(prHeadDir, `${REL}/status.jsonl`), "utf8");
+
+      for (const conclusion of ["success", "failure"] as const) {
+        const result = runWaitingCtx(conclusion, headSha);
+        expect(result.status, `${conclusion}: ${result.stderr}`).toBe(0);
+        expect(result.outputs.skip, conclusion).toBe("true");
+        expect(result.outputs.phase, conclusion).toBeUndefined();
+        expect(verdictMatches(result.summary, "waiting"), `${conclusion}: ${result.summary}`).toBe(
+          true,
+        );
+        expect(
+          fs.readFileSync(path.join(prHeadDir, `${REL}/status.jsonl`), "utf8"),
+          conclusion,
+        ).toBe(statusBefore);
+      }
+    },
+  );
+
+  it("recent activity permits only a released and answered build to resume", () => {
+    // Part 1: released + answered build within the 30-minute window resumes on both triggers.
+    const recentBase = Date.now() - 60_000;
+    const released = setupWaitingBuild({
+      baseMs: recentBase,
+      released: true,
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(recentBase, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+      ],
+    });
+    for (const conclusion of ["success", "failure"] as const) {
+      const res = runWaitingCtx(conclusion, released.headSha);
+      expect(res.status, `released ${conclusion}: ${res.stderr}`).toBe(0);
+      expect(res.outputs.skip, `released ${conclusion}`).toBe("false");
+      expect(res.outputs.phase, `released ${conclusion}`).toBe("build");
+      expect(res.outputs.arg, `released ${conclusion}`).toBe(ISSUE);
+    }
+
+    // Part 2: active build still owning the branch within the same 30-minute window blocks both triggers.
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-cloud-wait-active-"));
+    fixture = setupFixture(tmpRoot);
+    const active = setupWaitingBuild({
+      baseMs: Date.now() - 30_000,
+      released: false,
+    });
+    for (const conclusion of ["success", "failure"] as const) {
+      const res = runWaitingCtx(conclusion, active.headSha);
+      expect(res.status, `active ${conclusion}: ${res.stderr}`).toBe(0);
+      expect(res.outputs.skip, `active ${conclusion}`).toBe("true");
+      expect(res.outputs.phase, `active ${conclusion}`).toBeUndefined();
+    }
+  });
+
+  it("bkit_gate fails closed with waiting when bkit:question is on the issue without a pushed pause or answer", () => {
+    const baseMs = Date.parse("2026-07-01T00:00:00Z");
+    const { headSha } = setupWaitingBuild({
+      baseMs,
+      released: false,
+      extraRows: [{ type: "workflow-done", workflow: "build", at: isoAt(baseMs, 5) }],
+    });
+
+    for (const conclusion of ["success", "failure"] as const) {
+      const result = runWaitingCtx(conclusion, headSha);
+      expect(result.status, `${conclusion}: ${result.stderr}`).toBe(0);
+      expect(result.outputs.skip, conclusion).toBe("true");
+      expect(result.outputs.phase, conclusion).toBeUndefined();
+      expect(result.outputs.arg, conclusion).toBeUndefined();
+      expect(verdictMatches(result.summary, "waiting"), `${conclusion}: ${result.summary}`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("active build with a recent decision answer but no handover still blocks dispatch within 30 minutes", () => {
+    const recentBase = Date.now() - 30_000;
+    const { headSha } = setupWaitingBuild({
+      baseMs: recentBase,
+      released: false,
+      extraFiles: { [DECISION_REL]: decisionText() },
+      extraRows: [
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: isoAt(recentBase, 3),
+          file: DECISION_REL,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Stop"],
+            recommended: "Stop",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(recentBase, 4),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+      ],
+    });
+
+    for (const conclusion of ["success", "failure"] as const) {
+      const result = runWaitingCtx(conclusion, headSha);
+      expect(result.status, `${conclusion}: ${result.stderr}`).toBe(0);
+      expect(result.outputs.skip, conclusion).toBe("true");
+      expect(result.outputs.phase, conclusion).toBeUndefined();
+    }
+  });
+
+  it("bkit_gate fails closed on bkit:question when pr-head has no pushed pause record", () => {
+    const baseMs = Date.parse("2026-07-01T00:00:00Z");
+    const { headSha } = setupWaitingBuild({
+      baseMs,
+      released: false,
+      extraRows: [{ type: "workflow-done", workflow: "build", at: isoAt(baseMs, 5) }],
+    });
+
+    for (const conclusion of ["success", "failure"] as const) {
+      const result = runWaitingCtx(conclusion, headSha);
+      expect(result.status, `${conclusion}: ${result.stderr}`).toBe(0);
+      expect(result.outputs.skip, conclusion).toBe("true");
+      expect(result.outputs.phase, conclusion).toBeUndefined();
+      expect(result.outputs.arg, conclusion).toBeUndefined();
+      expect(verdictMatches(result.summary, "waiting"), `${conclusion}: ${result.summary}`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("bkit_gate routes an answered debug wait on green CI to debug instead of ship", () => {
+    const baseMs = Date.parse("2026-07-01T00:00:00Z");
+    const debugHandoverRel = `${REL}/debug-handover.md`;
+    const { headSha } = setupWaitingBuild({
+      baseMs,
+      released: false,
+      extraFiles: {
+        [debugHandoverRel]: `# Handover\n\n**Q1 — Debug loop:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      },
+      extraRows: [
+        { type: "workflow-done", workflow: "build", at: isoAt(baseMs, 3) },
+        { type: "workflow-started", workflow: "debug", at: isoAt(baseMs, 4) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          at: isoAt(baseMs, 5),
+          step: "debug-start-workflow",
+          status: "DONE",
+          artifacts: [],
+        },
+        { type: "owner-pause", workflow: "debug", at: isoAt(baseMs, 6), reason: "loop" },
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: isoAt(baseMs, 7),
+          by: "owner",
+          answer: "Try again",
+        },
+      ],
+    });
+
+    const result = runWaitingCtx("success", headSha);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.outputs.skip).toBe("false");
+    expect(result.outputs.phase).toBe("debug");
+    expect(result.outputs.arg).toBe(PR_NUMBER);
+  });
+
+  it("answered debug wait dispatched on green CI succeeds through runs context without exit 8", () => {
+    const baseMs = Date.parse("2026-07-01T00:00:00Z");
+    const debugHandoverRel = `${REL}/debug-handover.md`;
+    const { headSha } = setupWaitingBuild({
+      baseMs,
+      released: false,
+      extraFiles: {
+        [debugHandoverRel]: `# Handover\n\n**Q1 — Debug loop:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      },
+      extraRows: [
+        { type: "workflow-done", workflow: "build", at: isoAt(baseMs, 3) },
+        { type: "workflow-started", workflow: "debug", at: isoAt(baseMs, 4) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          at: isoAt(baseMs, 5),
+          step: "debug-start-workflow",
+          status: "DONE",
+          artifacts: [],
+        },
+        { type: "owner-pause", workflow: "debug", at: isoAt(baseMs, 6), reason: "loop" },
+        {
+          type: "question-handover",
+          workflow: "debug",
+          at: isoAt(baseMs, 7),
+          handover: debugHandoverRel,
+        },
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: isoAt(baseMs, 8),
+          by: "owner",
+          answer: "Try again",
+        },
+      ],
+    });
+
+    const gateResult = runWaitingCtx("success", headSha);
+    expect(gateResult.status, gateResult.stderr).toBe(0);
+    expect(gateResult.outputs.skip).toBe("false");
+    expect(gateResult.outputs.phase).toBe("debug");
+    expect(gateResult.outputs.arg).toBe(PR_NUMBER);
+
+    const prViewJson = JSON.stringify({
+      headRefName: BRANCH,
+      headRefOid: headSha,
+      state: "OPEN",
+      url: `https://github.com/owner/repo/pull/${PR_NUMBER}`,
+      body: `<!-- bkit:issue=#${ISSUE} bkit:fid=${FID} -->`,
+    });
+    const greenRunsJson = JSON.stringify([
+      {
+        databaseId: 5001,
+        headSha,
+        status: "completed",
+        conclusion: "success",
+      },
+    ]);
+
+    const autoCtx = runBkitCli(
+      fixture.workspaceDir,
+      [
+        "runs",
+        "context",
+        `--phase=${gateResult.outputs.phase}`,
+        `--arg=${gateResult.outputs.arg}`,
+        "--json",
+      ],
+      {
+        STUB_PR_VIEW_JSON: prViewJson,
+        STUB_RUN_LIST_JSON: greenRunsJson,
+      },
+    );
+    expect(autoCtx.status, autoCtx.stderr).toBe(0);
+    const parsedAuto = JSON.parse(autoCtx.stdout) as {
+      phase: string;
+      mode: string;
+      prNumber: string;
+      branch: string;
+      headSha: string;
+      fid: string;
+      issueId: string;
+      ref: string;
+    };
+    expect(parsedAuto).toMatchObject({
+      phase: "debug",
+      mode: "CI",
+      prNumber: PR_NUMBER,
+      branch: BRANCH,
+      headSha,
+      fid: FID,
+      issueId: ISSUE,
+      ref: `#${ISSUE}`,
+    });
   });
 });

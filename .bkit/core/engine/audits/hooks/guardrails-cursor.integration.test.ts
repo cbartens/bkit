@@ -472,6 +472,33 @@ describe("cursor guardrails.cjs — deny, ask and secret rules read parsed words
     }
   });
 
+  it("BKIT_PUSH_FAST=1 is refused once on every host, and text that names it is not", () => {
+    for (const command of [
+      "BKIT_PUSH_FAST=1 git push origin dev",
+      "env BKIT_PUSH_FAST=1 git push origin dev",
+      "export BKIT_PUSH_FAST=1",
+      "BKIT_PUSH_FAST=1 bkit branches land",
+    ]) {
+      expect({
+        command,
+        cursor: run({ command }).permission,
+        antigravity: antigravityDecision(command),
+        codex: codexDecision(command),
+      }).toEqual({ command, cursor: "deny", antigravity: "deny", codex: "deny" });
+    }
+    for (const command of [
+      "BKIT_PUSH_FAST=0 bkit status",
+      'echo "BKIT_PUSH_FAST=1 git push"',
+      "grep -rn BKIT_PUSH_FAST=1 docs",
+    ]) {
+      expect({
+        command,
+        cursor: run({ command }).permission,
+        codex: codexDecision(command),
+      }).toEqual({ command, cursor: "allow", codex: "allow" });
+    }
+  });
+
   it("cat of an env file asks and a grep for the word env in docs does not", () => {
     expect(run({ command: "cat .env" }).permission).toBe("deny");
     expect(run({ command: "timeout 5 cat .bkit/.env" }).permission).toBe("deny");
@@ -629,6 +656,37 @@ describe("cursor guardrails.cjs — read", () => {
     expect(run({ tool_name: "Read", tool_input: { path: ".env.example" } }).permission).toBe(
       "allow",
     );
+  });
+});
+
+describe("cursor guardrails.cjs — subagent holds", () => {
+  it("a subagent's first cat .env is held after the parent's hold", () => {
+    // Field shapes from the live Cursor probe (providers.md § Subagent payload probes):
+    // a Task subagent's shell calls carry their own conversation_id and session_id,
+    // plus parent_agent_id = the parent's id; the parent's calls carry no parent_agent_id.
+    const parentId = `parent-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const subId = `sub-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const parent = {
+      command: "cat .env",
+      cwd: GENERATED,
+      conversation_id: parentId,
+      session_id: parentId,
+      generation_id: parentId,
+    };
+    const sub = {
+      command: "cat .env",
+      cwd: GENERATED,
+      conversation_id: subId,
+      session_id: subId,
+      generation_id: parentId,
+      parent_agent_id: parentId,
+    };
+    const parentFirst = run(parent);
+    expect(parentFirst.permission).not.toBe("allow");
+    const subFirst = run(sub);
+    expect(subFirst.permission).toBe(parentFirst.permission);
+    expect(run(sub).permission).toBe("allow");
+    expect(run(parent).permission).toBe("allow");
   });
 });
 

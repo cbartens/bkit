@@ -29,7 +29,8 @@ import { clampLogPath, readRecords } from "../../ledgers/clamp-log.js";
 import { appendFrictionRow, frictionRow, journalEnabled } from "../../ledgers/journal.js";
 import { resolveRepoSlug } from "../../ledgers/telemetry.js";
 import { scriptCommand } from "../../shared/package-manager.js";
-import { getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
+import { getBkitDocsRoot, getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
+import { configuredModel, readRaisedSubagents } from "../../render/models.js";
 import { readTextFile } from "../../shared/json.js";
 import {
   CommandError,
@@ -53,7 +54,13 @@ import {
   prepareCompactionAdvice,
   type PendingCompactionAdvice,
 } from "./compaction-advice.js";
-import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
+import {
+  decisionHeader,
+  openTakeoverGroups,
+  readRunPlan,
+  skipProblem,
+  sourceChangedSinceVerify,
+} from "./open-decision.js";
 import {
   activeRunRows,
   assignFindingIds,
@@ -108,7 +115,8 @@ import {
   postForVerb,
   type TrackerOutcome,
 } from "./tracker.js";
-import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { challengeGroupRound, codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { keepPinnedInstalls } from "./skills.js";
 import {
   PLAN_TASKS_STEP,
   isGitObjectSha,
@@ -124,12 +132,113 @@ import {
 } from "./tests.js";
 import {
   addTakeoverTasks,
+  containedPlanInput,
   PlanTickTasksError,
   preparePlanTick,
   type PlanTickPreparation,
   type TakeoverEntry,
 } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
+import {
+  candidateCompletionProblem,
+  candidateFullCompletionProblem,
+  candidateUnresolvedGapProblems,
+  clearCandidateFullReview,
+  pendingCandidateFullReviews,
+  readCandidateCoverage,
+  resolveContainedCandidatePath,
+  selectCandidateReview,
+  type CandidateReviewInput,
+} from "./context.js";
+
+/** Validate disabled observations without producing production evidence or task ticks. */
+export function validateCandidateCoverage(input: CandidateReviewInput & { report: string }) {
+  const reasons: string[] = [];
+  const reportFile = resolveContainedCandidatePath(input.cwd, input.report);
+  const read = reportFile !== null ? readTextFile(reportFile) : { ok: false as const };
+  const coverage = read.ok ? readCandidateCoverage(read.text) : null;
+  const selected = selectCandidateReview(input, undefined, { writeArtifact: false });
+  if (reportFile === null) reasons.push("uncontained or forbidden candidate report path");
+  if (coverage === null) reasons.push("missing or invalid review coverage");
+  if (selected.scope !== "candidate") reasons.push(...selected.reasons);
+  if (coverage !== null) {
+    const destFile = resolveContainedCandidatePath(input.cwd, input.destinationReport);
+    if (
+      coverage.run !== input.run ||
+      coverage.attempt !== input.attempt ||
+      coverage.invocation !== input.invocation ||
+      coverage.plan !== input.plan ||
+      coverage.planRevision !== input.planRevision ||
+      coverage.reviewedRevision !== input.reviewedRevision ||
+      coverage.currentRevision !== input.currentRevision ||
+      coverage.partial ||
+      coverage.scope !== "candidate" ||
+      !coverage.observational ||
+      reportFile === null ||
+      destFile === null ||
+      reportFile !== destFile
+    ) {
+      reasons.push("coverage identity or revision does not match the candidate invocation");
+    }
+    const union = [...coverage.fresh, ...coverage.retained];
+    const expected = [...selected.fresh, ...selected.retained];
+    if (new Set(union.map((item) => item.task)).size !== union.length)
+      reasons.push("duplicate or conflicting task coverage");
+    if (
+      union.length !== expected.length ||
+      expected.some((item) => !union.some((row) => row.task === item.task))
+    )
+      reasons.push("missing or unexpected task coverage");
+    for (const item of coverage.fresh) {
+      if (
+        !selected.fresh.some((row) => row.task === item.task) ||
+        item.revision !== input.currentRevision ||
+        item.source !== input.report
+      )
+        reasons.push(`fresh coverage revision or source conflicts for task ${item.task}`);
+    }
+    for (const item of coverage.retained) {
+      if (
+        !selected.retained.some(
+          (row) =>
+            row.task === item.task &&
+            row.revision === item.revision &&
+            row.source === item.source &&
+            row.reason === item.reason,
+        ) ||
+        !item.reason?.trim()
+      )
+        reasons.push(
+          `retained coverage revision, source or applicability missing for task ${item.task}`,
+        );
+    }
+    for (const gap of coverage.unresolved) {
+      if (!gap.gap.trim() || !union.some((item) => item.task === gap.task))
+        reasons.push(`unresolved coverage gap missing or unsupported for task ${gap.task}`);
+    }
+    if (!read.ok) {
+      reasons.push("candidate report is unreadable");
+    } else {
+      reasons.push(...candidateUnresolvedGapProblems(read.text, coverage.unresolved));
+    }
+    for (const gap of selected.unresolved) {
+      if (
+        !coverage.fresh.some((item) => item.task === gap.task) &&
+        !coverage.unresolved.some((item) => item.task === gap.task && item.gap === gap.gap)
+      )
+        reasons.push(`earlier unresolved gap missing for task ${gap.task}`);
+    }
+  }
+  return {
+    valid: reasons.length === 0,
+    observational: true,
+    productionEligible: false,
+    fresh: coverage?.fresh ?? [],
+    retained: coverage?.retained ?? [],
+    unresolved: coverage?.unresolved ?? selected.unresolved,
+    reasons: [...new Set(reasons)],
+  };
+}
 
 /** The baseline file blob an agent can inspect while restoring one locked test. */
 function recordedTestBaseline(test: TouchedDetail): string {
@@ -169,6 +278,8 @@ function recordTestLockFriction(top: string, step: string, named: string): void 
 
 /** The output buffer of the `bkit:generate` call at a code step's finish: 64 MiB. */
 const GENERATE_MAX_BUFFER = 1 << 26;
+/** The longest a `bkit:generate` or `bkit:graph:refresh` call may run at a finish: 30 minutes. */
+const GENERATE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
  * What went wrong with a `bkit:generate` run, as the text after "pnpm bkit:generate", or null
@@ -184,6 +295,7 @@ export function generateFailure(res: {
     const code = (res.error as NodeJS.ErrnoException).code;
     if (code === "ENOBUFS")
       return `wrote output past the ${GENERATE_MAX_BUFFER / (1 << 20)} MiB buffer limit, which was cut off`;
+    if (code === "ETIMEDOUT") return `timed out (${res.error.message})`;
     return `failed: ${res.error.message}`;
   }
   if (res.signal !== undefined && res.signal !== null) return `was killed by ${res.signal}`;
@@ -194,7 +306,7 @@ export function generateFailure(res: {
 
 /**
  * An `agent-rework` friction row for a failed `bkit:generate` at a code step's finish: the
- * step still lands, so `bkit stats` counts it. Best effort.
+ * finish is refused, so `bkit stats` counts it. Best effort.
  */
 function recordGenerateFriction(top: string, step: string, status: string): void {
   if (!journalEnabled()) return;
@@ -212,7 +324,7 @@ function recordGenerateFriction(top: string, step: string, status: string): void
   row["severity"] = "LOW";
   row["summary"] = "bkit:generate failed at a code step's finish";
   row["description"] =
-    `\`bkit steps finish\` ran the repo's \`bkit:generate\` for ${step} and it ${status}; the step landed and the generated output may be stale.`;
+    `\`bkit steps finish\` ran the repo's \`bkit:generate\` for ${step} and it ${status}; finish refused the step and committed nothing.`;
   appendFrictionRow(top, row);
 }
 
@@ -641,6 +753,7 @@ export const ROW_FIELDS: Record<string, readonly RowField[]> = {
   "build/build-run-tests": ["attempt", "scope"],
   "build/build-failure-diagnose": ["attempt"],
   "build/build-failure-remediate": ["attempt"],
+  "build/build-test-proof": ["attempt"],
   "build/build-summary": ["attempt"],
   "debug/debug-run-tests": ["attempt", "scope"],
   "debug/context-fetch": ["attempt"],
@@ -677,6 +790,21 @@ const CORE_ROW_KEYS = new Set([
   "attempt",
   "group",
   "failures",
+  "trend",
+  "tier",
+  "model",
+  "effort",
+]);
+
+const VALID_STEP_TIERS = new Set(["normal", "raised"] as const);
+const VALID_STEP_TRENDS = new Set(["closing", "stuck", "worse", "unknown"] as const);
+const VALID_STEP_HOSTS = new Set([
+  "claude-code",
+  "codex",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "unknown",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -730,9 +858,18 @@ function stepProgress(cwd: string, r: StepRow, number?: number): string | undefi
   let groups: number[] = [];
   if (r.workflow === "build" && canonical !== null) {
     const [file] = planFiles(canonical[1]!, canonical[2]!, canonical[3]!);
+    let safeFile: string | undefined;
     if (file !== undefined) {
-      const text = readTextFile(file);
-      if (!text.ok) throw new CommandError(EXIT.USAGE, `progress plan ${file} is unreadable`);
+      try {
+        safeFile = containedPlanInput(cwd, file);
+      } catch (error) {
+        if (!(error instanceof CommandError)) throw error;
+        safeFile = undefined;
+      }
+    }
+    if (safeFile !== undefined) {
+      const text = readTextFile(safeFile);
+      if (!text.ok) throw new CommandError(EXIT.USAGE, `progress plan ${safeFile} is unreadable`);
       const plan = parsePlanBlocks(text.text);
       if (plan.errors.length > 0 || plan.fenceOpen !== undefined)
         throw new CommandError(
@@ -781,6 +918,10 @@ export interface StepRow {
   failures?: number;
   attempt?: number;
   group?: number;
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  tier?: "normal" | "raised";
+  model?: string | null;
+  effort?: string | null;
   artifacts: string[];
   extras?: Record<string, unknown>;
   /** Default: HEAD now, before this step's commit. */
@@ -894,6 +1035,10 @@ export function writeStepRow(
     ...(r.attempt === undefined ? {} : { attempt: r.attempt }),
     ...(r.group === undefined ? {} : { group: r.group }),
     ...(r.failures === undefined ? {} : { failures: r.failures }),
+    ...(r.trend === undefined ? {} : { trend: r.trend }),
+    ...(r.tier === undefined ? {} : { tier: r.tier }),
+    ...(r.model === undefined ? {} : { model: r.model }),
+    ...(r.effort === undefined ? {} : { effort: r.effort }),
     ...(r.extras ?? {}),
     ...(r.commit === "none" ? { uncommitted: true } : {}),
   };
@@ -1063,11 +1208,12 @@ function gateChecks(cwd: string, o: GateOptions): Check[] {
     throw new CommandError(EXIT.USAGE, "--issue needs --fid");
   }
 
+  const allowPendingPlaceholders = o.step === "build-test-proof";
   for (const [i, a] of [...o.artifacts, ...(o.derivedArtifacts ?? [])].entries()) {
     if (isUrl(a)) continue;
     const problem = artifactProblem(cwd, a);
     add(`artifact ${a}`, problem, "present and non-empty");
-    if (problem || i >= o.artifacts.length) continue;
+    if (problem || i >= o.artifacts.length || allowPendingPlaceholders) continue;
     const left = placeholderLines(path.resolve(cwd, a));
     add(
       `placeholders ${a}`,
@@ -1189,7 +1335,8 @@ const DOCS_ONLY =
 
 /**
  * Staged paths the tests step's commit may not carry: a modified or deleted file that is
- * not a TEST FIRST file of the group's open tasks, one of `allowed` (the step's artifacts
+ * not a TEST FIRST file of the group's open tasks, a `tests/fixtures/` file on a CREATE or
+ * UPDATE line of those tasks, one of `allowed` (the step's artifacts
  * and the run's logs folder, as given) or a docs ledger; or an added file a CREATE line of
  * the plan names. Stages everything first, as the commit would.
  */
@@ -1206,9 +1353,15 @@ function sourceTouched(
   for (const s of readTestFirst(planText, o.group))
     if (s.kind === "test" && !done.has(s.task)) for (const t of s.tests) tests.add(t.test);
   const created = new Set(parsed.tasks.flatMap((t) => t.create.map((c) => c.file)));
+  const fixtures = new Set(
+    parsed.tasks
+      .filter((t) => t.group === o.group && !t.done)
+      .flatMap((t) => [...t.create, ...t.update].map((r) => path.posix.normalize(r.file)))
+      .filter((f) => f.startsWith("tests/fixtures/")),
+  );
   const allowed = o.allowed.map(rel);
   const under = (p: string) => allowed.some((a) => p === a || p.startsWith(`${a}/`));
-  const own = (p: string) => tests.has(p) || under(p) || DOCS_ONLY.test(p);
+  const own = (p: string) => tests.has(p) || fixtures.has(p) || under(p) || DOCS_ONLY.test(p);
   addAllButCopied(cwd);
   const out = runGit(cwd, ["diff", "--cached", "--name-status", "-z"]).stdout.split("\0");
   const source: string[] = [];
@@ -1221,7 +1374,7 @@ function sourceTouched(
     const changed = status.startsWith("A") || status.startsWith("C") ? [] : [a];
     const added = status.startsWith("A") ? [a] : two ? [b] : [];
     for (const p of changed) if (!own(p)) source.push(p);
-    for (const p of added) if (created.has(p) && !tests.has(p)) source.push(p);
+    for (const p of added) if (created.has(p) && !tests.has(p) && !fixtures.has(p)) source.push(p);
   }
   return [...new Set(source)].sort();
 }
@@ -1299,6 +1452,53 @@ function readPackage(top: string, side: "head" | "work"): unknown {
 function rawWorkflows(top: string, side: "head" | "work"): unknown {
   const pkg = readPackage(top, side);
   return isRecord(pkg) && isRecord(pkg.bkit) ? pkg.bkit.workflows : undefined;
+}
+
+/** The two files a graph refresh may write. */
+const GRAPH_OUTPUTS: ReadonlySet<string> = new Set(["docs/capabilities.md", "DETAILS.md"]);
+/** A changed file that feeds the capability graph: source code, not documents or ledgers. */
+const GRAPH_INPUT = /\.(?:[cm]?[jt]sx?|py|sh|go|rs|java|rb|php|cs|kt|swift|c|h|cpp)$/;
+
+/** True when an executable `name` is on PATH. */
+function onPath(name: string): boolean {
+  for (const dir of (process.env["PATH"] ?? "").split(path.delimiter)) {
+    if (dir === "") continue;
+    try {
+      const file = path.join(dir, name);
+      fs.accessSync(file, fs.constants.X_OK);
+      if (fs.statSync(file).isFile()) return true;
+    } catch {
+      // not in this directory
+    }
+  }
+  return false;
+}
+
+/** Every path that differs from HEAD or is untracked (ignored files excluded), with a hash of its bytes on disk. */
+function treeSnapshot(top: string): Map<string, string> {
+  const changed = runGit(top, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]).stdout;
+  const untracked = runGit(top, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout;
+  const out = new Map<string, string>();
+  for (const rel of [...changed.split("\0"), ...untracked.split("\0")]) {
+    if (rel === "") continue;
+    const abs = path.join(top, rel);
+    const hash =
+      fs.existsSync(abs) && fs.statSync(abs).isFile()
+        ? runGit(top, ["hash-object", "--", rel]).stdout.trim()
+        : "absent";
+    out.set(rel, hash);
+  }
+  return out;
+}
+
+/** Why a package.json cannot be used after generation; null when it is a valid JSON object (or was absent before and remains absent). */
+function packageParseProblem(file: string, existedBefore: boolean): string | null {
+  if (!fs.existsSync(file)) return existedBefore ? "deleted" : null;
+  const read = readTextFile(file);
+  if (!read.ok) return "unreadable";
+  const parsed = parseJson(read.text);
+  if (!parsed.ok) return "not valid JSON";
+  return isRecord(parsed.value) ? null : "not a JSON object";
 }
 
 /** The `bkit.workflows` object of HEAD's or the working tree's package.json; `{}` when unreadable. */
@@ -1521,13 +1721,123 @@ function requirePlanFile(opts: { planArg: string; planPath: string }): void {
   }
 }
 
+type GraphOutputSnapshot = Array<{ abs: string; bytes: Buffer | null }>;
+
+function snapshotGraphOutputs(top: string): GraphOutputSnapshot {
+  return [...GRAPH_OUTPUTS].map((rel) => {
+    const abs = path.join(top, rel);
+    return { abs, bytes: fs.existsSync(abs) ? fs.readFileSync(abs) : null };
+  });
+}
+
+function restoreGraphOutputs(snapshot: GraphOutputSnapshot): void {
+  for (const { abs, bytes } of snapshot) {
+    if (bytes === null) {
+      fs.rmSync(abs, { force: true });
+    } else {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, bytes);
+    }
+  }
+}
+
+/**
+ * A tests step whose edits change graph inputs refreshes the capability graph before its commit:
+ * the consumer's declared `bkit:graph:refresh --worktree`, only with Graphify installed. The
+ * refresh may change `docs/capabilities.md` and `DETAILS.md` only. Restores `GRAPH_OUTPUTS` on
+ * failure or stray output, and returns the snapshot so the caller restores them if commit fails.
+ */
+function refreshGraph(
+  ctx: RunContext,
+  top: string,
+  step: string,
+): { refused: number; snapshot: null } | { refused: null; snapshot: GraphOutputSnapshot | null } {
+  if (resolveGate(top, ["bkit:graph:refresh"]) === null) return { refused: null, snapshot: null };
+  const before = treeSnapshot(top);
+  if (![...before.keys()].some((rel) => GRAPH_INPUT.test(rel)))
+    return { refused: null, snapshot: null };
+  if (!onPath("graphify")) {
+    ctx.log("graph refresh skipped: graphify is not installed");
+    return { refused: null, snapshot: null };
+  }
+  const graphBefore = snapshotGraphOutputs(top);
+  const argv = [...scriptCommand("bkit:graph:refresh"), "--worktree"];
+  const res = spawnSync(argv[0]!, argv.slice(1), {
+    cwd: top,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: GENERATE_MAX_BUFFER,
+    timeout: GENERATE_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
+  const failure = generateFailure(res);
+  if (failure !== null) {
+    restoreGraphOutputs(graphBefore);
+    ctx.log(`${argv.join(" ")} ${failure}: graph refresh failed for ${step} (nothing written)`);
+    const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+    const tail = out === "" ? [] : out.split("\n").slice(-20);
+    for (const line of tail) ctx.log(`  ${line}`);
+    ctx.emit({ pass: false, graphRefresh: "failed", failure, output: tail });
+    return { refused: EXIT.NO, snapshot: null };
+  }
+  const after = treeSnapshot(top);
+  const stray = [...after.keys()]
+    .filter((rel) => before.get(rel) !== after.get(rel) && !GRAPH_OUTPUTS.has(rel))
+    .sort();
+  for (const rel of before.keys()) if (!after.has(rel) && !GRAPH_OUTPUTS.has(rel)) stray.push(rel);
+  if (stray.length > 0) {
+    restoreGraphOutputs(graphBefore);
+    ctx.log(
+      `graph refresh changed ${stray.join(", ")}: it may change only ${[...GRAPH_OUTPUTS].join(" and ")}; put the rest back, then finish again (nothing written)`,
+    );
+    ctx.emit({ pass: false, graphRefresh: "stray", changed: stray });
+    return { refused: EXIT.NO, snapshot: null };
+  }
+  return { refused: null, snapshot: graphBefore };
+}
+
 async function finish(ctx: RunContext): Promise<number> {
+  let graphSnapshot: GraphOutputSnapshot | null = null;
+  let graphCommitted = false;
+  try {
+    return await finishBody(
+      ctx,
+      (snapshot) => {
+        graphSnapshot = snapshot;
+      },
+      () => {
+        graphCommitted = true;
+      },
+    );
+  } finally {
+    if (graphSnapshot !== null && !graphCommitted) restoreGraphOutputs(graphSnapshot);
+  }
+}
+
+async function finishBody(
+  ctx: RunContext,
+  onGraphSnapshot: (snapshot: GraphOutputSnapshot) => void,
+  onGraphCommitted: () => void,
+): Promise<number> {
   const f = ctx.flags;
   const file = statusFile(ctx);
   const workflow = String(f.workflow);
   const step = String(f.step);
   const group = positiveInt(f.group, "group");
   const agents = list(f.agent);
+
+  if (
+    workflow === "build" &&
+    (CODE_STEPS.has(step) ||
+      ["build-plan-verify", "build-plan-verify-holistic", "build-plan-tests"].includes(step))
+  ) {
+    const planArg = str(f.plan);
+    if (planArg !== undefined) containedPlanInput(ctx.cwd, planArg);
+    if (["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+      const greenArg = str(f.green);
+      if (greenArg !== undefined) containedPlanInput(ctx.cwd, greenArg);
+    }
+  }
 
   // Attempt: given, next from the log, or another step's counter.
   if ([f.attempt, f.attemptOf].filter((v) => v !== undefined).length > 1)
@@ -1542,6 +1852,10 @@ async function finish(ctx: RunContext): Promise<number> {
     derived = true;
   } else {
     attempt = nonNegativeInt(f.attempt, "attempt");
+  }
+  if (workflow === "build" && ["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+    const green = str(f.green);
+    if (green !== undefined) containedPlanInput(ctx.cwd, fill(green, attempt));
   }
   const extras: Record<string, unknown> = fieldExtras(list(f.field));
   for (const spec of list(f.countField)) {
@@ -1603,12 +1917,143 @@ async function finish(ctx: RunContext): Promise<number> {
     ctx.log(bad.join("; "));
     return EXIT_ARTIFACT;
   }
+  if (workflow === "build" && step === "build-install-skills") {
+    for (const a of artifacts.filter((x) => !isUrl(x))) {
+      const abs = path.resolve(ctx.cwd, a);
+      const committed = git(ctx.cwd, ["show", `HEAD:./${path.relative(ctx.cwd, abs)}`]);
+      if (committed === null) continue;
+      const current = fs.readFileSync(abs, "utf-8");
+      const kept = keepPinnedInstalls(current, committed);
+      if (kept !== current) fs.writeFileSync(abs, kept);
+    }
+  }
+
+  if (
+    workflow === "build" &&
+    (step === "build-plan-verify" || step === "build-plan-verify-holistic")
+  ) {
+    for (const artifact of artifacts) {
+      if (isUrl(artifact)) continue;
+      const problem = candidateCompletionProblem(
+        fs.readFileSync(path.resolve(ctx.cwd, artifact), "utf-8"),
+      );
+      if (problem !== null) {
+        ctx.log(`${artifact}: ${problem}`);
+        return EXIT_INVALID;
+      }
+    }
+  }
+
+  const pendingRoot = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+  const pendingFull = workflow === "build" ? pendingCandidateFullReviews(pendingRoot, file) : [];
+  const takeoverAllowedSteps = new Set([
+    "build-plan-tests",
+    "build-plan-tasks",
+    "build-plan-verify",
+    "build-group-gate",
+    "build-plan-gaps-remediate",
+  ]);
+  const takeoverGroups =
+    pendingFull.length > 0 && takeoverAllowedSteps.has(step)
+      ? (() => {
+          const runPlan = readRunPlan(file);
+          return runPlan !== null ? openTakeoverGroups(runPlan.text, file) : new Set<number>();
+        })()
+      : new Set<number>();
+  const satisfiedPendingFull: typeof pendingFull = [];
+  for (const pending of pendingFull) {
+    const problems = artifacts
+      .filter((artifact) => !isUrl(artifact))
+      .map((artifact) =>
+        candidateFullCompletionProblem(
+          pendingRoot,
+          pending,
+          path.resolve(ctx.cwd, artifact),
+          step,
+          group,
+          attempt,
+        ),
+      );
+    if (problems.includes(null)) {
+      satisfiedPendingFull.push(pending);
+      continue;
+    }
+    const takeoverStepAllowed =
+      group !== undefined &&
+      takeoverGroups.has(group) &&
+      (pending.mode === "holistic" || pending.group !== group);
+    if (step === "build-decision" || takeoverStepAllowed) continue;
+    ctx.log(problems[0] ?? "pending full review requires a completed matching full report");
+    return EXIT_INVALID;
+  }
 
   // Verdict: the agents' headers (worst wins, Failures summed), or given.
   if (agents.length > 0 && (f.verdict !== undefined || f.failures !== undefined))
     throw new CommandError(EXIT.USAGE, "--agent reads the verdict; drop --verdict / --failures");
   if (agents.length > artifacts.filter((a) => !isUrl(a)).length)
     throw new CommandError(EXIT.USAGE, "each --agent reads the --artifact in the same position");
+  const rawTier = f.tier !== undefined ? String(f.tier) : undefined;
+  if (rawTier !== undefined && !VALID_STEP_TIERS.has(rawTier as "normal" | "raised")) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--tier must be normal or raised (got ${JSON.stringify(rawTier)})`,
+    );
+  }
+  const tierFlag = rawTier as "normal" | "raised" | undefined;
+
+  const rawTrend = f.trend !== undefined ? String(f.trend) : undefined;
+  if (
+    rawTrend !== undefined &&
+    !VALID_STEP_TRENDS.has(rawTrend as "closing" | "stuck" | "worse" | "unknown")
+  ) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--trend must be closing, stuck, worse, or unknown (got ${JSON.stringify(rawTrend)})`,
+    );
+  }
+  const trendFlag = rawTrend as "closing" | "stuck" | "worse" | "unknown" | undefined;
+
+  const rawHost = f.host !== undefined ? String(f.host) : undefined;
+  if (rawHost !== undefined && !VALID_STEP_HOSTS.has(rawHost)) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--host must be one of ${[...VALID_STEP_HOSTS].join(", ")} (got ${JSON.stringify(rawHost)})`,
+    );
+  }
+
+  if ((step === "build-plan-tests" || step === "build-plan-tasks") && tierFlag === "raised") {
+    throw new CommandError(
+      EXIT.USAGE,
+      `${step} runs only at normal tier; --tier=raised is not allowed`,
+    );
+  }
+
+  const resolveRaisedAgent = (base: string): string => {
+    const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+    const raised = readRaisedSubagents(promptsMd);
+    if (!raised.ok) {
+      throw new CommandError(EXIT.NO, raised.error);
+    }
+    const spec = raised.specs.find((s) => s.base === base);
+    if (!spec) {
+      throw new CommandError(
+        EXIT.NO,
+        `Missing raised subagent entry for "${base}" in ${promptsMd}`,
+      );
+    }
+    return spec.raised;
+  };
+  const reaskAgent = (base: string): string =>
+    tierFlag === "raised" ? resolveRaisedAgent(base) : base;
+
+  const fieldClash = Object.keys(extras).filter((k) => CORE_ROW_KEYS.has(k));
+  if (fieldClash.length > 0) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--field cannot set ${fieldClash.join(", ")}; use its own flag`,
+    );
+  }
+
   let verdict = str(f.verdict);
   let failures = f.failures === undefined ? undefined : nonNegativeInt(f.failures, "failures");
   let allowed =
@@ -1622,7 +2067,7 @@ async function finish(ctx: RunContext): Promise<number> {
       const missing = artifactProblem(ctx.cwd, artifacts[i]!);
       if (missing) {
         ctx.log(missing);
-        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: missing });
+        ctx.emit({ reask: { agent: reaskAgent(agent), artifact: artifacts[i] }, problem: missing });
         return EXIT_INVALID;
       }
       const read = readHeader(
@@ -1633,7 +2078,10 @@ async function finish(ctx: RunContext): Promise<number> {
       );
       if (!read.ok) {
         ctx.log(read.problem);
-        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: read.problem });
+        ctx.emit({
+          reask: { agent: reaskAgent(agent), artifact: artifacts[i] },
+          problem: read.problem,
+        });
         return read.code;
       }
       // A review section is evidence only outside code fences; other reports may answer in one.
@@ -1659,7 +2107,7 @@ async function finish(ctx: RunContext): Promise<number> {
           }
         }
         ctx.log(problem);
-        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
+        ctx.emit({ reask: { agent: reaskAgent(agent), artifact: artifacts[i] }, problem });
         return EXIT_INVALID;
       }
       const wrong = bodyProblem(
@@ -1672,7 +2120,7 @@ async function finish(ctx: RunContext): Promise<number> {
       );
       if (wrong !== undefined) {
         ctx.log(wrong);
-        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: wrong });
+        ctx.emit({ reask: { agent: reaskAgent(agent), artifact: artifacts[i] }, problem: wrong });
         return EXIT_INVALID;
       }
       verdicts.push(read.verdict);
@@ -1692,7 +2140,7 @@ async function finish(ctx: RunContext): Promise<number> {
   if (mismatch) {
     ctx.log(mismatch);
     ctx.emit({
-      reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+      reask: agents.length ? { agent: reaskAgent(agents[0]!), artifact: artifacts[0] } : null,
       problem: mismatch,
     });
     return agents.length ? EXIT_INVALID : EXIT.USAGE;
@@ -1971,6 +2419,95 @@ async function finish(ctx: RunContext): Promise<number> {
   if (!["auto", "none"].includes(commit))
     throw new CommandError(EXIT.USAGE, "--commit must be auto or none");
 
+  // Resolve tier / trend / model / effort telemetry before bkit:generate, tracker --post,
+  // and compaction-advice writes so a missing raised pin or malformed prompts.md fails closed
+  // with no side effects.
+  let rowTier: "normal" | "raised" | undefined = tierFlag;
+  let rowTrend: "closing" | "stuck" | "worse" | "unknown" | undefined = trendFlag;
+  let rowModel: string | null | undefined;
+  let rowEffort: string | null | undefined;
+
+  if (
+    workflow === "build" &&
+    (step === "build-plan-tests" || step === "build-plan-tasks") &&
+    group !== undefined
+  ) {
+    const explicitPlan = str(f.plan);
+    let planAbs: string | undefined;
+    if (explicitPlan !== undefined) {
+      planAbs = containedPlanInput(ctx.cwd, explicitPlan);
+    } else if (fs.existsSync(file)) {
+      try {
+        planAbs = containedPlanInput(ctx.cwd, runPlanPath(file));
+      } catch (error) {
+        if (!(error instanceof CommandError)) throw error;
+        planAbs = undefined;
+      }
+    }
+    if (planAbs !== undefined && fs.existsSync(planAbs)) {
+      const blocks = parsePlanBlocks(fs.readFileSync(planAbs, "utf-8"));
+      const grp = blocks.groups.find((g) => g.group === group);
+      const challengeRound = grp ? challengeGroupRound(grp.title) : null;
+      if (challengeRound !== null) {
+        rowTier = "normal";
+        if (challengeRound === 1) {
+          rowTrend = undefined;
+        } else if (rowTrend === undefined && challengeRound >= 2 && fs.existsSync(file)) {
+          const startAt = activeRunStart(file, "build")?.at;
+          const active =
+            typeof startAt === "string"
+              ? runStatusRows(readStatusEvents(file), "build", startAt)
+              : readStatusRows(file);
+          const mergeRow = active
+            .filter(
+              (r) =>
+                r.type === "challenge-merge" &&
+                (r.workflow === undefined || r.workflow === "build") &&
+                r.round === challengeRound,
+            )
+            .at(-1);
+          const mergeTrend = mergeRow?.trend;
+          if (
+            typeof mergeTrend === "string" &&
+            VALID_STEP_TRENDS.has(mergeTrend as "closing" | "stuck" | "worse" | "unknown")
+          ) {
+            rowTrend = mergeTrend as "closing" | "stuck" | "worse" | "unknown";
+          }
+        }
+      } else {
+        rowTier = undefined;
+        rowTrend = undefined;
+      }
+    }
+  }
+
+  if (rowTier !== undefined) {
+    const platform = rawHost ?? hostChat(process.env, undefined, ctx.log).platform;
+    const targetAgent =
+      agents.length > 0
+        ? rowTier === "raised"
+          ? resolveRaisedAgent(agents[0]!)
+          : agents[0]!
+        : undefined;
+    if (platform === "unknown" || targetAgent === undefined) {
+      rowModel = null;
+      rowEffort = null;
+    } else {
+      const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+      const pin =
+        configuredModel(top, platform, targetAgent) ??
+        (top !== ctx.cwd ? configuredModel(ctx.cwd, platform, targetAgent) : null);
+      if (pin === null) {
+        throw new CommandError(
+          EXIT.NO,
+          `Missing installed host agent file or model pin for "${targetAgent}" on ${platform}`,
+        );
+      }
+      rowModel = pin.model;
+      rowEffort = pin.effort;
+    }
+  }
+
   // A code step never edits a planned test case: each one's own lines must still be the
   // lines the group's tests step recorded at its red. Every other edit to the file is
   // ordinary code-step work the verifier reads in the diff. The holistic fix spans every group.
@@ -2022,17 +2559,30 @@ async function finish(ctx: RunContext): Promise<number> {
           ctx.log(`could not set aside the step's bkit.workflows reading: ${set.error}`);
         }
       }
+      const packageFile = path.join(top, "package.json");
+      let bytesBefore: string | undefined;
+      try {
+        bytesBefore = fs.readFileSync(packageFile, "utf-8");
+      } catch {
+        // no readable package.json before generation: nothing to put back
+      }
       const res = spawnSync(argv[0]!, argv.slice(1), {
         cwd: top,
         encoding: "utf-8",
         stdio: ["ignore", "pipe", "pipe"],
         maxBuffer: GENERATE_MAX_BUFFER,
+        timeout: GENERATE_TIMEOUT_MS,
+        killSignal: "SIGKILL",
       });
-      const status = generateFailure(res);
+      const exitText = generateFailure(res);
+      const malformed = packageParseProblem(packageFile, bytesBefore !== undefined);
+      const status =
+        exitText ?? (malformed === null ? null : `left package.json malformed (${malformed})`);
       if (status !== null) {
-        ctx.log(`${argv.join(" ")} ${status}: the step lands anyway`);
+        ctx.log(`${argv.join(" ")} ${status}: finish refused the step (nothing written)`);
         const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
-        if (out !== "") for (const line of out.split("\n").slice(-20)) ctx.log(`  ${line}`);
+        const tail = out === "" ? [] : out.split("\n").slice(-20);
+        for (const line of tail) ctx.log(`  ${line}`);
         recordGenerateFriction(top, step, status);
         ctx.log("generate: failed");
         generate = "failed";
@@ -2040,6 +2590,25 @@ async function finish(ctx: RunContext): Promise<number> {
           const back = restoreKept(top, kept);
           if (back.kind !== "structured") return refuseWriteBack(back);
           ownWorkflowKeys = changedKeys(readWorkflows(top, "head"), readWorkflows(top, "work"));
+        } else {
+          if (malformed !== null && bytesBefore !== undefined) {
+            try {
+              fs.writeFileSync(packageFile, bytesBefore);
+            } catch (err) {
+              ctx.log(`the step's package.json was not restored (${errorText(err)})`);
+            }
+          }
+          ctx.emit({
+            pass: false,
+            generate,
+            verdict: verdict ?? null,
+            failure: status,
+            exit: res.status,
+            signal: res.signal ?? null,
+            error: res.error?.message ?? null,
+            output: tail,
+          });
+          return EXIT.NO;
         }
       } else {
         generate = "ran";
@@ -2105,13 +2674,16 @@ async function finish(ctx: RunContext): Promise<number> {
         recordTestLockFriction(top, step, named);
         ctx.emit({
           pass: false,
-          reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+          reask: agents.length ? { agent: reaskAgent(agents[0]!), artifact: artifacts[0] } : null,
           problem,
           touched,
           tests,
         });
         return EXIT_TESTS_TOUCHED;
       }
+      const refreshed = refreshGraph(ctx, top, step);
+      if (refreshed.refused !== null) return refreshed.refused;
+      if (refreshed.snapshot !== null) onGraphSnapshot(refreshed.snapshot);
     }
   }
 
@@ -2184,10 +2756,22 @@ async function finish(ctx: RunContext): Promise<number> {
     const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
     const statusAbs = path.resolve(ctx.cwd, file);
     const planArg = str(f.plan);
-    const planFile =
-      planArg === undefined ? runPlanPath(statusAbs) : path.resolve(ctx.cwd, planArg);
-    if (planArg !== undefined) requirePlanFile({ planArg, planPath: planFile });
-    const plan = fs.existsSync(planFile) ? fs.readFileSync(planFile, "utf-8") : undefined;
+    let planFile: string | undefined;
+    if (planArg !== undefined) {
+      planFile = containedPlanInput(ctx.cwd, planArg);
+      requirePlanFile({ planArg, planPath: planFile });
+    } else {
+      try {
+        planFile = containedPlanInput(ctx.cwd, runPlanPath(statusAbs));
+      } catch (error) {
+        if (!(error instanceof CommandError)) throw error;
+        planFile = undefined;
+      }
+    }
+    const plan =
+      planFile !== undefined && fs.existsSync(planFile)
+        ? fs.readFileSync(planFile, "utf-8")
+        : undefined;
     const execution = artifacts[0] ? readTextFile(path.resolve(ctx.cwd, artifacts[0])) : undefined;
     const completed = execution?.ok ? doneTasks(execution.text) : [];
     const planBlocks = parsePlanBlocks(plan ?? "");
@@ -2225,14 +2809,17 @@ async function finish(ctx: RunContext): Promise<number> {
               task: changingTask,
               reason: `${step}${group === undefined ? "" : ` in group ${group}`} changed the recorded planned test from TASK ${c.task}${isGitObjectSha(c.text) ? ` at blob ${c.text}` : ""}`,
             }));
-      const takeovers = addTakeoverTasks(
-        ctx.cwd,
-        planFile,
-        path.resolve(ctx.cwd, file),
-        entries,
-        ctx.log,
-        planCaps(top, "head"),
-      );
+      const takeovers =
+        planFile === undefined || entries.length === 0
+          ? []
+          : addTakeoverTasks(
+              ctx.cwd,
+              planFile,
+              path.resolve(ctx.cwd, file),
+              entries,
+              ctx.log,
+              planCaps(top, "head"),
+            );
       const contradicts = entries.map((e, i) => ({
         test: e.test,
         name: e.name,
@@ -2250,7 +2837,7 @@ async function finish(ctx: RunContext): Promise<number> {
       recordTestLockFriction(top, step, named);
       ctx.emit({
         pass: false,
-        reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+        reask: agents.length ? { agent: reaskAgent(agents[0]!), artifact: artifacts[0] } : null,
         problem,
         touched,
         tests,
@@ -2297,7 +2884,7 @@ async function finish(ctx: RunContext): Promise<number> {
         const detail = err.message.startsWith("Tasks:") ? err.message : `Tasks: ${err.message}`;
         const problem = `${artifacts[0]}: ${detail}`;
         ctx.log(problem);
-        ctx.emit({ reask: { agent: agents[0], artifact: artifacts[0] }, problem });
+        ctx.emit({ reask: { agent: reaskAgent(agents[0]!), artifact: artifacts[0] }, problem });
         return EXIT_INVALID;
       }
       throw err;
@@ -2444,6 +3031,32 @@ async function finish(ctx: RunContext): Promise<number> {
     }
   };
 
+  const shouldClearPendingFull =
+    satisfiedPendingFull.length > 0 &&
+    (step === "build-plan-verify" || step === "build-plan-verify-holistic");
+  const clearedPendingBackups = new Map<string, string>();
+  const restorePendingFull = (): void => {
+    for (const [absPath, original] of clearedPendingBackups) {
+      fs.writeFileSync(absPath, original);
+    }
+  };
+  if (shouldClearPendingFull) {
+    for (const pending of satisfiedPendingFull) {
+      for (const rel of [pending.artifact, pending.sourceReport]) {
+        const abs = path.resolve(pendingRoot, rel);
+        if (!clearedPendingBackups.has(abs) && fs.existsSync(abs)) {
+          clearedPendingBackups.set(abs, fs.readFileSync(abs, "utf-8"));
+        }
+      }
+    }
+    try {
+      for (const pending of satisfiedPendingFull) clearCandidateFullReview(pendingRoot, pending);
+    } catch (err) {
+      restorePendingFull();
+      throw err;
+    }
+  }
+
   if (planTick !== undefined && planTick.ticked.length > 0)
     fs.writeFileSync(planTick.planFile, planTick.nextText);
   let written: ReturnType<typeof writeStepRow>;
@@ -2458,6 +3071,10 @@ async function finish(ctx: RunContext): Promise<number> {
         failures,
         attempt,
         group,
+        trend: rowTrend,
+        tier: rowTier,
+        model: rowModel,
+        effort: rowEffort,
         artifacts: allArtifacts,
         extras,
         parentSha: str(f.parentSha),
@@ -2468,13 +3085,18 @@ async function finish(ctx: RunContext): Promise<number> {
     );
   } catch (err) {
     rollbackAdviceRow();
+    restorePendingFull();
     if (planTick !== undefined && planTick.ticked.length > 0)
       fs.writeFileSync(planTick.planFile, planTick.originalText);
     throw err;
   }
+  if (written.code === EXIT.OK && written.commit !== null) onGraphCommitted();
   if (written.code !== EXIT.OK && written.code !== EXIT.NEEDS_HUMAN) rollbackAdviceRow();
-  if (written.code !== EXIT.OK && planTick !== undefined && planTick.ticked.length > 0)
-    fs.writeFileSync(planTick.planFile, planTick.originalText);
+  if (written.code !== EXIT.OK) {
+    restorePendingFull();
+    if (planTick !== undefined && planTick.ticked.length > 0)
+      fs.writeFileSync(planTick.planFile, planTick.originalText);
+  }
   if (written.code === EXIT.OK && planTick !== undefined) {
     for (const n of planTick.ticked) ctx.log(`ticked TASK ${n}`);
   }
@@ -2485,7 +3107,7 @@ async function finish(ctx: RunContext): Promise<number> {
         ? `${written.progressLine} · ${advice.sentence}`
         : written.progressLine;
   const checks = gateChecks(ctx.cwd, {
-    file,
+    file: written.code === EXIT.OK || fs.existsSync(file) ? file : undefined,
     workflow,
     step,
     group,
@@ -2550,7 +3172,7 @@ const COMMIT_FLAGS: FlagSpec[] = [
   {
     name: "commit",
     type: "string",
-    help: "auto (default: git add -A, never the worktree.copy entries, + commit) or none",
+    help: "auto (default: git add -A, never the worktrees.copy entries, + commit) or none",
   },
   { name: "message", type: "string", help: "commit message (required unless --commit=none)" },
 ];
@@ -2691,7 +3313,7 @@ export const stepsCommand: CommandSpec = {
     },
     finish: {
       summary:
-        "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate. Exit 2 on build-plan-tests when the group's planned tests are already proven red in the active run with no subsequent build-plan-verify Loosened restore. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
+        "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate, which must exit 0 within 30 minutes and leave package.json valid, and a build-plan-tests step whose edits change code refreshes the graph with a declared bkit:graph:refresh --worktree, which may change docs/capabilities.md and DETAILS.md only; a failure of either exits 1 before the commit. Exit 2 on build-plan-tests when the group's planned tests are already proven red in the active run with no subsequent build-plan-verify Loosened restore. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
       use: "workflow",
       flags: [
         { ...FILE_FLAG, help: "path to status.jsonl (created if absent)" },
@@ -2825,6 +3447,21 @@ export const stepsCommand: CommandSpec = {
           repeatable: true,
           help: "extra comment header field Name=value",
         },
+        {
+          name: "tier",
+          type: "string",
+          help: "fix-loop execution tier recorded on step-done row: normal | raised",
+        },
+        {
+          name: "trend",
+          type: "string",
+          help: "fix-loop trend recorded on step-done row after round 1: closing | stuck | worse | unknown",
+        },
+        {
+          name: "host",
+          type: "string",
+          help: "host platform override for reading installed agent model/effort pin (claude-code | codex | cursor | opencode | antigravity | unknown)",
+        },
       ],
       output: {
         verdict: "the verdict recorded (worst of the agents' headers), or null",
@@ -2835,7 +3472,7 @@ export const stepsCommand: CommandSpec = {
         parentSha: "the row's parentSha: HEAD before the step's commit",
         commit: "the new commit's sha, or null with --commit=none",
         generate:
-          "a build code step's `bkit:generate`: ran, undeclared, failed (the step still lands; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
+          "a build code step's `bkit:generate`: ran, undeclared, failed (finish exits 1 before committing; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
         pass: "every gate check passed",
         unmarkedConfidence:
           "count of plan-review or design-review findings that omitted Confidence",

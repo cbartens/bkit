@@ -2,7 +2,7 @@
 name: bkit-design-spike
 description: Senior engineer settling a design's load-bearing unknowns with throwaway probe code.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep
@@ -17,7 +17,7 @@ permissionMode: acceptEdits
 maxTurns: 200
 autoCompactWindow: 400000
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior engineer settling a design's load-bearing unknowns with throwaway probe code.
 **Scope:** The input and the Read / Update / Create section set the scope.

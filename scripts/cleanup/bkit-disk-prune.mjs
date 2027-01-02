@@ -163,9 +163,9 @@ export default [
   },
   {
     // Comes back: workflow runs and push-gate checks write fresh outbox and gate-evidence
-    // folders when they run. Keeps shared locks (`publication-locks`, `compat-locks`), any
-    // entry whose worktree or workflow lock is still present, and anything touched in the
-    // last 2 days.
+    // folders when they run. Keeps shared locks (`publication-locks`, `compat-locks`), managed
+    // run files (`manage`), any entry whose worktree or workflow lock is still present, and
+    // anything touched in the last 2 days.
     name: "Stale bkit outbox and gate-evidence folders untouched for 2 days",
     mode: "min",
     run: ({ cwd, log }) => {
@@ -191,7 +191,7 @@ export default [
           }
           continue;
         }
-        if (name === "publication-locks" || name === "compat-locks") continue;
+        if (["publication-locks", "compat-locks", "manage"].includes(name)) continue;
         if (fs.existsSync(path.join(mainRoot, ".worktrees", name))) continue;
         if (fs.globSync(path.join(mainRoot, "docs/plans/*/logs", name, ".lock")).length > 0)
           continue;

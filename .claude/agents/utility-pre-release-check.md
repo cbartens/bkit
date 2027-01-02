@@ -2,7 +2,7 @@
 name: utility-pre-release-check
 description: Senior pre-release reviewer auditing a bkit candidate against what it advertises.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

@@ -4,10 +4,12 @@
 // and exec's the GUI app binary directly so it inherits the per-repo token set.
 //
 // Not `open -a`: `open` routes through launchd, which drops the inherited env.
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { parseDotenv } from "../install/cloud-env.js";
+import { OUTPUT_LIMIT } from "./lib.js";
 /**
  * Default binary paths. Override via BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN / BKIT_ANTIGRAVITY_BIN env vars.
  */
@@ -21,29 +23,270 @@ const BINARY_OVERRIDE_ENV = {
     opencode: "BKIT_OPENCODE_BIN",
     antigravity: "BKIT_ANTIGRAVITY_BIN",
 };
-/**
- * True when git tracks the file `.bkit/.env` reads as: under any letter case of its name,
- * or because `.bkit` is itself a tracked link. A clone or PR brought it, so it is not the user's own file.
- */
-function isTrackedByGit(repoRoot) {
-    const result = spawnSync("git", ["ls-files", "-s", "--", ":(icase).bkit"], {
-        cwd: repoRoot,
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-    });
-    if (result.error || result.status !== 0)
-        return false;
-    for (const line of String(result.stdout ?? "").split("\n")) {
-        if (!line)
-            continue;
-        const tab = line.indexOf("\t");
-        const entry = tab === -1 ? line : line.slice(tab + 1);
-        const mode = tab === -1 ? "" : line.slice(0, line.indexOf(" "));
-        const lower = entry.toLowerCase();
-        if (lower === ".bkit/.env" || (lower === ".bkit" && mode === "120000"))
-            return true;
+/** The nearest folder, from `dir` upwards, that holds a `.git` entry; undefined when none does. */
+function gitRoot(dir) {
+    let current = path.resolve(dir);
+    while (!fs.existsSync(path.join(current, ".git"))) {
+        const parent = path.dirname(current);
+        if (parent === current)
+            return undefined;
+        current = parent;
     }
-    return false;
+    return current;
+}
+/** Device and inode of the entry at `file` (of a link itself), or undefined when nothing is there. */
+function diskIdentity(file) {
+    // `lstatSync` throws ENOTDIR for a path under a file, so test existence first.
+    if (!fs.existsSync(file))
+        return undefined;
+    const stat = fs.lstatSync(file, { bigint: true });
+    return `${stat.dev}:${stat.ino}`;
+}
+function spawnGit(cwd, args, input = "", env = process.env) {
+    return spawnSync("git", args, {
+        cwd,
+        env,
+        input,
+        encoding: "utf-8",
+        stdio: ["pipe", "pipe", "ignore"],
+        maxBuffer: OUTPUT_LIMIT,
+    });
+}
+/** Runs `git` in the repo root `cwd`, whatever the shell exports, with `input` on its stdin. */
+function runGit(cwd, args, input = "") {
+    // The shell's `GIT_*` variables can point git at another repo or change how it reads patterns.
+    const env = Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"));
+    // `safe.bareRepository=explicit`: with a broken `.git`, git would else answer for files beside it
+    // that look like a bare repo.
+    const git = (gitArgs) => spawnGit(cwd, ["-c", "safe.bareRepository=explicit", ...gitArgs], input, {
+        ...Object.fromEntries(env),
+        // The ceiling stops git's search at `cwd`, unless a folder name above it holds `:`.
+        GIT_CEILING_DIRECTORIES: path.dirname(cwd),
+        // A partial clone would else fetch an object that it is asked about and does not hold.
+        GIT_NO_LAZY_FETCH: "1",
+    });
+    const result = git(args);
+    if (result.error || result.status !== 0)
+        return result;
+    // The answer counts only when it comes from the repo's own Git folder and is for `cwd`:
+    // `--git-dir` prints `.` when git reads `cwd` itself as the Git folder, and `--show-prefix` ends
+    // in `/` below another root.
+    const at = git(["rev-parse", "--git-dir", "--show-prefix"]);
+    if (at.status === 0 && at.stdout !== ".\n\n" && !at.stdout.endsWith("/\n"))
+        return result;
+    return { ...result, error: new Error("git did not answer for the repo root it was asked about") };
+}
+const NO_INDEX = "git has no index, so it cannot tell which files are tracked";
+/**
+ * The first of `files` (paths below `root`) that git tracks in `root`: a file, link or submodule
+ * under any spelling the disk treats as the same name. A clone or PR brought it, so it is not the
+ * user's own file. Returns its path as git lists it, and whether it is a link. A failed listing
+ * inside a repo returns its cause, because the file may be tracked. With `forShell`, git answers as
+ * the shell has it set up, `GIT_DIR` included, and a failed listing counts only where a `.git` lies
+ * on disk.
+ */
+function findTracked(root, files, forShell = false) {
+    // One pattern per depth: git lists every entry as deep as each file, and the disk compares them.
+    const globs = files.map((file) => `:(glob)${file.split(path.sep).fill("*").join("/")}`);
+    const result = forShell
+        ? spawnGit(root, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", ":(icase).bkit"], "", {
+            ...process.env,
+            GIT_NO_LAZY_FETCH: "1",
+        })
+        : runGit(root, ["ls-files", "-z", "--", ...globs]);
+    const error = result.error;
+    if (error?.code === "ENOENT")
+        return false;
+    // `-z` ends each path with NUL. The unit tests' stand-in for git ends its one path with a newline,
+    // which `trimEnd` drops.
+    const listed = String(result.stdout ?? "")
+        .trimEnd()
+        .split("\0")
+        .filter(Boolean)
+        .map((entry) => ({ path: entry, identity: diskIdentity(path.join(root, entry)) }));
+    for (const name of files) {
+        const file = path.join(root, name);
+        const own = diskIdentity(file);
+        const match = own && listed.find((entry) => entry.identity === own);
+        if (match)
+            return { root, path: match.path, isLink: fs.lstatSync(file).isSymbolicLink() };
+    }
+    // A failed listing can still name the file, so what it lists is compared first.
+    if (error || result.status !== 0) {
+        if (!gitRoot(root))
+            return false;
+        return { root, cause: error?.message ?? `git ls-files exit status ${result.status}` };
+    }
+    // Without an index git lists nothing with exit 0, as after a clone whose checkout failed. A bare
+    // repo never has one.
+    if (forShell || listed.length)
+        return false;
+    const asked = runGit(root, ["rev-parse", "--is-bare-repository", "--git-path", "index"]);
+    const [bare, index = ""] = String(asked.stdout).split("\n");
+    if (bare === "true" || fs.existsSync(path.resolve(root, index)))
+        return false;
+    return runGit(root, ["ls-tree", "HEAD"]).stdout ? { root, cause: NO_INDEX } : false;
+}
+/**
+ * Whether `root` stores the content of `file`, as it is or as it was before a checkout changed line
+ * ends or `$Id$`: then it may have come with a branch. The ids are made here, because git can run
+ * the repo's filters. For a repo that the shell's `GIT_DIR` names, the printed `git rm --cached` is
+ * enough, so only the repos on disk are asked.
+ */
+function findStored(root, file) {
+    const bytes = fs.readFileSync(file);
+    // A file without a value has nothing to load.
+    if (!parseDotenv(bytes.toString("utf-8")).some(([, value]) => value))
+        return false;
+    const text = bytes.toString("latin1");
+    const contents = [text, text.replaceAll("\r\n", "\n")].map((c) => `blob ${c.length}\0${c}`);
+    // A repo uses one of the two formats, and reports an id of the other one as missing.
+    const ids = ["sha1", "sha256"].flatMap((format) => contents.map((content) => createHash(format).update(content, "latin1").digest("hex")));
+    // A checkout writes the id of the stored content into `$Id$`.
+    for (const [, id] of text.matchAll(/\$Id: ([\da-f]{40}|[\da-f]{64}) \$/g))
+        ids.push(id);
+    const result = runGit(root, ["cat-file", "--batch-check"], `${ids.join("\n")}\n`);
+    const error = result.error;
+    if (error?.code === "ENOENT")
+        return false;
+    if (error || result.status !== 0) {
+        return { root, cause: error?.message ?? `git cat-file exit status ${result.status}` };
+    }
+    return / blob \d+$/m.test(result.stdout);
+}
+/** The nearest repo above the folder `root`; undefined when none holds it. */
+function repoAbove(root) {
+    const parent = path.dirname(root);
+    return parent === root ? undefined : gitRoot(parent);
+}
+/** The repo that holds the folder `folder`, or the folder itself when none does. */
+function startRoot(folder) {
+    return gitRoot(folder) ?? folder;
+}
+/**
+ * The other checkout that the link `.bkit/.env` in `folder` leads to, when the link ends in the
+ * `.bkit/.env` at the root of a checkout of the same repo; undefined for any other link. When git
+ * cannot say which repo a checkout belongs to, returns the cause.
+ */
+function linkedCheckout(folder) {
+    const start = gitRoot(folder);
+    const to = fs.readlinkSync(path.join(folder, ".bkit", ".env"));
+    // Joined as text, because the disk follows a link before it applies a `..` after it.
+    const target = path.isAbsolute(to) ? to : `${folder}/.bkit/${to}`;
+    if (!start || !target.endsWith("/.bkit/.env"))
+        return undefined;
+    const linked = fs.realpathSync.native(target.slice(0, -".bkit/.env".length));
+    if (gitRoot(linked) !== linked)
+        return undefined;
+    const gitDirs = new Set();
+    for (const root of [start, linked]) {
+        const result = runGit(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        if (result.error || result.status !== 0) {
+            return { root, cause: result.error?.message ?? `git rev-parse exit status ${result.status}` };
+        }
+        gitDirs.add(fs.realpathSync.native(result.stdout.replace(/\n$/, "")));
+    }
+    return gitDirs.size === 1 ? linked : undefined;
+}
+/**
+ * The `.bkit/.env` of `folder` when it is the user's own file, else the warning that says why not.
+ * A link to another checkout is judged there, with the same rule and no second link. `start` is the
+ * folder that the launcher started in.
+ */
+function ownEnvFile(folder, start = folder) {
+    const root = startRoot(folder);
+    const dir = path.join(folder, ".bkit");
+    const file = path.join(dir, ".env");
+    const isLink = (entry) => fs.lstatSync(entry).isSymbolicLink();
+    const forShell = findTracked(folder, [".bkit", ".bkit/.env"], true);
+    if (forShell && "path" in forShell)
+        return { warning: trackedWarning(start, forShell) };
+    if (forShell && folder === start)
+        return { warning: unlistedWarning(start, forShell) };
+    let storedWarning = "";
+    for (let repo = gitRoot(folder); repo; repo = repoAbove(repo)) {
+        const tracked = findTracked(repo, [path.relative(repo, dir), path.relative(repo, file)]);
+        if (tracked && "path" in tracked)
+            return { warning: trackedWarning(start, tracked) };
+        // A repo above counts only at the output limit, which its content alone can reach.
+        if (tracked && (repo === root || tracked.cause.includes("ENOBUFS")))
+            return { warning: unlistedWarning(start, tracked, repo !== root) };
+        const stored = !storedWarning && !isLink(dir) && !isLink(file) && findStored(repo, file);
+        if (stored === true)
+            storedWarning = STORED_WARNING;
+        else if (stored && repo === root)
+            storedWarning = unlistedWarning(start, stored);
+    }
+    // A tracked file in any of the repos comes first, because its warning is the more exact one.
+    if (storedWarning)
+        return { warning: storedWarning };
+    if (!isLink(dir)) {
+        if (fs.existsSync(path.join(dir, ".git")))
+            return { warning: ownGitWarning(folder === start) };
+        // Git refuses with 128 a path below a submodule entry: the repo lists the folder, not its files.
+        const below = `./${path.relative(root, file)}`;
+        const inRepo = folder === root || runGit(root, ["check-ignore", "-q", below]).status !== 128;
+        // It refuses every path with 128 in a bare repo, which has no submodule folders.
+        const isBare = () => runGit(root, ["rev-parse", "--is-bare-repository"]).stdout === "true\n";
+        if (!inRepo && !isBare())
+            return { warning: SUBMODULE_WARNING };
+        if (!isLink(file))
+            return { file };
+        const linked = folder === start ? linkedCheckout(folder) : undefined;
+        if (typeof linked === "string")
+            return ownEnvFile(linked, start);
+        if (linked)
+            return { warning: unlistedWarning(start, linked) };
+    }
+    return { warning: LINK_WARNING };
+}
+const LINK_WARNING = "[bkit] .bkit/.env leads through a link that bkit does not follow: ignoring it. Only a link " +
+    "straight to a real .bkit/.env in another checkout of this repo loads. Put your own file in " +
+    "place of the link.";
+const STORED_WARNING = "[bkit] .bkit/.env may have come with a branch, because the Git repo around it stores the same " +
+    "content: ignoring it. Look at what it holds. If you did not write it, delete it or write your " +
+    "own. If it is your own and you committed it, its tokens are in the Git history: replace them. " +
+    "If you only stashed or staged it, change the file, for example add a comment line: new content " +
+    "loads. If it is an unchanged copy of an example file, fill in your values.";
+const SUBMODULE_WARNING = "[bkit] .bkit/.env is in a submodule without a .git, so it may not be your own: ignoring it. " +
+    "Run `git submodule update --init` in the repo that holds the submodule. If Git refuses because " +
+    "the folder is not empty, move the files out first and put your own .bkit/.env back afterwards.";
+function ownGitWarning(isStart) {
+    const dir = isStart ? ".bkit" : "the .bkit folder that the link leads to";
+    return (`[bkit] .bkit/.env: ignoring it, because ${dir} holds its own .git, so it may be a ` +
+        `submodule that came with a repo. Look at what ${dir} holds, and delete the folder if you ` +
+        "did not make it.");
+}
+function trackedWarning(start, tracked) {
+    return ("[bkit] .bkit/.env is tracked by git, so it is not your own file: ignoring it. " +
+        (tracked.isLink
+            ? "It is reached through a link. Remove the link, then create your own .bkit/.env: "
+            : "Check what the file holds, or delete it if you did not write it. Then stop tracking " +
+                "it: ") +
+        untrackStep(start, tracked));
+}
+function unlistedWarning(start, unlisted, above = false) {
+    const behind = above ? unlisted.root : "the folder of the file behind .bkit/.env";
+    const where = [start, startRoot(start)].includes(unlisted.root) ? "this folder" : behind;
+    const step = unlisted.cause === NO_INDEX
+        ? `\`git reset\` in ${where} to rebuild the index, then launch again.`
+        : `\`git status\` in ${where} to see why git fails, fix it and launch again.`;
+    return ("[bkit] git could not list .bkit, so .bkit/.env may not be your own file: ignoring it. " +
+        `Cause: ${unlisted.cause}. Run ${step}`);
+}
+/** The end of the warning: the command that untracks the file, run from `folder`. */
+function untrackStep(folder, tracked) {
+    const here = [folder, startRoot(folder)].includes(tracked.root);
+    // `git rm` reads a path from the folder that it runs in.
+    const below = here ? path.relative(tracked.root, folder).split(path.sep).join("/") : "";
+    const listed = below ? path.posix.relative(below, tracked.path) : tracked.path;
+    const words = here ? [listed] : [tracked.root, listed];
+    // Git reads these as a pattern, or the terminal hides or acts on them.
+    if (words.some((word) => /^:|[*?[\\\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(word))) {
+        return "its path holds special characters, so find it with `git ls-files`";
+    }
+    const [file, root] = words.map((word) => `'${word.replaceAll("'", "'\\''")}'`).reverse();
+    return `git ${root ? `-C ${root} ` : ""}rm ${tracked.isLink ? "" : "--cached "}-- ${file}`;
 }
 /**
  * Load .bkit/.env from `repoRoot`, merge every key into `baseEnv`, and return merged env.
@@ -54,20 +297,24 @@ export function loadBkitEnv(repoRoot, baseEnv) {
     const envPath = path.join(repoRoot, ".bkit", ".env");
     if (!fs.existsSync(envPath))
         return { ...baseEnv };
-    if (isTrackedByGit(repoRoot)) {
-        console.warn("[bkit] .bkit/.env is tracked by git, so it is not your own file: ignoring it. " +
-            "Run `git rm --cached .bkit/.env` to stop tracking it.");
+    const own = ownEnvFile(fs.realpathSync.native(repoRoot));
+    if ("warning" in own) {
+        console.warn(own.warning);
         return { ...baseEnv };
     }
-    const content = fs.readFileSync(envPath, "utf-8");
+    const content = fs.readFileSync(own.file, "utf-8");
     const fileVars = parseDotenv(content);
     const merged = { ...baseEnv };
     for (const [key, value] of fileVars) {
         // process.env wins — only inject if key absent or empty in current env
         const existing = baseEnv[key];
-        if (!existing || existing.trim() === "") {
-            merged[key] = value;
+        if (existing && existing.trim() !== "")
+            continue;
+        if (value === null) {
+            console.warn(`[bkit] .bkit/.env: the quote never closes in the value of ${key}: ignoring it.`);
+            continue;
         }
+        merged[key] = value;
     }
     return merged;
 }

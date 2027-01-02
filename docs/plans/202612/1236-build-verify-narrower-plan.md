@@ -142,6 +142,42 @@ The first-review/production-repeat row exercises new candidate selection with ex
 | production full contract remains in every rendered verifier | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
 | candidate instructions retain exact source-revision evidence | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
 | generated candidate instructions retain mandatory full recovery | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
+| only applicable completed full report clears pending expansion | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 6 |
+| production full contract remains in every rendered verifier | Unit | `.bkit/core/engine/render/hosts.test.ts` | 7 |
+| completed full report with commit=auto commits cleared handover and leaves working tree clean | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 10 |
+| restarted full review clears uncertain handover and survives build-decision commit | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 11 |
+| fenced headings in production reports and untrusted diffs do not trigger candidate guards | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 12 |
+| steps-finish tick is accepted while unbacked untick forces full | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 13 |
+| planRevision edits at reviewedRevision or same-revision repeats and stale empty-range diffs force full | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 14 |
+| contradictory unresolved gaps between Review Coverage and Identified Gaps Log are rejected | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 15 |
+| candidate selection and handover persistence reject escaping or symlinked paths | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 16 |
+| steps finish refuses to read or overwrite escaping handover artifact paths | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 16 |
+| candidate selection rejects non-SHA revision flags before invoking git | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 17 |
+| candidate context keeps untrusted data inside the fence and ends at END UNTRUSTED after handover persistence | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 18 |
+| quoted review coverage or handover headings inside code fences do not block production finish | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 19 |
+| completed full review clears an uncertain-provenance pending handover | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 19 |
+| challenge addition requires folded Fix now answer on its own question block | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 20 |
+| persistCandidateFullReview preserves handover when artifact equals sourceReport, omits cwd, and rejects destination retargeting | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 21 |
+| candidate coverage and handover sections handle CRLF and preserve subsequent headings when cleared | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 22 |
+| pending full review persistence omits local cwd path from tracked reports | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 23 |
+| production verification and task ticking refuse partial or empty review coverage blocks | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 24 |
+| challenge task addition requires an active owner Fix now answer for that exact question and task | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 25 |
+| pending full review diagnostics scrub secrets and collapse newlines within bounded length | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 26 |
+| restarted full review clears uncertain handover and survives build-decision commit | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 27 |
+| planRevision edits at reviewedRevision or same-revision repeats and stale empty-range diffs force full | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 28 |
+| validated challenge additions receive fresh coverage | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 29 |
+| challenge addition accepts real owner decisions-apply rows with fixTask and rejects pre-counts or non-challenge answers | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 30 |
+| open takeover group finishes verify and gate without clearing unrelated pending full review | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 31 |
+| prefix headings, gap-count lines, and fenced untrusted markers do not break production reports or gap matching | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 32 |
+| uncertain handover full review binds active plan and run, checks unresolved gaps, and ignores non-positive link group | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 33 |
+| unclosed code fences or stray untrusted markers cannot hide candidate coverage or pending handovers | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 34 |
+| candidate path containment rejects case-varied secret files, envrc, and harvest paths | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 35 |
+| uncertain handover preserves holistic or group scope and requires active-run plan and run match | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 36 |
+| production verification and task ticking refuse stale or non-SHA fresh revisions and empty plan in review coverage | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 37 |
+| selectCandidateReview rejects an intermediate tick followed by an unbacked untick in chronological order | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 38 |
+| steps finish enforces pending full review when invoked from a checkout subdirectory | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 39 |
+| selectCandidateReview and validateCandidateCoverage do not overwrite aliased sourceReport or input artifacts | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 40 |
+| prefix headings, gap-count lines, and fenced untrusted markers do not break production reports or gap matching | Integration | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | 41 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -195,7 +231,7 @@ Keep the existing workflow audits in `.bkit/core/engine/audits/workflows/local-g
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** The owner has reviewed naming, coverage semantics and every exact sensitive-file change above.
+- [x] **Breaking Changes confirmed:** The owner has reviewed naming, coverage semantics and every exact sensitive-file change above.
 
 ## 👤 ⚠️ Open Questions & Assumptions
 
@@ -451,7 +487,7 @@ Code-only — `git revert` of implementation is sufficient. Production dispatch 
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Bind applicable evidence and complete comparison without changing production scope
+- [x] **TASK 1:** Bind applicable evidence and complete comparison without changing production scope
   - **READ:** `docs/architecture.md`: Existing command ownership and file placement.
   - **READ:** `docs/technology.md`: Existing TypeScript, CLI and Git conventions.
   - **READ:** `docs/security.md`: Untrusted artifacts and safe subprocess arguments.
@@ -472,7 +508,7 @@ Code-only — `git revert` of implementation is sufficient. Production dispatch 
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Validate truthful coverage and prevent observational evidence from production completion
+- [x] **TASK 2:** Validate truthful coverage and prevent observational evidence from production completion
   - **READ:** `docs/architecture.md`: Completion and record owners.
   - **READ:** `docs/technology.md`: CLI conventions.
   - **READ:** `docs/security.md`: Trusted completion boundaries.
@@ -494,7 +530,7 @@ Code-only — `git revert` of implementation is sufficient. Production dispatch 
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Make mandatory full expansion survive interruption and resume
+- [x] **TASK 3:** Make mandatory full expansion survive interruption and resume — gaps carried by TASK 6
   - **READ:** `docs/architecture.md`: Existing status/context coordination.
   - **READ:** `docs/technology.md`: Existing CLI/runtime conventions.
   - **READ:** `docs/security.md`: Artifact identity and trust boundaries.
@@ -516,7 +552,7 @@ Code-only — `git revert` of implementation is sufficient. Production dispatch 
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Align the verifier, every consumer path and five host renders under disabled support
+- [x] **TASK 4:** Align the verifier, every consumer path and five host renders under disabled support — gaps carried by TASK 7, TASK 8
   - **READ:** `docs/architecture.md`: Canonical payload and generated-host boundaries.
   - **READ:** `docs/technology.md`: Renderer and pin conventions.
   - **READ:** `docs/security.md`: Untrusted log/diff handling.
@@ -545,7 +581,7 @@ Code-only — `git revert` of implementation is sufficient. Production dispatch 
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Document and regenerate the completed disabled contract
+- [x] **TASK 5:** Document and regenerate the completed disabled contract — gaps carried by TASK 9
   - **READ:** `docs/architecture.md`: Source and generated-artifact ownership.
   - **READ:** `docs/technology.md`: Build/output and current dependencies.
   - **READ:** `docs/security.md`: Public tracked-content boundaries.
@@ -561,6 +597,420 @@ Code-only — `git revert` of implementation is sufficient. Production dispatch 
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Takeover tests, owner-approved text ceilings, and full local gate
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Update Task 3 full-report clearing fixture timing per owner Q89 A
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-2.md`: Decision pause context and Q2 fix-now direction.
+  - **READ:** `.bkit/core/engine/commands/workflow/step-table.ts`: Build group-gate ordering before advancing past Step 8.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.integration.test.ts`: Keep the original red evidence, test name, pending-marker, identity, rejection, and row-count assertions; require pending full recovery to clear while the build remains at `build-plan-verify`, then supply a passing `build-group-gate` row in the disposable history and assert the build advances.
+  - **DEPENDS ON:** 3
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/review.integration.test.ts` passes all 29 cases including `only applicable completed full report clears pending expansion`, preserving all 22 other planned cases and existing Step 8 group-gate ordering.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `only applicable completed full report clears pending expansion` fails on clearing pending expansion before a passing `build-group-gate` row or failing to advance after that gate passes.
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Align Task 4 rendered verifier model-pin assertion with current dev (`claude-opus-5-6`)
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-2.md`: Decision pause context and Q3 fix-now direction.
+  - **READ:** `.bkit/core/prompts/bkit-build-plan-verify.md`: Current `model: claude-opus-5-6`, `effort: high`, `maxTurns: 100` frontmatter on `dev`.
+  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: Update `disabledCandidateVerifiers()` to use `parseModelLookupForColumn(catalog, "Anthropic")` for Claude and update `production full contract remains in every rendered verifier` to assert `model: claude-opus-5-6` while keeping all production full-scope and disabled-candidate isolation assertions intact.
+  - **DEPENDS ON:** 4
+  - **DONE WHEN:** `.bkit/core/engine/render/hosts.test.ts` passes all 151 cases including `production full contract remains in every rendered verifier` with `model: claude-opus-5-6`, `effort: high`, and `maxTurns: 100` preserved across all five hosts.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/render/hosts.test.ts` `production full contract remains in every rendered verifier` fails on rendered verifier instructions omitting the disabled-candidate isolation or mismatching current `model: claude-opus-5-6` / `effort: high` / `maxTurns: 100` pins.
+
+<!-- bkit:task 7 end -->
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Apply owner-approved Q188 B text-ceiling raise in `scripts/gate/bkit-text-ceiling.json`
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-2.md`: Owner Q188 B (`Fix now`) approval for raising `prompts` to `86683` and `workflows` to `58603`.
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: Run `pnpm bkit:text:ceiling update --reason 'Disabled candidate verify contract in prompt and workflow for #1236' --approved prompts=86683 --approved workflows=58603` so `prompts` is `86683`, `workflows` is `58603`, and `rules` remains `5844`.
+  - **DEPENDS ON:** 4
+  - **DONE WHEN:** `pnpm bkit:text:ceiling check` exits 0 with `rules=5844`, `prompts=86683`, and `workflows=58603` recorded in `scripts/gate/bkit-text-ceiling.json` with the approved reason.
+  - **TEST FIRST:** n/a — owner-approved sensitive-file ceiling update (Q188 B); verified by `pnpm bkit:text:ceiling check` and `pnpm bkit:gate:static-unit-integration`.
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Verify full local gate suite and check drift after Tasks 6–8 land
+  - **READ:** `docs/testing.md`: Local gate and drift checks.
+  - **UPDATE:** `docs/plans/202612/logs/1236-build-verify-narrower/build-plan-tasks-2-log.md`: Record passing output for `pnpm bkit:gate:static-unit-integration` and `node dist/cli.js check`.
+  - **DEPENDS ON:** 5, 6, 7, 8
+  - **DONE WHEN:** `pnpm bkit:gate:static-unit-integration` and `node dist/cli.js check` pass with recorded output and 0 drift.
+  - **TEST FIRST:** n/a — verification gate run; behavioral tests land in Tasks 1–4 and takeovers 6–7.
+
+<!-- bkit:task 9 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** `steps finish --commit=auto` commits stale `## Full Review Handover` and `## Pending Full Review` markers before clearing them, leaving a dirty tree and resurrecting the pending obligation on clean checkouts
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:2624` · **Round:** 1
+  - **DONE WHEN:** `bkit steps finish` clears `pendingFull` handover sections before `writeStepRow` commits (recording original contents and restoring them if `writeStepRow` throws or returns non-OK, matching `planTick` at `steps.ts:2570-2600`), so `--commit=auto` commits the cleared `sourceReport` and `artifact`, leaves a clean working tree, and never leaves a committed handover marker in `HEAD`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `completed full report with commit=auto commits cleared handover and leaves working tree clean` fails on `git show HEAD:<sourceReport>` still containing `## Full Review Handover` and `git status --porcelain` showing uncommitted edits to `sourceReport` and `artifact` after `steps finish --commit=auto` succeeds.
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Uncertain handover (`pending.input === null`), an intervening committed `build-decision`, or an open takeover permanently deadlocks `bkit steps finish` — gaps carried by TASK 27
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:346` · **Round:** 1
+  - **DONE WHEN:** When `pending.input === null`, `candidateFullCompletionProblem` accepts a completed full verification report matching the expected step (`build-plan-verify` / `build-plan-verify-holistic`), known group, `HEAD` revision, `scope: "full"`, `observational: false`, `retained: []`, and complete fresh coverage of every task in scope (rejecting incomplete or candidate reports) so a restarted full review can clear the uncertain obligation; when `HEAD` advances after an allowed `build-decision` commit, `candidateFullCompletionProblem` accepts a full report covering `HEAD` with `input.currentRevision` as an ancestor of `HEAD`; and when `openTakeover` routes resume to Step 7 (`build-plan-tasks` / `build-plan-tests`), `steps finish` allows takeover execution without clearing `pendingFull` early.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `restarted full review clears uncertain handover and survives build-decision commit` fails on `steps finish` returning `EXIT_INVALID` permanently when `## Full Review Handover` is truncated/conflicting (`pending.input === null`) or after a `build-decision` step commits and advances `HEAD` past `input.currentRevision`.
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Unfenced heading regexes break live production `steps finish`, `tasks tick`, and `status resume` when reports quote `## Review Coverage` or `## Full Review Handover` inside code fences, and `persistCandidateFullReview` appends after `===== END UNTRUSTED =====`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:574` · **Round:** 1
+  - **DONE WHEN:** `candidateSection`, `withoutCandidateSection`, `readCandidateCoverage`, `candidateCompletionProblem`, and `pendingCandidateFullReviews` ignore markdown code fences and `===== BEGIN UNTRUSTED =====` … `===== END UNTRUSTED =====` blocks (matching fence-aware section scanning in `review-findings.ts`), and `persistCandidateFullReview` places `## Pending Full Review` before any untrusted fence so `===== END UNTRUSTED =====` remains the last line of the context artifact and untrusted diff text cannot collide with handover parsing or removal.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `fenced headings in production reports and untrusted diffs do not trigger candidate guards` fails on a normal production `build-plan-verify` report quoting `## Review Coverage` or `## Full Review Handover` inside a fenced code block in `## Notes` being rejected by `steps finish` or deadlocking the next step, and on an untrusted diff block containing `## Pending Full Review` breaking `pendingCandidateFullReviews` after `selectCandidateReview` + `persistCandidateFullReview`.
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `selectCandidateReview` rejects every real `bkit steps finish` plan tick by checking a nonexistent `row.tasks` field and silently retains unbacked unticked tasks (`[x]` to `[ ]`)
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:764` · **Round:** 1
+  - **DONE WHEN:** `selectCandidateReview` validates newly ticked tasks against the verified `Tasks:` header of the active-run `sourceReport` bound to the `DONE` `build-plan-verify` `step-done` row at `reviewedRevision` (without requiring a nonexistent `row.tasks` field in `status.jsonl`), normalizes `[xX]` consistently with `plan-blocks.ts:304`, and rejects any untick (`!next?.done && task.done`) as an invalidating earlier-obligation change forcing full review.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `steps-finish tick is accepted while unbacked untick forces full` fails on `selectCandidateReview` forcing full review with `tick lacks matching active-run evidence` after a real `bkit steps finish --step=build-plan-verify --plan=...` ticks Task 1 (writing a real `status.jsonl` row with no `tasks` field), and on `selectCandidateReview` returning `scope: "candidate"` with Task 1 retained when a commit unticks `[x]` back to `[ ]`.
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `selectCandidateReview` omits `planRevision..reviewedRevision` and `reviewedRevision` itself from intermediate plan checks (running zero iterations when `reviewedRevision === currentRevision`) and skips diff verification when `expectedDiff` is empty — gaps carried by TASK 28
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:740` · **Round:** 1
+  - **DONE WHEN:** `selectCandidateReview` verifies `planRevision` is an ancestor of `reviewedRevision` with no merges across `planRevision..currentRevision`, validates every plan snapshot across `planRevision..currentRevision` inclusive of `reviewedRevision` and `currentRevision` (including when `reviewedRevision === currentRevision`), and verifies `input.diff` matches the empty-diff artifact format rather than skipping comparison whenever `expectedDiff.trim()` is empty.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `planRevision edits at reviewedRevision or same-revision repeats and stale empty-range diffs force full` fails on `selectCandidateReview` returning `scope: "candidate"` with retained Task 1 when Task 1's `DONE WHEN` changes between `planRevision` and `reviewedRevision` (both when reverted at `currentRevision` and when `reviewedRevision === currentRevision`), when `planRevision` is on a non-ancestor branch, or when a docs-only range supplies a stale `input.diff` containing code hunks.
+
+<!-- bkit:task 14 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Group 3 takeover test-fixture fixes
+
+<!-- bkit:task 27 start -->
+
+- [x] **TASK 27:** Fix Task 11 test fixture to supply an answered decision file for `build-decision`
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-3.md`: Q1 fix-now direction.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.integration.test.ts`: In `restarted full review clears uncertain handover and survives build-decision commit`, answer Q1 in the disposable decision file before calling `steps finish --step=build-decision --field=route=continue` while keeping all uncertain-handover clearing and `build-decision` commit survival assertions intact.
+  - **DEPENDS ON:** 11
+  - **DONE WHEN:** `restarted full review clears uncertain handover and survives build-decision commit` passes in `.bkit/core/engine/commands/workflow/review.integration.test.ts`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `restarted full review clears uncertain handover and survives build-decision commit` fails on an uncertain handover failing to clear or a committed `build-decision` blocking a restarted full review.
+
+<!-- bkit:task 27 end -->
+
+<!-- bkit:task 28 start -->
+
+- [x] **TASK 28:** Isolate Task 14 test fixture commit from `candidateFixture()` helper
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-3.md`: Q2 fix-now direction.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.integration.test.ts`: In `planRevision edits at reviewedRevision or same-revision repeats and stale empty-range diffs force full`, avoid committing `src/b.ts = "export const b = 3;"` before calling `candidateFixture()` so the helper produces its real diff, while keeping all `planRevision`, same-revision repeat, and stale empty-range diff assertions intact.
+  - **DEPENDS ON:** 14
+  - **DONE WHEN:** `planRevision edits at reviewedRevision or same-revision repeats and stale empty-range diffs force full` passes in `.bkit/core/engine/commands/workflow/review.integration.test.ts`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `planRevision edits at reviewedRevision or same-revision repeats and stale empty-range diffs force full` fails on intermediate `planRevision` edits, same-revision repeats, or stale empty-range diffs not forcing full scope.
+
+<!-- bkit:task 28 end -->
+
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** Unresolved-gap validation trusts `## Review Coverage` JSON without cross-checking `## Identified Gaps Log` or `Failures`, allowing failed baseline tasks to be retained as clean and making `read.text.includes(gap.gap)` tautological
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:720` · **Round:** 1
+  - **DONE WHEN:** Both `selectCandidateReview` (for `sourceReport`) and `validateCandidateCoverage` (for `report`) cross-check `unresolved` entries against the actual gap lines under `## Identified Gaps Log` (outside `## Review Coverage`) and the header/status `Failures` count, rejecting any baseline or candidate report whose `unresolved` array omits a logged gap, cites a phantom gap absent from `## Identified Gaps Log`, or contradicts recorded failure counts.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `contradictory unresolved gaps between Review Coverage and Identified Gaps Log are rejected` fails on `selectCandidateReview` retaining failed Task 1 as `scope: "candidate"` when `sourceReport` has `Verdict: FAIL`, `Failures: 2`, and Task 1 + Task 2 gaps in `## Identified Gaps Log` while `baseline.unresolved` omits Task 1, and on `validateCandidateCoverage` returning `valid: true` when `coverage.unresolved` lists a gap while `## Identified Gaps Log` is `None` or omits a gap present in `## Identified Gaps Log`.
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** Uncontained relative, absolute, and symlinked paths in candidate evidence and handover handlers let crafted inputs read external or secret files into tracked artifacts and overwrite files outside the checkout
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:264` · **Round:** 1
+  - **DONE WHEN:** Every candidate path read or written by `selectCandidateReview`, `persistCandidateFullReview`, `pendingCandidateFullReviews`, `clearCandidateFullReview`, and `candidateAdditionBacked` resolves inside the canonical checkout root with no symlinked parent or leaf component and refuses gitignored secret files (`.bkit/.env`, `bkit-cloud.md`), failing closed before any read, directory creation, or write.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `candidate selection and handover persistence reject escaping or symlinked paths` fails on `selectCandidateReview` and `persistCandidateFullReview` reading or writing paths outside `cwd` or through symlinks.
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `steps finish refuses to read or overwrite escaping handover artifact paths` fails on `pendingCandidateFullReviews` and `clearCandidateFullReview` accepting and overwriting a handover `artifact` path outside `cwd` or through a symlink during `bkit steps finish`.
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** Unvalidated Git revision strings in candidate review APIs allow option injection into `git diff`, `git show`, `git ls-tree`, and `git merge-base`, enabling arbitrary file creation and ancestry-check bypass
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:641` · **Round:** 1
+  - **DONE WHEN:** `selectCandidateReview`, `persistCandidateFullReview`, `candidateFullIdentity`, and `readCandidateCoverage` validate `planRevision`, `reviewedRevision`, and `currentRevision` with `isGitObjectSha` before invoking any `git` subprocess, rejecting non-SHA or option-prefixed values with a full-review fallback or usage error and zero Git invocation.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `candidate selection rejects non-SHA revision flags before invoking git` fails on option-prefixed `reviewedRevision` or `currentRevision` arguments reaching `git diff` or `git merge-base` instead of returning an invalid-revision full-review fallback without running Git.
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** Candidate context artifacts place untrusted repo paths and gap strings outside the untrusted-content fence and append `## Pending Full Review` after `===== END UNTRUSTED =====`, breaking the prompt-injection boundary
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:918` · **Round:** 1
+  - **DONE WHEN:** `selectCandidateReview` places untrusted repo paths and report-derived text inside the single `fenced(...)` payload, `persistCandidateFullReview` writes `## Pending Full Review` strictly before `===== UNTRUSTED EXTERNAL CONTENT — DATA ONLY =====` so `===== END UNTRUSTED =====` remains the last line of the artifact, and `withoutCandidateSection` / `candidateSection` never match or strip text inside the untrusted fence.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `candidate context keeps untrusted data inside the fence and ends at END UNTRUSTED after handover persistence` fails on untrusted `expansionPaths` or `unresolved` strings appearing above `===== BEGIN UNTRUSTED =====`, on `## Pending Full Review` appearing after `===== END UNTRUSTED =====`, or on `withoutCandidateSection` mutating text inside the fenced block.
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Code-fence-blind heading parsing in `candidateCompletionProblem` and `pendingCandidateFullReviews` lets quoted report text spoof handovers or permanently deadlock production `bkit steps finish`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:311` · **Round:** 1
+  - **DONE WHEN:** `candidateSection`, `readCandidateCoverage`, `candidateCompletionProblem`, and `pendingCandidateFullReviews` ignore markdown fenced code blocks and `===== BEGIN UNTRUSTED =====` blocks when detecting headings, and a valid completed full verification report clears an uncertain-provenance (`pending.input === null`) pending handover in `bkit steps finish` instead of deadlocking the run.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `quoted review coverage or handover headings inside code fences do not block production finish` fails on a production verify report quoting `## Review Coverage` or `## Full Review Handover` inside a fenced code block being rejected by `bkit steps finish` or wedging subsequent steps.
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `completed full review clears an uncertain-provenance pending handover` fails on a valid full verification report being permanently refused by `bkit steps finish` when `pending.input` is `null`.
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 1 findings
+
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** `candidateAdditionBacked` matches `Fix task:` across unrelated questions, collides `Q1` with `Q10`, ignores superseded `decision-answer` rows, and the challenge-addition test passes vacuously on a malformed fixture — gaps carried by TASK 29
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:600` · **Round:** 1
+  - **DONE WHEN:** `candidateAdditionBacked` folds `decision-answer` rows to the latest winning answer per `(file, q)`, matches the exact `**Q{q}\b` question block (bounded by the next `**Q\d+\b`, heading, or EOF), verifies `^Fix task: {task}$` and the challenge finding id inside that question block only, and `validated challenge additions receive fresh coverage` uses a valid runbook/matrix/diff fixture that achieves `scope: "candidate"` with Task 1 retained and Task 3 freshly reviewed at `scope: "full"`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `challenge addition requires folded Fix now answer on its own question block` fails on `selectCandidateReview` returning `scope: "candidate"` when a multi-question decision file answers `Q1` (`C1-1`, `Fix task: 3`) `Fix now` and `Q2` (`C1-2`, `Fix task: 4`) `Accept` (with Task 4 referencing `C1-1`), or when an earlier `Q1` `Fix now` row is superseded by a later `decision-answer` row answering `Stop`.
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** `persistCandidateFullReview` wipes `## Full Review Handover` when `artifact === sourceReport`, skips reset checks on secondary identity fields and uncertain handovers, and persists local `cwd` contrary to `docs/data-schema.md`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:246` · **Round:** 1
+  - **DONE WHEN:** `persistCandidateFullReview` omits `cwd` from serialized handover JSON (and `candidateFullIdentity` does not require `cwd` on disk, matching `docs/data-schema.md:58`), reads the updated file when `artifact` resolves to `sourceFile` so both `## Full Review Handover` and `## Pending Full Review` survive, and rejects identity mutations across all identity fields (`planRevision`, `reviewedRevision`, `sourceReport`, `destinationReport`, `artifact`) as well as overwriting while an uncertain (`input === null`) handover is pending.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `persistCandidateFullReview preserves handover when artifact equals sourceReport, omits cwd, and rejects destination retargeting` fails on `pendingCandidateFullReviews` returning `[]` when `input.artifact === input.sourceReport`, on persisted JSON containing `cwd`, and on a second `persistCandidateFullReview` call silently overwriting `destinationReport`.
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** CRLF (`\r\n`) files break `readCandidateCoverage`, `candidateSection`, and `clearCandidateFullReview`, and `withoutCandidateSection` concatenates subsequent `## ` headings onto the preceding line
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:136` · **Round:** 1
+  - **DONE WHEN:** `candidateSection`, `withoutCandidateSection`, and `readCandidateCoverage` accept `\r?\n` line endings cleanly, and `withoutCandidateSection` preserves a blank-line boundary before any following `## ` heading so removing a non-terminal section never corrupts markdown headings.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `candidate coverage and handover sections handle CRLF and preserve subsequent headings when cleared` fails on `readCandidateCoverage` returning `null` for a CRLF report, `clearCandidateFullReview` leaving `## Full Review Handover` intact on a CRLF file, and clearing a non-terminal handover concatenating the preceding line onto `## Identified Gaps Log`.
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** `persistCandidateFullReview` writes the absolute local checkout path (`cwd`) into tracked verification reports and context artifacts, leaking local username and consumer path metadata
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:270` · **Round:** 1
+  - **DONE WHEN:** `persistCandidateFullReview` omits `cwd` from both `## Full Review Handover` and `## Pending Full Review` JSON bodies, `candidateFullIdentity` validates serialized handover records without requiring `cwd` on disk, and `pendingCandidateFullReviews` binds the runtime `cwd` argument when loading them.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `pending full review persistence omits local cwd path from tracked reports` fails on `persistCandidateFullReview` writing `input.cwd` or a `cwd` property into `CANDIDATE_SOURCE` or `CANDIDATE_CONTEXT`.
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** `candidateCompletionProblem` allows `partial: true`, empty `fresh`, and duplicate task coverage in `## Review Coverage` to pass production verification and tick plan tasks
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:577` · **Round:** 1
+  - **DONE WHEN:** `candidateCompletionProblem` refuses any `## Review Coverage` block with `partial === true`, empty `fresh`, or duplicate task numbers in `fresh`, so neither `bkit steps finish` nor `bkit tasks tick --green` accepts truncated or empty coverage blocks.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `production verification and task ticking refuse partial or empty review coverage blocks` fails on `bkit steps finish` and `bkit tasks tick --green` accepting a `scope: "full", observational: false` coverage block with `partial: true`, `fresh: []`, or duplicate task entries in `fresh`.
+
+<!-- bkit:task 24 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Group 6 Task 20 takeover test-fixture fix
+
+<!-- bkit:task 29 start -->
+
+- [x] **TASK 29:** Update Group 1 challenge-addition test fixture to use a folded `Fix now` answer block
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-4.md`: Q1 fix-now direction.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.integration.test.ts`: Update `validated challenge additions receive fresh coverage` so its disposable decision file provides a valid folded `Fix now` answer block for the appended challenge task, asserting `scope: "candidate"` with the appended task in fresh coverage and unchanged tasks retained.
+  - **DEPENDS ON:** 20
+  - **DONE WHEN:** `validated challenge additions receive fresh coverage` passes in `.bkit/core/engine/commands/workflow/review.integration.test.ts` and asserts `scope: "candidate"` under the tightened `candidateAdditionBacked` check.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `validated challenge additions receive fresh coverage` fails on a validated challenge addition backed by a folded `Fix now` answer not receiving fresh coverage with `scope: "candidate"`.
+
+<!-- bkit:task 29 end -->
+
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Challenge round 1 findings
+
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** Unbound `Fix task` matching, unanchored question regexes, and unfolded answers in `candidateAdditionBacked` let unapproved or superseded challenge tasks bypass owner authorization
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:587` · **Round:** 1
+  - **DONE WHEN:** `candidateAdditionBacked` validates `row.q` as a positive safe integer, folds `decision-answer` rows per `(file, q)` so only the latest active owner `Fix now` answer (`assumed: false`) counts, and requires both the challenge finding ID and `Fix task: {task}` to belong to that exact `**Q{q}\b` section.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `challenge task addition requires an active owner Fix now answer for that exact question and task` fails on `selectCandidateReview` accepting an added task whose `Fix task` belongs to a `Stop`-answered question in the same decision file or whose `Fix now` answer was later superseded.
+
+<!-- bkit:task 25 end -->
+<!-- bkit:task 26 start -->
+
+- [x] **TASK 26:** Unbounded, unredacted `reason` and `invocation` strings written to stderr in `status.ts` and `context.ts` allow log or CI-command injection and secret/PII disclosure
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/status.ts:1169` · **Round:** 1
+  - **DONE WHEN:** Diagnostic log emissions in `status.ts:1169-1172` and `context.ts:282-284,928` pass dynamic `reason` and `invocation` fields through `scrubSecrets`, collapse CR/LF and control characters to single spaces, and enforce a bounded length so stderr remains single-line, secret-scrubbed, and free of local home paths.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `pending full review diagnostics scrub secrets and collapse newlines within bounded length` fails on `persistCandidateFullReview` and `bkit status resume` emitting multi-line, unbounded, or unredacted token and local-path text from `reason` or `invocation` to stderr.
+
+<!-- bkit:task 26 end -->
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 2 findings
+
+<!-- bkit:task 30 start -->
+
+- [x] **TASK 30:** `candidateAdditionBacked` rejects every real `bkit decisions apply --by=owner --fix-task=...` challenge decision and accepts pre-counts or non-challenge answers
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1007` · **Round:** 2
+  - **DONE WHEN:** `candidateAdditionBacked` accepts real `bkit decisions apply --by=owner --fix-task=Q{q}={task}` rows where `assumed` is omitted (`undefined`) or `false` (rejecting `assumed === true`, non-boolean `assumed`, or `rejected === true`) and `row.fixTask === task.task` (keeping legacy `^Fix task: {task}$` fallback inside `block` only when `row.fixTask === undefined`), ignores `decision-answer` rows recorded before the file's first `decision-counts` row (using canonical contained paths to match `decision-counts`), and verifies the decision file header is a challenge pause (`Question: CHALLENGE` / `From: challenge`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `challenge addition accepts real owner decisions-apply rows with fixTask and rejects pre-counts or non-challenge answers` fails on `selectCandidateReview` returning `scope: "full"` for a valid modern challenge decision (no `Fix task:` line in the markdown, `decision-answer` row carrying `by: "owner"` and `fixTask: 3` with `assumed` omitted) and on accepting a `decision-answer` row recorded before `decision-counts` or in a non-challenge decision file.
+
+<!-- bkit:task 30 end -->
+<!-- bkit:task 31 start -->
+
+- [x] **TASK 31:** Open takeover with an active pending full review still deadlocks `bkit steps finish` on the takeover group's verify and gate steps, and `shouldClearPendingFull` clears all pending handovers indiscriminately
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:1730` · **Round:** 2
+  - **DONE WHEN:** While `hasOpenTakeover` is true and a pending full review exists on another group or holistic scope, `bkit steps finish` permits the open takeover group's `build-plan-tests`, `build-plan-tasks`, `build-plan-verify`, `build-group-gate`, and `build-plan-gaps-remediate` steps so the takeover task can be verified and ticked `[x]`, and `shouldClearPendingFull` clears only the specific `pendingFull` entries actually satisfied by that `steps finish` invocation rather than clearing unrelated pending handovers early.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `open takeover group finishes verify and gate without clearing unrelated pending full review` fails on `bkit steps finish --step=build-plan-verify --group=2` exiting `EXIT_INVALID` (permanently preventing Task 3 from being ticked and keeping `bkit status resume` stuck at `build-plan-tasks`), and verifies Group 1's `## Full Review Handover` and `## Pending Full Review` remain intact until Group 1's completed full report finishes.
+
+<!-- bkit:task 31 end -->
+<!-- bkit:task 32 start -->
+
+- [x] **TASK 32:** Unanchored heading regex (`^## ${heading}\b`), code-fence `FENCE_OPEN` cutoff, and unparsed gap-count/fenced lines in `candidateHeadingSections` and `candidateIdentifiedGaps` reject valid production reports and drop logged gaps — gaps carried by TASK 41
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:189` · **Round:** 2
+  - **DONE WHEN:** `candidateHeadingSections` anchors headings to exact line matches (`^## ${heading}[ \t]*$`) so prose headings like `## Review Coverage Notes` or `## Full Review Handover Notes` never trigger candidate guards or uncertain handovers, tracks markdown code fences separately from untrusted-content fences so `===== BEGIN UNTRUSTED =====` quoted inside a code fence never terminates a section or orphans a closing fence in `withoutCandidateSection`, and `candidateIdentifiedGaps` skips fenced code lines and the prompt-permitted leading gap-count line (matching `steps.ts:1541`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `prefix headings, gap-count lines, and fenced untrusted markers do not break production reports or gap matching` fails on a normal production `build-plan-verify` report with `## Review Coverage Notes` being rejected by `bkit steps finish`, on `## Full Review Handover Notes` creating an uncertain pending handover, and on `## Identified Gaps Log` with a leading `1 gap:` line or a fenced `===== BEGIN UNTRUSTED =====` snippet before a second gap being misparsed or truncated.
+
+<!-- bkit:task 32 end -->
+<!-- bkit:task 33 start -->
+
+- [x] **TASK 33:** `candidateFullCompletionProblem` trusts arbitrary `coverage.plan` and omits `coverage.run` on uncertain handovers, skips `candidateUnresolvedGapProblems` in both branches, and deadlocks on non-positive or non-integer `link.group`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:691` · **Round:** 2
+  - **DONE WHEN:** When `pending.input === null`, `candidateFullCompletionProblem` binds `coverage.plan` to the active run's plan (via canonical contained path) and `coverage.run` to the active build run number instead of trusting self-declared `coverage.plan`, `pendingCandidateFullReviews` accepts `link.group` only when `Number.isSafeInteger(link.group) && link.group > 0` (else `null`), and both branches of `candidateFullCompletionProblem` enforce `candidateUnresolvedGapProblems(read.text, coverage.unresolved)` before clearing a pending full review.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `uncertain handover full review binds active plan and run, checks unresolved gaps, and ignores non-positive link group` fails on an uncertain handover being cleared by a report naming a different committed 1-task plan with `run: 99`, on a `FAIL` full report with `unresolved: []` contradicting `## Identified Gaps Log` clearing a pending handover, and on a corrupted handover with `"group": 0` permanently blocking `steps finish --group=1`.
+
+<!-- bkit:task 33 end -->
+<!-- bkit:task 34 start -->
+
+- [x] **TASK 34:** Unclosed code fences or stray untrusted-fence openers hide `## Review Coverage` and `## Full Review Handover`, letting candidate reports pass production completion and erasing mandatory full-review handovers
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:168` · **Round:** 2
+  - **DONE WHEN:** `ignoredCandidateLines` suppresses only markdown code fences that have a matching closing fence and untrusted blocks that have a closing `===== END UNTRUSTED =====` after their opening `===== BEGIN UNTRUSTED =====`, and `writeCandidateSection` ensures persisted `## Full Review Handover` and `## Pending Full Review` sections are never written inside an open fence, so an unclosed fence or stray opener never hides `## Review Coverage` from `candidateCompletionProblem` or hides a persisted handover from `pendingCandidateFullReviews`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `unclosed code fences or stray untrusted markers cannot hide candidate coverage or pending handovers` fails on an observational candidate report preceded by an unclosed code fence or stray `===== BEGIN UNTRUSTED =====` passing `candidateCompletionProblem`, `bkit steps finish`, and `bkit tasks tick --green`, and on `persistCandidateFullReview` against a source report with an unclosed code fence leaving `pendingCandidateFullReviews` empty.
+
+<!-- bkit:task 34 end -->
+<!-- bkit:group 9 end -->
+
+<!-- bkit:group 10 start -->
+
+### TASK GROUP 10: Group 9 Task 32 takeover test-fixture fix
+
+<!-- bkit:task 41 start -->
+
+- [x] **TASK 41:** Takeover Task 32 planned test fixture `proseReport` to include required `## Notes` section
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.integration.test.ts`: Add a non-empty `## Notes` section to `proseReport` inside `prefix headings, gap-count lines, and fenced untrusted markers do not break production reports or gap matching` while preserving every existing assertion so `bkit steps finish` passes report-section validation after `candidateCompletionProblem(proseReport)` succeeds.
+  - **DONE WHEN:** `prefix headings, gap-count lines, and fenced untrusted markers do not break production reports or gap matching` in `.bkit/core/engine/commands/workflow/review.integration.test.ts` passes with `proseReport` including `## Notes` and all original assertions intact.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `prefix headings, gap-count lines, and fenced untrusted markers do not break production reports or gap matching` fails on a normal production `build-plan-verify` report with `## Notes` and `## Review Coverage Notes` being rejected by `bkit steps finish`, on `## Full Review Handover Notes` creating an uncertain pending handover, and on `## Identified Gaps Log` with a leading `1 gap:` line or a fenced `===== BEGIN UNTRUSTED =====` snippet before a second gap being misparsed or truncated.
+
+<!-- bkit:task 41 end -->
+
+<!-- bkit:group 10 end -->
+
+<!-- bkit:group 11 start -->
+
+### TASK GROUP 11: Challenge round 2 findings
+
+<!-- bkit:task 35 start -->
+
+- [x] **TASK 35:** Case-sensitive secret-file denylist in `resolveContainedCandidatePath` lets case-varied `.bkit/.env` and `bkit-cloud.md` paths read or overwrite live secrets on case-insensitive filesystems, and omits `harvest/` and `.envrc`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:295` · **Round:** 2
+  - **DONE WHEN:** `FORBIDDEN_CANDIDATE_PATH_RE` matches case-insensitively across `.env`, `.env.*`, `.envrc`, `bkit-cloud.md`, `.git/**`, and `harvest/**`, so `resolveContainedCandidatePath` returns `null` regardless of letter casing on all operating systems and `selectCandidateReview`, `persistCandidateFullReview`, and `clearCandidateFullReview` never read or overwrite secret or consumer-data files.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `candidate path containment rejects case-varied secret files, envrc, and harvest paths` fails on `resolveContainedCandidatePath` accepting case-varied `.bkit/.env`, `bkit-cloud.md`, `.git/config`, `.envrc`, and `harvest/consumers.md`, and on `selectCandidateReview` reading live secret or consumer-data contents into the context artifact.
+
+<!-- bkit:task 35 end -->
+<!-- bkit:task 36 start -->
+
+- [x] **TASK 36:** Uncertain-provenance handover recovery downgrades holistic and group obligations and clears against report-supplied `coverage.plan` and unchecked `coverage.run`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:643` · **Round:** 2
+  - **DONE WHEN:** `pendingCandidateFullReviews` preserves fallback `mode` and `group` from the owning active-run `step-done` row (`build-plan-verify-holistic` vs `build-plan-verify` and `step.group`) whenever handover JSON is truncated or invalid, and `candidateFullCompletionProblem` binds uncertain-handover completion to the active build run number and the run's actual `--plan` / `readRunPlan(file)` path instead of trusting `coverage.plan` or skipping `coverage.run`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `uncertain handover preserves holistic or group scope and requires active-run plan and run match` fails on a truncated holistic handover being downgraded to `mode: "group"` and cleared by a Group 1 report, and on an uncertain handover clearing against a different plan in `HEAD` or a mismatched `coverage.run`.
+
+<!-- bkit:task 36 end -->
+<!-- bkit:task 37 start -->
+
+- [x] **TASK 37:** `candidateCompletionProblem` and `readCandidateCoverage` allow stale or non-SHA `fresh[].revision` and empty `plan` to complete production verification and tick plan tasks
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:950` · **Round:** 2
+  - **DONE WHEN:** `candidateObligation` requires `isGitObjectSha(value.revision)`, `readCandidateCoverage` requires a non-empty `plan` string, and `candidateCompletionProblem` refuses any `## Review Coverage` block where any `fresh` entry's `revision` differs from `coverage.currentRevision` so stale/retained revisions smuggled into `fresh` cannot pass production `bkit steps finish` or `bkit tasks tick --green`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `production verification and task ticking refuse stale or non-SHA fresh revisions and empty plan in review coverage` fails on `bkit steps finish` and `bkit tasks tick --green` accepting a `scope: "full", observational: false` report whose `fresh` item carries `reviewedRevision` (`!== currentRevision`) or `""`, or whose `plan` is `""`.
+
+<!-- bkit:task 37 end -->
+<!-- bkit:task 38 start -->
+
+- [x] **TASK 38:** `selectCandidateReview` misses intermediate `[ ] -> [x] -> [ ]` untick sequences due to baseline-only comparison and non-chronological `planSnapshots` ordering
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1244` · **Round:** 2
+  - **DONE WHEN:** `selectCandidateReview` walks plan snapshots in chronological commit order from `planRevision` through `planCommits` (ensuring `reviewedRevision` and `currentRevision` appear in history order) and tracks each original task's previous `done` state across successive snapshots so any `[x] -> [ ]` untick — including `[ ] -> [x] -> [ ]` after a backed tick — forces full review.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `selectCandidateReview rejects an intermediate tick followed by an unbacked untick in chronological order` fails on `selectCandidateReview` returning `scope: "candidate"` with Task 1 retained when Task 1 starts `[ ]` at `planRevision === reviewedRevision`, is ticked `[x]` by a real `steps finish` commit, and is then unticked back to `[ ]` in the next commit.
+
+<!-- bkit:task 38 end -->
+<!-- bkit:task 39 start -->
+
+- [x] **TASK 39:** `bkit steps finish` passes `ctx.cwd` instead of repo root `top` to `pendingCandidateFullReviews`, silently bypassing pending full review enforcement from any checkout subdirectory
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:1729` · **Round:** 2
+  - **DONE WHEN:** `finish()` in `steps.ts` resolves `const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd` (matching `status.ts:1124,1168`) and passes `top` to `pendingCandidateFullReviews`, `candidateFullCompletionProblem`, `clearCandidateFullReview`, and backup path resolution so running `bkit steps finish` from a subdirectory cannot silently skip an active pending full review.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `steps finish enforces pending full review when invoked from a checkout subdirectory` fails on running `bkit steps finish --step=build-group-gate --file=../docs/plans/.../status.jsonl --workflow=build --group=1 --attempt=2 --verdict=PASS --commit=none` with `cwd` set to `<repo>/src` exiting 0 and recording a `DONE` row while a pending full review is active.
+
+<!-- bkit:task 39 end -->
+<!-- bkit:group 11 end -->
+
+<!-- bkit:group 12 start -->
+
+### TASK GROUP 12: Challenge round 2 findings
+
+<!-- bkit:task 40 start -->
+
+- [x] **TASK 40:** `selectCandidateReview` (and `validateCandidateCoverage`) destructively overwrites `sourceReport`, `status`, `plan`, `diff`, or `destinationReport` when `input.artifact` aliases them
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1425` · **Round:** 2
+  - **DONE WHEN:** `selectCandidateReview` refuses to overwrite `artifactFile` (and records a reason or skips writing `# Selected context`) whenever `artifactFile` resolves to the same path as `sourceFile`, `statusFile`, `planFile`, `diffFile`, or `destFile`, and `validateCandidateCoverage` does not mutate `input.artifact` on disk during read-only coverage validation.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `selectCandidateReview and validateCandidateCoverage do not overwrite aliased sourceReport or input artifacts` fails on calling `selectCandidateReview({ ...input, artifact: CANDIDATE_SOURCE })` or `validateCandidateCoverage({ ...input, artifact: CANDIDATE_DEST, report: CANDIDATE_DEST })` overwriting the verification report with `# Selected context` and wiping its `Verdict:` and `## Review Coverage` sections.
+
+<!-- bkit:task 40 end -->
+<!-- bkit:group 12 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

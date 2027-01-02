@@ -277,8 +277,7 @@ export function parseArgs(argv) {
                 continue;
             }
             // Value-bearing flag: --opencode=<provider>
-            // Additive opencode host opt-in. Supported providers: openrouter, ollama,
-            // opencode-zen + opencode-go (opencode-native gateways) (strict allowlist).
+            // Additive opencode host opt-in. Supported providers: OPENCODE_PROVIDERS (strict allowlist).
             // A value is required (provider identifies which API key + base URL to configure).
             if (flag === "opencode") {
                 if (verb !== "uninstall") {
@@ -668,7 +667,8 @@ Module flags (composable; symmetric install ↔ uninstall):
                   opencode.json; agent defaults track the last-installed (active) provider.
                   Provider value is REQUIRED. Supported: openrouter, ollama,
                   opencode-zen, opencode-go (opencode-native gateways;
-                  auth via BKIT_OPENCODE_API_KEY).
+                  auth via BKIT_OPENCODE_API_KEY), and the vendors called
+                  directly: anthropic, openai, google.
                   Ships .opencode/** (agents, commands, opencode.json, bkit-gateguard.js,
                   bkit-readguard.js, bkit-guardrails.js).
                   Configure your provider key; verify with \`bkit doctor\`. All installed
@@ -730,7 +730,7 @@ Uninstall flags:
                   Bare --opencode (no value) tears down the entire opencode host.
   --force         Delete owned whole-file files even if consumer modified them.
   --nuke          Delete ALL bkit-managed files regardless of tier/hash (requires confirm).
-  --yes           Skip interactive confirm for --nuke.
+  --yes           Skip interactive confirm for --nuke. Needed when no one can answer it.
 
 Examples:
   bkit install --claude                       .claude/** + CLAUDE.md + core.
@@ -741,6 +741,7 @@ Examples:
   bkit install --opencode=opencode-go           opencode host (Go built-in gateway, additive).
   bkit install --opencode=openrouter            add openrouter alongside an opencode gateway.
   bkit install --opencode=ollama                Ollama cloud endpoint (BKIT_OLLAMA_API_KEY).
+  bkit install --opencode=anthropic             Claude models straight from Anthropic.
   bkit uninstall --opencode=openrouter          remove openrouter block only; keep the gateway.
   bkit install --tracker=github --auto=claude Claude cloud integration (GitHub tracker).
   bkit check                                  Drift-check everything installed (CI gate).

@@ -140,7 +140,7 @@ describe("example repo step — leftover worktrees", () => {
     expect(logs).toContain("kept .worktrees/locked: a bkit workflow holds its lock");
   });
 
-  it("outbox step prunes stale run dirs and gate-evidence while keeping active locks, active worktrees and recent entries", async () => {
+  it("outbox step prunes stale run dirs and gate-evidence while keeping active locks, active worktrees, managed runs and recent entries", async () => {
     const main = checkout();
     const outbox = path.join(main, ".git", "bkit-outbox");
     const staleDate = new Date(Date.now() - 4 * 86400 * 1000);
@@ -183,6 +183,12 @@ describe("example repo step — leftover worktrees", () => {
       touchOld(dir);
     }
 
+    // A paused managed run's notes: stay even if old.
+    const runNotes = path.join(outbox, "manage", "500", "notes.md");
+    fs.mkdirSync(path.dirname(runNotes), { recursive: true });
+    fs.writeFileSync(runNotes, "- paused\n");
+    for (const p of [runNotes, path.dirname(runNotes), path.join(outbox, "manage")]) touchOld(p);
+
     // gate-evidence: stale capture deleted, fresh capture kept.
     const oldEvidence = path.join(outbox, "gate-evidence", "gen-old");
     fs.mkdirSync(oldEvidence, { recursive: true });
@@ -205,6 +211,7 @@ describe("example repo step — leftover worktrees", () => {
     expect(fs.existsSync(recentRun)).toBe(true);
     expect(fs.existsSync(activeWtOutbox)).toBe(true);
     expect(fs.existsSync(lockedOutbox)).toBe(true);
+    expect(fs.existsSync(runNotes)).toBe(true);
     expect(fs.existsSync(path.join(outbox, "publication-locks"))).toBe(true);
     expect(fs.existsSync(path.join(outbox, "compat-locks"))).toBe(true);
     expect(fs.existsSync(freshEvidence)).toBe(true);

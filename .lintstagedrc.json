@@ -3,5 +3,5 @@
     "node scripts/prettier/bkit-insert-ignore.mjs",
     "prettier --write --ignore-unknown"
   ],
-  "!(docs/{plans,audits}/**/*.md)": "prettier --write --ignore-unknown"
+  "!(docs/{plans,audits}/**/*.md|.bkit/core/hooks/*.js|.bkit/core/.opencode/plugin/*.js|.bkit/core/.agents/plugins/bkit/hooks/*.cjs)": "prettier --write --ignore-unknown"
 }

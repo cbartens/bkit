@@ -1,6 +1,6 @@
-// T4 — five-surface egress fan-out parity.
+// T4 — egress fan-out parity.
 //
-// One derived set reaches five places that encode it differently. This asserts the
+// One derived set reaches three places that encode it differently. This asserts the
 // single derived union is present in every surface after a REAL install — no mocks at
 // the install boundary.
 //
@@ -14,11 +14,13 @@ import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   BKIT_SHIPPED_NETWORK_DOMAINS,
-  BKIT_SHIPPED_NETWORK_HOSTS,
   renderCloudContextFetchProvision,
+  writeAntigravityCloudDoc,
+  writeClaudeCloudDoc,
   writeCodexCloudDoc,
 } from "./cloud-env";
 import { BKIT_EGRESS_SOURCES } from "../shared/egress";
+import { getTemplatesRoot } from "../shared/package-roots";
 import { requireTsx } from "../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../vitest.timeout-budget";
 
@@ -40,9 +42,9 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 const bkitInstallPath = path.resolve(here, "../cli.ts");
 const read = (rel: string) => fs.readFileSync(path.join(tmpDir, rel), "utf-8");
 
-describe("T4 — the derived egress set reaches all five surfaces", () => {
+describe("T4 — the derived egress set reaches every surface", () => {
   it.each(["github", "linear", "jira"] as const)(
-    "--tracker=%s: cloud paste, hook allowlist, claude WebFetch and opencode bash globs all name it",
+    "--tracker=%s: the hook allowlist and claude WebFetch name it, and no cloud doc does",
     (tracker) => {
       fs.writeFileSync(
         path.join(tmpDir, "package.json"),
@@ -92,26 +94,19 @@ describe("T4 — the derived egress set reaches all five surfaces", () => {
       };
       const opencode = read(path.join(".opencode", "opencode.json"));
       for (const probe of probes) {
-        // 1 — Claude cloud paste fence (apex + wildcard)
-        expect(claudeCloud).toContain(`\n${probe}\n`);
-        expect(claudeCloud).toContain(`\n*.${probe}\n`);
+        // 1 — no cloud doc lists domains: the hosts' network is open
+        for (const doc of [claudeCloud, cursorCloud, codexCloud]) {
+          expect(doc).not.toContain(`\n${probe}\n`);
+        }
 
-        // 2 — Cursor cloud paste fence (exact hosts, no wildcard)
-        expect(cursorCloud).toContain(probe);
-        expect(cursorCloud).not.toContain(`*.${probe}`);
-
-        // 2b — Codex cloud paste fence (exact hosts, no wildcard)
-        expect(codexCloud).toContain(probe);
-        expect(codexCloud).not.toContain(`*.${probe}`);
-
-        // 3 — .bkit/allowlist.json domains (every host's guardrails hook)
+        // 2 — .bkit/allowlist.json domains (every host's guardrails hook)
         expect(allowlist.domains).toContain(probe);
 
-        // 4 — .claude/settings.json WebFetch grants
+        // 3 — .claude/settings.json WebFetch grants
         expect(settings.permissions.allow).toContain(`WebFetch(domain:${probe})`);
       }
 
-      // 5 — .opencode/opencode.json allows the fetch tool outright; the guard hook judges the host
+      // 4 — .opencode/opencode.json allows the fetch tool outright; the guard hook judges the host
       expect(
         (JSON.parse(opencode) as { permission: { webfetch: string } }).permission.webfetch,
       ).toBe("allow");
@@ -127,12 +122,6 @@ describe("T4 — the derived egress set reaches all five surfaces", () => {
       // template assertion).
       const hook = read(path.join(".cursor", "hooks", "bkit-guardrails.cjs"));
       expect(hook).not.toContain("SHIPPED_NETWORK_BASES");
-
-      // Every shipped HOST reaches the Cursor surfaces, not just the probes.
-      for (const host of BKIT_SHIPPED_NETWORK_HOSTS) {
-        expect(cursorCloud, `${host} missing from .cursor/bkit-cloud.md`).toContain(host);
-        expect(codexCloud, `${host} missing from .codex/bkit-cloud.md`).toContain(host);
-      }
     },
     180_000,
   );
@@ -214,118 +203,6 @@ describe("cloud install script pieces, run by bash", () => {
     expect(res.stdout).toContain(`pnpm install --frozen-lockfile in ${fs.realpathSync(tmpDir)}`);
   });
 
-  const extractCodexAllowlistCheck = (): string => {
-    writeCodexCloudDoc(tmpDir, { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" });
-    const doc = read(".codex/bkit-cloud.md");
-    const script = String(/```bash\n(#!\/bin\/bash\n[\s\S]*?)```/.exec(doc)?.[1]);
-    const lines = script.split("\n");
-    const from = lines.findIndex((l) => l.includes(".bkit/allowlist.json"));
-    const to = lines.findIndex((l) => l.startsWith('echo "cloud setup done:'));
-    expect(from, "Codex install script has no .bkit/allowlist.json compare block").toBeGreaterThan(
-      0,
-    );
-    expect(to).toBeGreaterThan(from);
-    return ["set -euo pipefail", ...lines.slice(from, to), "echo carried-on"].join("\n");
-  };
-
-  const buildNoJqBin = (): string => {
-    const noJqBin = path.join(tmpDir, "no-jq-bin");
-    fs.mkdirSync(noJqBin, { recursive: true });
-    for (const tool of ["bash", "sh"]) {
-      const found = spawnSync("which", [tool], { encoding: "utf-8" }).stdout.trim();
-      if (found) fs.symlinkSync(found, path.join(noJqBin, tool));
-    }
-    return noJqBin;
-  };
-
-  const withoutFingerprintEnv = (): NodeJS.ProcessEnv => {
-    const { BKIT_CLOUD_ALLOWLIST_FINGERPRINT: _fp, ...env } = process.env;
-    return env;
-  };
-
-  it("Codex Install script allowlist check warns once naming .codex/bkit-cloud.md for a differing variable", () => {
-    const snippet = extractCodexAllowlistCheck();
-    writeFile(
-      ".bkit/allowlist.json",
-      JSON.stringify({
-        domains: ["github.com"],
-        fingerprint: "11111111",
-        widenedFingerprint: "abcd1234",
-      }),
-    );
-    const baseEnv = withoutFingerprintEnv();
-
-    const differing = bash(snippet, { ...baseEnv, BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "deadbeef" });
-    expect(differing.status).toBe(0);
-    expect(differing.stdout).toBe("carried-on\n");
-    expect(differing.stderr.trim().split("\n")).toHaveLength(1);
-    expect(differing.stderr).toContain(".codex/bkit-cloud.md § Network access");
-    expect(differing.stderr).toContain("deadbeef");
-    expect(differing.stderr).toContain("abcd1234");
-
-    const unset = bash(snippet, baseEnv);
-    expect(unset.status).toBe(0);
-    expect(unset.stdout).toBe("carried-on\n");
-    expect(unset.stderr.trim().split("\n")).toHaveLength(1);
-    expect(unset.stderr).toContain(".codex/bkit-cloud.md § Network access");
-    expect(unset.stderr).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(unset.stderr).toContain("abcd1234");
-
-    const malformed = bash(snippet, {
-      ...baseEnv,
-      BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "not-hex-SECRET-value",
-    });
-    expect(malformed.status).toBe(0);
-    expect(malformed.stdout).toBe("carried-on\n");
-    expect(malformed.stderr.trim().split("\n")).toHaveLength(1);
-    expect(malformed.stderr).toContain(".codex/bkit-cloud.md § Network access");
-    expect(malformed.stderr).toContain("abcd1234");
-    expect(malformed.stderr).not.toContain("not-hex-SECRET-value");
-  });
-
-  it("Codex Install script allowlist check is silent for a matching variable", () => {
-    const snippet = extractCodexAllowlistCheck();
-    const baseEnv = withoutFingerprintEnv();
-
-    // Missing allowlist.json skips silently.
-    const missing = bash(snippet, baseEnv);
-    expect(missing.status).toBe(0);
-    expect(missing.stdout).toBe("carried-on\n");
-    expect(missing.stderr).toBe("");
-
-    // Older install without widenedFingerprint skips silently.
-    writeFile(
-      ".bkit/allowlist.json",
-      JSON.stringify({ domains: ["github.com"], fingerprint: "11111111" }),
-    );
-    const noField = bash(snippet, baseEnv);
-    expect(noField.status).toBe(0);
-    expect(noField.stdout).toBe("carried-on\n");
-    expect(noField.stderr).toBe("");
-
-    // Matching widenedFingerprint is silent.
-    writeFile(
-      ".bkit/allowlist.json",
-      JSON.stringify({
-        domains: ["github.com"],
-        fingerprint: "11111111",
-        widenedFingerprint: "abcd1234",
-      }),
-    );
-    const matching = bash(snippet, { ...baseEnv, BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "abcd1234" });
-    expect(matching.status).toBe(0);
-    expect(matching.stdout).toBe("carried-on\n");
-    expect(matching.stderr).toBe("");
-
-    // Missing jq skips with one line and carries on.
-    const withoutJq = bash(snippet, { ...baseEnv, PATH: buildNoJqBin() });
-    expect(withoutJq.status).toBe(0);
-    expect(withoutJq.stdout).toBe("carried-on\n");
-    expect(withoutJq.stderr.trim().split("\n")).toHaveLength(1);
-    expect(withoutJq.stderr).toMatch(/jq/i);
-    expect(withoutJq.stderr).toMatch(/skip/i);
-  });
-
   it("names each failing provision block with its last error line, keeps going, and never fails the install", () => {
     writeFile(
       ".agents/context.md",
@@ -352,6 +229,40 @@ describe("cloud install script pieces, run by bash", () => {
     expect(res.stdout).toBe("done — UNAVAILABLE: fails-first, fails-last\n");
     expect(read(".bkit/.unavailable")).toBe("fails-first: exit 1\nfails-last: no docker CLI\n");
   });
+
+  it.each([
+    ["Claude", writeClaudeCloudDoc, ".claude/bkit-cloud.md"],
+    ["Codex", writeCodexCloudDoc, ".codex/bkit-cloud.md"],
+    ["Antigravity", writeAntigravityCloudDoc, ".agents/plugins/bkit/bkit-cloud.md"],
+  ])(
+    "%s: the graphify template's recipe installs for a root and a non-root user",
+    (_h, write, rel) => {
+      const template = path.join(getTemplatesRoot(), "context", "bkit-graphify.md");
+      writeFile(".agents/context.md", `<!-- bkit:end -->\n${fs.readFileSync(template, "utf-8")}`);
+      write(tmpDir, { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" });
+      const region = renderCloudContextFetchProvision(tmpDir);
+      expect(region).toContain("bkit_provision 'graphify' bkit_provision_1");
+      expect(read(rel)).toContain(region);
+
+      writeFile("bin/id", '#!/bin/sh\necho "$TEST_UID"\n', 0o755);
+      writeFile("bin/uv", '#!/bin/sh\necho "uv dir=$UV_TOOL_DIR $1 $2"\n', 0o755);
+      writeFile("bin/chmod", '#!/bin/sh\necho "chmod $*"\n', 0o755);
+      const run = (uid: string) =>
+        bash(`set -euo pipefail\n${region}`, {
+          PATH: `${path.join(tmpDir, "bin")}:/usr/bin:/bin`,
+          HOME: tmpDir,
+          REPO_ROOT: tmpDir,
+          TEST_UID: uid,
+        });
+      const user = run("1000");
+      expect(user.status, user.stderr).toBe(0);
+      expect(user.stderr).toBe("uv dir= tool install\n");
+      expect(run("0").stderr).toBe(
+        "uv dir=/opt/uv-tools tool install\nchmod -R a+rX /opt/uv-tools\n",
+      );
+      expect(fs.existsSync(path.join(tmpDir, ".bkit/.unavailable"))).toBe(false);
+    },
+  );
 
   it("writes no failure file without REPO_ROOT, and clears it when every block succeeds", () => {
     writeFile(".agents/context.md", "<!-- bkit:end -->\n" + block("bad", "exit 1"));
@@ -400,9 +311,6 @@ describe("cloud install script pieces, run by bash", () => {
     ) => {
       writeFile(".agents/context.md", contextMd);
       writeFile("node_modules/.bin/bkit", bkit, 0o755);
-      // A matching allowlist fingerprint keeps the fingerprint warnings, which also print on
-      // stdout, out of these provisioning cases.
-      writeFile(".bkit/allowlist.json", '{"domains":["example.com"],"fingerprint":"abcd1234"}\n');
       const {
         GH_TOKEN: _gh,
         GITHUB_TOKEN: _github,
@@ -423,7 +331,6 @@ describe("cloud install script pieces, run by bash", () => {
           CLAUDE_CODE_REMOTE: "true",
           CLAUDE_PROJECT_DIR: tmpDir,
           NODE_NO_WARNINGS: "1",
-          BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "abcd1234",
         },
       });
     };

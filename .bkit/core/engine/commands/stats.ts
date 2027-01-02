@@ -214,6 +214,51 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
     );
   }
 
+  if (f.testProof.runs > 0) {
+    const tp = f.testProof;
+    const skips = Object.entries(tp.replaySkippedByReason)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", ");
+    out.push("### Test proof", "");
+    out.push(
+      ...table(
+        [
+          "Runs",
+          "Unproven",
+          "Attempted",
+          "Red",
+          "Rejected floor",
+          "Replay proven",
+          "History equivalent",
+          "Owner required",
+          "Reviewer errors",
+          "Hash drift refusals",
+          "Manager verified",
+          "Owner waivers",
+          "Skipped by reason",
+        ],
+        [
+          [
+            tp.runs,
+            tp.unprovenInput,
+            tp.replayAttempted,
+            tp.replayRed,
+            tp.replayRejectedFloor,
+            tp.verdictReplayProven,
+            tp.verdictHistoryEquivalent,
+            tp.verdictOwnerRequired,
+            tp.reviewerErrors,
+            tp.hashDriftRefusals,
+            tp.managerVerifiedClosures,
+            tp.ownerWaivers,
+            skips || "—",
+          ],
+        ],
+      ),
+    );
+  }
+
   const context = f.agentContext;
   out.push("### Agent context peaks", "");
   if (context.recorded === 0) {

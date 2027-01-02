@@ -477,8 +477,8 @@ describe("parseArgs — --opencode flag", () => {
 // ---------------------------------------------------------------------------
 
 describe("parseArgs — --opencode provider strict allowlist", () => {
-  // The full allowlist — openrouter + ollama (npm driver) and both opencode gateways.
-  const accepted = ["openrouter", "ollama"] as const;
+  // openrouter + ollama (npm driver) and the direct model vendors; both opencode gateways follow.
+  const accepted = ["openrouter", "ollama", "anthropic", "openai", "google"] as const;
   for (const value of accepted) {
     it(`--opencode=${value} is accepted`, () => {
       expect(parseArgs(["install", `--opencode=${value}`]).opencodeProvider).toBe(value);
@@ -495,9 +495,7 @@ describe("parseArgs — --opencode provider strict allowlist", () => {
   });
 
   const rejected: Array<[string, string]> = [
-    ["gemini", "still descoped — not added in #245"],
-    ["openai", "well-formed but unsupported (Codex CLI lane, #247)"],
-    ["anthropic", "well-formed but unsupported"],
+    ["gemini", "near-miss (the key is google)"],
     ["my-provider", "arbitrary user slug — no generic fallback"],
     ["ollama-cloud", "near-miss (cloud key is the bare `ollama`)"],
     ["MY_PROVIDER", "uppercase"],

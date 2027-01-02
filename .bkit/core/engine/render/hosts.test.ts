@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyAntigravityPrompt,
+  applyEffortRemap,
   applyCodexAgent,
   clampOpencodeVariant,
   escapeTomlMultiline,
@@ -21,8 +22,16 @@ import {
   antigravityToolsBlock,
   OPENCODE_SESSION_PROMPT_ANCHOR,
   parseFrontmatter,
+  rewritePromptFrontmatter,
 } from "./hosts";
-import { formatModelPin, parseEffortMap } from "./models";
+import {
+  buildAntigravityModelLookup,
+  buildOpencodeModelLookup,
+  formatModelPin,
+  parseEffortMap,
+  parseModelLookup,
+  parseModelLookupForColumn,
+} from "./models";
 import { applyCodexSkill } from "../install/modules/codex";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -32,8 +41,191 @@ import { stampManagedVersion } from "../install/version-file";
 import { getBkitDocsRoot } from "../shared/package-roots";
 
 const effortMap = parseEffortMap(path.join(getBkitDocsRoot(), "prompts.md"));
-const lookup = new Map([["a", "gpt-6-astra"]]);
+
+it("renders column-zero skill read examples and scoped read instructions for every build writer", () => {
+  const writers = [
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ];
+  const models = new Map(writers.map((name) => [name, "gpt-6-astra"]));
+  for (const name of writers) {
+    const source = fs.readFileSync(path.resolve(__dirname, "../../prompts", `${name}.md`), "utf-8");
+    const rendered = [
+      applyEffortRemap(substituteWorkflow(source, "github").output, effortMap, "claude"),
+      applyT3(source, models, effortMap),
+      applyCodexAgent(source, models, effortMap),
+      applyOpencodeAgent(source, models, effortMap),
+      applyAntigravityPrompt(source, models, effortMap),
+    ];
+    for (const text of rendered) {
+      const unescaped = text.replace(/\\"/g, '"');
+      // The output example shows the literal line at column zero with a backticked path.
+      expect(unescaped, `${name} column-zero example`).toMatch(/^SKILL — read: `[^`\n]+`/m);
+      // Read scope: only open tasks' skills, read before edits, never run scripts, one linked file.
+      expect(unescaped, `${name} open tasks`).toMatch(/open task/i);
+      expect(unescaped, `${name} before edits`).toMatch(/before (?:any )?(?:edit|coding|writing)/i);
+      expect(unescaped, `${name} no scripts`).toMatch(
+        /(?:never|not) (?:execute|run)[^\n]*script|scripts?[^\n]*(?:never|not) (?:executed|run)/i,
+      );
+      expect(unescaped, `${name} one linked file`).toMatch(/at most one[^\n]*linked/i);
+      // A fresh invocation re-reads every briefed skill, even one an earlier invocation logged.
+      expect(unescaped, `${name} re-read in each invocation`).toMatch(
+        /before any edit in each invocation, read every open task's `Skills to read` file, even when an earlier invocation logged/i,
+      );
+      expect(unescaped, `${name} one log line per path per invocation`).toMatch(
+        /one line per path per invocation/i,
+      );
+      expect(unescaped, `${name} no skip-if-logged`).not.toMatch(
+        /skip[^\n]*(?:already|earlier)[^\n]*(?:logged|read)/i,
+      );
+    }
+  }
+  const remediation = fs.readFileSync(
+    path.resolve(__dirname, "../../prompts", "bkit-build-plan-gaps-remediate.md"),
+    "utf-8",
+  );
+  const rendered = [
+    applyEffortRemap(substituteWorkflow(remediation, "github").output, effortMap, "claude"),
+    applyT3(remediation, models, effortMap),
+    applyCodexAgent(remediation, models, effortMap),
+    applyOpencodeAgent(remediation, models, effortMap),
+    applyAntigravityPrompt(remediation, models, effortMap),
+  ];
+  for (const text of rendered) {
+    expect(text).toMatch(/gap's group|group of the gap|the gap's `?group/i);
+    expect(text).toMatch(/earlier remediation rounds?/i);
+    expect(text).toMatch(/read those paths even when earlier remediation rounds logged them/i);
+  }
+});
+
+it("renders build skill-mapping and SKILL — read instructions across all five hosts", () => {
+  const names = [
+    "bkit-build-install-skills",
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ];
+  const models = new Map(names.map((name) => [name, "gpt-6-astra"]));
+  for (const name of names) {
+    const source = fs.readFileSync(path.resolve(__dirname, "../../prompts", `${name}.md`), "utf-8");
+    const rendered = [
+      applyEffortRemap(substituteWorkflow(source, "github").output, effortMap, "claude"),
+      applyT3(source, models, effortMap),
+      applyCodexAgent(source, models, effortMap),
+      applyOpencodeAgent(source, models, effortMap),
+      applyAntigravityPrompt(source, models, effortMap),
+    ];
+    const required = new Map([
+      ["bkit-build-install-skills", ["## Skills by Group"]],
+      ...names
+        .slice(1)
+        .map((key): [string, string[]] => [key, ["Skills to read", "SKILL — read:"]]),
+    ]);
+    for (const text of rendered)
+      for (const instruction of required.get(name)!) expect(text).toContain(instruction);
+  }
+});
+const lookup = new Map([["a", "gpt-6.3-astra"]]);
 const md = (fm: string, body = "Body.") => `---\n${fm}\n---\n${body}\n`;
+
+function verifierModelPin(pin: string | undefined, host: string): string {
+  if (pin === undefined) throw new Error(`Missing verifier model pin for ${host}`);
+  return pin;
+}
+
+function disabledCandidateVerifiers() {
+  const source = fs.readFileSync(
+    path.resolve(__dirname, "../../prompts/bkit-build-plan-verify.md"),
+    "utf-8",
+  );
+  const catalog = path.join(getBkitDocsRoot(), "prompts.md");
+  const claude = parseModelLookupForColumn(catalog, "Anthropic");
+  const cursor = parseModelLookup(catalog);
+  const codex = buildOpencodeModelLookup(catalog, "openai");
+  const opencode = buildOpencodeModelLookup(catalog, "openrouter");
+  const antigravity = buildAntigravityModelLookup(catalog);
+  return {
+    source,
+    rendered: [
+      { host: "claude", text: source, pin: claude.get("bkit-build-plan-verify") },
+      {
+        host: "cursor",
+        text: applyT3(source, cursor, effortMap),
+        pin: cursor.get("bkit-build-plan-verify"),
+      },
+      {
+        host: "codex",
+        text: applyCodexAgent(source, codex, effortMap),
+        pin: codex.get("bkit-build-plan-verify"),
+      },
+      {
+        host: "opencode",
+        text: applyOpencodeAgent(source, opencode, effortMap, "openrouter"),
+        pin: opencode.get("bkit-build-plan-verify"),
+      },
+      {
+        host: "antigravity",
+        text: applyAntigravityPrompt(source, antigravity, effortMap),
+        pin: antigravity.get("bkit-build-plan-verify"),
+      },
+    ].map((row) => ({
+      ...row,
+      body: row.host === "codex" ? readToml(row.text).developer_instructions : row.text,
+    })),
+  };
+}
+
+describe("disabled candidate verifier rendering", () => {
+  it("production full contract remains in every rendered verifier", () => {
+    const { source, rendered } = disabledCandidateVerifiers();
+    expect(source).toContain("model: claude-opus-5-6");
+    expect(source).toContain("effort: high");
+    expect(source).toContain("maxTurns: 100");
+    for (const { host, text, body, pin } of rendered) {
+      expect(pin, host).toBeDefined();
+      expect(text, host).toContain(verifierModelPin(pin, host));
+      expect(body, host).toMatch(/production[^.\n]{0,180}full/i);
+      expect(body, host).toMatch(/first[^.\n]{0,180}full/i);
+      expect(body, host).toMatch(
+        /candidate[^.\n]{0,180}(?:cannot|never|must not|does not)[^.\n]{0,180}(?:tick|complet)/i,
+      );
+      expect(body, host).toContain("Group");
+      expect(body, host).toContain("Holistic");
+      expect(body, host).toContain("Loosened");
+      expect(body, host).toContain("## Identified Gaps Log");
+    }
+  });
+
+  it("candidate instructions retain exact source-revision evidence", () => {
+    for (const { host, body } of disabledCandidateVerifiers().rendered) {
+      expect(body, host).toMatch(
+        /retained[^.\n]{0,240}(?:actual|original|source)[^.\n]{0,120}revision/i,
+      );
+      expect(body, host).toMatch(/fresh[^.\n]{0,240}retained|retained[^.\n]{0,240}fresh/i);
+      expect(body, host).toMatch(/(?:source|original)[^.\n]{0,120}report/i);
+      expect(body, host).toMatch(/applicab[^.\n]{0,160}reason|reason[^.\n]{0,160}applicab/i);
+      expect(body, host).toMatch(/(?:unchanged|wider|affected)[^.\n]{0,200}(?:contract|doc)/i);
+    }
+  });
+
+  it("generated candidate instructions retain mandatory full recovery", () => {
+    for (const { host, body } of disabledCandidateVerifiers().rendered) {
+      expect(body, host).toMatch(/(?:uncertain|missing|contradict)[^.\n]{0,240}full/i);
+      expect(body, host).toMatch(/pending[^.\n]{0,180}full/i);
+      expect(body, host).toMatch(
+        /(?:interrupt|resume)[^.\n]{0,240}full|full[^.\n]{0,240}(?:interrupt|resume)/i,
+      );
+      expect(body, host).toMatch(
+        /(?:matching|applicable)[^.\n]{0,160}complet[^.\n]{0,160}full|complet[^.\n]{0,160}(?:matching|applicable)[^.\n]{0,160}full/i,
+      );
+      expect(body, host).toMatch(
+        /(?:allowance|attempt)[^.\n]{0,180}(?:unchanged|existing|same)|(?:existing|same)[^.\n]{0,180}(?:allowance|attempt)/i,
+      );
+      expect(body, host).toMatch(/Decision Pause|owner[^.\n]{0,120}pause/i);
+    }
+  });
+});
 
 /** Minimal TOML reader for the flat key/value + one multi-line string this renderer emits. */
 function readToml(src: string): Record<string, string> {
@@ -47,6 +239,125 @@ function readToml(src: string): Record<string, string> {
   return out;
 }
 
+it("rewrites both normal and raised agent tokens on a Subagent line across Cursor, OpenCode, and Antigravity", () => {
+  const normal = "bkit-build-plan-gaps-remediate";
+  const raised = `${normal}-raised`;
+  const action = `   - **Subagent:** Invoke \`@${normal}\` or \`@${raised}\` using \`Agent\` tool.\n`;
+  const untouched = `- [ ] Subagent invoked (\`@${normal}\`, \`@${raised}\`)\nBody mentions \`@${raised}\`.\n`;
+  const hosts = [
+    { render: applyT2, normal: `/${normal}`, raised: `/${raised}` },
+    { render: applyOpencodeToolRewrites, normal: `/${normal}`, raised: `/${raised}` },
+    {
+      render: applyAntigravityToolRewrites,
+      normal: `.agents/plugins/bkit/agents/${normal}.md`,
+      raised: `.agents/plugins/bkit/agents/${raised}.md`,
+    },
+  ];
+  for (const host of hosts) {
+    const rendered = host.render(action + untouched);
+    expect(rendered).toContain(`**Subagent:** Invoke \`${host.normal}\` or \`${host.raised}\``);
+    expect(rendered).toContain(untouched);
+  }
+});
+
+it("rewrites every normal and raised agent token on exit-11 re-ask invoke lines across Cursor, OpenCode, and Antigravity", () => {
+  const normal = "bkit-debug-failure-diagnose";
+  const raised = `${normal}-raised`;
+  const action = `   **If** exit 11 → invoke \`@${normal}\` or \`@${raised}\` again with \`"<problem>"\` → wait for subagent and re-run the block.\n`;
+  const untouched = `Gate checklist: \`@${normal}\`, \`@${raised}\`.\nBody mentions \`@${raised}\`.\n`;
+  const hosts = [
+    { render: applyT2, normal: `/${normal}`, raised: `/${raised}` },
+    { render: applyOpencodeToolRewrites, normal: `/${normal}`, raised: `/${raised}` },
+    {
+      render: applyAntigravityToolRewrites,
+      normal: `.agents/plugins/bkit/agents/${normal}.md`,
+      raised: `.agents/plugins/bkit/agents/${raised}.md`,
+    },
+  ];
+  for (const host of hosts) {
+    const rendered = host.render(action + untouched);
+    expect(rendered).toContain(`exit 11 → invoke \`${host.normal}\``);
+    expect(rendered).toContain(`or \`${host.raised}\` again`);
+    expect(rendered).toContain(untouched);
+  }
+});
+
+it("rewritePromptFrontmatter rejects line breaks and treats dollar replacement tokens literally", () => {
+  const basePrompt = "---\nname: bkit-base\nmodel: sonnet\neffort: medium\n---\nBody.\n";
+  const barePrompt = "---\ndescription: bare\n---\nBody.\n";
+
+  const badInputs: Array<{
+    prompt: string;
+    updates: { name: string; model?: string; effort?: string | null };
+    label: string;
+  }> = [
+    { prompt: basePrompt, updates: { name: "bkit-a\ninjected: true" }, label: "LF in name" },
+    { prompt: basePrompt, updates: { name: "bkit-a\rinjected: true" }, label: "CR in name" },
+    { prompt: basePrompt, updates: { name: "bkit-a\u0000bad" }, label: "NUL in name" },
+    {
+      prompt: barePrompt,
+      updates: { name: "bkit-a\ninjected: true" },
+      label: "LF in inserted name",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", model: "opus\neffort: low" },
+      label: "LF in model",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", model: "opus\rinjected: true" },
+      label: "CR in model",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", model: "opus\u001b[31m" },
+      label: "ESC in model",
+    },
+    {
+      prompt: barePrompt,
+      updates: { name: "bkit-a", model: "opus\neffort: low" },
+      label: "LF in inserted model",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", effort: "high\npermissionMode: bypass" },
+      label: "LF in effort",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", effort: "high\rinjected: true" },
+      label: "CR in effort",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", effort: "high\u0000" },
+      label: "NUL in effort",
+    },
+    {
+      prompt: barePrompt,
+      updates: { name: "bkit-a", effort: "high\ninjected: true" },
+      label: "LF in inserted effort",
+    },
+  ];
+
+  for (const { prompt, updates, label } of badInputs) {
+    expect(() => rewritePromptFrontmatter(prompt, updates), label).toThrow();
+  }
+
+  const literal = rewritePromptFrontmatter(basePrompt, {
+    name: "bkit-$&-$$-name",
+    model: "vendor/$&-$$-$'-model",
+    effort: "$&-$`-high",
+  });
+  expect(literal).toContain("name: bkit-$&-$$-name\n");
+  expect(literal).toContain("model: vendor/$&-$$-$'-model\n");
+  expect(literal).toContain("effort: $&-$`-high\n");
+  expect(literal).not.toContain("bkit-base");
+  expect(literal).not.toContain("sonnet");
+  expect(literal).not.toContain("medium");
+});
+
 describe("applyCodexAgent", () => {
   it("emits every field Codex requires", () => {
     const t = readToml(
@@ -54,7 +365,7 @@ describe("applyCodexAgent", () => {
     );
     expect(t.name).toBe("a");
     expect(t.description).toBe("d");
-    expect(t.model).toBe("gpt-6-astra");
+    expect(t.model).toBe("gpt-6.3-astra");
     expect(t.developer_instructions).toBe("Body.");
   });
 
@@ -76,7 +387,7 @@ describe("applyCodexAgent", () => {
   });
 
   it("model pin is bare — Codex names its gateway in [model_providers], not the pin", () => {
-    expect(formatModelPin("codex", "openai", "gpt-6-astra")).toBe("gpt-6-astra");
+    expect(formatModelPin("codex", "openai", "gpt-6.3-astra")).toBe("gpt-6.3-astra");
   });
 
   it("survives a body containing a triple-quote run without truncating", () => {
@@ -1062,6 +1373,57 @@ describe("applyAntigravityToolRewrites", () => {
     expect(applyAntigravityToolRewrites(out)).toBe(out);
   });
 
+  /** The sentences of the rendered Antigravity **Subagent spawns** bullet. */
+  const antigravitySpawnSentences = () =>
+    applyAntigravityToolRewrites(
+      "- **No improv:** Skip no step.\n- **Narrate:** Emit lines.\n\n1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n",
+    )
+      .split("\n")
+      .filter((line) => line.startsWith("- **Subagent spawns:**"))
+      .join("\n")
+      .split(/(?<=\.)\s+(?=[A-Z])/);
+
+  it("the Antigravity instructions check the model list first", () => {
+    const sentences = antigravitySpawnSentences();
+    const check = sentences.find((s) => /action\b[^.]{0,10}\bmodels\b/.test(s));
+    expect(check, "no check of the model list").toBeDefined();
+    expect(check).toContain("`swarm`");
+    expect(check).toMatch(/\bbefore\b/i);
+    expect(check).toContain("<model>-<effort>");
+    // A killed worker's name cannot be used again.
+    expect(sentences.join(" ")).toMatch(/give a replacement a new `name`/i);
+  });
+
+  it("an Antigravity model that is not offered follows the recorded route", () => {
+    const sentences = antigravitySpawnSentences();
+    const text = sentences.join(" ");
+    const route = sentences.findIndex((s) => s.includes("is not on the model list"));
+    expect(route, "no route for a model that is not offered").toBeGreaterThanOrEqual(0);
+    const following = sentences.slice(route).join(" ");
+    expect(following).toContain("gemini-4-neon");
+    expect(following).toContain("gemini-4-carbon");
+    expect(following).toContain("bkit status row --type=model-fallback");
+    expect(following).toMatch(/at most `?high\b/i);
+    const both = sentences
+      .filter((s) => /\b(?:too|either|also)\b/i.test(s))
+      .filter((s) => /\bboth\b/i.test(s));
+    expect(both.join(" "), "no stop naming both models when the fallback is missing too").toMatch(
+      /pending|stop/i,
+    );
+    const other = sentences.filter((s) => /\b(?:any )?other model\b/i.test(s));
+    expect(other.join(" "), "no stop for a missing model other than Neon").toMatch(/pending|stop/i);
+    expect(text).toContain("never silently fall back");
+  });
+
+  it("an unreadable Antigravity model list starts the helper as today", () => {
+    const unread = antigravitySpawnSentences().find((s) =>
+      /the model list cannot be read/i.test(s),
+    );
+    expect(unread, "no sentence for a model list that cannot be read").toBeDefined();
+    expect(unread).toMatch(/\bstart\b[^.]*\bhelper\b|\bhelper\b[^.]*\bstarts?\b/i);
+    expect(unread).not.toMatch(/pending|\bstop\b/i);
+  });
+
   it("rewrites subagent worktree cd, standalone ship cd, retry @bkit-* refs, and bkit-auto in-session execution", () => {
     const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
     const files = fs
@@ -1211,6 +1573,34 @@ describe("applyAntigravitySkill", () => {
     const out = applyAntigravitySkill("# Bare\n", "bkit-x");
     expect(out).toMatch(/^---\nname: bkit-x\ndescription: .+\n---\n/);
   });
+
+  it("opens a skill over the loader limit with a read-in-full line naming its last section", () => {
+    const steps = "Step text.\n".repeat(2_500);
+    const out = applyAntigravitySkill(
+      `---\ndescription: "Build"\n---\n\n# Build\n\n## Step 1\n\n${steps}\n### Gate 9 — Close\n\n- [ ] Done\n`,
+      "bkit-build",
+    );
+    expect(out).toContain(
+      '(Antigravity)"\n---\n\n**Whole prompt:** Read this file in full with `read_file` / `view_file` (`.agents/plugins/bkit/skills/bkit-build/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § Gate 9 — Close.\n\n# Build\n',
+    );
+    expect(out.match(/\*\*Whole prompt:\*\*/g)).toHaveLength(1);
+  });
+
+  it("measures the loader limit in bytes and leaves a shorter skill unchanged", () => {
+    const skill = (text: string) => applyAntigravitySkill(`# Bare\n\n${text}\n`, "bkit-x");
+    expect(skill("a".repeat(12_000))).not.toContain("**Whole prompt:**");
+    // Same character count, three bytes per character.
+    expect(skill("→".repeat(12_000))).toContain("**Whole prompt:**");
+  });
+
+  it("gives a rendered skill of 24,001 bytes the read-in-full line, and one of 24,000 bytes none", () => {
+    const skill = (length: number) => applyAntigravitySkill("a".repeat(length), "bkit-x");
+    const rest = Buffer.byteLength(skill(0));
+    const atLimit = skill(24_000 - rest);
+    expect(Buffer.byteLength(atLimit)).toBe(24_000);
+    expect(atLimit).not.toContain("**Whole prompt:**");
+    expect(skill(24_001 - rest)).toContain("**Whole prompt:**");
+  });
 });
 
 describe("subagent renderers — shared opening (name required, model looked up, exit 1)", () => {
@@ -1289,7 +1679,7 @@ describe("autoCompactWindow — Claude-only per-agent compaction window", () => 
   const files = fs.readdirSync(src).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
 
   it("no shipped bkit prompt source contains autoCompactWindow", () => {
-    expect(files).toHaveLength(40);
+    expect(files).toHaveLength(41);
     const withKey = files.filter((f) =>
       /\bautoCompactWindow\b/.test(fs.readFileSync(path.join(src, f), "utf-8")),
     );
@@ -1303,6 +1693,9 @@ describe("clampOpencodeVariant — the variant a model actually exposes on its g
     expect(clampOpencodeVariant("openrouter", "google/gemini-4-carbon", "max")).toBe("high");
     expect(clampOpencodeVariant("openrouter", "google/gemini-4-neon", "max")).toBe("xhigh");
     expect(clampOpencodeVariant("opencode-zen", "gemini-4-hydrogen", "max")).toBe("xhigh");
+    expect(clampOpencodeVariant("google", "gemini-4-neon", "max")).toBe("xhigh");
+    expect(clampOpencodeVariant("google", "gemini-4-carbon", "max")).toBe("high");
+    expect(clampOpencodeVariant("anthropic", "claude-opus-5-6", "max")).toBe("max");
     expect(clampOpencodeVariant("openrouter", "z-ai/glm-5.3-flash", "max")).toBe("max");
     expect(clampOpencodeVariant("openrouter", "xiaomi/mimo-v2.6-pro-ultraspeed", "max")).toBeNull();
   });
@@ -1360,8 +1753,17 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
 
   it("keeps the agent's own effort on a model at or above the sonnet bar", () => {
     for (const [provider, model] of [
-      ["openrouter", "openai/gpt-6.1-sol"],
-      ["opencode-zen", "gpt-6.1-sol"],
+      ["openrouter", "openai/gpt-6.2-sol"],
+      ["opencode-zen", "gpt-6.2-sol"],
+      ["openrouter", "anthropic/claude-opus-5.6"],
+      ["openrouter", "anthropic/claude-sonnet-5.6"],
+      ["opencode-zen", "claude-opus-5-6"],
+      ["opencode-zen", "claude-sonnet-5-6"],
+      ["anthropic", "claude-opus-5-6"],
+      ["anthropic", "claude-sonnet-5-6"],
+      ["openai", "gpt-6.3-astra"],
+      ["openai", "gpt-6.2-sol"],
+      ["google", "gemini-4-neon"],
     ]) {
       const lookup = new Map([["judge", model]]);
       expect(applyOpencodeAgent(agentAt("high"), lookup, effortMap, provider)).toContain(

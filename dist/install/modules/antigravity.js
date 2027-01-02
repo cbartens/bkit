@@ -5,8 +5,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { stampManagedVersion } from "../version-file.js";
-import { ANTIGRAVITY_AGENTS_DIR, applyAntigravityPrompt, applyAntigravitySkill, } from "../../render/hosts.js";
+import { ANTIGRAVITY_AGENTS_DIR, applyAntigravityPrompt, applyAntigravitySkill, rewritePromptFrontmatter, } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
+import { ANTIGRAVITY_CLOUD_RELPATH, cloudGuideLogNote, writeAntigravityCloudDoc, } from "../cloud-env.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -22,6 +23,8 @@ import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite 
 //   .agents/plugins/bkit/skills/bkit-<wf>/SKILL.md — workflow entry points (skills)
 //   .agents/plugins/bkit/agents/<name>.md         — subagent prompt definitions
 //   .agents/plugins/bkit/hooks.json + hooks/      — SessionStart + PreToolUse hooks
+//   .agents/plugins/bkit/bkit-cloud.md            — generated cloud setup guide (gitignored)
+//   .agents/plugins/bkit/.env.bkit-cloud          — generated cloud keys (gitignored, 0600)
 //
 // `.agents/` ROOT stays the dedicated Codex install: Codex workflow skills live at
 // `.agents/skills/bkit-<wf>/SKILL.md` and this module never writes there.
@@ -80,6 +83,28 @@ export function renderAntigravityAgentsSkills(ctx) {
                 const rel = path.join(dest, f);
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.antigravity ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedFile = `${spec.raised}.md`;
+                sourceSet.add(raisedFile);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    return stampManagedVersion(applyAntigravityPrompt(rewritten, modelLookup, effortMap), version);
+                };
+                if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+                    const rel = path.join(dest, raisedFile);
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         // Orphan sweep is bkit-prefix scoped — the plugin's agents/ is bkit-owned, so every
@@ -194,6 +219,11 @@ export function runAntigravityModule(ctx) {
             if (ws.writes.length > prevLen)
                 console.log(`${logPrefix} ${tag}antigravity: ${railDst}`);
         }
+    }
+    // Generated Remote Agents setup guide and its keys file: twins of the Claude pair
+    // (runClaudeModule), under the same rules.
+    if (!dryRun && writeAntigravityCloudDoc(process.cwd(), ctx.tokens)) {
+        console.log(`${logPrefix} ${tag}antigravity: ${ANTIGRAVITY_CLOUD_RELPATH} (generated — ${cloudGuideLogNote("antigravity")})`);
     }
     advisories.push({
         id: "antigravity-setup",

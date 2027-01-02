@@ -5,7 +5,7 @@
  * ONLY these — anything else is rejected (no generic/arbitrary-endpoint fallback).
  */
 export const OPENCODE_PROVIDERS = [
-    // OpenAI-compatible npm driver — endpoint + key per provider.
+    // npm driver — endpoint + key per provider.
     "openrouter",
     "ollama",
     // opencode-native gateways — two DISTINCT models.dev providers with separate catalogs.
@@ -13,21 +13,27 @@ export const OPENCODE_PROVIDERS = [
     // opencode-go/<id>. Both auth via BKIT_OPENCODE_API_KEY. See providers.md § Provider models.
     "opencode-zen",
     "opencode-go",
+    // Model vendors called directly, on the vendor's own API key or connected account.
+    "anthropic",
+    "openai",
+    "google",
 ];
 // Per-provider provider key name + base URL + env var suggestions.
 // These are sane defaults; consumers tune after install.
-// npmPackage: set for custom OpenAI-compatible providers that use npm-based AI SDK driver.
+// npmPackage: the AI SDK driver of a provider that is not built in.
 export const OPENCODE_PROVIDER_DEFAULTS = {
     // Aggregator — one key, every model (incl :free variants). A named, pinned provider
     // (NOT an any-endpoint fallback).
     // opencode custom providers use the npm driver (NOT an "api" field, which is invalid
     // and makes opencode reject the whole config) and read keys via {env:VAR} — never
     // shell ${VAR}. See https://opencode.ai/docs/config + /docs/providers.
+    // The driver is OpenRouter's own: `@ai-sdk/openai-compatible` sends no `cache_control`,
+    // so every Claude request would pay the full input price.
     openrouter: {
         envVar: "BKIT_OPENROUTER_API_KEY",
         baseURL: "https://openrouter.ai/api/v1",
         apiPlaceholder: "{env:BKIT_OPENROUTER_API_KEY}",
-        npmPackage: "@ai-sdk/openai-compatible",
+        npmPackage: "@openrouter/ai-sdk-provider",
         displayName: "OpenRouter",
     },
     // Cloud-hosted Ollama (ollama.com). Matches opencode's own naming where built-in
@@ -59,6 +65,35 @@ export const OPENCODE_PROVIDER_DEFAULTS = {
         providerId: "opencode-go",
         displayName: "OpenCode Go",
     },
+    // Direct vendors — built into opencode under the same id, each with its own SDK, so prompt
+    // caching works. An account connected in opencode is used before this key.
+    // Anthropic's own default is five minutes, which a worker's pause for tests or an answer
+    // often outlasts, so the whole conversation would be saved again at full price.
+    anthropic: {
+        envVar: "BKIT_ANTHROPIC_API_KEY",
+        baseURL: "",
+        apiPlaceholder: "{env:BKIT_ANTHROPIC_API_KEY}",
+        builtin: true,
+        cacheTtl: "1h",
+        displayName: "Anthropic",
+        keyPage: "https://console.anthropic.com/settings/keys",
+    },
+    openai: {
+        envVar: "BKIT_OPENAI_API_KEY",
+        baseURL: "",
+        apiPlaceholder: "{env:BKIT_OPENAI_API_KEY}",
+        builtin: true,
+        displayName: "OpenAI",
+        keyPage: "https://platform.openai.com/api-keys",
+    },
+    google: {
+        envVar: "BKIT_GOOGLE_API_KEY",
+        baseURL: "",
+        apiPlaceholder: "{env:BKIT_GOOGLE_API_KEY}",
+        builtin: true,
+        displayName: "Google",
+        keyPage: "https://aistudio.google.com/apikey",
+    },
 };
 /**
  * The shipped egress sources. `hosts` and `bases` are literal arrays: the leaf parses
@@ -72,8 +107,7 @@ export const OPENCODE_PROVIDER_DEFAULTS = {
  *   skips exactly "none" and asserts it was the only skip.
  * - `json.schemastore.org`: fetched by the editor JSON language server, never by an
  *   agent tool call.
- * - `kimi.com`: outside the four-provider opencode allowlist
- *   (`opencode-provider-allowlist-cut-to-four`).
+ * - `kimi.com`: not in `OPENCODE_PROVIDERS`.
  */
 export const BKIT_EGRESS_SOURCES = [
     {
@@ -96,6 +130,27 @@ export const BKIT_EGRESS_SOURCES = [
         hosts: ["opencode.ai", "models.dev"],
         bases: ["opencode.ai", "models.dev"],
         reason: "baseURL is empty (builtin); a distinct registry key, so a distinct row",
+    },
+    {
+        id: "anthropic",
+        kind: "opencode-provider",
+        hosts: ["api.anthropic.com", "models.dev"],
+        bases: ["anthropic.com", "models.dev"],
+        reason: "baseURL is empty (builtin); opencode's Anthropic SDK calls the API host",
+    },
+    {
+        id: "openai",
+        kind: "opencode-provider",
+        hosts: ["api.openai.com", "models.dev"],
+        bases: ["openai.com", "models.dev"],
+        reason: "baseURL is empty (builtin); opencode's OpenAI SDK calls the API host",
+    },
+    {
+        id: "google",
+        kind: "opencode-provider",
+        hosts: ["generativelanguage.googleapis.com", "models.dev"],
+        bases: ["generativelanguage.googleapis.com", "models.dev"],
+        reason: "baseURL is empty (builtin); the base is the exact API host, because googleapis.com is a shared-tenant apex",
     },
     {
         id: "mcp-github",

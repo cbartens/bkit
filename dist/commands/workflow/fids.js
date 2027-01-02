@@ -466,7 +466,7 @@ export function readIssueTracker(cwd) {
  * remote, not gh, so a prompt parse makes no network call); linear `bkit.tracker.linear.team`; jira
  * `bkit.tracker.jira.project` and `bkit.tracker.jira.site`. Each is null when unset.
  */
-function issueScope(cwd, tracker) {
+export function issueScope(cwd, tracker) {
     if (tracker === "github")
         return { key: null, ownerRepo: originOwnerRepo(cwd), site: null };
     if (tracker !== "linear" && tracker !== "jira")

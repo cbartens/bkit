@@ -23,12 +23,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { readJsonFile } from "../../shared/json.js";
 import { appendLine, CI_HANDOFF_RESULTS, CI_TIERS, foldCiHandoff, lastRun, statusTimestamp, validateCiHandoffEvent, validateCiSelection, } from "../../ledgers/status.js";
-import { bodySkipToken, commitMessage, CommandError, DEV, EXIT, git, INVOCATION_FLAG, isSharedBranch, parseJson, runGh, runGit, runTool, SKIP_CI_TOKEN, wholeNumber, } from "../lib.js";
+import { bodySkipToken, commitMessage, CommandError, DEV, repoRoot, EXIT, git, INVOCATION_FLAG, isSharedBranch, parseJson, runGh, runGit, runTool, SKIP_CI_TOKEN, wholeNumber, } from "../lib.js";
 import { ciGeneratedSteps, readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
 import { FID_PATTERNS, fromBranch, fromMarker, issueIdOf, readIssueTracker } from "./fids.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { fetchRemoteRef, pushBranch } from "./branches.js";
+import { shipMergeRoute } from "./counters.js";
+import { syncLocalDev } from "./local-dev.js";
 import { activeRecord, appendRecordCommit, checkMonthFid, checkOnlyBookkeeping, commitOwnSet, markRecordPushed, readRecord, retriggerCommit, } from "./ledgers.js";
 import { closeTransportRow, crossCheckFile, devRequiresChecks, prRepoSlug, probePr, validPrFacts, } from "./prs.js";
 import { originOwnerRepo, resolveOwnerRepo, splitSlug } from "./repo.js";
@@ -36,6 +38,7 @@ import { restateOutcome } from "./run-facts.js";
 import { extraField, readRuns, readStatusRows, str } from "./status.js";
 import { writeStepRow } from "./steps.js";
 import { attempt, issueRef, readLabels, trackerTarget } from "./tracker.js";
+import { hasAnsweredWaitingPause } from "./workflows.js";
 const GH_MISSING = "gh is not on PATH — use the mapped GitHub MCP tool instead";
 /** Not JSON reads as undefined: every caller treats that as an API error, distinct from an empty answer. */
 function jsonOrUndefined(raw) {
@@ -638,6 +641,11 @@ export async function ciDispatchGate(o, deps) {
         retrigger: false,
         ciWorkflow: declared.ciWorkflow,
         runBranch: byRun ? branch : null,
+        localDev: null,
+    };
+    /** Bring local dev level after the re-trigger commit `sha` reached dev. */
+    const levelDev = async (sha) => {
+        res.localDev = await syncLocalDev(repoRoot(o.cwd), { runtimeDevPushes: true, landed: sha }, deps.log);
     };
     const target = byRun
         ? {
@@ -825,12 +833,16 @@ export async function ciDispatchGate(o, deps) {
                         curRt = cur;
                         persist("poll", lastResult);
                     });
-                if (empties.kind === "landed")
+                if (empties.kind === "landed") {
                     remoteSha = empties.sha;
+                    if (branch === DEV)
+                        await levelDev(empties.sha);
+                }
                 else if (empties.kind === "failed")
                     remoteSha = null;
                 else {
                     const out = await pushBranch(o.cwd, { mode: "feature", fid: o.fid }, deps.log);
+                    res.localDev = out.out.localDev;
                     remoteSha = out.out.pushed
                         ? out.out.sha
                         : out.out.skipped === "no-run-commits"
@@ -909,8 +921,12 @@ export async function ciDispatchGate(o, deps) {
         deps.log("re-trigger pushed; re-polling");
     }
     res.retrigger = true;
-    if (shared && curRt?.remote !== undefined)
+    if (shared && curRt?.remote !== undefined) {
         landed = curRt.remote;
+        // A resumed re-trigger pushes nothing in this process, so the sync runs here.
+        if (branch === DEV && res.localDev === null)
+            await levelDev(curRt.remote);
+    }
     res.head = head();
     const second = await poll("repoll");
     if (second === null)
@@ -1707,6 +1723,7 @@ async function runDispatch(ctx) {
                     ciWorkflow: r.ciWorkflow,
                     row,
                     transport,
+                    localDev: r.localDev,
                     ...(progressLine === undefined ? {} : { progressLine }),
                 });
                 return EXIT.NO;
@@ -1729,6 +1746,7 @@ async function runDispatch(ctx) {
         ciWorkflow: r.ciWorkflow,
         row,
         transport,
+        localDev: r.localDev,
         ...(progressLine === undefined ? {} : { progressLine }),
     });
     return code;
@@ -1783,8 +1801,45 @@ function logResolvedPrRepo(repoFlag, prNumber, pr, log) {
         log(`PR ${prNumber} resolved in ${repoFlag}`);
     }
 }
+/** What ship does after a gate result; the `ship.merge` limit bounds the retried refusals. */
+function gateRoute(o) {
+    const fixed = (next, nextStep = null) => ({
+        next,
+        nextStep,
+        limitNext: null,
+    });
+    const debug = o.fid === undefined ? null : `/bkit-debug ${o.fid}`;
+    const bounded = (within, limitNext) => shipMergeRoute({ cwd: o.cwd, file: o.file, within, limitNext, log: o.log });
+    switch (o.code) {
+        case EXIT.OK:
+            return fixed("merge");
+        case EXIT.USE_MCP:
+            return fixed(null);
+        case GATE.NO_RUN:
+        case GATE.IN_PROGRESS:
+        case GATE.SUPERSEDED:
+            return {
+                ...bounded("step-9", "step-9"),
+                nextStep: null,
+                revalidateReason: "gate-refusal",
+            };
+        case GATE.FAILED: {
+            if (!o.regenerable)
+                return fixed("failure", debug);
+            const route = bounded("regenerate", "sub-step-1");
+            return { ...route, nextStep: route.next === "ask" ? debug : null };
+        }
+        case GATE.NOT_BOOKKEEPING:
+            return { ...bounded("step-3", "step-3"), nextStep: null, reconcileRequired: true };
+        case GATE.STALE_BASE:
+            return { ...bounded("step-3", "step-3"), nextStep: null };
+        default:
+            return fixed("failure");
+    }
+}
 async function runGate(ctx) {
     const f = ctx.flags;
+    const routed = (f.record !== undefined || f.file !== undefined) && f.capstoneOnly !== true;
     const month = str(f.month);
     const fid = str(f.fid);
     if (month !== undefined && !/^[0-9]{6}$/.test(month))
@@ -1914,6 +1969,8 @@ async function runGate(ctx) {
                 : probePr(ctx.cwd, { number: prNumber, state: "open", repo: str(f.repo) });
         if (pr.kind === "unavailable") {
             ctx.log(pr.message);
+            if (routed)
+                ctx.emit({ next: null });
             return EXIT.USE_MCP;
         }
         const info = pr.kind === "ok" ? pr.pr : undefined;
@@ -1927,6 +1984,7 @@ async function runGate(ctx) {
                 head: null,
                 mergeHead: null,
                 reason: "PR unreadable",
+                ...(routed ? { next: "failure", nextStep: null, limitNext: null } : {}),
             });
             return GATE.API_ERROR;
         }
@@ -2168,6 +2226,16 @@ async function runGate(ctx) {
                 verifyingRunUrl: verifyingRun?.html_url ?? null,
             }
             : {}),
+        ...(routed
+            ? gateRoute({
+                cwd: ctx.cwd,
+                file: recordFile ?? String(f.file),
+                code: r.code,
+                regenerable: r.regenerable,
+                fid: str(f.fid),
+                log: ctx.log,
+            })
+            : {}),
     });
     return r.code;
 }
@@ -2192,6 +2260,7 @@ async function runRevalidate(ctx) {
     const pr = probePr(ctx.cwd, { number: String(f.pr), state: "open", repo: repoFlag });
     if (pr.kind === "unavailable") {
         ctx.log(pr.message);
+        ctx.emit({ next: null });
         return EXIT.USE_MCP;
     }
     logResolvedPrRepo(str(f.repo), String(f.pr), pr.kind === "ok" ? pr.pr : undefined, ctx.log);
@@ -2231,6 +2300,14 @@ async function runRevalidate(ctx) {
             probe: null,
             dispatched: false,
             wait: null,
+            nextStep: null,
+            ...shipMergeRoute({
+                cwd: ctx.cwd,
+                file: status,
+                within: "step-3",
+                limitNext: "step-3",
+                log: ctx.log,
+            }),
         });
         return 21;
     }
@@ -2248,12 +2325,13 @@ async function runRevalidate(ctx) {
         dispatched: false,
         wait: null,
     };
+    const mcpRoute = (code) => (code === EXIT.USE_MCP ? { next: null } : {});
     if (validated !== entry || reason === "gate-refusal") {
         out.revalidated = true;
         // Probe first: a run may already exist at this head; dispatch only on none.
         const probe = await waitFor(ctx.cwd, { head: validated, branch, until: "present", dispatchIfAbsent: true }, d);
         if (probe.code !== EXIT.OK) {
-            ctx.emit({ ...out, probe: probe.out });
+            ctx.emit({ ...out, probe: probe.out, ...mcpRoute(probe.code) });
             return probe.code;
         }
         if (probe.out.dispatched === true) {
@@ -2285,7 +2363,7 @@ async function runRevalidate(ctx) {
             wait: wait.out,
         });
         if (wait.code !== EXIT.OK) {
-            ctx.emit(out);
+            ctx.emit({ ...out, ...mcpRoute(wait.code) });
             return wait.code;
         }
     }
@@ -2417,16 +2495,20 @@ async function runContext(ctx) {
         (!wantsFailed ||
             (r.status === "completed" && FAILED_CONCLUSIONS.includes(text(r.conclusion)))));
     out.runId = run?.databaseId === undefined ? null : String(run.databaseId);
-    if (out.runId === null) {
-        ctx.log(`no ${wantsFailed ? "failed " : ""}CI run of ${testWorkflow.declared ? testWorkflow.ciWorkflow : "any workflow"} at ${headSha} on ${branch}`);
-        ctx.emit(out);
-        return EXIT_NO_RUN_ID;
-    }
     // The PR-body marker first, the feat/{FID} branch as the fallback.
     const markerTracker = tracker;
     const viaMarker = fromMarker(str(ctx.flags.marker) ?? text(pr.body), markerTracker);
     const viaBranch = viaMarker ? null : fromBranch(branch, markerTracker);
     const parsed = viaMarker ?? (viaBranch?.ok ? viaBranch.parsed : null);
+    const resumedDebugWait = out.runId === null &&
+        wantsFailed &&
+        parsed !== null &&
+        hasAnsweredWaitingPause(ctx.cwd, parsed.fid, "debug", branch);
+    if (out.runId === null && !resumedDebugWait) {
+        ctx.log(`no ${wantsFailed ? "failed " : ""}CI run of ${testWorkflow.declared ? testWorkflow.ciWorkflow : "any workflow"} at ${headSha} on ${branch}`);
+        ctx.emit(out);
+        return EXIT_NO_RUN_ID;
+    }
     if (!parsed) {
         ctx.log(viaBranch && !viaBranch.ok ? viaBranch.why : "no FID in the PR-body marker or the branch");
         ctx.emit(out);
@@ -2680,6 +2762,7 @@ export const runsCommand = {
                 ciWorkflow: "the CI workflow file the no-ci check looked for",
                 row: "--file: the step-done row written (null on a hand-off)",
                 transport: "--file: the close-transport row written for a passed verdict, else null",
+                localDev: "local dev after a re-trigger on dev: {state, reason, line, …}; line is the one-sentence report. null when this call saw none",
                 progressLine: "--file: the exact chat progress line after a numbered completion is recorded",
             },
             exitCodes: {
@@ -2690,7 +2773,7 @@ export const runsCommand = {
             run: runDispatch,
         },
         gate: {
-            summary: "Ship merge gate: the capstone job present and green at the head (exit 0), or why not.",
+            summary: "Ship merge gate: the capstone job present and green at the head (exit 0), or why not; with --record or --file it prints next, nextStep and limitNext.",
             use: "workflow",
             flags: [
                 {
@@ -2790,6 +2873,14 @@ export const runsCommand = {
                 skippedLanes: "lanes that concluded skipped (reported, refuse only when required)",
                 nonBookkeepingPaths: "paths past --validated outside the allow-list (code 17)",
                 reason: "why — the refusal or pass line",
+                next: "with --record or --file and no --capstone-only: merge | step-3 | step-9 | regenerate | ask | failure; null on exit 80; absent when the merge count cannot be read",
+                nextStep: "/bkit-debug {--fid} for red CI that ship cannot regenerate, else null",
+                limitNext: "next = ask: the route a further allowance takes (step-3 | step-9 | sub-step-1)",
+                reconcileRequired: "true on exit 17",
+                revalidateReason: "gate-refusal on exit 10, 11 and 14",
+                mergeRounds: "arrivals counted against ship.merge (bounded refusals)",
+                mergeMax: "the ship.merge limit, allowances included (bounded refusals)",
+                mergeAsk: "the ship.merge ask setting, false when headless (bounded refusals)",
             },
             exitCodes: {
                 [GATE.NO_RUN]: "no run of the CI workflow at the head",
@@ -2807,7 +2898,7 @@ export const runsCommand = {
             run: runGate,
         },
         revalidate: {
-            summary: "Ship: pick the head CI must pass at, probe for a run there, dispatch only when none, wait for it to complete.",
+            summary: "Ship: pick the head CI must pass at, probe for a run there, dispatch only when none, wait for it to complete; on exit 21 it prints next, nextStep and limitNext.",
             use: "workflow",
             flags: [
                 {
@@ -2857,6 +2948,12 @@ export const runsCommand = {
                 probe: "the presence probe's wait result, or null",
                 dispatched: "the probe found no run and dispatched one",
                 wait: "the completion wait's result, or null",
+                next: "exit 21: step-3 | ask (absent when the merge count cannot be read); null on exit 80",
+                nextStep: "exit 21: null",
+                limitNext: "exit 21 with next = ask: step-3, else null",
+                mergeRounds: "exit 21: arrivals counted against ship.merge",
+                mergeMax: "exit 21: the ship.merge limit, allowances included",
+                mergeAsk: "exit 21: the ship.merge ask setting, false when headless",
             },
             exitCodes: {
                 [EXIT_TRIGGER_FAILED]: "no run and gh workflow run failed",

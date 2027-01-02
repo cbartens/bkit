@@ -13,6 +13,9 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { debugStart } from "../../commands/workflow/status.js";
+import { parseFlags } from "../../commands/lib.js";
+import { COMMANDS } from "../../commands/registry.js";
+import { loopFixture } from "../../../../../tests/fixtures/loop-router.js";
 import {
   BKIT_BUILD_GATES,
   BKIT_DEBUG_GATES,
@@ -24,6 +27,121 @@ import { getPromptsRoot, getWorkflowsRoot } from "../../shared/package-roots";
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const PROMPTS_DIR = getPromptsRoot();
 const WORKFLOWS_DIR = getWorkflowsRoot();
+
+it("bkit-build.md states the exit 81 end-turn re-run rule once in Commands and repeats it in none of its ten test or push exit lists", () => {
+  const text = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf8");
+  expect(text.match(/exit 81[^\n]*end turn[^\n]*re-run/g)).toHaveLength(1);
+  const start = text.search(/^## .*Step 1 —/m);
+  expect(start).toBeGreaterThan(0);
+  expect(text.slice(0, start)).toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
+  expect(text.slice(start)).not.toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
+  const greenRoutes = [...text.matchAll(/tests green[^\n]*\n\s*```([\s\S]*?)(?=\n\d+\.|\n###)/g)];
+  expect(greenRoutes).toHaveLength(2);
+  for (const route of greenRoutes) expect(route[1]).not.toMatch(/exit >= 2/);
+  const sites = commandRoutes(text, /tests (?:run|red|green)\b|branches push\b/);
+  expect(sites).toHaveLength(10);
+  for (const site of sites) {
+    expect(site.route).not.toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
+    expect(site.route).not.toMatch(/exit >= 2/);
+  }
+  const catalog = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf8");
+  expect(catalog).not.toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
+  expect(catalog).toContain("1-minute");
+  expect(catalog).toContain("tests red");
+  expect(catalog).toContain("tests green");
+});
+
+it("bkit-build.md exit 81 re-run outranks every step route Else", () => {
+  const text = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf8");
+  const commands = text.split("\n").find((line) => line.startsWith("- **Commands:**"));
+  expect(commands, "header Commands bullet").toBeDefined();
+  const rule = commands!.slice(commands!.indexOf("exit 81"));
+  expect(rule).toMatch(/end turn[^\n]*re-run/);
+  expect(rule).toMatch(/(?:before|outranks?|precedes?|ahead of|takes precedence)[^\n]*Route/i);
+  expect(rule).toMatch(/Else/);
+  const sites = commandRoutes(text, /tests (?:run|red|green)\b|branches push\b/);
+  const withElse = sites.filter(({ route }) => /\*\*Else\*\* → \*\*Failure Path\*\*/.test(route));
+  expect(withElse).toHaveLength(10);
+  for (const { route } of withElse) {
+    expect(route).not.toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
+  }
+});
+
+it("workflow Commands exit 81 precedence exempts blocks whose Route names its own exit 81 route", () => {
+  for (const name of [
+    "bkit-auto.md",
+    "bkit-build.md",
+    "bkit-debug.md",
+    "bkit-design.md",
+    "bkit-plan.md",
+    "bkit-ship.md",
+  ]) {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, name), "utf8");
+    const commands = text.split("\n").find((line) => line.startsWith("- **Commands:**"));
+    expect(commands, `${name} header Commands bullet`).toBeDefined();
+    const rule = commands!.slice(commands!.indexOf("exit 81"));
+    expect(rule, `${name} exit 81 exemption`).toMatch(
+      /unless[^\n]*\*\*Route\*\*[^\n]*own exit 81 route/i,
+    );
+  }
+  for (const [name, expected] of [
+    ["bkit-build.md", 1],
+    ["bkit-debug.md", 2],
+  ] as const) {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, name), "utf8");
+    const dispatchSites = commandRoutes(text, /runs dispatch\b/);
+    expect(dispatchSites, `${name} runs dispatch blocks`).toHaveLength(expected);
+    for (const { route } of dispatchSites) {
+      expect(route, `${name} runs dispatch exit 81 route`).toMatch(
+        /exit (?:80 \*\*or\*\* 81|81 \*\*or\*\* 80)[^\n]*\*\*CI wait turn-loop\*\*/,
+      );
+    }
+  }
+});
+
+it("loops next supplies the bkit-resolved Group gate and Holistic gate commands that Step 9 passes to gaps-remediate", async () => {
+  for (const [loop, step, base] of [
+    ["verify", "build-group-gate-1", "group"],
+    ["holistic", "build-holistic-gate", "feature-base"],
+  ] as const) {
+    const f = loopFixture();
+    try {
+      f.check(loop, "FAIL");
+      f.gate(loop, "FAIL");
+      const result = await f.next(loop);
+      expect(result.code, result.err).toBe(0);
+      const words = String(result.json.gateCommand)
+        .match(/(?:'[^']*'|[^\s'])+/g)!
+        .map((word) => word.replaceAll("'", ""));
+      expect(words.slice(0, 3)).toEqual(["/opt/test/bkit", "tests", "run"]);
+      const flags = parseFlags(
+        words.slice(3),
+        COMMANDS.find((command) => command.noun === "tests")!.verbs.run!.flags,
+      );
+      const bases = { group: f.sha, "feature-base": "feature-base" };
+      expect(flags).toEqual({
+        gate: ["bkit:gate:static-unit"],
+        workflow: "build",
+        step: `${step}-fix`,
+        attempt: "1",
+        file: f.file,
+        log: path.join(f.logs, `${step}-1-fix.log`),
+        changedSince: bases[base],
+        sincePassOf: `${step},${step}-fix`,
+      });
+      const text = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf8");
+      const context = text.match(
+        /Invoke `@bkit-build-plan-gaps-remediate`[^\n]*\n\s*Context: ([^\n]+)/,
+      )![1]!;
+      expect(context).toContain(
+        "supply `{GATE_COMMAND}` as `Group gate` for verify or `Holistic gate` for holistic",
+      );
+      expect(context).toContain("`GATE_VERDICT` = FAIL");
+    } finally {
+      f.cleanup();
+    }
+  }
+});
 
 // The canonical authoring surfaces. Host renders under .claude/ .cursor/
 // .opencode/ are generated from these by `bkit install` and are not inspected.
@@ -79,9 +197,18 @@ function commandRoutes(body: string, call: RegExp): Array<{ block: string; route
     }));
 }
 
-function expectWaitRoute(route: string, site: string): void {
+/** The route's own exit 81 line, else the workflow's Commands bullet when it carries the one rule. */
+function waitLineOf(route: string, body?: string): string | undefined {
+  const local = route.split("\n").find((line) => /exit\s+`?81\b/i.test(line));
+  const commands = (body ?? "")
+    .split("\n")
+    .find((line) => line.startsWith("- **Commands:**") && /exit 81[^\n]*end turn/.test(line));
+  return local ?? commands;
+}
+
+function expectWaitRoute(route: string, site: string, body?: string): void {
   expect(route, site).toMatch(/(?:Route|Decide)[^\n]*:/);
-  const wait = route.split("\n").find((line) => /exit\s+`?81\b/i.test(line));
+  const wait = waitLineOf(route, body);
   expect(wait, site).toBeDefined();
   expect(wait, site).toMatch(/end (?:the )?turn/i);
   expect(wait, site).toMatch(/re-run (?:this |the )?block/i);
@@ -92,8 +219,8 @@ function expectWaitRoute(route: string, site: string): void {
   ).toBe(true);
 }
 
-function expectExit81Route(route: string, site: string): void {
-  const wait = route.split("\n").find((line) => /exit\s+`?81\b/i.test(line));
+function expectExit81Route(route: string, site: string, body?: string): void {
+  const wait = waitLineOf(route, body);
   expect(wait, site).toBeDefined();
   expect(wait, site).toMatch(/end (?:the )?turn/i);
   expect(wait, site).toMatch(/re-run (?:this |the )?block/i);
@@ -147,7 +274,6 @@ const GATE_CALLERS: ReadonlyArray<readonly [string, string]> = [
   [".bkit/templates/.husky/pre-push", "bkit ci push-gate --gate=bkit:gate:min"],
   // Agent steps check their own change through `bkit tests changed`, which runs
   // `bkit:gate:changed` when declared and the named fallback gate otherwise.
-  [".bkit/core/prompts/bkit-build-plan-tasks.md", "--fallback=bkit:gate:static`"],
   [".bkit/core/prompts/bkit-build-plan-gaps-remediate.md", "--fallback=bkit:gate:static-unit`"],
   [".bkit/core/prompts/bkit-debug-failure-remediate.md", "--fallback=bkit:gate:static-unit`"],
   [".bkit/core/prompts/bkit-debug-failure-soak.md", "--fallback=bkit:gate:static-unit`"],
@@ -178,7 +304,8 @@ const validTimer = (text: string) => {
 
 const ordered = (body: string) => {
   const process = body.slice(body.indexOf("**Process:**"));
-  const checks = process.indexOf("tests changed");
+  // The gap fixer runs `bkit tests changed`; the code helper runs its own checks.
+  const checks = process.search(/Run `bkit tests changed |Run your tasks' `TEST FIRST` files/);
   const final = [...process.matchAll(/set `Verdict`/gi)].at(-1)?.index ?? -1;
   const stop = process.lastIndexOf("STOP");
   return (
@@ -216,12 +343,14 @@ describe("bkit-local-gate-audit (#437)", () => {
       expect(dispatch).toMatch(/(?:Helper|helper)[^\n]*(?:identity|who|name)/);
       expect(dispatch).toContain(observedName);
     }
+    const gaps = fs.readFileSync(
+      path.join(PROMPTS_DIR, "bkit-build-plan-gaps-remediate.md"),
+      "utf8",
+    );
+    expect(gaps).toMatch(/tests changed[^\n]*--who=/);
+    expect(gaps.match(/tests changed[^\n]*--who="?(\{[A-Z_]+\})/)?.[1]).toBe(observedName);
     for (const prompt of ["bkit-build-plan-tasks.md", "bkit-build-plan-gaps-remediate.md"]) {
       const source = fs.readFileSync(path.join(PROMPTS_DIR, prompt), "utf8");
-      expect(source, prompt).toMatch(/tests changed[^\n]*--who=/);
-      expect(source.match(/tests changed[^\n]*--who="?(\{[A-Z_]+\})/)?.[1], prompt).toBe(
-        observedName,
-      );
       const generator = source.match(/LOCAL_STACK_LOCK_WHO="(\{[A-Z_]+\})" pnpm bkit:generate/);
       expect(generator?.[1], prompt).toBe(observedName);
       expect(source, prompt).toMatch(/(?:supplied|Context)[^\n]*(?:identity|who|name)/);
@@ -294,7 +423,7 @@ describe("bkit-local-gate-audit (#437)", () => {
     expect(pushBlocks).toHaveLength(1);
     const push = pushBlocks[0]!;
     expect(push.block).not.toMatch(/\broadmap mirror\b|\bworkflows close\b|\blocks release\b/);
-    expectWaitRoute(push.route, "build close push-only retry");
+    expectWaitRoute(push.route, "build close push-only retry", body);
     const pushAt = body.indexOf(push.block, closeAt);
     expect(body.lastIndexOf("roadmap mirror", pushAt)).toBeGreaterThanOrEqual(0);
     const retained = body.slice(closeAt + close.block.length, pushAt);
@@ -315,7 +444,7 @@ describe("bkit-local-gate-audit (#437)", () => {
 
   it("every prompt that runs bkit tests changed routes exit 81 to a re-run of the command", () => {
     const callers = GATE_CALLERS.filter(([, call]) => call.startsWith("--fallback=bkit:gate:"));
-    expect(callers).toHaveLength(4);
+    expect(callers).toHaveLength(3);
     for (const [rel, call] of callers) {
       const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
       const steps = body.split(/\n(?=\d+\. )/);
@@ -324,6 +453,107 @@ describe("bkit-local-gate-audit (#437)", () => {
       expect(step, rel).toMatch(/\btests changed\b/);
       expect(step, rel).toMatch(/(?:exit(?:s)?|exit code)\s+`?81\b/i);
       expect(step, rel).toMatch(/(?:re-run|rerun|run (?:it|the command|that command) again)/i);
+    }
+  });
+
+  it("the code helper checks its own files and starts no gate", () => {
+    const name = "bkit-build-plan-tasks";
+    for (const rel of [
+      `.bkit/core/prompts/${name}.md`,
+      `.claude/agents/${name}.md`,
+      `.cursor/agents/${name}.md`,
+      `.opencode/agents/${name}.md`,
+      `.codex/agents/${name}.toml`,
+      `.agents/plugins/bkit/agents/${name}.md`,
+    ]) {
+      const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+      expect(body, rel).not.toContain("bkit:gate:static");
+      const steps = body.slice(body.indexOf("**Process:**"));
+      // `bkit tests changed` may be named only to forbid it.
+      for (const line of steps.split("\n").filter((l) => l.includes("tests changed")))
+        expect(line, rel).toMatch(/NEVER/);
+      expect(steps, rel).toMatch(/`TEST FIRST` (?:test )?files/);
+      expect(steps, rel).toContain("bkit:lint:file");
+      expect(steps, rel).toMatch(/type[ -]?check/i);
+      expect(steps, rel).toContain("RUN — {command}");
+      expect(steps, rel).toMatch(/NEVER hand back[^\n]*(?:alive|running|runs)/i);
+      for (const verdict of ["PASS", "FAIL"]) {
+        const line = steps.split("\n").find((l) => l.trim().startsWith(`- \`${verdict}\` =`));
+        expect(line, `${rel}: no ${verdict} line`).toBeDefined();
+        expect(line, `${rel}: ${verdict}`).toMatch(/\btests?\b/i);
+      }
+    }
+  });
+
+  it("every fixing helper logs each run before it starts", () => {
+    const runLines = (name: string) => {
+      const body = fs.readFileSync(path.join(PROMPTS_DIR, `${name}.md`), "utf-8");
+      const [steps, output] = body.slice(body.indexOf("**Process:**")).split("**Output format:**");
+      const lines = steps!.split("\n").filter((line) => line.includes("RUN — {command}"));
+      expect(lines.length, `${name}: no RUN log line`).toBeGreaterThan(0);
+      const text = lines.join("\n");
+      expect(text, name).toMatch(/before each run/i);
+      expect(text, name).toMatch(/again after exit `?81/i);
+      expect(output, `${name}: the log format names no RUN entry`).toContain("RUN — {command}");
+      return text;
+    };
+    runLines("bkit-debug-failure-remediate");
+    runLines("bkit-debug-failure-soak");
+    const fixer = runLines("bkit-build-plan-gaps-remediate");
+    expect(fixer).toContain("bkit:generate");
+    expect(fixer).toMatch(/group[^\n]*gate/i);
+    expect(fixer).toMatch(/holistic gate/i);
+  });
+
+  it("the code helper sets a report path for each single-file test run", () => {
+    const name = "bkit-build-plan-tasks";
+    const command = 'BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file {file}';
+    for (const rel of [
+      `.bkit/core/prompts/${name}.md`,
+      `.claude/agents/${name}.md`,
+      `.cursor/agents/${name}.md`,
+      `.opencode/agents/${name}.md`,
+      `.codex/agents/${name}.toml`,
+      `.agents/plugins/bkit/agents/${name}.md`,
+    ]) {
+      const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+      const steps = body.slice(body.indexOf("**Process:**")).split("**Output format:**")[0]!;
+      const lines = steps.split("\n").filter((line) => line.includes("bkit:test:file"));
+      expect(lines.length, `${rel}: no single-file test step`).toBeGreaterThan(0);
+      // Without a report path, the shipped Vitest example writes its report over the test file.
+      for (const line of lines) expect(line, rel).toContain(command);
+    }
+  });
+
+  it("every run log line leaves out environment values", () => {
+    const line = "`RUN — {command}` without secret values to the log with Bash `echo '…'>>`";
+    // Each prompt and its installed agent names; the gap fixer also ships a raised-limit copy.
+    for (const [name, ...copies] of [
+      ["bkit-build-plan-tasks", "bkit-build-plan-tasks"],
+      [
+        "bkit-build-plan-gaps-remediate",
+        "bkit-build-plan-gaps-remediate",
+        "bkit-build-plan-gaps-remediate-raised",
+      ],
+      ["bkit-debug-failure-remediate", "bkit-debug-failure-remediate"],
+      ["bkit-debug-failure-soak", "bkit-debug-failure-soak"],
+    ]) {
+      for (const rel of [
+        `.bkit/core/prompts/${name}.md`,
+        ...copies.flatMap((copy) => [
+          `.claude/agents/${copy}.md`,
+          `.cursor/agents/${copy}.md`,
+          `.opencode/agents/${copy}.md`,
+          `.codex/agents/${copy}.toml`,
+          `.agents/plugins/bkit/agents/${copy}.md`,
+        ]),
+      ]) {
+        const body = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+        const asks = body.split("\n").filter((text) => text.includes("append `RUN — {command}`"));
+        expect(asks.length, `${rel}: no RUN log line`).toBeGreaterThan(0);
+        // Single quotes keep the shell from filling a value into the committed report.
+        for (const ask of asks) expect(ask, rel).toContain(line);
+      }
     }
   });
 
@@ -401,7 +631,7 @@ describe("bkit-local-gate-audit (#437)", () => {
         block.includes(`--step=${step}`),
       );
       expect(routes, `${workflow} ${step}`).toHaveLength(sites);
-      for (const { route } of routes) expectWaitRoute(route, `${workflow} ${step}`);
+      for (const { route } of routes) expectWaitRoute(route, `${workflow} ${step}`, body);
     }
     const all = canonicalFiles().filter(({ rel }) => rel.startsWith(".bkit/core/workflows/"));
     expect(all.flatMap(({ body }) => commandRoutes(body, /\btests run\b/))).toHaveLength(
@@ -412,15 +642,15 @@ describe("bkit-local-gate-audit (#437)", () => {
   it("bkit-local-gate-audit (#437) every tests red and tests green call site routes exit 81 to a re-run of its block", () => {
     const all = canonicalFiles().filter(({ rel }) => rel.startsWith(".bkit/core/workflows/"));
     const sites = all.flatMap(({ rel, body }) =>
-      commandRoutes(body, /\btests (?:red|green)\b/).map((r) => ({ rel, ...r })),
+      commandRoutes(body, /\btests (?:red|green)\b/).map((r) => ({ rel, body, ...r })),
     );
-    expect(sites).toHaveLength(4);
-    for (const { rel, block, route } of sites) {
+    expect(sites).toHaveLength(5);
+    for (const { rel, body, block, route } of sites) {
       const cmd = block
         .trim()
         .split("\n")
         .find((line) => /\btests (?:red|green)\b/.test(line));
-      expectExit81Route(route, `${rel}: ${cmd}`);
+      expectExit81Route(route, `${rel}: ${cmd}`, body);
     }
   });
 
@@ -443,6 +673,7 @@ describe("bkit-local-gate-audit (#437)", () => {
             .trim()
             .split("\n")
             .find((line) => line.includes("branches push"))}`,
+          body,
         );
         expect(block, `${workflow}: chained push preserves exit 81`).not.toMatch(
           /branches push[^\n]*\|\|\s*exit\s+1\b/,
@@ -459,11 +690,13 @@ describe("bkit-local-gate-audit (#437)", () => {
     const contexts = canonicalFiles()
       .filter(({ rel }) => rel.startsWith(".bkit/core/workflows/"))
       .flatMap(({ rel, body }) =>
-        [...body.matchAll(/^\s*Context:.*\btests run\b.*$/gm)].map((match) => ({
-          rel,
-          body,
-          match,
-        })),
+        [...body.matchAll(/^\s*Context:.*(?:\btests run\b|\{GATE_COMMAND\}).*$/gm)].map(
+          (match) => ({
+            rel,
+            body,
+            match,
+          }),
+        ),
       );
     expect(contexts.length).toBeGreaterThan(0);
     for (const { rel, body, match } of contexts) {
@@ -590,8 +823,23 @@ describe("bkit-local-gate-audit (#437)", () => {
 });
 
 /** The command a Context line hands its agent under `name`; empty when it names none. */
-const contextCommand = (line: string, name: string): string =>
-  new RegExp(`\`${name}\`: \`([^\`]+)\``).exec(line)?.[1] ?? "";
+/** The gate command `loops next` hands Step 9's remediate agent after a red gate, quotes removed. */
+async function engineGateCommand(
+  loop: "verify" | "holistic",
+  beforeNext?: (f: ReturnType<typeof loopFixture>) => void,
+): Promise<{ command: string; fixture: ReturnType<typeof loopFixture> }> {
+  const f = loopFixture();
+  try {
+    f.check(loop, "FAIL");
+    f.gate(loop, "FAIL");
+    beforeNext?.(f);
+    const result = await f.next(loop);
+    expect(result.code, result.err).toBe(0);
+    return { command: String(result.json.gateCommand).replaceAll("'", ""), fixture: f };
+  } finally {
+    f.cleanup();
+  }
+}
 
 describe("diff and test base", () => {
   it("build workflow names origin/dev only on the migration scan", () => {
@@ -634,21 +882,23 @@ describe("holistic gate scope", () => {
     const at = text.indexOf(block);
     expect(at).toBeGreaterThan(text.indexOf("--step=build-plan-verify-holistic "));
     expect(text.slice(0, at)).not.toMatch(/→ Step 11|→ sub-step \d+/);
-    expect(at).toBeLessThan(text.indexOf("counters route --name=HOLISTIC_ATTEMPT"));
+    expect(at).toBeLessThan(text.indexOf("loops next"));
   });
 
-  it("the Holistic gate command writes a build-holistic-gate fix row from the same passing runs", () => {
+  it("the Holistic gate command writes a build-holistic-gate fix row from the same passing runs", async () => {
     const line = build()
       .split("\n")
       .find((l) => /Context:.*`Holistic gate`/.test(l));
     expect(line, "no Context line names a Holistic gate").toBeDefined();
-    const command = contextCommand(String(line), "Holistic gate");
-    expect(command).toContain('"{BKIT}" tests run --gate=bkit:gate:static-unit');
+    expect(line).toContain("supply `{GATE_COMMAND}` as `Group gate` for verify or `Holistic gate`");
+    const { command, fixture } = await engineGateCommand("holistic");
+    expect(command).toContain("/opt/test/bkit tests run --gate=bkit:gate:static-unit");
     expect(command).toContain(BASE);
     expect(command).toContain(FROM);
-    expect(command).toContain('--log="{OUTBOX}/');
-    expect(command).toContain('--file="{STATUS}" --workflow=build');
-    expect(command).toContain("--step=build-holistic-gate-fix --attempt={HOLISTIC_ATTEMPT}");
+    expect(command).toContain(`--log=${path.join(fixture.logs, "build-holistic-gate-1-fix.log")}`);
+    expect(command).toContain(
+      `--workflow=build --step=build-holistic-gate-fix --attempt=1 --file=${fixture.file}`,
+    );
   });
 
   it("holistic verify runs no tests and takes no Test base", () => {
@@ -701,10 +951,12 @@ describe("group gate scope", () => {
     expect(block).toContain(SINCE);
   });
 
-  it("the remediate group gate runs the changed-files scope from GROUP_BASE", () => {
+  it("the remediate group gate runs the changed-files scope from GROUP_BASE", async () => {
     const { line } = gateContext(build());
-    expect(line).toContain("tests run --gate=bkit:gate:static-unit");
-    expect(line).toContain(SINCE);
+    expect(line).toContain("supply `{GATE_COMMAND}` as `Group gate`");
+    const { command, fixture } = await engineGateCommand("verify");
+    expect(command).toContain("tests run --gate=bkit:gate:static-unit");
+    expect(command).toContain(`--changed-since=${fixture.sha}`);
   });
 
   it("Step 8's group gate tests from the newest passing run of the gate or its fix run", () => {
@@ -717,29 +969,34 @@ describe("group gate scope", () => {
     expect(block).toContain("--step=build-group-gate-{GROUP} ");
   });
 
-  it("the remediate Group gate command writes a build-group-gate fix row from the same passing runs", () => {
+  it("the remediate Group gate command writes a build-group-gate fix row from the same passing runs", async () => {
     const { line } = gateContext(build());
-    const command = contextCommand(line, "Group gate");
+    expect(line).toContain("supply `{GATE_COMMAND}` as `Group gate`");
+    const { command, fixture } = await engineGateCommand("verify");
+    expect(command).toContain("--since-pass-of=build-group-gate-1,build-group-gate-1-fix");
+    expect(command).toContain(`--changed-since=${fixture.sha}`);
     expect(command).toContain(
-      "--since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix",
+      `--workflow=build --step=build-group-gate-1-fix --attempt=1 --file=${fixture.file}`,
     );
-    expect(command).toContain(SINCE);
-    expect(command).toContain('--file="{STATUS}" --workflow=build');
-    expect(command).toContain("--step=build-group-gate-{GROUP}-fix --attempt={VERIFY_ATTEMPT}");
   });
 
-  it("both group-gate sites re-derive GROUP_BASE before the changed-since gate", () => {
+  it("both group-gate sites re-derive GROUP_BASE before the changed-since gate", async () => {
     const body = build();
     const run = gateBlock(body);
     const before = subStepBefore(body, run.at + run.block.length);
     expect(before.indexOf(DERIVE), "the Step 8 gate sub-step").toBeGreaterThanOrEqual(0);
     expect(before.indexOf(DERIVE)).toBeLessThan(before.indexOf(SINCE));
-    const context = gateContext(body);
-    const step = subStepBefore(body, context.at + context.line.length);
-    expect(step.indexOf(DERIVE), "the Step 9 Group gate Context's sub-step").toBeGreaterThanOrEqual(
-      0,
-    );
-    expect(step.indexOf(DERIVE)).toBeLessThan(step.indexOf(SINCE));
+    // Step 9's gate command comes from `loops next`, which reads the group-start row on every call.
+    expect(gateContext(body).line).toContain("supply `{GATE_COMMAND}` as `Group gate`");
+    let moved = "";
+    const { command, fixture } = await engineGateCommand("verify", (f) => {
+      f.git("commit", "--allow-empty", "-qm", "later commit");
+      moved = f.git("rev-parse", "HEAD");
+      f.rows.find((row) => row.step === "build-group-start")!.parentSha = moved;
+      f.save();
+    });
+    expect(command).toContain(`--changed-since=${moved}`);
+    expect(command).not.toContain(`--changed-since=${fixture.sha}`);
   });
 });
 

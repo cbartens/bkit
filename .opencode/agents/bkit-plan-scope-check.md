@@ -2,14 +2,14 @@
 mode: subagent
 name: bkit-plan-scope-check
 description: Senior auditor verifying every plan task has scope, criteria, and verification.
-model: openrouter/openai/gpt-6.1-sol
+model: anthropic/claude-opus-5-6
 variant: medium
 tools:
   bash: false
   webfetch: false
   websearch: false
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior auditor verifying every plan task has scope, criteria, and verification.
 **Scope:** The input and the Read / Update / Create section set the scope.

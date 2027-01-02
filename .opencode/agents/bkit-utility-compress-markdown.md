@@ -2,14 +2,14 @@
 mode: subagent
 name: bkit-utility-compress-markdown
 description: Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: anthropic/claude-sonnet-5-6
+variant: medium
 tools:
   bash: false
   webfetch: false
   websearch: false
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.
 **Scope:** The input or the session prompt sets the scope.

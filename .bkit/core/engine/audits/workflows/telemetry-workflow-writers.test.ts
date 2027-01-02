@@ -7,7 +7,7 @@
  * envelope (ts/kind/repo/bkitVersion/step), validate each row against the stats
  * schema, compute ship's size fields, and fail open with
  * `[bkit-telemetry] append failed` — all pinned in
- * commands/workflow/workflows.test.ts (`bkit workflows close`) and
+ * commands/workflow/workflows-close.test.ts (`bkit workflows close`) and
  * commands/comply.test.ts.
  *
  * What stays here is the invariant that keeps those commands the ONLY writers:

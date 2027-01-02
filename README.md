@@ -7,7 +7,7 @@
   <a href="https://github.com/cbartens/bkit/actions/workflows/bkit-ci.yml"><img alt="CI" src="https://github.com/cbartens/bkit/actions/workflows/bkit-ci.yml/badge.svg?branch=main"></a>
   <a href="https://www.npmjs.com/package/@cbartens/bkit"><img alt="npm version" src="https://img.shields.io/npm/v/@cbartens/bkit"></a>
   <a href="#license"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <img alt="Node 24+" src="https://img.shields.io/badge/node-%E2%89%A524-339933">
+  <img alt="Node 24.22.0+" src="https://img.shields.io/badge/node-%E2%89%A524.22.0-339933">
   <img alt="Works with Claude, Codex, Antigravity, Cursor and OpenCode" src="https://img.shields.io/badge/works%20with-Claude%20%C2%B7%20Codex%20%C2%B7%20Antigravity%20%C2%B7%20Cursor%20%C2%B7%20OpenCode-8250df">
 </p>
 
@@ -31,7 +31,7 @@ Works with **Claude, Codex, Antigravity, Cursor and OpenCode**. Uses **GitHub, L
 
 ## Quick start
 
-You need a GitHub repository, **Node 24+**, **pnpm**, and one of the supported AI coding tools.
+You need a GitHub repository, **Node 24.22.0+**, **pnpm**, and one of the supported AI coding tools.
 
 **Let your agent set it up:** paste the [install prompt](.bkit/install.md#install--first-time) into your coding tool. It walks through installation and the optional templates that fit your project.
 
@@ -46,7 +46,7 @@ pnpm bkit tips
 
 Replace `--claude` with `--codex`, `--antigravity`, `--cursor` or `--opencode=<provider>`. You can install for more than one tool. See the [installation guide](.bkit/install.md) for providers and setup options.
 
-OpenCode providers: `openrouter`, `ollama`, `opencode-zen` or `opencode-go`.
+OpenCode providers: `openrouter`, `ollama`, `opencode-zen`, `opencode-go`, `anthropic`, `openai` or `google`.
 
 `pnpm bkit check` verifies installed files against the pinned version. `pnpm bkit tips` lists setup recommendations, most useful first.
 

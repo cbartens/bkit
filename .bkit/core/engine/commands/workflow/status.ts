@@ -5,10 +5,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { BKIT_DEBUG_GATES } from "../../install/manifest.js";
-import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledgers/journal.js";
-import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
-import { readBkitConfig, type AskPoint, type AskSetting } from "../../shared/settings.js";
+import {
+  isPlanAskPoint,
+  readBkitConfig,
+  type AskPoint,
+  type AskSetting,
+  type LoopAskPoint,
+  type PlanAskPoint,
+  type PlanAskSetting,
+} from "../../shared/settings.js";
 import {
   activeCheckRows,
   checkoutRoot,
@@ -43,7 +49,6 @@ import {
   EXIT,
   git,
   parseJson,
-  resolveActiveRun,
   statusLocation,
   worktreeFingerprint,
   writeInvocation,
@@ -53,11 +58,13 @@ import {
   type FlagValue,
   type RunContext,
 } from "../lib.js";
-import { fixTestStep, gatedCheckStep } from "./loops.js";
+import { fixTestStep, gatedCheckStep } from "./loop-defs.js";
 import {
   gateRerun,
+  gateRerunAtCounts,
   groupHandoverClosed,
   hasOpenTakeover,
+  isAutomaticStop,
   type OpenDecision,
   openDecision,
   readRunPlan,
@@ -102,8 +109,6 @@ export const GROUP_FLAG: FlagSpec = {
 
 /** Exit code: status.jsonl missing, unreadable, or not valid NDJSON. */
 export const EXIT_NO_STATUS = 3;
-/** Exit code: the owner-pause friction row was not written; the status row is kept. */
-export const EXIT_PAUSE_FRICTION = 4;
 
 /** Every row of status.jsonl, whatever its type; exit 3 when the file is missing or a line is not JSON. */
 export function readStatusRows(file: string): StatusRow[] {
@@ -224,8 +229,23 @@ export function activeRunStart(
 export function frozenAskSetting(
   file: string,
   workflow: string,
+  point: PlanAskPoint,
+): PlanAskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: LoopAskPoint,
+): AskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
   point: AskPoint,
-): AskSetting | undefined {
+): PlanAskSetting | AskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: AskPoint,
+): PlanAskSetting | AskSetting | undefined {
   const limits = activeRunStart(file, workflow)?.limits;
   const frozen =
     limits !== null && typeof limits === "object"
@@ -233,6 +253,7 @@ export function frozenAskSetting(
       : undefined;
   if (frozen === null || typeof frozen !== "object") return undefined;
   const { ask, max } = frozen as Record<string, unknown>;
+  if (isPlanAskPoint(point)) return typeof ask === "boolean" ? { ask } : undefined;
   return typeof ask === "boolean" && Number.isInteger(max) && (max as number) >= 0
     ? { ask, max: max as number }
     : undefined;
@@ -1113,7 +1134,7 @@ export const statusCommand: CommandSpec = {
         [EXIT_ROUTE_MISSING]:
           "debug: the run continues after Step 3 and Step 3's test round has no DONE row or no PASS|CONCERNS|FAIL verdict",
       },
-      run: (ctx) => {
+      run: async (ctx) => {
         const workflow = String(ctx.flags.workflow);
         if (!isResumable(workflow))
           throw new CommandError(
@@ -1147,7 +1168,7 @@ export const statusCommand: CommandSpec = {
                   .filter((s) => s.step === `${workflow}-decision`)
                   .flatMap((s) => s.artifacts),
               );
-        const rerun = gateRerun(
+        let rerun = gateRerun(
           open,
           open === null
             ? ""
@@ -1162,10 +1183,64 @@ export const statusCommand: CommandSpec = {
           const entry = buildStep(step);
           return { ...resumed, step, number: entry.number, title: entry.title, ...extra };
         };
+        const contextModule =
+          workflow === "build" && resumed.active ? await import("./context.js") : null;
+        const pendingFull =
+          contextModule !== null ? contextModule.pendingCandidateFullReviews(root, file) : [];
+        const pending = pendingFull[0];
+        if (pending !== undefined)
+          ctx.log(
+            `pending full review${pending.input === null ? " with uncertain provenance" : `: ${contextModule!.sanitizeCandidateDiagnostic(pending.input.reason, root)}`} — existing attempt and decision allowance retained`,
+          );
         const recovery =
-          workflow === "build" && resumed.active
-            ? verificationRecovery(runs, resumed, open, file, root)
-            : null;
+          pending !== undefined && open === null
+            ? {
+                file: pending.artifact,
+                scope: pending.mode === "holistic" ? ("build" as const) : ("group" as const),
+                group: pending.group ?? resumed.group,
+                target:
+                  pending.mode === "holistic" ? "build-plan-verify-holistic" : "build-plan-verify",
+              }
+            : workflow === "build" && resumed.active
+              ? verificationRecovery(runs, resumed, open, file, root)
+              : null;
+        if (recovery !== null) rerun = { gateRerun: false, rerunFrom: null };
+        else if (workflow === "build" && resumed.active && open !== null && !rerun.gateRerun) {
+          const rows = readStatusRows(file);
+          const start = rows
+            .map((r) => r.type === "workflow-started" && r.workflow === "build")
+            .lastIndexOf(true);
+          const active = rows.slice(start + 1);
+          const openBase = path.basename(open.file);
+          const openPath = path.resolve(root, open.file);
+          const sameFile = (r: StatusRow) =>
+            typeof r.file === "string" &&
+            (path.resolve(root, r.file) === openPath || path.basename(r.file) === openBase);
+          const counts = active.filter((r) => r.type === "decision-counts" && sameFile(r)).at(-1);
+          if (counts !== undefined) {
+            const answers = active
+              .slice(active.indexOf(counts) + 1)
+              .filter((r) => r.type === "decision-answer" && sameFile(r) && !isAutomaticStop(r));
+            const [only] = answers;
+            const named = active.some(
+              (r) =>
+                r.type === "step-done" &&
+                r.step === "build-decision" &&
+                Array.isArray(r.artifacts) &&
+                r.artifacts.some((a) => typeof a === "string" && path.basename(a) === openBase),
+            );
+            if (
+              !named &&
+              answers.length === 1 &&
+              (only?.by === "rerun" || only?.why === "rerun") &&
+              only.q === 1
+            )
+              rerun = gateRerunAtCounts((rel) => {
+                const abs = path.resolve(root, rel);
+                return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+              }, open.file);
+          }
+        }
         let point = resumed;
         if (recovery !== null)
           point = at(openTakeover ? "build-plan-tasks" : recovery.target, {
@@ -1282,7 +1357,7 @@ export const statusCommand: CommandSpec = {
     },
     row: {
       summary:
-        "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); checks directed-* rows and refuses reserved prefixes (directed-, owner- except owner-pause / owner-answer, manager-, manage-); an owner-pause row also logs a human-confirm friction row.",
+        "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); checks directed-* rows and refuses reserved prefixes (directed-, owner- except owner-pause / owner-answer, manager-, manage-).",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -1303,8 +1378,6 @@ export const statusCommand: CommandSpec = {
       output: { row: "the appended row" },
       exitCodes: {
         [EXIT_NO_STATUS]: "status.jsonl does not exist (a row never starts a log)",
-        [EXIT_PAUSE_FRICTION]:
-          "an owner-pause row was appended but its human-confirm friction row was not written",
       },
       run: (ctx) => {
         const type = String(ctx.flags.type);
@@ -1323,6 +1396,9 @@ export const statusCommand: CommandSpec = {
             "decision-answer": "`decisions apply` or `decisions record`",
             "compaction-advice": "`steps finish`",
             "finding-check": "`review check`",
+            "test-replay-receipt": "`tests replay`",
+            "test-proof": "`tests replay`",
+            "test-proof-apply": "`tests replay`",
           };
           throw new CommandError(
             EXIT.USAGE,
@@ -1352,59 +1428,10 @@ export const statusCommand: CommandSpec = {
           at: statusTimestamp(),
           ...fields,
         };
-        const prior = type === "owner-pause" ? fs.readFileSync(file, "utf-8") : "";
         fs.appendFileSync(file, appendLine(row));
-        if (type === "owner-pause") recordPause(ctx.cwd, file, row, prior);
         ctx.emit({ row });
         return EXIT.OK;
       },
     },
   },
 };
-
-const pauseReason = (row: Record<string, unknown>) =>
-  row["reason"] === undefined ? undefined : String(row["reason"]);
-
-/**
- * Log an owner pause as `human-confirm` friction in the active run's books. A
- * follow-up wait writes nothing: `prior` (the status file before this row) holds an
- * `owner-pause` row with the same workflow and reason and no `step-done` row after it.
- * Nothing is written outside an active run or with `BKIT_ENGINE_JOURNAL=off`.
- */
-function recordPause(
-  cwd: string,
-  file: string,
-  row: StatusRow & { workflow: string },
-  prior: string,
-) {
-  if (!journalEnabled()) return;
-  const reason = pauseReason(row);
-  let waiting = false;
-  for (const line of prior.split("\n")) {
-    const parsed = parseJson(line);
-    if (!parsed.ok || parsed.value === null || typeof parsed.value !== "object") continue;
-    const r = parsed.value as Record<string, unknown>;
-    if (r["type"] === "step-done") waiting = false;
-    else if (r["type"] === "owner-pause" && r["workflow"] === row.workflow) {
-      waiting ||= pauseReason(r) === reason;
-    }
-  }
-  if (waiting) return;
-  const run = resolveActiveRun({ cwd, file });
-  if (run === undefined) return;
-  const wrote = appendFrictionRow(
-    run.bookRoot,
-    pauseFrictionRow({
-      workflow: row.workflow,
-      reason,
-      bookRoot: run.bookRoot,
-      parentSha: resolveGitSha("HEAD", run.bookRoot),
-    }),
-  );
-  if (!wrote.ok) {
-    throw new CommandError(
-      EXIT_PAUSE_FRICTION,
-      `owner-pause row kept; its friction row was not written: ${wrote.error}`,
-    );
-  }
-}

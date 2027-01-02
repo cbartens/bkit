@@ -203,6 +203,26 @@ describe("renderAntigravityAgentsSkills", () => {
     expect(ctx.ws.writes.length).toBeGreaterThan(0);
   });
 
+  it("gives every installed skill the CLI would cut a read-in-full line, and no other", () => {
+    renderAntigravityAgentsSkills(makeCtx());
+    const skillsDir = path.join(tmpDir, ANTIGRAVITY_SKILLS_DIR);
+    const skills = fs.readdirSync(skillsDir).map((name) => {
+      const text = fs.readFileSync(path.join(skillsDir, name, "SKILL.md"), "utf-8");
+      const body = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+      const lastGate = [...body.matchAll(/^### (🔒 Gate \d+ — .+)$/gm)].at(-1)?.[1];
+      return { name, body, lastGate, line: body.match(/^\*\*Whole prompt:\*\* .*$/m)?.[0] };
+    });
+    const cut = skills.filter(({ body }) => Buffer.byteLength(body) > 24_000);
+
+    expect(cut.map(({ name }) => name)).toContain("bkit-build");
+    expect(skills.filter(({ line }) => line !== undefined)).toEqual(cut);
+    for (const { name, body, lastGate, line } of cut) {
+      expect(line, name).toContain(`\`${ANTIGRAVITY_SKILLS_DIR}/${name}/SKILL.md\``);
+      expect(line, name).toContain(`The last section is § ${lastGate}.`);
+      expect(body.indexOf("**Whole prompt:**"), name).toBeLessThan(body.indexOf("\n# "));
+    }
+  });
+
   it("never writes Codex's `.agents/skills/`", () => {
     renderAntigravityAgentsSkills(makeCtx());
     expect(fs.existsSync(path.join(tmpDir, ".agents", "skills"))).toBe(false);
@@ -293,6 +313,26 @@ describe("runAntigravityModule", () => {
       true,
     );
     expect(ctx.advisories.some((a) => a.id === "antigravity-setup")).toBe(true);
+  });
+
+  const CLOUD_FILES = ["bkit-cloud.md", ".env.bkit-cloud"].map((name) =>
+    path.join(ANTIGRAVITY_PLUGIN_DIR, name),
+  );
+
+  it("writes the cloud guide and keys file at 0600, and its own sweeps leave them there", () => {
+    const ctx = makeCtx();
+    runAntigravityModule(ctx);
+    renderAntigravityAgentsSkills(makeCtx());
+    for (const rel of CLOUD_FILES) {
+      expect(fs.statSync(path.join(tmpDir, rel)).mode & 0o777, rel).toBe(0o600);
+      // Untracked: both are this machine's own.
+      expect(ctx.ws.writes.map((w) => w.path)).not.toContain(rel);
+    }
+  });
+
+  it("a dry run writes no secrets", () => {
+    runAntigravityModule(makeCtx({ dryRun: true }));
+    for (const rel of CLOUD_FILES) expect(fs.existsSync(path.join(tmpDir, rel)), rel).toBe(false);
   });
 
   it("warns when Codex is also installed (skill-overlap advisory)", () => {

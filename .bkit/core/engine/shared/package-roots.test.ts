@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getPkgRoot, ENGINE_SUBPATH, getTemplatesRoot, isBkitOwnRepo } from "./package-roots";
 
 // ---------------------------------------------------------------------------
@@ -201,6 +201,24 @@ describe("isBkitOwnRepo()", () => {
   it("is false for a path that does not exist", () => {
     const root = pkgRepo();
     expect(isBkitOwnRepo(path.join(tmp(), "missing"), root)).toBe(false);
+  });
+
+  it("is false for a folder in the package root that holds a Git folder's own files", () => {
+    // The machine's own `safe.bareRepository` must not decide the result.
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "safe.bareRepository");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "all");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const root = pkgRepo();
+    const folder = path.join(root, "planted");
+    fs.mkdirSync(path.join(folder, "objects"), { recursive: true });
+    fs.mkdirSync(path.join(folder, "refs"));
+    fs.writeFileSync(path.join(folder, "HEAD"), "ref: refs/heads/main\n");
+    fs.writeFileSync(
+      path.join(folder, "config"),
+      "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n",
+    );
+    expect(isBkitOwnRepo(folder, root)).toBe(false);
   });
 
   it("is false for a folder outside the checkout when GIT_DIR points at the package root's .git", () => {

@@ -6,6 +6,8 @@ import * as path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { runCommand } from "../lib";
+import { COMMANDS } from "../registry";
 import { decisionItems } from "./open-decision";
 import { buildSummary, NEXT_STEP, refOf, type SummaryInput } from "./summary";
 
@@ -36,6 +38,9 @@ describe("refOf", () => {
   });
 });
 
+const decisionsSection = (md: string) =>
+  md.split("## Decisions Taken Without You\n")[1]?.split("\n## ")[0] ?? "";
+
 describe("buildSummary", () => {
   /** A plan whose one task is ticked. */
   const donePlan = [
@@ -60,6 +65,134 @@ describe("buildSummary", () => {
     decisionFiles: [],
     read: () => null,
     ...over,
+  });
+
+  it("renders build Skills section with per-group given and deduplicated read SKILL.md paths", () => {
+    const dir = "docs/plans/202612/logs/682-summary-verb";
+    const skill = ".agents/skills/vitest/SKILL.md";
+    const other = ".agents/skills/typescript-advanced-types/SKILL.md";
+    const files = {
+      [`${dir}/build-install-skills.md`]: `## Skills by Group\n\n- Group 1: \`${skill}\`\n- Group 2: \`${other}\`\n`,
+      [`${dir}/build-plan-tests-1-log.md`]: `SKILL — read: \`${skill}\`\nSKILL — read: \`${skill}\`\n`,
+      [`${dir}/build-plan-tasks-1-log.md`]: `SKILL — read: \`${skill}\`\n`,
+      [`${dir}/holistic.md`]: `SKILL — read: \`${other}\`\n`,
+    };
+    const rows = [
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-install-skills",
+        artifacts: [`${dir}/build-install-skills.md`],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tests",
+        group: 1,
+        artifacts: [`${dir}/build-plan-tests-1-log.md`],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        group: 1,
+        artifacts: [`${dir}/build-plan-tasks-1-log.md`],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-gaps-remediate-holistic",
+        artifacts: [`${dir}/holistic.md`],
+      },
+    ];
+    const md = buildSummary(input({ rows, read: reader(files) })).markdown;
+    expect(md).toContain("## Skills\n");
+    const section = md.split("## Skills\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("1");
+    expect(section).toContain("2");
+    expect(section).toContain(skill);
+    expect(section).toContain(other);
+    expect(section).toMatch(/given/i);
+    expect(section).toMatch(/read/i);
+    expect(section.match(new RegExp(skill.replaceAll(".", "\\."), "g"))).toHaveLength(2);
+    expect(buildSummary(input({})).markdown).not.toContain("## Skills\n");
+    for (const workflow of ["design", "plan", "debug"] as const) {
+      expect(buildSummary(input({ workflow, rows, read: reader(files) })).markdown).toBe(
+        buildSummary(input({ workflow, rows, read: reader({}) })).markdown,
+      );
+    }
+  });
+
+  it("omits build Skills when ordinary build logs contain no skill evidence", () => {
+    const dir = "docs/plans/202612/logs/682-summary-verb";
+    const artifacts = ["tests", "tasks", "gaps-remediate"].map(
+      (step) => `${dir}/build-plan-${step}-1-log.md`,
+    );
+    const rows = artifacts.map((artifact) => ({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-gaps-remediate",
+      group: 1,
+      artifacts: [artifact],
+    }));
+    const files = Object.fromEntries(
+      artifacts.map((artifact) => [artifact, "DONE — TASK 1: Complete.\n"]),
+    );
+    expect(buildSummary(input({ rows, read: reader(files) })).markdown).not.toContain(
+      "## Skills\n",
+    );
+  });
+
+  it("renders ship Pruned Skills section from ship-prune-skills.md", () => {
+    const artifact = "docs/plans/202612/logs/682-summary-verb/ship-prune-skills.md";
+    const rows = [
+      { type: "step-done", workflow: "ship", step: "ship-prune-skills", artifacts: [artifact] },
+    ];
+    const report =
+      "## Pruned Skills\n\n| Skill | Status | Recommendation | Reason |\n| --- | --- | --- | --- |\n| vitest | pruned | recommend permanent | Read by this build |\n| unused | failed (still installed) | don't promote | Never read |\n";
+    const md = buildSummary(
+      input({ workflow: "ship", rows, read: reader({ [artifact]: report }) }),
+    ).markdown;
+    expect(md).toContain("## Pruned Skills\n");
+    for (const text of [
+      "vitest",
+      "pruned",
+      "recommend permanent",
+      "Read by this build",
+      "unused",
+      "failed (still installed)",
+      "don't promote",
+      "Never read",
+    ])
+      expect(md).toContain(text);
+    expect(buildSummary(input({ workflow: "ship" })).markdown).not.toContain("## Pruned Skills\n");
+    const empty = buildSummary(
+      input({
+        workflow: "ship",
+        rows,
+        read: reader({ [artifact]: "## Pruned Skills\n\nNone.\n" }),
+      }),
+    ).markdown;
+    expect(empty).toMatch(/## Pruned Skills\s+None\./);
+  });
+
+  it("puts a headingless skipped prune report under the Pruned Skills heading", () => {
+    const artifact = "docs/plans/202612/logs/682-summary-verb/ship-prune-skills.md";
+    const rows = [
+      { type: "step-done", workflow: "ship", step: "ship-prune-skills", artifacts: [artifact] },
+    ];
+    const md = buildSummary(
+      input({
+        workflow: "ship",
+        rows,
+        read: reader({
+          [artifact]: "Skipped: .agents/skills.md missing — skill prune skipped.\n",
+        }),
+      }),
+    ).markdown;
+    expect(md).toContain(
+      "## Pruned Skills\n\nSkipped: .agents/skills.md missing — skill prune skipped.",
+    );
   });
 
   it("writes the header every reader expects, and the next step with the ref", () => {
@@ -374,6 +507,53 @@ describe("buildSummary", () => {
     expect(partial.verdict).toBe("CONCERNS");
     expect(partial.reasons).toContain("design-spike: unsettled claims remain");
     expect(buildSummary(input({ workflow: "design", rows })).verdict).toBe("FAIL");
+  });
+
+  describe("a spike FAIL before a design update that is not a PASS", () => {
+    const summarise = (update: Record<string, unknown>, spike: string) =>
+      buildSummary(
+        input({
+          workflow: "design",
+          rows: [
+            { type: "step-done", step: "design-spike", verdict: "FAIL", artifacts: ["spike.md"] },
+            { type: "step-done", step: "design-apply-review", ...update },
+          ],
+          read: reader({ "spike.md": spike }),
+        }),
+      );
+    const unsettled = (text: string) =>
+      `## Unsettled\n\n${text}\n\n## Verdict Reasoning\nDisproven assumption.`;
+
+    it("a CONCERNS update answers the disproven claims and keeps unsettled claims as concerns", () => {
+      const s = summarise({ verdict: "CONCERNS" }, unsettled("Capacity is BLOCKED"));
+      expect(s.verdict).toBe("CONCERNS");
+      expect(s.failures).toBe(0);
+      expect(s.reasons).toContain("design-spike: unsettled claims remain");
+      expect(s.reasons).not.toContain("design-spike FAIL");
+    });
+
+    it("a CONCERNS update with no unsettled claims leaves only its own concern", () => {
+      const s = summarise({ verdict: "CONCERNS" }, unsettled("None"));
+      expect(s.verdict).toBe("CONCERNS");
+      expect(s.failures).toBe(0);
+      expect(s.reasons).toEqual(["design-apply-review CONCERNS"]);
+      expect(s.markdown).toContain("design-spike FAIL, resolved by design-apply-review");
+    });
+
+    it("a FAIL update leaves the spike failure", () => {
+      const s = summarise({ verdict: "FAIL", failures: 1 }, unsettled("None"));
+      expect(s.verdict).toBe("FAIL");
+      expect(s.reasons).toContain("design-spike FAIL");
+    });
+
+    it.each([
+      ["missing", "## Verdict Reasoning\nDisproven assumption."],
+      ["empty", unsettled("")],
+    ])("a CONCERNS update leaves the spike failure when `Unsettled` is %s", (_label, spike) => {
+      const s = summarise({ verdict: "CONCERNS" }, spike);
+      expect(s.verdict).toBe("FAIL");
+      expect(s.reasons).toContain("design-spike FAIL");
+    });
   });
 
   it("retains remediation warnings and unrelated group failures after a verification PASS", () => {
@@ -830,7 +1010,7 @@ describe("buildSummary", () => {
         },
       ],
     });
-    const answer = (by: string) => ({
+    const answer = (by: string, why?: string) => ({
       type: "decision-answer",
       workflow: "build",
       at: at(),
@@ -838,6 +1018,7 @@ describe("buildSummary", () => {
       q: 1,
       answer: "Try again — the owner resumed the run, so the gate runs again first (2026-11-19)",
       by,
+      ...(why === undefined ? {} : { why }),
     });
     const run = (rows: SummaryInput["rows"], decisionFile: string) => {
       const started = {
@@ -862,7 +1043,7 @@ describe("buildSummary", () => {
     const resolvedOf = (s: ReturnType<typeof buildSummary>) =>
       s.markdown.split("## Resolved Findings")[1]?.split("## ")[0] ?? "";
 
-    function retry(from: "verify" | "holistic", by: "owner" | "headless") {
+    function retry(from: "verify" | "holistic", by: "owner" | "worker" | "manager") {
       const grouped = from === "verify";
       const group = grouped ? { group: 2 } : {};
       const gate = grouped ? "build-group-gate" : "build-holistic-gate";
@@ -879,7 +1060,7 @@ describe("buildSummary", () => {
             by === "owner"
               ? "Try again — the owner's choice (owner, 2026-11-19)"
               : "Try again — recommended; applied without asking (GITHUB_ACTION)",
-          ...(by === "headless" ? { assumed: false, runtime: "GITHUB_ACTION" } : {}),
+          ...(by === "worker" ? { assumed: false, runtime: "GITHUB_ACTION" } : {}),
         },
         recorded: step("build-decision", undefined, { artifacts: [DEC], route: "retry" }),
         green: step(gate, "PASS", { ...group, attempt: 3 }),
@@ -888,27 +1069,83 @@ describe("buildSummary", () => {
       return { file, rows, gate, label: grouped ? `${fixer} (group 2)` : fixer };
     }
 
-    it.each([
-      ["owner", []],
-      ["headless", ["build-plan-tests", "build-tests-red"]],
-    ] as const)(
-      "a gate-only Try again by %s clears the no-code fixer's FAIL when its gate passes directly",
-      (by, pendingTakeovers) => {
-        for (const from of ["verify", "holistic"] as const) {
-          minute = 0;
-          const { rows, file, label, gate } = retry(from, by);
-          const { red, fixer, counts, answer, recorded, green, tests } = rows;
-          const takeovers = pendingTakeovers.map((name) =>
-            step(name, "PASS", { group: 4, at: recorded.at }),
-          );
-          const s = run([red, fixer, counts, answer, recorded, ...takeovers, green, tests], file);
-          expect(resolvedOf(s)).toContain(
-            `${label} FAIL, resolved by ${gate} on the gate re-run (\`${DEC}\`)`,
-          );
-          expect(s.verdict).not.toBe("FAIL");
-        }
-      },
-    );
+    const gateOnlyTryAgain = (
+      by: "owner" | "worker" | "manager",
+      pendingTakeovers: readonly string[],
+    ) =>
+      (["verify", "holistic"] as const).map((from) => {
+        minute = 0;
+        const { rows, file, label, gate } = retry(from, by);
+        const { red, fixer, counts, answer, recorded, green, tests } = rows;
+        const takeovers = pendingTakeovers.map((name) =>
+          step(name, "PASS", { group: 4, at: recorded.at }),
+        );
+        const s = run([red, fixer, counts, answer, recorded, ...takeovers, green, tests], file);
+        return {
+          resolved: resolvedOf(s),
+          expected: `${label} FAIL, resolved by ${gate} on the gate re-run (\`${DEC}\`)`,
+          verdict: s.verdict,
+        };
+      });
+    it("a gate-only Try again by owner clears the no-code fixer's FAIL when its gate passes directly", () => {
+      const outcomes = gateOnlyTryAgain("owner", []);
+      expect(outcomes.map((o) => o.resolved.includes(o.expected))).toEqual([true, true]);
+      expect(outcomes.map((o) => o.verdict)).not.toContain("FAIL");
+    });
+
+    it("a gate-only Try again by worker clears the no-code fixer's FAIL when its gate passes directly", () => {
+      const outcomes = gateOnlyTryAgain("worker", ["build-plan-tests", "build-tests-red"]);
+      expect(outcomes.map((o) => o.resolved.includes(o.expected))).toEqual([true, true]);
+      expect(outcomes.map((o) => o.verdict)).not.toContain("FAIL");
+    });
+
+    it("a gate-only Try again by manager clears the no-code fixer's FAIL when its gate passes directly", () => {
+      const outcomes = gateOnlyTryAgain("manager", []);
+      expect(outcomes.map((o) => o.resolved.includes(o.expected))).toEqual([true, true]);
+      expect(outcomes.map((o) => o.verdict)).not.toContain("FAIL");
+    });
+
+    it("a gate re-run answered by owner with why rerun resolves the failed gate", () => {
+      minute = 0;
+      const pause = decision("holistic");
+      const s = run(
+        [
+          step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+          step("build-holistic-gate", "FAIL"),
+          step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+          ...pause.rows,
+          answer("owner", "rerun"),
+          step("build-holistic-gate", "PASS"),
+          step("build-run-tests", "PASS", { failures: 0 }),
+        ],
+        pause.file,
+      );
+      expect(s.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(resolvedOf(s)).toContain(
+        `build-plan-gaps-remediate-holistic FAIL, resolved by build-holistic-gate on the gate re-run (\`${DEC}\`)`,
+      );
+    });
+
+    it("a gate re-run answered by manager with why rerun resolves the failed gate", () => {
+      minute = 0;
+      const pause = decision("holistic");
+      const s = run(
+        [
+          step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+          step("build-holistic-gate", "FAIL"),
+          step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+          ...pause.rows,
+          answer("manager", "rerun"),
+          step("build-holistic-gate", "PASS"),
+          step("build-run-tests", "PASS", { failures: 0 }),
+        ],
+        pause.file,
+      );
+      expect(s.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(resolvedOf(s)).toContain(
+        `build-plan-gaps-remediate-holistic FAIL, resolved by build-holistic-gate on the gate re-run (\`${DEC}\`)`,
+      );
+    });
 
     it("keeps a fix round red when a retry lacks a qualifying pause or a direct passing gate for that attempt", () => {
       minute = 0;
@@ -1001,7 +1238,7 @@ describe("buildSummary", () => {
             strategy: "STANDARD",
           }),
           ...pause.rows,
-          answer("rerun"),
+          answer("owner", "rerun"),
           step("build-holistic-gate", "PASS"),
           step("build-run-tests", "PASS", { failures: 0 }),
         ],
@@ -1022,7 +1259,7 @@ describe("buildSummary", () => {
         step("build-group-gate", "FAIL", { group: 1 }),
         step("build-plan-gaps-remediate", "FAIL", { group: 1, strategy: "STANDARD" }),
         ...pause.rows,
-        answer("rerun"),
+        answer("owner", "rerun"),
         step("build-group-gate", "PASS", { group: 1 }),
       ];
       const s = run([...groupRows(), step("build-run-tests", "PASS", { failures: 0 })], pause.file);
@@ -1056,7 +1293,7 @@ describe("buildSummary", () => {
             step("build-holistic-gate", "FAIL"),
             step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
             ...pause.rows,
-            answer("rerun"),
+            answer("owner", "rerun"),
             step("build-holistic-gate", "PASS"),
           ],
           pause.file,
@@ -1081,7 +1318,12 @@ describe("buildSummary", () => {
       const otherLoop = decision("verify", 1);
       stays(
         run(
-          [...fixRound(), ...otherLoop.rows, answer("rerun"), step("build-holistic-gate", "PASS")],
+          [
+            ...fixRound(),
+            ...otherLoop.rows,
+            answer("owner", "rerun"),
+            step("build-holistic-gate", "PASS"),
+          ],
           otherLoop.file,
         ),
       );
@@ -1097,7 +1339,7 @@ describe("buildSummary", () => {
             [
               ...fixRound(),
               ...pause.rows,
-              answer("rerun"),
+              answer("owner", "rerun"),
               step("build-holistic-gate", last.verdict, last.extra),
             ],
             pause.file,
@@ -1113,7 +1355,7 @@ describe("buildSummary", () => {
             step("build-plan-verify-holistic", "PASS", { failures: 0 }),
             step("build-holistic-gate", "FAIL"),
             ...early.rows,
-            answer("rerun"),
+            answer("owner", "rerun"),
             step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
             step("build-holistic-gate", "PASS"),
           ],
@@ -1132,7 +1374,7 @@ describe("buildSummary", () => {
         ...pause.rows,
       ];
       const stillRed = run(
-        [...head(), answer("rerun"), step("build-holistic-gate", "FAIL")],
+        [...head(), answer("owner", "rerun"), step("build-holistic-gate", "FAIL")],
         pause.file,
       );
       expect(stillRed.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
@@ -1155,7 +1397,12 @@ describe("buildSummary", () => {
       ];
       const own = decision("verify", 1);
       const otherGate = run(
-        [...head(), ...own.rows, answer("rerun"), step("build-group-gate", "PASS", { group: 2 })],
+        [
+          ...head(),
+          ...own.rows,
+          answer("owner", "rerun"),
+          step("build-group-gate", "PASS", { group: 2 }),
+        ],
         own.file,
       );
       expect(otherGate.reasons).toContain("build-plan-gaps-remediate (group 1) FAIL");
@@ -1164,7 +1411,12 @@ describe("buildSummary", () => {
       minute = 0;
       const other = decision("verify", 2);
       const otherPause = run(
-        [...head(), ...other.rows, answer("rerun"), step("build-group-gate", "PASS", { group: 1 })],
+        [
+          ...head(),
+          ...other.rows,
+          answer("owner", "rerun"),
+          step("build-group-gate", "PASS", { group: 1 }),
+        ],
         other.file,
       );
       expect(otherPause.reasons).toContain("build-plan-gaps-remediate (group 1) FAIL");
@@ -2705,7 +2957,7 @@ describe("buildSummary", () => {
     assumed: true,
     ...over,
   });
-  /** What `decisions apply --by=headless --point=...` writes for one settled item. */
+  /** What `decisions apply --by=worker --point=...` writes for one settled item. */
   const buildRow = (q: number, over: Record<string, unknown> = {}) => ({
     type: "decision-answer",
     workflow: "build",
@@ -2713,7 +2965,7 @@ describe("buildSummary", () => {
     file: DEC,
     q,
     answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-11-30)",
-    by: "headless",
+    by: "worker",
     assumed: true,
     runtime: "GITHUB_ACTION",
     point: "build.challenge",
@@ -2758,13 +3010,1369 @@ describe("buildSummary", () => {
     expect(section).toContain("Task 3 [src/a.ts:10]");
     expect(section).toContain("taken as A) Accept");
     expect(section).toContain("the caller already caps it");
-    expect(section).toContain("(headless, GITHUB_ACTION)");
+    expect(section).toContain("(worker, headless, GITHUB_ACTION)");
     expect(section).toContain(`(\`${DEC}\`)`);
+  });
+
+  it("a choice line names who decided before how", () => {
+    const section = sectionOf(
+      buildSummary(
+        input({ rows: [buildRow(1, { by: "worker", why: "ask:false", runtime: "LOCAL" })] }),
+      ).markdown,
+    );
+    expect(section).toContain("(worker, ask:false, LOCAL)");
+  });
+
+  it("a manager answer in a managed run reaches the build summary", () => {
+    const row = buildRow(2, {
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — the manager chose a fix (manager, 2026-12-25)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    const section = sectionOf(buildSummary(input({ rows: [row] })).markdown);
+    expect(section).toContain("build.challenge");
+    expect(section).toContain("(manager, managed-run, LOCAL)");
+  });
+
+  const readFrom =
+    (disk: Record<string, string>) =>
+    (rel: string): string | null =>
+      disk[rel] ?? null;
+
+  it("a manager-approved protected edit is listed and gives CONCERNS", () => {
+    const words = "Q199 A";
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const row = buildRow(1, {
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — carries out owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "carries out owner decision",
+      step: 2,
+      words,
+      evidence,
+    });
+    const decText = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      "**Q1 — scripts/gate/bkit-text-ceiling.mjs (Sensitive files):** Approve this sensitive-file change?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const statusText = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-27T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      { type: "decision-counts", workflow: "build", at: "2026-12-27T00:01:00Z", file: DEC },
+      row,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n");
+    const statusRel = `${LOG}/status.jsonl`;
+    const read = readFrom({ [DEC]: decText, [statusRel]: statusText });
+    const summary = buildSummary(
+      input({
+        rows: [row],
+        decisionFiles: [DEC],
+        read,
+      }),
+    );
+    expect(summary.verdict).toBe("CONCERNS");
+    const section = sectionOf(summary.markdown);
+    expect(section).toContain("scripts/gate/bkit-text-ceiling.mjs (Sensitive files)");
+    expect(section).toContain("(manager, managed-run, LOCAL)");
+    expect(section).toContain(words);
+    expect(section).toContain(evidence);
+  });
+
+  /** A verify pause asking to fix `target`, and the status log holding it and the manager's `row`. */
+  const managerFix = (target: string, row: object) => ({
+    decText: [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      `**Q1 — ${target} (Sensitive files):** Approve this sensitive-file change?`,
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n"),
+    statusText: [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-29T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      { type: "decision-counts", workflow: "build", at: "2026-12-29T00:01:00Z", file: DEC },
+      row,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n"),
+  });
+  const managerRow = (target: string, over: Record<string, unknown> = {}) =>
+    buildRow(1, {
+      point: "build.sensitive-file",
+      question: `${target} (Sensitive files)`,
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — the gate misses a case (manager, 2026-12-29)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "the gate misses a case",
+      step: 2,
+      runnerUp: "Accept: the missed case would ship",
+      overturns: "none",
+      ...over,
+    });
+
+  /** Reads a file under `root`, or null when it is missing. */
+  const readUnder = (root: string) => (rel: string) => {
+    const file = path.join(root, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
+  };
+
+  it("a manager decision is listed with its runner-up and gives CONCERNS", () => {
+    const target = "scripts/gate/bkit-text-ceiling.mjs";
+    const row = managerRow(target);
+    const { decText, statusText } = managerFix(target, row);
+    const summary = buildSummary(
+      input({
+        rows: [row],
+        decisionFiles: [DEC],
+        read: readFrom({ [DEC]: decText, [`${LOG}/status.jsonl`]: statusText }),
+      }),
+    );
+    expect(summary.verdict).toBe("CONCERNS");
+    expect(summary.markdown).toContain("Fix now");
+    expect(summary.markdown).toContain("the missed case would ship");
+    expect(summary.markdown).toMatch(/\bstep\b[ :]*2\b/i);
+  });
+
+  it("a manager-approved guard fix that changed a must-block case gives FAIL", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-guard-"));
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: root,
+        encoding: "utf-8",
+      });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
+    const commit = (files: Record<string, string>) => {
+      for (const [rel, text] of Object.entries(files)) {
+        write(rel, text);
+        git("add", "--", rel);
+      }
+      git("commit", "-q", "-m", "c");
+    };
+    const hardCases = (verdict: string) =>
+      `${JSON.stringify(
+        { matrix: [{ command: "sudo ls", expect: { "feature/clean/chat": verdict } }] },
+        null,
+        2,
+      )}\n`;
+    try {
+      const guard = ".bkit/core/hooks/guardrails-tiers.js";
+      const cases = "tests/fixtures/guard-tiers/hard.json";
+      git("init", "-q", "-b", "dev");
+      commit({ [guard]: "// guard\n", [cases]: hardCases("deny") });
+      git("update-ref", "refs/remotes/origin/dev", "HEAD");
+      git("switch", "-q", "-c", "feat/412-export-csv");
+      commit({ [guard]: "// guard, fixed\n" });
+      const row = managerRow(guard, { guardFiles: [guard] });
+      const { decText, statusText } = managerFix(guard, row);
+      write(DEC, decText);
+      write(`${LOG}/status.jsonl`, statusText);
+      const summarise = () =>
+        buildSummary(
+          input({
+            root,
+            rows: [row],
+            decisionFiles: [DEC],
+            read: readUnder(root),
+          }),
+        );
+      expect(summarise().verdict, "the cases are untouched").toBe("CONCERNS");
+
+      commit({ [cases]: hardCases("allow") });
+      const weakened = summarise();
+      expect(weakened.verdict).toBe("FAIL");
+      expect(weakened.markdown).toContain("sudo ls");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a guard fix that names only a case file or the hook folder gives FAIL when a case went", () => {
+    const hard = "tests/fixtures/guard-tiers/hard.json";
+    const tiers = ".bkit/core/engine/audits/hooks/guardrails-tiers.test.ts";
+    const shell = ".bkit/core/engine/install/shell-permissions.test.ts";
+    const hardCases = (commands: string[]) =>
+      `${JSON.stringify(
+        {
+          matrix: commands.map((command) => ({
+            command,
+            expect: { "feature/clean/chat": "deny" },
+          })),
+        },
+        null,
+        2,
+      )}\n`;
+    const lines = (commands: string[]) =>
+      `const REFUSED = [\n${commands.map((c) => `  "${c}",\n`).join("")}];\n`;
+    const base = ["sudo ls", "git stash clear"];
+    const more = [...base, "git stash drop"];
+    const named: Array<[string, string, string]> = [
+      [hard, hard, hardCases(["sudo ls"])],
+      [".bkit/core/hooks/", hard, hardCases(["sudo ls"])],
+      [tiers, tiers, lines(["sudo ls"])],
+      [shell, shell, lines(["sudo ls"])],
+    ];
+    for (const [target, weakened, content] of named) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-cases-"));
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+          cwd: root,
+          encoding: "utf-8",
+        });
+        expect(r.status, r.stderr).toBe(0);
+      };
+      const write = (rel: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+        fs.writeFileSync(path.join(root, rel), text);
+      };
+      const commit = (files: Record<string, string>) => {
+        for (const [rel, text] of Object.entries(files)) {
+          write(rel, text);
+          git("add", "--", rel);
+        }
+        git("commit", "-q", "-m", "c");
+      };
+      try {
+        git("init", "-q", "-b", "dev");
+        commit({ [hard]: hardCases(base), [tiers]: lines(base), [shell]: lines(base) });
+        git("update-ref", "refs/remotes/origin/dev", "HEAD");
+        git("switch", "-q", "-c", "feat/412-export-csv");
+        commit({ [hard]: hardCases(more), [tiers]: lines(more), [shell]: lines(more) });
+        const row = managerRow(target, { guardFiles: [target] });
+        const { decText, statusText } = managerFix(target, row);
+        write(DEC, decText);
+        write(`${LOG}/status.jsonl`, statusText);
+        const summarise = () =>
+          buildSummary(input({ root, rows: [row], decisionFiles: [DEC], read: readUnder(root) }));
+        expect.soft(summarise().verdict, `${target}: cases only added`).toBe("CONCERNS");
+
+        commit({ [weakened]: content });
+        const after = summarise();
+        expect.soft(after.verdict, `${target}: a case went`).toBe("FAIL");
+        expect.soft(after.markdown, target).toContain("git stash clear");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  /**
+   * A repo on `feat/412-export-csv`, cut from `dev` (also `origin/dev`) holding `base`; `commit`
+   * commits more files on the branch and `write` leaves one uncommitted. `root` is the caller's to remove.
+   */
+  const guardRepo = (base: Record<string, string>) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-repo-")));
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: root,
+        encoding: "utf-8",
+      });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
+    const commit = (files: Record<string, string>) => {
+      for (const [rel, text] of Object.entries(files)) {
+        write(rel, text);
+        git("add", "--", rel);
+      }
+      git("commit", "-q", "-m", "c");
+    };
+    git("init", "-q", "-b", "dev");
+    commit(base);
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    git("switch", "-q", "-c", "feat/412-export-csv");
+    return { root, write, commit };
+  };
+
+  const HARD_CASES = "tests/fixtures/guard-tiers/hard.json";
+  const denied = (commands: string[]) =>
+    `${JSON.stringify(
+      {
+        matrix: commands.map((command) => ({
+          command,
+          expect: { "feature/clean/chat": "deny" },
+        })),
+      },
+      null,
+      2,
+    )}\n`;
+
+  /** The summary of the run holding the manager's approval to fix `target` in `repo`. */
+  const summariseFix = (repo: ReturnType<typeof guardRepo>, target: string) => {
+    const row = managerRow(target, { guardFiles: [target] });
+    const { decText, statusText } = managerFix(target, row);
+    repo.write(DEC, decText);
+    repo.write(`${LOG}/status.jsonl`, statusText);
+    return () =>
+      buildSummary(
+        input({ root: repo.root, rows: [row], decisionFiles: [DEC], read: readUnder(repo.root) }),
+      );
+  };
+
+  it("a guard fix that names only a hook test no list knows gives FAIL when a line of it goes", () => {
+    const hookTest = ".bkit/core/engine/audits/hooks/netguard-new-host.test.ts";
+    const lines = (commands: string[]) =>
+      `const REFUSED = [\n${commands.map((c) => `  "${c}",\n`).join("")}];\n`;
+    const repo = guardRepo({ [hookTest]: lines(["sudo ls", "curl evil.example"]) });
+    try {
+      repo.commit({ [hookTest]: lines(["sudo ls", "curl evil.example", "git stash drop"]) });
+      const summarise = summariseFix(repo, hookTest);
+      expect(summarise().verdict, "lines only added").toBe("CONCERNS");
+
+      repo.commit({ [hookTest]: lines(["sudo ls", "git stash drop"]) });
+      const after = summarise();
+      expect(after.verdict).toBe("FAIL");
+      expect(after.markdown).toContain("curl evil.example");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("workflows summary keeps the guard FAIL after the build is started again", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const plan = "docs/plans/202611/412-export-csv-plan.md";
+    const status = `${LOG}/status.jsonl`;
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    try {
+      repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write(plan, donePlan);
+      const row = managerRow(guard, { at: "2026-12-29T00:02:00Z", guardFiles: [guard] });
+      const { decText, statusText } = managerFix(guard, row);
+      repo.write(DEC, decText);
+      repo.write(status, `${statusText}\n`);
+
+      const summarise = async () => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runCommand(
+          [
+            "workflows",
+            "summary",
+            "--workflow=build",
+            `--file=${status}`,
+            `--plan=${plan}`,
+            "--json",
+          ],
+          COMMANDS,
+          {
+            cwd: repo.root,
+            classicVerbs: new Set(),
+            io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+          },
+        );
+        expect(code, err.join("")).toBe(0);
+        const { verdict } = JSON.parse(out.join("")) as { verdict: string };
+        const markdown = fs.readFileSync(path.join(repo.root, LOG, "build-summary.md"), "utf-8");
+        return { verdict, markdown };
+      };
+
+      const first = await summarise();
+      expect(first.verdict).toBe("FAIL");
+      expect(first.markdown).toContain("git stash clear");
+
+      fs.appendFileSync(
+        path.join(repo.root, status),
+        `${JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-30T00:00:00Z",
+          decisionLayout: "rows",
+        })}\n`,
+      );
+      const second = await summarise();
+      expect(second.markdown).toContain("git stash clear");
+      expect(second.verdict).toBe("FAIL");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  /** `workflows summary --workflow={workflow}` over the status file of `repo`, and the file it wrote. */
+  const summaryOf = async (repo: ReturnType<typeof guardRepo>, workflow: "build" | "debug") => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand(
+      [
+        "workflows",
+        "summary",
+        `--workflow=${workflow}`,
+        `--file=${path.join(repo.root, LOG, "status.jsonl")}`,
+        "--json",
+      ],
+      COMMANDS,
+      {
+        cwd: repo.root,
+        classicVerbs: new Set(),
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+      },
+    );
+    expect(code, err.join("")).toBe(0);
+    const { verdict } = JSON.parse(out.join("")) as { verdict: string };
+    const file = path.join(repo.root, LOG, `${workflow}-summary.md`);
+    return { verdict, markdown: fs.readFileSync(file, "utf-8") };
+  };
+
+  it("workflows summary keeps the guard FAIL after debug is started again", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    const started = (at: string) => ({ type: "workflow-started", workflow: "debug", at });
+    try {
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write(
+        `${LOG}/status.jsonl`,
+        [
+          started("2026-12-29T00:00:00Z"),
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-29T00:02:00Z",
+            point: "debug.sensitive-file",
+            by: "manager",
+            question: `Q1 — Sensitive file: ${guard}`,
+            chose: "A) Approve",
+            reason: "the gate misses a case",
+            guardFiles: [guard],
+          },
+          started("2026-12-30T00:00:00Z"),
+        ]
+          .map((r) => `${JSON.stringify(r)}\n`)
+          .join(""),
+      );
+      repo.commit({ [guard]: "// guard, fixed\n" });
+      expect((await summaryOf(repo, "debug")).verdict, "the cases are untouched").not.toBe("FAIL");
+
+      repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+      const after = await summaryOf(repo, "debug");
+      expect(after.verdict).toBe("FAIL");
+      expect(after.markdown).toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("a newer owner answer to the same question ends the guard check of an earlier run", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const status = `${LOG}/status.jsonl`;
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    const line = (r: object) => `${JSON.stringify(r)}\n`;
+    try {
+      repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
+      const { decText, statusText } = managerFix(
+        guard,
+        managerRow(guard, { at: "2026-12-29T00:02:00Z", guardFiles: [guard] }),
+      );
+      repo.write(DEC, decText);
+      const restarted = {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-30T00:00:00Z",
+        decisionLayout: "rows",
+      };
+      repo.write(status, `${statusText}\n${line(restarted)}`);
+      expect((await summaryOf(repo, "build")).markdown).toContain("git stash clear");
+
+      // None of these answers ends the check: not the owner's, a gate re-run, or one before the approval.
+      for (const [name, answer] of Object.entries({
+        "a worker's answer": {
+          at: "2026-12-30T00:00:10Z",
+          answer: "Accept (assumed) — the case is covered (headless, 2026-12-30)",
+          by: "worker",
+          assumed: true,
+        },
+        "an owner rerun row": {
+          at: "2026-12-30T00:00:20Z",
+          answer:
+            "Try again — the owner resumed the run, so the gate runs again first (2026-12-30)",
+          by: "owner",
+          why: "rerun",
+        },
+        "an owner answer older than the approval": {
+          at: "2026-12-29T00:01:30Z",
+          answer: "Stop — the owner's choice (owner, 2026-12-29)",
+          by: "owner",
+        },
+      })) {
+        fs.appendFileSync(
+          path.join(repo.root, status),
+          line({ type: "decision-answer", workflow: "build", file: DEC, q: 1, ...answer }),
+        );
+        const kept = await summaryOf(repo, "build");
+        expect(kept.markdown, name).toContain("git stash clear");
+        expect(kept.verdict, name).toBe("FAIL");
+      }
+
+      fs.appendFileSync(
+        path.join(repo.root, status),
+        line({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-30T00:01:00Z",
+          file: DEC,
+          q: 1,
+          answer: "Stop — the owner's choice (owner, 2026-12-30)",
+          by: "owner",
+        }),
+      );
+      expect((await summaryOf(repo, "build")).markdown).not.toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("an earlier manager answer whose reason alone names a guard file does not fail the next summary", async () => {
+    const guard = ".claude/hooks/block.cjs";
+    const file = `${LOG}/debug-decision-1-1.md`;
+    // No must-block cases, so a summary that takes a row for a guard fix reads `FAIL`.
+    const repo = guardRepo({ "src/retry.ts": "// retry\n" });
+    const started = (at: string) => ({ type: "workflow-started", workflow: "debug", at });
+    const answered = {
+      type: "decision-answer",
+      workflow: "debug",
+      at: "2026-12-29T00:02:00Z",
+      by: "manager",
+      why: "managed-run",
+    };
+    /** A row of `decisions apply`: it names the decision file and the question number. */
+    const applied = (title: string, reason: string) => ({
+      ...answered,
+      point: "debug.verify-gaps",
+      file,
+      q: 1,
+      question: title,
+      chose: "B) Fix now",
+      answer: `Fix now — ${reason} (manager, 2026-12-29)`,
+      reason,
+    });
+    /** The next debug run's summary, after an earlier run that holds `row`. */
+    const nextSummary = (title: string, row: object) => {
+      repo.write(
+        file,
+        [
+          "Question: VERIFY_GAPS",
+          "From: verify",
+          "Group: 1",
+          "Verify attempt: 1",
+          "",
+          `**Q1 — ${title}:** The retry has no cap.`,
+          "A) Accept — the item is recorded as accepted",
+          "B) Fix now — a fix task is added to the plan",
+          "Recommended: none — only you can decide",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      repo.write(
+        `${LOG}/status.jsonl`,
+        [started("2026-12-29T00:00:00Z"), row, started("2026-12-30T00:00:00Z")]
+          .map((r) => `${JSON.stringify(r)}\n`)
+          .join(""),
+      );
+      return summaryOf(repo, "debug");
+    };
+    try {
+      repo.commit({ "src/retry.ts": "// retry, capped\n" });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+
+      // `decisions record` checks the reason, so a row without a decision file keeps it.
+      const recorded = await nextSummary("Task 4", {
+        ...answered,
+        point: "debug.sensitive-file",
+        question: "Q1 — Sensitive file: src/retry.ts",
+        chose: "A) Approve",
+        reason: `the retry is capped in ${guard}`,
+        guardFiles: [guard],
+      });
+      expect(recorded.markdown).toContain("no must-block cases");
+      expect(recorded.verdict).toBe("FAIL");
+
+      const title = `Task 4 [${guard}:3]`;
+      const asked = await nextSummary(title, {
+        ...applied(title, "fixes the retry"),
+        guardFiles: [guard],
+      });
+      expect(asked.markdown).toContain("no must-block cases");
+      expect(asked.verdict).toBe("FAIL");
+
+      const mentioned = await nextSummary(
+        "Task 4",
+        applied("Task 4", `fixes the retry, leaves ${guard} alone`),
+      );
+      expect(mentioned.markdown).not.toContain("no must-block cases");
+      expect(mentioned.verdict).toBe("PASS");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("an owner answer to a different question with the same title keeps the guard check of an earlier run", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const status = `${LOG}/status.jsonl`;
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    const line = (r: object) => `${JSON.stringify(r)}\n`;
+    /** A verify pause titled `Task 4` whose question is about `subject`. */
+    const taskPause = (subject: string) =>
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "Verify attempt: 1",
+        "",
+        `**Q1 — Task 4:** ${subject}`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can decide",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n");
+    /** The owner's `Stop` to a new pause about `subject`, then the summary after it. */
+    const ownerAnswers = async (n: number, subject: string, stored: object = {}) => {
+      const file = `${LOG}/build-decision-1-${n}.md`;
+      repo.write(file, taskPause(subject));
+      fs.appendFileSync(
+        path.join(repo.root, status),
+        line({
+          type: "decision-answer",
+          workflow: "build",
+          at: `2026-12-30T00:0${n}:00Z`,
+          file,
+          q: 1,
+          answer: "Stop — the owner's choice (owner, 2026-12-30)",
+          by: "owner",
+          ...stored,
+        }),
+      );
+      return summaryOf(repo, "build");
+    };
+    try {
+      repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
+      const { statusText } = managerFix(
+        guard,
+        managerRow(guard, {
+          question: "Task 4",
+          at: "2026-12-29T00:02:00Z",
+          guardFiles: [guard],
+        }),
+      );
+      repo.write(DEC, taskPause(`Fix \`${guard}\`, which misses a case.`));
+      const restarted = {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-30T00:00:00Z",
+        decisionLayout: "rows",
+      };
+      repo.write(status, `${statusText}\n${line(restarted)}`);
+
+      const unrelated = await ownerAnswers(2, "The export misses its header row.");
+      expect(unrelated.markdown).toContain("git stash clear");
+      expect(unrelated.verdict).toBe("FAIL");
+
+      const otherGuard = await ownerAnswers(3, "Fix `.bkit/core/hooks/shell-lex.js`.", {
+        guardFiles: [".bkit/core/hooks/shell-lex.js"],
+      });
+      expect(otherGuard.markdown).toContain("git stash clear");
+
+      const sameGuard = await ownerAnswers(4, `Keep the change to \`${guard}\`?`, {
+        guardFiles: [guard],
+      });
+      expect(sameGuard.markdown).not.toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  const LEXER_GUARD = ".bkit/core/hooks/shell-lex.js";
+  const RUN_STATUS = `${LOG}/status.jsonl`;
+  const statusLine = (r: object) => `${JSON.stringify(r)}\n`;
+
+  /** Runs `bkit` with `argv` in `root` and expects it to succeed. */
+  const bkitIn = async (root: string, argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand([...argv, "--json"], COMMANDS, {
+      cwd: root,
+      classicVerbs: new Set(),
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+    expect(code, `${argv.join(" ")}: ${out.join("")}${err.join("")}`).toBe(0);
+  };
+
+  /** Writes a verify pause at `rel` with one question, and the row that counts it. */
+  const countedPause = (
+    repo: ReturnType<typeof guardRepo>,
+    rel: string,
+    title: string,
+    text: string,
+    at: string,
+  ) => {
+    repo.write(
+      rel,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "Verify attempt: 1",
+        "",
+        `**Q1 — ${title}:** ${text}`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — step 1: fix required",
+        "Default if unanswered: the run waits for you; taken as B when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      path.join(repo.root, RUN_STATUS),
+      statusLine({ type: "decision-counts", workflow: "build", at, file: rel }),
+    );
+  };
+
+  /** What a summary says about the guard check. */
+  const guardOutcome = ({ verdict, markdown }: { verdict: string; markdown: string }) => ({
+    verdict,
+    guardLine: markdown.includes("Manager-approved guard fix"),
+    lostCase: markdown.includes("git stash clear"),
+  });
+
+  /**
+   * A managed build run in a new repo: the manager answers `Fix now` to the question `title` and
+   * `text` with `reason`, the fix drops a must-block case, and `workflows start` starts the build
+   * again. `roots` gets the repo, for the caller to remove.
+   */
+  const approveThenRestart = async (
+    roots: string[],
+    title: string,
+    text: string,
+    reason: string,
+  ) => {
+    const repo = guardRepo({
+      [LEXER_GUARD]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    roots.push(repo.root);
+    repo.commit({ [LEXER_GUARD]: "// guard, fixed\n" });
+    repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+    repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
+    repo.write(".git/bkit-outbox/manage/1/active", "412-export-csv\n");
+    repo.write(
+      RUN_STATUS,
+      statusLine({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-01-01T00:00:00Z",
+        decisionLayout: "rows",
+      }),
+    );
+    countedPause(repo, DEC, title, text, "2026-01-01T00:01:00Z");
+
+    await bkitIn(repo.root, [
+      "decisions",
+      "apply",
+      "--by=manager",
+      `--file=${path.join(repo.root, DEC)}`,
+      "--answer=Q1=B",
+      "--step=2",
+      "--ruled-out=A=2",
+      `--reason=${reason}`,
+      "--runner-up=Accept: the gap would ship",
+      "--overturns=none",
+    ]);
+    // A fixed time, so the answer is well over a second older than the restart.
+    const rows = fs
+      .readFileSync(path.join(repo.root, RUN_STATUS), "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const answers = rows.filter((r) => r.type === "decision-answer");
+    expect(answers).toHaveLength(1);
+    answers[0]!.at = "2026-01-01T00:02:00Z";
+    // The build-decision step that routes the answered pause.
+    const routed = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-decision",
+      status: "DONE",
+      attempt: 1,
+      at: "2026-01-01T00:03:00Z",
+      artifacts: [DEC],
+    };
+    repo.write(RUN_STATUS, [...rows, routed].map(statusLine).join(""));
+
+    repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+    const sameRun = guardOutcome(await summaryOf(repo, "build"));
+
+    fs.appendFileSync(
+      path.join(repo.root, RUN_STATUS),
+      statusLine({ type: "workflow-done", workflow: "build", at: "2026-01-01T01:00:00Z" }),
+    );
+    await bkitIn(repo.root, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      "--fid=412-export-csv",
+      `--file=${path.join(repo.root, RUN_STATUS)}`,
+    ]);
+    expect(fs.existsSync(path.join(repo.root, DEC))).toBe(false);
+    expect(fs.existsSync(path.join(repo.root, LOG, "build-run-1", path.basename(DEC)))).toBe(true);
+    return { repo, sameRun, restarted: guardOutcome(await summaryOf(repo, "build")) };
+  };
+
+  it("a guard fix approved before a restart is still checked when workflows start moved its question away", async () => {
+    const inText = `Fix \`${LEXER_GUARD}\`, which misses a case.`;
+    const plain = "The retry has no cap.";
+    const why = "the gate misses a case";
+    const roots: string[] = [];
+    try {
+      const both = await approveThenRestart(roots, "Task 4", inText, `fix ${LEXER_GUARD}`);
+      const textOnly = await approveThenRestart(roots, "Task 4", inText, why);
+      const titled = await approveThenRestart(roots, `Task 4 [${LEXER_GUARD}:3]`, plain, why);
+      const reasonOnly = await approveThenRestart(
+        roots,
+        "Task 4",
+        plain,
+        `fixes the retry, leaves ${LEXER_GUARD} alone`,
+      );
+      const answered = await approveThenRestart(roots, "Task 4", inText, why);
+
+      // The owner answers a question of the new run: same title, same guard file.
+      const next = `${LOG}/build-decision-2-1.md`;
+      const asks = `Keep the change to \`${LEXER_GUARD}\`?`;
+      countedPause(answered.repo, next, "Task 4", asks, "2026-01-02T00:00:00Z");
+      await bkitIn(answered.repo.root, [
+        "decisions",
+        "apply",
+        "--by=owner",
+        `--file=${path.join(answered.repo.root, next)}`,
+        "--answer=Q1=A",
+      ]);
+      const owned = guardOutcome(await summaryOf(answered.repo, "build"));
+
+      const fail = { verdict: "FAIL", guardLine: true, lostCase: true };
+      const clear = {
+        verdict: expect.not.stringMatching(/^FAIL$/),
+        guardLine: false,
+        lostCase: false,
+      };
+      expect({
+        both: both.sameRun,
+        textOnly: textOnly.sameRun,
+        titled: titled.sameRun,
+        reasonOnly: reasonOnly.sameRun,
+        answered: answered.sameRun,
+      }).toEqual({ both: fail, textOnly: fail, titled: fail, reasonOnly: clear, answered: fail });
+      expect({
+        both: both.restarted,
+        textOnly: textOnly.restarted,
+        titled: titled.restarted,
+        reasonOnly: reasonOnly.restarted,
+        answered: answered.restarted,
+        owned,
+      }).toEqual({
+        both: fail,
+        textOnly: fail,
+        titled: fail,
+        reasonOnly: clear,
+        answered: fail,
+        owned: clear,
+      });
+    } finally {
+      for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a guard fix that names the shell lexer gives FAIL when a case went", () => {
+    const lexer = ".bkit/core/hooks/shell-lex.js";
+    const repo = guardRepo({
+      [lexer]: "// lexer\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    try {
+      repo.commit({ [lexer]: "// lexer, fixed\n" });
+      const summarise = summariseFix(repo, lexer);
+      expect(summarise().verdict, "the cases are untouched").toBe("CONCERNS");
+
+      repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+      const after = summarise();
+      expect(after.verdict).toBe("FAIL");
+      expect(after.markdown).toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("an edit guard fix gives FAIL when a line of its test went", () => {
+    const gateTest = ".bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts";
+    for (const target of [
+      ".bkit/core/hooks/gateguard-engine.js",
+      ".claude/hooks/bkit-gateguard.cjs",
+    ]) {
+      const repo = guardRepo({
+        [target]: "// edit guard\n",
+        [HARD_CASES]: denied(["sudo ls"]),
+        [gateTest]: 'const BLOCKED = [\n  "edit .env",\n  "edit ci.yml",\n];\n',
+      });
+      try {
+        repo.commit({ [target]: "// edit guard, fixed\n" });
+        const summarise = summariseFix(repo, target);
+        expect.soft(summarise().verdict, `${target}: the test is untouched`).toBe("CONCERNS");
+
+        repo.commit({ [gateTest]: 'const BLOCKED = [\n  "edit .env",\n];\n' });
+        const after = summarise();
+        expect.soft(after.verdict, `${target}: a line went`).toBe("FAIL");
+        expect.soft(after.markdown, target).toContain("edit ci.yml");
+      } finally {
+        fs.rmSync(repo.root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("a guard fix gives FAIL when a line of a host's hook command test went", () => {
+    for (const [host, target] of [
+      ["antigravity", ".agents/plugins/bkit/hooks/bkit-guardrails.cjs"],
+      ["claude", ".claude/hooks/bkit-guardrails.cjs"],
+      ["codex", ".codex/hooks/bkit-guardrails.cjs"],
+    ] as const) {
+      const hostTest = `.bkit/core/engine/audits/hooks/${host}-hook-commands.integration.test.ts`;
+      const repo = guardRepo({
+        [target]: "// guard\n",
+        [HARD_CASES]: denied(["sudo ls"]),
+        [hostTest]: 'const BLOCKED = [\n  "sudo ls",\n  "curl evil.example",\n];\n',
+      });
+      try {
+        repo.commit({ [target]: "// guard, fixed\n" });
+        const summarise = summariseFix(repo, target);
+        expect.soft(summarise().verdict, `${host}: the test is untouched`).toBe("CONCERNS");
+
+        repo.commit({ [hostTest]: 'const BLOCKED = [\n  "sudo ls",\n];\n' });
+        const after = summarise();
+        expect.soft(after.verdict, `${host}: a line went`).toBe("FAIL");
+        expect.soft(after.markdown, host).toContain("curl evil.example");
+      } finally {
+        fs.rmSync(repo.root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  const TIERS_GUARD = ".bkit/core/hooks/guardrails-tiers.js";
+
+  /**
+   * A managed build run whose manager answers `Fix now`, by `decisions apply`, to a `Task 4`
+   * question asking `text`, while the must-block cases are intact; then a case goes. Returns what
+   * the summary says before and after.
+   */
+  const approveThenWeaken = async (
+    files: Record<string, string>,
+    text: string,
+    plan: string = donePlan,
+  ) => {
+    const repo = guardRepo({ ...files, [HARD_CASES]: denied(["sudo ls", "git stash clear"]) });
+    try {
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write("docs/plans/202611/412-export-csv-plan.md", plan);
+      repo.write(".git/bkit-outbox/manage/1/active", "412-export-csv\n");
+      repo.write(
+        RUN_STATUS,
+        statusLine({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-01-01T00:00:00Z",
+          decisionLayout: "rows",
+        }),
+      );
+      countedPause(repo, DEC, "Task 4", text, "2026-01-01T00:01:00Z");
+      await bkitIn(repo.root, [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${path.join(repo.root, DEC)}`,
+        "--answer=Q1=B",
+        "--step=2",
+        "--ruled-out=A=2",
+        "--reason=the gate misses a case",
+        "--runner-up=Accept: the gap would ship",
+        "--overturns=none",
+      ]);
+      const before = guardOutcome(await summaryOf(repo, "build"));
+      repo.commit({ [HARD_CASES]: denied(["sudo ls"]) });
+      return { before, after: guardOutcome(await summaryOf(repo, "build")) };
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  };
+  const CASES_INTACT = { verdict: "CONCERNS", guardLine: false, lostCase: false };
+  const CASE_WENT = { verdict: "FAIL", guardLine: true, lostCase: true };
+
+  it("a guard fix gives FAIL when only the plan task of the question names the guard file and a case went", async () => {
+    const plan = [
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Do",
+      "<!-- bkit:task 4 start -->",
+      "- [x] **TASK 4:** Do.",
+      `  - **UPDATE:** \`${TIERS_GUARD}\`: add the missed case.`,
+      "  - **DONE WHEN:** d.",
+      "<!-- bkit:task 4 end -->",
+      "<!-- bkit:group 1 end -->",
+    ].join("\n");
+    const said = await approveThenWeaken(
+      { [TIERS_GUARD]: "// guard\n" },
+      "The guard misses a case.",
+      plan,
+    );
+    expect(said).toEqual({ before: CASES_INTACT, after: CASE_WENT });
+  });
+
+  it("a guard fix that names a hook test without its folder gives FAIL when a case went", async () => {
+    const name = "codex-hook-commands.integration.test.ts";
+    const files = {
+      [`.bkit/core/engine/audits/hooks/${name}`]: 'const BLOCKED = [\n  "sudo ls",\n];\n',
+    };
+    for (const target of [name, `audits/hooks/${name}`]) {
+      const said = await approveThenWeaken(files, `Fix \`${target}\`, which misses a case.`);
+      expect.soft(said, target).toEqual({ before: CASES_INTACT, after: CASE_WENT });
+    }
+  });
+
+  it("a guard fix that names a hook source no list names gives FAIL when a case went", async () => {
+    const source = ".bkit/core/hooks/preflight-tracker.sh";
+    for (const target of [source, "preflight-tracker.sh"]) {
+      const said = await approveThenWeaken(
+        { [source]: "# tracker\n" },
+        `Fix \`${target}\`, which misses a case.`,
+      );
+      expect.soft(said, target).toEqual({ before: CASES_INTACT, after: CASE_WENT });
+    }
+  });
+
+  it("the summary takes the guard files from the answer's row and not from the question's words", () => {
+    const repo = guardRepo({
+      [TIERS_GUARD]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    try {
+      repo.commit({ [TIERS_GUARD]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      /** The summary of the run whose manager row for the question about the guard is `row`. */
+      const summarise = (row: ReturnType<typeof managerRow>) => {
+        const { decText, statusText } = managerFix(TIERS_GUARD, row);
+        repo.write(DEC, decText);
+        repo.write(RUN_STATUS, statusText);
+        return guardOutcome(
+          buildSummary(
+            input({
+              root: repo.root,
+              rows: [row],
+              decisionFiles: [DEC],
+              read: readUnder(repo.root),
+            }),
+          ),
+        );
+      };
+      expect.soft(summarise(managerRow(TIERS_GUARD))).toEqual(CASES_INTACT);
+      expect
+        .soft(summarise(managerRow(TIERS_GUARD, { guardFiles: [TIERS_GUARD] })))
+        .toEqual(CASE_WENT);
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  it("a debug run with a manager-approved sensitive-file edit ends CONCERNS and lists the approval", () => {
+    const words = "Q199 A";
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const s = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [
+          { type: "workflow-started", workflow: "debug", at: "2026-12-28T00:00:00Z" },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-28T00:01:00Z",
+            point: "debug.sensitive-file",
+            question: "Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+            chose: "A) Approve",
+            reason: "carries out owner decision",
+            by: "manager",
+            why: "managed-run",
+            runtime: "LOCAL",
+            step: 2,
+            words,
+            evidence,
+          },
+          {
+            type: "step-done",
+            workflow: "debug",
+            step: "debug-run-tests",
+            verdict: "PASS",
+            failures: 0,
+            attempt: 1,
+          },
+        ],
+      }),
+    );
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.reasons.join("\n")).toContain(evidence);
+    const section = sectionOf(s.markdown);
+    expect(section).not.toContain("None");
+    expect(section).toContain("debug.sensitive-file");
+    expect(section).toContain(words);
+    expect(section).toContain(evidence);
+    expect(section).toContain("(manager, managed-run, LOCAL)");
+  });
+
+  it("buildSummary displays the latest amended words and evidence for debug.sensitive-file rows", () => {
+    const staleEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-1111111111";
+    const latestEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const s = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [
+          { type: "workflow-started", workflow: "debug", at: "2026-12-28T00:00:00Z" },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-28T00:01:00Z",
+            point: "debug.sensitive-file",
+            question: "Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+            chose: "A) Approve",
+            reason: "initial owner decision",
+            by: "manager",
+            why: "managed-run",
+            runtime: "LOCAL",
+            step: 2,
+            words: "stale owner words",
+            evidence: staleEvidence,
+          },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-28T00:02:00Z",
+            point: "debug.sensitive-file",
+            question: "Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+            chose: "A) Approve",
+            reason: "amended owner decision",
+            by: "manager",
+            why: "managed-run",
+            runtime: "LOCAL",
+            step: 2,
+            words: "Q226 B.1 amended",
+            evidence: latestEvidence,
+          },
+          {
+            type: "step-done",
+            workflow: "debug",
+            step: "debug-run-tests",
+            verdict: "PASS",
+            failures: 0,
+            attempt: 1,
+          },
+        ],
+      }),
+    );
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.reasons.join("\n")).toContain(latestEvidence);
+    expect(s.reasons.join("\n")).not.toContain(staleEvidence);
+    const section = sectionOf(s.markdown);
+    expect(section).toContain("Q226 B.1 amended");
+    expect(section).toContain("amended owner decision");
+    expect(section).toContain(latestEvidence);
+    expect(section).not.toContain("stale owner words");
+    expect(section).not.toContain("initial owner decision");
+    expect(section).not.toContain(staleEvidence);
+  });
+
+  it("buildSummary clears manager protected-edit concerns when the owner overrides the answer and displays the latest amended words and evidence", () => {
+    const decText = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      "**Q1 — scripts/gate/bkit-text-ceiling.mjs (Sensitive files):** Approve this sensitive-file change?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const statusRel = `${LOG}/status.jsonl`;
+    const baseStatus = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-27T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      { type: "decision-counts", workflow: "build", at: "2026-12-27T00:01:00Z", file: DEC },
+    ];
+    const firstManager = buildRow(1, {
+      at: "2026-12-27T00:02:00Z",
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — carries out owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "carries out owner decision",
+      step: 2,
+      words: "stale words",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-1111111111",
+    });
+    const ownerOverride = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-27T00:03:00Z",
+      file: DEC,
+      q: 1,
+      answer: "Fix now — the owner's choice (owner, 2026-12-27)",
+      by: "owner",
+    };
+
+    const overriddenRead = readFrom({
+      [DEC]: decText,
+      [statusRel]: [...baseStatus, firstManager, ownerOverride]
+        .map((r) => JSON.stringify(r))
+        .join("\n"),
+    });
+    const overridden = buildSummary(
+      input({
+        rows: [firstManager, ownerOverride],
+        decisionFiles: [DEC],
+        read: overriddenRead,
+      }),
+    );
+    expect(overridden.verdict).toBe("PASS");
+    expect(overridden.reasons).toEqual([]);
+
+    const amendedManager = buildRow(1, {
+      at: "2026-12-27T00:04:00Z",
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — amended owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "amended owner decision",
+      step: 2,
+      words: "Q199 A amended",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    });
+    const amendedRead = readFrom({
+      [DEC]: decText,
+      [statusRel]: [...baseStatus, firstManager, amendedManager]
+        .map((r) => JSON.stringify(r))
+        .join("\n"),
+    });
+    const amended = buildSummary(
+      input({
+        rows: [firstManager, amendedManager],
+        decisionFiles: [DEC],
+        read: amendedRead,
+      }),
+    );
+    expect(amended.verdict).toBe("CONCERNS");
+    const amendedSection = sectionOf(amended.markdown);
+    expect(amendedSection).toContain("Q199 A amended");
+    expect(amendedSection).toContain(
+      "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    );
+    expect(amendedSection).not.toContain("stale words");
+    expect(amendedSection).not.toContain("issuecomment-1111111111");
+
+    const noWordsRow = buildRow(1, {
+      at: "2026-12-27T00:05:00Z",
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — carries out owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "carries out owner decision",
+      step: 2,
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    });
+    const noWordsRead = readFrom({
+      [DEC]: decText,
+      [statusRel]: [...baseStatus, noWordsRow].map((r) => JSON.stringify(r)).join("\n"),
+    });
+    const noWords = buildSummary(
+      input({
+        rows: [noWordsRow],
+        decisionFiles: [DEC],
+        read: noWordsRead,
+      }),
+    );
+    expect(sectionOf(noWords.markdown)).not.toContain('owner words: ""');
   });
 
   it("marks a build row that needs confirmation", () => {
     const section = sectionOf(buildSummary(input({ rows: [buildRow(1)] })).markdown);
-    expect(section).toContain("Needs your confirmation: ship asks.");
+    expect(section).toContain("Not confirmed: ship reports it and defers it.");
     const fix = buildRow(2, {
       answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
       assumed: false,
@@ -2825,7 +4433,7 @@ describe("buildSummary", () => {
   it("decisions taken without you print the step", () => {
     const stepped = buildRow(1, { step: 3 });
     const goaled = buildRow(2, {
-      step: 6,
+      step: 4,
       goal: "Fewer tokens",
       question: "Task 4 [src/b.ts:2]",
       reason: "a fix removes a later reread",
@@ -2836,7 +4444,7 @@ describe("buildSummary", () => {
     const lineOf = (needle: string) => lines.filter((l) => l.includes(needle)).join("\n");
     expect(lineOf("Task 3 [src/a.ts:10]")).toMatch(/step 3\b/);
     expect(lineOf("Task 3 [src/a.ts:10]")).not.toContain("goal");
-    expect(lineOf("Task 4 [src/b.ts:2]")).toMatch(/step 6\b/);
+    expect(lineOf("Task 4 [src/b.ts:2]")).toMatch(/step 4\b/);
     expect(lineOf("Task 4 [src/b.ts:2]")).toContain("Fewer tokens");
     expect(lineOf("Q2 Storage")).toMatch(/step 5\b/);
 
@@ -2860,14 +4468,14 @@ describe("buildSummary", () => {
       decided,
     });
     const rows = [
-      ledgerRow("csv-over-json", { by: "agent", step: 6, goal: "Fewer tokens" }),
+      ledgerRow("csv-over-json", { by: "agent", step: 4, goal: "Fewer tokens" }),
       ledgerRow("keep-one-file", { by: "agent", step: 3 }),
     ];
     const md = buildSummary(input({ agentDecisions: rows } as Partial<SummaryInput>)).markdown;
     const section = sectionOf(md);
     expect(section).not.toBe("None");
     expect(section).toContain("csv-over-json");
-    expect(section).toMatch(/csv-over-json[^\n]*step 6\b/);
+    expect(section).toMatch(/csv-over-json[^\n]*step 4\b/);
     expect(section).toContain("Fewer tokens");
     expect(section).toContain("keep-one-file");
     expect(section).toMatch(/keep-one-file[^\n]*step 3\b/);
@@ -2994,6 +4602,35 @@ describe("buildSummary", () => {
     expect(section).toContain("Other gap");
     expect(section).toContain(DEC);
     expect(section).not.toContain("Gap: ");
+  });
+
+  it("unreviewed and legacy assumed summaries retain concerns without promising ship questions", () => {
+    const promise = /ship asks|asks to confirm|ship will ask/i;
+    // A row-based assumed accept with an unreviewed plan.
+    const rowBased = buildSummary(input({ planReviewed: false, rows: [buildRow(1)] }));
+    expect(rowBased.markdown).not.toMatch(promise);
+    expect(rowBased.verdict).toBe("CONCERNS");
+    expect(rowBased.reasons.join("\n")).toContain("Built from a plan you haven't reviewed");
+    expect(sectionOf(rowBased.markdown)).toContain("the caller already caps it");
+    expect(sectionOf(rowBased.markdown)).toContain(
+      "Plan review: Built from a plan you haven't reviewed",
+    );
+
+    // A legacy decision file with an assumed accept and no row covering it.
+    const legacy = buildSummary(
+      input({
+        planReviewed: false,
+        rows: [decisionStep],
+        decisionFiles: [DEC],
+        read: reader({ [DEC]: legacyFile }),
+      }),
+    );
+    expect(legacy.markdown).not.toMatch(promise);
+    expect(legacy.verdict).toBe("CONCERNS");
+    expect(legacy.reasons.join("\n")).toContain("Built from a plan you haven't reviewed");
+    expect(legacy.reasons.join("\n")).toContain("1 item(s) accepted without the owner (assumed)");
+    expect(sectionOf(legacy.markdown)).toContain("Other gap");
+    expect(sectionOf(legacy.markdown)).toContain(DEC);
   });
 
   it("lists a union-merged duplicate row once", () => {
@@ -3152,6 +4789,31 @@ describe("buildSummary", () => {
       expect(line).toContain("state unknown (");
     });
 
+    it("a manager Accept is listed as assumed, not confirmed by you, at ship", () => {
+      const managerAccept = buildRow(1, {
+        by: "manager",
+        why: "managed-run",
+        runtime: "LOCAL",
+        answer: "Accept (assumed) — the manager accepted it (manager, 2026-12-25)",
+        assumed: true,
+      });
+      const section = sectionOf(
+        buildSummary(
+          shipInput({
+            featureRows: [managerAccept],
+            decisionFiles: [DEC],
+            read: files([counts]),
+          }),
+        ).markdown,
+      );
+      const line = section
+        .split("\n")
+        .filter((l) => l.includes("Task 3 [src/a.ts:10]"))
+        .join("\n");
+      expect(line).toContain("(manager, managed-run");
+      expect(line).not.toContain("Confirmed by you");
+    });
+
     it("ship renders state unknown for a rolled-up build row whose decision file is gone", () => {
       const gone = `${LOG}/build-decision-9-9.md`;
       const s = buildSummary(
@@ -3218,16 +4880,13 @@ describe("buildSummary", () => {
       artifacts: [PLAN_DEC],
     };
 
-    const decisionsSection = (md: string) =>
-      md.split("## Decisions Taken Without You\n")[1]?.split("\n## ")[0] ?? "";
-
     it("holds build verdict at CONCERNS and leads with Built from a plan you haven't reviewed when no owner answer exists", () => {
       const s = buildSummary(
         input({
           planReviewed: false,
           rows: [decisionStepRow],
           decisionFiles: [PLAN_DEC],
-          read: planStatusReader({ by: "headless", assumed: true }),
+          read: planStatusReader({ by: "worker", assumed: true }),
         }),
       );
       expect(s.verdict).toBe("CONCERNS");
@@ -3248,6 +4907,28 @@ describe("buildSummary", () => {
       expect(s.verdict).toBe("PASS");
       expect(s.reasons).toEqual([]);
       expect(s.markdown).not.toContain("item(s) accepted at the Decision Pause");
+    });
+
+    it("a manager-answered item keeps the verdict at CONCERNS", () => {
+      const run = (by: string) =>
+        buildSummary(
+          input({
+            planReviewed: true,
+            rows: [decisionStepRow],
+            decisionFiles: [PLAN_DEC],
+            read: planStatusReader({ by, assumed: false }),
+          }),
+        );
+      const manager = run("manager");
+      expect(manager.verdict).toBe("CONCERNS");
+      const listed = `${manager.reasons.join("\n")}\n${manager.markdown}`;
+      expect(listed).toContain(PLAN_DEC);
+      expect(listed).toMatch(/Q1\b/);
+      expect(listed).toMatch(/manager/i);
+      // The same answer given by the owner keeps PASS.
+      const owner = run("owner");
+      expect(owner.verdict).toBe("PASS");
+      expect(owner.reasons).toEqual([]);
     });
 
     it("lists unreviewed plan under Decisions Taken Without You even when boxes in the plan are ticked", () => {
@@ -3293,7 +4974,7 @@ describe("buildSummary", () => {
           file: PLAN_DEC,
           q: 1,
           answer: "A",
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
         {
@@ -3338,7 +5019,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3433,7 +5114,7 @@ describe("buildSummary", () => {
           file: PLAN_DEC,
           q: 2,
           answer: "A",
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
       ];
@@ -3463,7 +5144,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3539,7 +5220,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3609,7 +5290,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3678,7 +5359,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -4315,5 +5996,263 @@ describe("buildSummary", () => {
     } finally {
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
+  });
+
+  it("renders side-by-side Test Proofs table when test-proof rows exist and omits it on clean builds", () => {
+    const rows = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:05:00Z",
+        run: 1,
+        proofId: "proof-1",
+        evidenceHash: "ev-1",
+        task: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "cand-blob-1",
+        candidateFileSha256: "cand-sha-1",
+        candidateBlock: "cand-blk-1",
+        outcome: "red-replayed",
+        originalRed: {
+          state: "red",
+          blob: "orig-blob-1",
+          block: "orig-blk-1",
+          failureMessage: "expected 1 to be 2",
+        },
+        testDiff: "+expect(result).toBe(2)",
+        preFixSha: "abcdef1234567890",
+        replayFailure: {
+          message: "AssertionError: expected 1 to be 2",
+        },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/682-summary-verb/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(result).toBe(2)",
+          rationale: "Replay reproduced the pre-fix failure",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:05:01Z",
+        run: 1,
+        proofId: "proof-2",
+        evidenceHash: "ev-2",
+        task: 2,
+        test: "b.test.ts",
+        testName: "t2",
+        candidateBlob: "cand-blob-2",
+        candidateFileSha256: "cand-sha-2",
+        candidateBlock: "cand-blk-2",
+        outcome: "history-equivalent",
+        originalRed: {
+          state: "red",
+          blob: "orig-blob-2",
+          block: "orig-blk-2",
+          failureMessage: "timeout error",
+        },
+        testDiff: "-old()\n+new()",
+        preFixSha: null,
+        replayFailure: null,
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/682-summary-verb/build-test-proof-1.md",
+          verdict: "HISTORY_EQUIVALENT",
+          assertion: "expect(err).toMatch(/timeout/)",
+          rationale: "Refactor preserved original red assertion",
+        },
+      },
+    ];
+
+    const md = buildSummary(input({ rows })).markdown;
+    expect(md).toContain("## Test Proofs\n");
+    const section = md.split("## Test Proofs\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("a.test.ts");
+    expect(section).toContain("t1");
+    expect(section).toContain("red-replayed");
+    expect(section).toContain("abcdef1");
+    expect(section).toContain("expected 1 to be 2");
+    expect(section).toContain("expect(result).toBe(2)");
+    expect(section).toContain("REPLAY_PROVEN");
+    expect(section).toContain("b.test.ts");
+    expect(section).toContain("t2");
+    expect(section).toContain("history-equivalent");
+    expect(section).toContain("timeout error");
+    expect(section).toContain("HISTORY_EQUIVALENT");
+
+    // Clean build with zero test-proof rows omits the section.
+    const cleanMd = buildSummary(
+      input({
+        rows: [{ type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" }],
+      }),
+    ).markdown;
+    expect(cleanMd).not.toContain("## Test Proofs");
+  });
+
+  it("buildSummary treats a verified manager UNPROVEN closure superseding a prior headless Accept (assumed) row as confirmed", () => {
+    const logDir = "docs/plans/202612/logs/1370-managed-run-history";
+    const decRel = `${logDir}/build-decision-1-1.md`;
+    const decText = [
+      "Question: UNPROVEN",
+      "From: tests",
+      "Group: 1",
+      "",
+      "**Q1 — Task 2 — src/sample.test.ts :: handles edge case:** Unproven test after replay. Accept it?",
+      "A) Accept — accept the verified test proof",
+      "B) Stop — stop and hand over",
+      "Recommended: A) Accept — step 3: reviewer verified history equivalence",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const headlessChoice = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:02:00Z",
+      file: decRel,
+      q: 1,
+      answer:
+        "Accept (assumed) — reviewer verified history equivalence (no owner, GITHUB_ACTION, 2026-12-28)",
+      by: "worker",
+      assumed: true,
+      runtime: "GITHUB_ACTION",
+      point: "build.verify",
+      why: "headless",
+      question: "Task 2 — src/sample.test.ts :: handles edge case",
+      chose: "A) Accept",
+      reason: "reviewer verified history equivalence",
+    };
+    const verifiedManager = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:05:00Z",
+      file: decRel,
+      q: 1,
+      answer: "Accept (verified) — history equivalent proof verified (manager, LOCAL, 2026-12-28)",
+      by: "manager",
+      why: "managed-run",
+      point: "workflow:build.test-proof-equivalent",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    };
+    const statusRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-28T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-12-28T00:01:00Z",
+        file: decRel,
+        provenance: 2,
+      },
+      headlessChoice,
+      verifiedManager,
+    ];
+    const read = reader({
+      [decRel]: decText,
+      [`${logDir}/status.jsonl`]: statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    });
+
+    const shipRes = buildSummary(
+      input({
+        workflow: "ship",
+        featureRows: [headlessChoice],
+        decisionFiles: [decRel],
+        read,
+      }),
+    );
+    expect(shipRes.verdict).toBe("PASS");
+    expect(shipRes.reasons).toEqual([]);
+    const section = decisionsSection(shipRes.markdown);
+    expect(section).toContain("Verified by manager (test proof).");
+    expect(section).not.toContain("state unknown");
+  });
+
+  it("buildSummary build workflow reports Verified by manager when a verified UNPROVEN closure supersedes a prior headless Accept (assumed) row", () => {
+    const logDir = "docs/plans/202612/logs/1370-managed-run-history";
+    const decRel = `${logDir}/build-decision-1-1.md`;
+    const decText = [
+      "Question: UNPROVEN",
+      "From: tests",
+      "Group: 1",
+      "",
+      "**Q1 — Task 2 — src/sample.test.ts :: handles edge case:** Unproven test after replay. Accept it?",
+      "A) Accept — accept the verified test proof",
+      "B) Stop — stop and hand over",
+      "Recommended: A) Accept — step 3: reviewer verified history equivalence",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const headlessChoice = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:02:00Z",
+      file: decRel,
+      q: 1,
+      answer:
+        "Accept (assumed) — reviewer verified history equivalence (no owner, GITHUB_ACTION, 2026-12-28)",
+      by: "worker",
+      assumed: true,
+      runtime: "GITHUB_ACTION",
+      point: "build.verify",
+      why: "headless",
+      question: "Task 2 — src/sample.test.ts :: handles edge case",
+      chose: "A) Accept",
+      reason: "reviewer verified history equivalence",
+    };
+    const verifiedManager = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:05:00Z",
+      file: decRel,
+      q: 1,
+      answer: "Accept (verified) — history equivalent proof verified (manager, LOCAL, 2026-12-28)",
+      by: "manager",
+      why: "managed-run",
+      point: "workflow:build.test-proof-equivalent",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    };
+    const statusRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-28T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-12-28T00:01:00Z",
+        file: decRel,
+        provenance: 2,
+      },
+      headlessChoice,
+      verifiedManager,
+    ];
+    const read = reader({
+      [decRel]: decText,
+      [`${logDir}/status.jsonl`]: statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    });
+
+    const buildRes = buildSummary(
+      input({
+        workflow: "build",
+        rows: statusRows,
+        decisionFiles: [decRel],
+        read,
+      }),
+    );
+    const section = decisionsSection(buildRes.markdown);
+    expect(section).toContain("Verified by manager (test proof).");
+    expect(section).not.toContain("Not confirmed: ship reports it and defers it.");
   });
 });

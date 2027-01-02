@@ -14,7 +14,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { appendFrictionRow, appendJournalRow, engineCallRow, frictionRow, journalEnabled, launchedByGit, rebasePaused, shouldRecordFriction, } from "../ledgers/journal.js";
 import { fold, isInvocationEvent, privateDir } from "../ledgers/status.js";
-import { gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
+import { gitCallEnv, gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
+import { DEV, MAIN } from "../shared/branches.js";
 import { parseJson } from "../shared/json.js";
 import { renderText } from "../shared/text.js";
 // ---------------------------------------------------------------------------
@@ -172,8 +173,14 @@ export function readLockStatus(file) {
 export function writeLockStatus(file, status) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
-    const body = `lock=${status.lock}\noutcome=${status.outcome}\nholder=${status.holder}\n`;
-    fs.writeFileSync(tmp, body, "utf-8");
+    const lines = [`lock=${status.lock}`, `outcome=${status.outcome}`, `holder=${status.holder}`];
+    if (status.waitMs !== undefined)
+        lines.push(`wait_ms=${Math.max(0, Math.round(status.waitMs))}`);
+    if (status.heldMs !== undefined)
+        lines.push(`held_ms=${Math.max(0, Math.round(status.heldMs))}`);
+    if (status.slots !== undefined)
+        lines.push(`slots=${Math.max(1, Math.round(status.slots))}`);
+    fs.writeFileSync(tmp, `${lines.join("\n")}\n`, "utf-8");
     fs.renameSync(tmp, file);
 }
 /**
@@ -366,10 +373,10 @@ const FOLD_TYPES = new Set([
 ]);
 /** Most `status.jsonl` files `resolveActiveRun` reads when it walks a checkout. */
 const ACTIVE_RUN_SCAN_CAP = 500;
-/** The workflow of the last run in `file` when that run is IN_PROGRESS, else undefined. */
-function inProgressWorkflow(file) {
+/** The rows of `file` that `fold` reads; none when it is missing. */
+function runEvents(file) {
     if (!fs.existsSync(file))
-        return undefined;
+        return [];
     const events = [];
     for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
         if (line.trim() === "")
@@ -381,7 +388,11 @@ function inProgressWorkflow(file) {
         if (typeof type === "string" && FOLD_TYPES.has(type))
             events.push(parsed.value);
     }
-    const last = fold(events).at(-1);
+    return events;
+}
+/** The workflow of the last run in `file` when that run is IN_PROGRESS, else undefined. */
+function inProgressWorkflow(file) {
+    const last = fold(runEvents(file)).at(-1);
     return last?.status === "IN_PROGRESS" ? last.workflow : undefined;
 }
 /** The directories under `dir`, by name; none when `dir` is missing. */
@@ -393,15 +404,107 @@ function subdirs(dir) {
         .filter((e) => e.isDirectory())
         .map((e) => e.name);
 }
+/** `fs.lstatSync`, or undefined when nothing is at `file`; a path through a file counts as missing. */
+export function lstatIfThere(file) {
+    try {
+        return fs.lstatSync(file, { throwIfNoEntry: false });
+    }
+    catch (err) {
+        if (err instanceof Error && "code" in err && err.code === "ENOTDIR")
+            return undefined;
+        throw err;
+    }
+}
+/** `inProgressWorkflow` of a run in a real folder; undefined when the folder is a symbolic link. */
+const unlinkedWorkflow = (file) => lstatIfThere(path.dirname(file))?.isSymbolicLink() ? undefined : inProgressWorkflow(file);
+/** The IN_PROGRESS runs among `files`, each a `status.jsonl` under the checkout `top`. */
+function inProgressRuns(top, files) {
+    const found = [];
+    for (const file of files) {
+        const workflow = unlinkedWorkflow(file);
+        if (workflow !== undefined)
+            found.push({ workflow, file, bookRoot: top });
+    }
+    return found;
+}
+const onlyRun = (runs) => runs.length === 1 ? runs[0] : undefined;
+/** `fid`'s `status.jsonl` in every month bucket under `top`. */
+const fidLogs = (top, fid) => subdirs(path.join(top, "docs", "plans")).map((month) => path.join(top, statusRelPath(month, fid)));
+/** Every run's `status.jsonl` under `top`; undefined when there are more than the scan cap. */
+function allLogs(top) {
+    const files = [];
+    for (const month of subdirs(path.join(top, "docs", "plans"))) {
+        for (const fid of subdirs(path.join(top, "docs", "plans", month, "logs"))) {
+            files.push(path.join(top, statusRelPath(month, fid)));
+            if (files.length > ACTIVE_RUN_SCAN_CAP)
+                return undefined;
+        }
+    }
+    return files;
+}
+/** A workflow lock is live this long after it was taken or its run last stepped. */
+const LOCK_IDLE_MS = 1800 * 1000;
 /**
- * The run a command call belongs to, or undefined. In order: the command's own
- * `--file`; `--fid` (+ `--month`, default this UTC month) through `statusLocation`;
- * the single IN_PROGRESS run among the `docs/plans/<month>/logs/<fid>/status.jsonl`
- * files under the cwd's git toplevel (capped), only `--fid`'s own when it is set, so a
- * run from an earlier month is found and another feature's run never is. From the main checkout a feature
- * worktree's run is not found, so an out-of-worktree call is skipped, never
- * attributed to another run. Reads with this module's own `node:fs` and `parseJson`
- * and folds with `ledgers/status.ts`, so it never imports a `commands/**` module.
+ * The IN_PROGRESS runs under `top` whose workflow lock in the main checkout `root` names
+ * them and is live, less each run whose `feat/{fid}` branch a worktree other than `top` holds.
+ */
+function lockedRuns(top, root) {
+    const found = [];
+    let worktrees;
+    const heldElsewhere = (fid) => {
+        worktrees ??= git(top, ["worktree", "list", "--porcelain"]) ?? "";
+        const holder = parseWorktreeHolding(worktrees, `feat/${fid}`);
+        return holder !== null && realPath(holder) !== realPath(top);
+    };
+    for (const month of subdirs(path.join(root, "docs", "plans"))) {
+        for (const fid of subdirs(path.join(root, "docs", "plans", month, "logs"))) {
+            const lock = path.join(root, "docs", "plans", month, "logs", fid, ".lock");
+            if (!fs.existsSync(lock))
+                continue;
+            const [at, holder, holderFid] = fs.readFileSync(lock, "utf-8").trim().split(/\s+/);
+            const file = path.join(top, statusRelPath(month, fid));
+            const workflow = unlinkedWorkflow(file);
+            if (workflow === undefined || holder !== workflow || holderFid !== fid)
+                continue;
+            const stepped = runEvents(file)
+                .filter((e) => e.type === "step-done" || e.type === "workflow-started")
+                .map((e) => e.at);
+            const active = [at, ...stepped].some((t) => typeof t === "string" && Date.now() - Date.parse(t) < LOCK_IDLE_MS);
+            if (active && !heldElsewhere(fid))
+                found.push({ workflow, file, bookRoot: top });
+        }
+    }
+    return found;
+}
+/**
+ * The `status.jsonl` files the checkout `top` changed: those whose working tree differs from
+ * the merge base with every trunk branch that exists (from `HEAD` when none does), plus
+ * untracked files.
+ */
+function changedLogs(top) {
+    const spec = ":(glob)docs/plans/*/logs/*/status.jsonl";
+    const bases = [DEV, `origin/${DEV}`, MAIN, `origin/${MAIN}`].flatMap((trunk) => git(top, ["merge-base", "HEAD", trunk]) || []);
+    const [first = new Set(), ...others] = (bases.length > 0 ? bases : ["HEAD"]).map((base) => new Set((git(top, ["diff", "--name-only", base, "--", spec]) ?? "").split("\n")));
+    const changed = [...first].filter((rel) => others.every((differs) => differs.has(rel)));
+    const untracked = git(top, ["ls-files", "--others", "--exclude-standard", "--", spec]) ?? "";
+    const listed = [...changed, ...untracked.split("\n")].filter((rel) => rel !== "");
+    return [...new Set(listed)].map((rel) => path.join(top, rel));
+}
+/**
+ * The run a command call belongs to, or undefined. The command's own `--file` comes
+ * first. `--fid` (+ `--month`, default this UTC month) goes through `statusLocation`,
+ * then that feature's logs under the cwd's git toplevel, so a run from an earlier month
+ * is found and another feature's run never is.
+ *
+ * With neither, the first of these that applies decides:
+ * 1. On a `feat/*` branch, only that feature's run; a suffix that is not a slug finds none.
+ * 2. The run under a live workflow lock, unless another worktree holds its `feat/{fid}` branch.
+ * 3. The IN_PROGRESS run this checkout changed.
+ * 4. The only IN_PROGRESS run in the checkout.
+ * Several matches at one level find none. A call from the main checkout finds a feature
+ * worktree's run only when level 2, 3 or 4 matches it: its lock is live and no other
+ * worktree holds its `feat/{fid}` branch, the main checkout changed its log, or its log is
+ * the only IN_PROGRESS one there. Folds with `ledgers/status.ts` and never imports a `commands/**` module.
  */
 export function resolveActiveRun(opts) {
     if ((opts.fid !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(opts.fid)) ||
@@ -433,7 +536,7 @@ export function resolveActiveRun(opts) {
                 fid: opts.fid,
                 month: opts.month ?? utcMonth(),
             });
-            const workflow = inProgressWorkflow(loc.path);
+            const workflow = unlinkedWorkflow(loc.path);
             if (workflow !== undefined)
                 return { workflow, file: loc.path, bookRoot: loc.bookRoot };
         }
@@ -445,21 +548,23 @@ export function resolveActiveRun(opts) {
     const top = git(opts.cwd, ["rev-parse", "--show-toplevel"]);
     if (top === null)
         return undefined;
-    const found = [];
-    let read = 0;
-    for (const month of subdirs(path.join(top, "docs", "plans"))) {
-        for (const fid of subdirs(path.join(top, "docs", "plans", month, "logs"))) {
-            if (++read > ACTIVE_RUN_SCAN_CAP)
-                return undefined;
-            if (opts.fid !== undefined && fid !== opts.fid)
-                continue;
-            const file = path.join(top, statusRelPath(month, fid));
-            const workflow = inProgressWorkflow(file);
-            if (workflow !== undefined)
-                found.push({ workflow, file, bookRoot: top });
-        }
+    if (opts.fid !== undefined)
+        return onlyRun(inProgressRuns(top, fidLogs(top, opts.fid)));
+    const branch = git(opts.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    if (branch?.startsWith("feat/")) {
+        const fid = branch.slice("feat/".length);
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(fid))
+            return undefined;
+        return onlyRun(inProgressRuns(top, fidLogs(top, fid)));
     }
-    return found.length === 1 ? found[0] : undefined;
+    const root = mainCheckoutRoot(opts.cwd);
+    const locked = root === null ? [] : lockedRuns(top, root);
+    if (locked.length > 0)
+        return onlyRun(locked);
+    const changed = inProgressRuns(top, changedLogs(top));
+    if (changed.length > 0)
+        return onlyRun(changed);
+    return onlyRun(inProgressRuns(top, allLogs(top) ?? []));
 }
 export const INVOCATION_FLAG = {
     name: "invocation",
@@ -498,7 +603,7 @@ function resolvesInside(top, file) {
         if (real !== realTop && !real.startsWith(realTop + path.sep))
             return false;
         const owner = git(path.dirname(real), ["rev-parse", "--show-toplevel"]);
-        return owner === null || fs.realpathSync(owner) === realTop;
+        return owner !== null && fs.realpathSync(owner) === realTop;
     }
     catch {
         return false;
@@ -830,7 +935,7 @@ export function runGit(cwd, args, env = {}) {
     const res = spawnSync("git", args, {
         cwd,
         encoding: "utf-8",
-        env: { ...gitEnv(), ...env },
+        env: gitCallEnv(args, { ...gitEnv(), ...env }),
         maxBuffer: OUTPUT_LIMIT,
     });
     const stderr = (res.stderr ?? "").trim();
@@ -867,10 +972,11 @@ export { DEV, MAIN, isSharedBranch } from "../shared/branches.js";
  * so gh and friends answer for `cwd`; `input` goes to stdin.
  */
 export function runTool(cmd, args, cwd, opts = {}) {
+    const env = { ...gitEnv(), ...opts.env };
     const res = spawnSync(cmd, args, {
         cwd,
         encoding: "utf-8",
-        env: { ...gitEnv(), ...opts.env },
+        env: cmd === "git" ? gitCallEnv(args, env) : env,
         input: opts.input,
         maxBuffer: OUTPUT_LIMIT,
         ...(opts.timeoutMs === undefined
@@ -983,6 +1089,40 @@ export function isManagedRun(cwd) {
         }
     }
     return false;
+}
+/**
+ * The run folder `<outboxRoot>/manage/{N}` whose `active` marker has a line equal to `fid`
+ * or to its leading issue number, else null. An unreadable marker matches nothing.
+ */
+export function managedRunFor(cwd, fid) {
+    const outbox = outboxRoot(cwd);
+    if (outbox === null)
+        return null;
+    const dir = path.join(outbox, "manage");
+    const number = /^\d+/.exec(fid)?.[0];
+    let parents;
+    try {
+        parents = fs.readdirSync(dir).sort();
+    }
+    catch (err) {
+        const code = err.code;
+        if (code === "ENOENT" || code === "ENOTDIR")
+            return null;
+        throw err;
+    }
+    for (const parent of parents) {
+        let text;
+        try {
+            text = fs.readFileSync(path.join(dir, parent, "active"), "utf-8");
+        }
+        catch {
+            continue;
+        }
+        const lines = text.split(/\r?\n/).map((l) => l.trim());
+        if (lines.includes(fid) || (number !== undefined && lines.includes(number)))
+            return path.join(dir, parent);
+    }
+    return null;
 }
 /** An outbox path as a committed record names it: relative to the main checkout, never a home path. */
 export function outboxRel(cwd, file) {

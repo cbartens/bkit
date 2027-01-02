@@ -19,7 +19,7 @@
 | Tool | Needed for | Version from |
 | --- | --- | --- |
 | Git | Clone the repository, install hooks and create worktrees. | [.bkit/README.md](../.bkit/README.md#required-tools) gives the worktree minimum. |
-| Node.js | Build and run the CLI. | [.nvmrc](../.nvmrc) selects the development major. [package.json](../package.json) declares the supported range in `engines.node`. |
+| Node.js | Build and run the CLI. | [.nvmrc](../.nvmrc) pins the development version. [package.json](../package.json) declares the supported range in `engines.node`. |
 | pnpm | Install dependencies and run package scripts. With Corepack, run `corepack enable` once on the machine. | `packageManager` in [package.json](../package.json) pins the version. |
 | Vale | Check Markdown prose. Install the binary before syncing styles. | `VALE_VERSION` in [the CI workflow](../.github/workflows/bkit-ci.yml) pins the CI release. |
 | GitHub CLI and jq | Run tracker and pull request workflows. Sign in with `gh auth login` for interactive GitHub commands. | [The operator guide](../.bkit/README.md#required-tools) calls for current versions. |
@@ -48,12 +48,13 @@ When a task needs a provider, create the ignored `.bkit/.env` from [the example 
 | `BKIT_GH_TOKEN` | GitHub tracker, GitHub MCP and workflow access | A GitHub personal access token with the permissions listed in the example file. |
 | `BKIT_LINEAR_API_KEY` | Linear tracker | A personal API key from Linear settings. |
 | `BKIT_JIRA_API_KEY` | Jira tracker | An Atlassian API token scoped to the Atlassian MCP V2 app. |
-| `BKIT_ANTHROPIC_API_KEY` | Claude API billing when selected | The developer's Anthropic Console account. Subscription users leave it blank. |
-| `BKIT_OPENAI_API_KEY` | Codex cloud router when selected | An OpenAI API key configured for the router job. The router reads its Actions secret. |
+| `BKIT_ANTHROPIC_API_KEY` | Claude API billing when selected, and OpenCode with Anthropic | The developer's Anthropic Console account. Subscription users leave it blank. |
+| `BKIT_OPENAI_API_KEY` | Codex cloud router when selected, and OpenCode with OpenAI | An OpenAI API key configured for the router job. The router reads its Actions secret. |
 | `BKIT_CURSOR_API_KEY` | Programmatic Cursor cloud dispatch | A key created in Cursor account settings. |
 | `BKIT_OPENCODE_API_KEY` | OpenCode Zen or Go | The selected OpenCode gateway account. |
 | `BKIT_OPENROUTER_API_KEY` | OpenCode with OpenRouter | The developer's OpenRouter account. |
 | `BKIT_OLLAMA_API_KEY` | OpenCode with Ollama Cloud | The developer's Ollama account. |
+| `BKIT_GOOGLE_API_KEY` | OpenCode with Google | The developer's Google AI Studio account. |
 | `BKIT_TAVILY_API_KEY` | Optional web evidence during debugging | The developer's Tavily account. |
 
 <a id="agent-hosts"></a>

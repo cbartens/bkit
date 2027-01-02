@@ -17,6 +17,32 @@ import {
 } from "./step-table";
 
 const dirs: string[] = [];
+it("resumePoint places holistic retry decisions at Step 9 Plan Gaps Remediate and runProgress keeps holistic fixes ungrouped after all groups", async () => {
+  const file = log([
+    ...setUp("build"),
+    done("build", "build-plan-verify-holistic", { verdict: "FAIL" }),
+    done("build", "build-decision", { route: "retry" }),
+  ]);
+  expect((await resume("build", file)).json).toMatchObject({
+    step: "build-plan-gaps-remediate-holistic",
+    number: 9,
+    title: "Plan Gaps Remediate",
+    group: null,
+  });
+  const progress = runProgress({
+    workflow: "build",
+    step: "build-plan-gaps-remediate-holistic",
+    number: 9,
+    groups: [1, 2, 3],
+    group: 1,
+  });
+  expect(progress.progressLine).toContain("Step 9/16 Plan Gaps Remediate");
+  expect(progress.progressLine).not.toContain("Group 1 of");
+  expect(progress.percent).toBeGreaterThan(
+    runProgress({ workflow: "build", step: "build-plan-verify", groups: [1, 2, 3], group: 3 })
+      .percent,
+  );
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -45,7 +71,7 @@ function log(rows: object[]) {
   return file;
 }
 
-async function resume(workflow: string, file: string) {
+async function resume(workflow: string, file: string, cwd = process.cwd()) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCommand(
@@ -53,6 +79,7 @@ async function resume(workflow: string, file: string) {
     COMMANDS,
     {
       classicVerbs: new Set(["status"]),
+      cwd,
       io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
     },
   );
@@ -65,11 +92,15 @@ const setUp = (workflow: ResumableWorkflow) => [
   ...WORKFLOW_STEPS[workflow].filter((s) => s.setup).map((s) => done(workflow, s.step!)),
 ];
 
+function expectedProgressStep(position: { step?: string; number: number }): number {
+  return position.step === "build-plan-gaps-remediate-holistic" ? 10 : position.number;
+}
+
 describe("workflow progress", () => {
   it("workflow progress runProgress flat workflow", () => {
     expect(runProgress({ workflow: "ship", step: "ship-merge-pr" })).toMatchObject({
-      percent: 83,
-      progressLine: "Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR",
+      percent: 91,
+      progressLine: "Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR",
     });
   });
 
@@ -125,22 +156,29 @@ describe("workflow progress", () => {
   });
 
   it("workflow progress runProgress all workflow numbers", () => {
-    const totals = { design: 12, plan: 8, build: 16, debug: 11, ship: 12 };
+    const totals = { design: 12, plan: 8, build: 16, debug: 11, ship: 11 };
     for (const workflow of Object.keys(totals) as ResumableWorkflow[]) {
       for (const position of WORKFLOW_STEPS[workflow]) {
-        const result = runProgress({ workflow, number: position.number });
-        expect(result.percent).toBe(Math.round((100 * position.number) / totals[workflow]));
+        const result = runProgress({ workflow, step: position.step, number: position.number });
+        const progressStep = expectedProgressStep(position);
+        expect(result.percent).toBe(Math.round((100 * progressStep) / totals[workflow]));
         expect(result.progressLine).toContain(
           `Step ${position.number}/${totals[workflow]} ${position.title}`,
         );
       }
     }
     expect(runProgress({ workflow: "ship", number: 3 }).progressLine).toBe(
-      "Progress: ███░░░░░░░ 25% · Step 3/12 Base Check",
+      "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check",
     );
+    expect(
+      runProgress({ workflow: "ship", step: "ship-regression-guard", number: 3 }).progressLine,
+    ).toBe("Progress: ███░░░░░░░ 27% · Step 3/11 Base Check");
     expect(runProgress({ workflow: "ship", number: 9 }).progressLine).toBe(
-      "Progress: ████████░░ 75% · Step 9/12 Re-validate",
+      "Progress: ████████░░ 82% · Step 9/11 Re-validate",
     );
+    expect(
+      runProgress({ workflow: "ship", step: "ship-bookkeeping-push", number: 9 }).progressLine,
+    ).toBe("Progress: ████████░░ 82% · Step 9/11 Re-validate");
     expect(runProgress({ workflow: "build", step: "build-plan-tests" }).percent).toBe(
       runProgress({ workflow: "build", step: "build-plan-tasks" }).percent,
     );
@@ -163,12 +201,12 @@ describe("workflow progress", () => {
   it("workflow progress runProgress attempt suffix", () => {
     expect(
       runProgress({ workflow: "ship", step: "ship-merge-pr", attempt: 1, max: 3 }).progressLine,
-    ).toBe("Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR");
+    ).toBe("Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR");
     expect(
       runProgress({ workflow: "ship", step: "ship-merge-pr", attempt: 2, max: 3 }).progressLine,
-    ).toBe("Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR · Attempt 2 of 3");
+    ).toBe("Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR · Attempt 2 of 3");
     expect(runProgress({ workflow: "ship", step: "ship-merge-pr", attempt: 2 }).progressLine).toBe(
-      "Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR · Attempt 2",
+      "Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR · Attempt 2",
     );
   });
 
@@ -380,6 +418,23 @@ describe("bkit status resume", () => {
     });
   });
 
+  it.each([
+    ["FAIL", "design-summary", 10],
+    ["CONCERNS", "design-workstream-suggest", 11],
+    ["PASS", "design-workstream-suggest", 11],
+  ])("a design summary with verdict %s resumes at %s (Step %i)", async (verdict, step, number) => {
+    const file = log([
+      ...setUp("design"),
+      done("design", "design-organise", { verdict: "PASS" }),
+      done("design", "design-summary", { verdict, attempt: 1 }),
+    ]);
+    expect((await resume("design", file)).json).toMatchObject({
+      step,
+      number,
+      after: "design-summary",
+    });
+  });
+
   it("bkit status resume ignores ship rows for the removed failure steps", async () => {
     const file = log([
       ...setUp("ship"),
@@ -391,6 +446,19 @@ describe("bkit status resume", () => {
       step: "ship-merge-pr",
       number: 10,
       after: "ship-merge-pr",
+    });
+  });
+
+  it("a ship stopped after ship-switch-to-dev resumes at Close Workflow (Step 11)", async () => {
+    const file = log([
+      ...setUp("ship"),
+      done("ship", "ship-merge-pr"),
+      done("ship", "ship-switch-to-dev"),
+    ]);
+    expect((await resume("ship", file)).json).toMatchObject({
+      step: "ship-close-workflow",
+      number: 11,
+      title: "Close Workflow",
     });
   });
 
@@ -437,21 +505,39 @@ describe("bkit status resume", () => {
   });
 
   it.each([
-    ["build-plan-verify-holistic", "retry", "build-plan-gaps-remediate-holistic"],
-    ["build-plan-gaps-remediate-holistic", "retry", "build-plan-gaps-remediate-holistic"],
-    ["build-plan-verify-holistic", "holistic", "build-plan-verify-holistic"],
-  ])("a decision after %s with route %s resumes at %s", async (prior, route, step) => {
-    const file = log([
-      ...setUp("build"),
-      done("build", prior, { verdict: "FAIL" }),
-      done("build", "build-decision", { route }),
-    ]);
-    expect((await resume("build", file)).json).toMatchObject({
-      step,
+    {
+      prior: "build-plan-verify-holistic",
+      route: "retry",
+      step: "build-plan-gaps-remediate-holistic",
+      number: 9,
+    },
+    {
+      prior: "build-plan-gaps-remediate-holistic",
+      route: "retry",
+      step: "build-plan-gaps-remediate-holistic",
+      number: 9,
+    },
+    {
+      prior: "build-plan-verify-holistic",
+      route: "holistic",
+      step: "build-plan-verify-holistic",
       number: 10,
-      after: "build-decision",
-    });
-  });
+    },
+  ])(
+    "a decision after $prior with route $route resumes at $step",
+    async ({ prior, route, step, number }) => {
+      const file = log([
+        ...setUp("build"),
+        done("build", prior, { verdict: "FAIL" }),
+        done("build", "build-decision", { route }),
+      ]);
+      expect((await resume("build", file)).json).toMatchObject({
+        step,
+        number,
+        after: "build-decision",
+      });
+    },
+  );
 
   it("a continue decision after a holistic round resumes at Build Challenge", async () => {
     for (const prior of ["build-plan-verify-holistic", "build-plan-gaps-remediate-holistic"]) {
@@ -493,7 +579,7 @@ describe("bkit status resume", () => {
     ]);
     expect((await resume("build", file)).json).toMatchObject({
       step: "build-plan-gaps-remediate-holistic",
-      number: 10,
+      number: 9,
       after: "build-decision",
     });
   });
@@ -528,7 +614,14 @@ describe("bkit status resume", () => {
   });
 
   it("challengeDone is true once a round-2 challenge has merged", async () => {
-    const doneOf = async (rows: object[]) => (await resume("build", log(rows))).json.challengeDone;
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-resume-limits-")));
+    dirs.push(cwd);
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { build: { challenge: { maxAttempts: 2 } } } } }),
+    );
+    const doneOf = async (rows: object[]) =>
+      (await resume("build", log(rows), cwd)).json.challengeDone;
     const r1 = [...setUp("build"), done("build", "build-challenge", { round: 1 })];
     expect(await doneOf(r1)).toBe(false);
     const r2 = [

@@ -51,12 +51,64 @@ import {
 import { parseRuleEntries, universalWorkflowSentences } from "./instructions-sources";
 import { applyOpencodeCommand, applyT1, applyT2 } from "../render/hosts";
 import { substituteWorkflow } from "../render/trackers";
+import { DECISION_STEP, LAST_DECISION_STEP } from "../shared/decision-order";
 
 /**
  * The whole-corpus cases' time limit: a 60s base for a CPU-bound scan of every agent-read
  * file, scaled by `localLimit` (1 under CI, else LOCAL_HANG_FACTOR).
  */
 const CORPUS_CASE = { timeout: localLimit(60_000) };
+
+it("tracker-workflow-labels and workflow-labels include bkit:question cleared at start and failure", () => {
+  const rules = parseRuleEntries(STORE, "Rules");
+  const transition = rules.find((entry) => entry.name === "tracker-workflow-labels");
+  const failure = rules.find((entry) => entry.name === "tracker-failure-label");
+  const labels = parseClauses(STORE).find((entry) => entry.name === "workflow-labels");
+  expect(transition).toBeDefined();
+  expect(failure).toBeDefined();
+  expect(labels).toBeDefined();
+  expect(transition!.text).toMatch(/start[^.]*clear[^.]*`bkit:question`/i);
+  expect(failure!.text).toMatch(/(?:clear|drop|remove)[^.]*`bkit:question`/i);
+  const source = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf8");
+  expect(source).toContain(transition!.text);
+  expect(source).toContain(failure!.text);
+  const wording = labels!.texts.join("\n");
+  expect(wording).toMatch(/start[^.]*clear[^.]*`bkit:question`/i);
+  expect(wording).toMatch(/failure[^.]*bkit:question/i);
+  expect(wording).toMatch(/failure[^.]*(?:clear|drop|remove)[^.]*`bkit:question`/i);
+  for (const phase of ["auto", "design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${phase}.md`),
+      "utf8",
+    );
+    expect(text, phase).toContain(wording);
+  }
+  expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
+});
+
+it("update-tracker preserves bkit:question in review state without next labels", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const labelsStart = utility.indexOf("   - **Labels:**");
+  const statusStart = utility.indexOf("   - **Status:**");
+  expect(labelsStart).toBeGreaterThan(-1);
+  expect(statusStart).toBeGreaterThan(labelsStart);
+  const labels = utility.slice(labelsStart, statusStart);
+  const waiting = labels
+    .split("\n")
+    .find((line) => /\*\*(?:Else if|If)\*\*.*`bkit:question`/.test(line));
+  expect(waiting).toBeDefined();
+  expect(waiting).toMatch(/(?:preserve|retain|keep)/i);
+  expect(waiting).toMatch(/(?:remove|clear|drop)[^\n]*`next:\*`/i);
+  expect(labels.indexOf(waiting!)).toBeLessThan(labels.indexOf("no workflow label"));
+  const status = utility.slice(statusStart, statusStart + 2600);
+  for (const tracker of ["github", "linear", "jira"] as const) {
+    const rendered = substituteWorkflow(status, tracker).output;
+    expect(rendered, tracker).toMatch(/bkit:question[^\n]*REVIEW_STATE/);
+  }
+});
 
 it("tracker-next-labels and workflow Labels clauses stay synced across rules, workflows, and update-tracker", () => {
   const rules = parseRuleEntries(STORE, "Rules");
@@ -225,6 +277,9 @@ const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const STORE = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
 const CLAUSES = parseInstructions(STORE).clauses;
 const CORPUS = loadCorpus(REPO_ROOT);
+let findingsOnce: ReturnType<typeof checkClauses> | undefined;
+/** Every clause checked against every shipped file, worked out on first use and then shared. */
+const repoFindings = () => (findingsOnce ??= checkClauses(CLAUSES, CORPUS));
 const PROMPT_MIN = SHARED_MIN.prompt!;
 const WORKFLOW_MIN = SHARED_MIN.workflow!;
 const AUDIT_MIN = SHARED_MIN.audit!;
@@ -377,7 +432,7 @@ describe("the corpus matches the instructions store", () => {
   });
 
   it("has no findings", CORPUS_CASE, () => {
-    const findings = checkClauses(CLAUSES, CORPUS).map(formatFinding);
+    const findings = repoFindings().map(formatFinding);
     expect(
       findings,
       `${findings.length} finding(s); run pnpm instructions:sync, then fix the rest by hand`,
@@ -420,11 +475,12 @@ describe("the rule groups the Rules clauses name exist", () => {
     );
   });
 
-  it("Managed-Run Rules appears once under bkit Rules after Orchestrator Rules", () => {
-    expect(countOf("### Managed-Run Rules")).toBe(1);
+  it("Manager Rules appears once under bkit Rules after Orchestrator Rules, with no Managed-Run Rules", () => {
+    expect(countOf("### Manager Rules")).toBe(1);
     expect(managed.indexOf("### Orchestrator Rules")).toBeLessThan(
-      managed.indexOf("### Managed-Run Rules"),
+      managed.indexOf("### Manager Rules"),
     );
+    expect(countOf("### Managed-Run Rules")).toBe(0);
   });
 
   it("rules-leaf reads only below bkit:end, breaks ties by Project Goals and skips Orchestrator Rules", () => {
@@ -462,6 +518,8 @@ describe("the rule groups the Rules clauses name exist", () => {
 });
 
 describe("the Decision order rule", () => {
+  const readPair = (rel: string) =>
+    [rel, fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8")] as const;
   const masterRules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
   const bullet = (label: string) =>
     masterRules.split("\n").find((line) => line.startsWith(`- **${label}:**`));
@@ -491,29 +549,67 @@ describe("the Decision order rule", () => {
     expect(clause("rules-leaf").texts[0]).toContain("Decision order");
   });
 
-  it("Decision order preserves floors and ordered goal decisions", () => {
+  /** The rule's numbered steps, in order: `[1, "Drop any option …"]`. */
+  const orderSteps = (): Array<[number, string]> =>
+    [...decisionOrder!.matchAll(/ (\d+)\) (.*?)(?= \d+\) |$)/g)].map((m) => [Number(m[1]), m[2]!]);
+
+  it("Decision order lists the options, drops, ranks, then picks or asks the human", () => {
     expect(decisionOrder, "Decision order bullet in .bkit/core/.agents/rules.md").toBeDefined();
-    const text = decisionOrder!;
-    // Seven numbered steps, in order.
-    const numbers = [...text.matchAll(/(?:^|[\s(])([1-7])[.)]\s/g)].map((m) => m[1]);
-    expect(numbers.join("")).toBe("1234567");
-    // Floors: a goal never lowers a severity or softens a verdict.
-    expect(text).toMatch(/severity/i);
-    expect(text).toMatch(/verdict/i);
-    // Goal veto and ordered goal conflicts: goals are read in their listed order.
-    expect(text).toMatch(/Project Goals/);
-    expect(text).toMatch(/veto|rules? out|drops?|dropped|works? against/i);
-    expect(text).toMatch(/earliest|first goal|listed order|in order/i);
-    // Evidence: a practice is cited only from a page the agent fetched.
-    expect(text).toMatch(/fetched|official/i);
-    // Earlier owner decisions rank first.
-    expect(text).toMatch(/owner/i);
-    expect(text).toMatch(/decision/i);
-    // An unresolved choice goes to the human (step 7) and is never silently picked.
-    const seven = text.slice(text.search(/(?:^|[\s(])7[.)]\s/));
-    expect(seven).toMatch(/human|owner|ask|Stop|open/i);
-    // An empty or missing Project Goals leaves a tie open instead of inventing a goal.
-    expect(text).toMatch(/no goal|empty|missing|none|absent|without/i);
+    expect(decisionOrder).toContain("List the options before you favour one");
+    const steps = orderSteps();
+    expect(steps.map(([n]) => n)).toEqual(steps.map((_, i) => i + 1));
+    const kinds = steps.map(([, text]) => /^(Drop|Raise|Pick|Otherwise)\b/.exec(text)?.[1]);
+    expect(kinds).toEqual([
+      ...["Drop", "Drop", "Drop"],
+      ...["Raise", "Raise", "Raise", "Raise"],
+      ...["Pick", "Otherwise"],
+    ]);
+    expect(
+      steps.at(-2)![1],
+      "major changes, scope changes and departures from decisions are not picked",
+    ).toMatch(/major change.*scope change.*recorded decision.*owner's answer/);
+    expect(steps.at(-1)![1]).toMatch(/human decides/);
+  });
+
+  it("the engine's step numbers match the rule", () => {
+    const stepOf = (re: RegExp): number[] =>
+      orderSteps()
+        .filter(([, text]) => re.test(text))
+        .map(([n]) => n);
+    expect(stepOf(/name the goal/)).toEqual([DECISION_STEP.goals]);
+    expect(stepOf(/checked fact/)).toEqual([DECISION_STEP.facts]);
+    expect(stepOf(/worse on none/)).toEqual([DECISION_STEP.quality]);
+    expect(stepOf(/keep earlier decisions/)).toEqual([DECISION_STEP.earlier]);
+    expect(stepOf(/^(?:Drop|Raise)\b/).at(-1)).toBe(LAST_DECISION_STEP);
+  });
+
+  it("no other text names a Decision order step by its number", () => {
+    // A number in a pointer goes stale when the rule changes, so pointers name the rule only.
+    const numbered =
+      /`Decision order`,? \(?step \d|step \d+ \(goal|goal\b[^.|;]{0,30}\bat step \d|step \d+ (?:leaves|reserves)|settles? on steps? \d|`Step` is `\d|\bsteps? \d (?:to|through) \d/i;
+    const files = [
+      ...CORPUS.map((f) => [f.id, f.content] as const),
+      ...["rules.md", "docs.md"].map((n) => `.bkit/core/.agents/${n}`).map(readPair),
+      ...["authoring.md", "jsonl.md", "prompts.md", "workflows.md"]
+        .map((n) => `.bkit/core/.bkit/${n}`)
+        .map(readPair),
+      ...[
+        ".claude/commands/manage.md",
+        ".cursor/commands/manage.md",
+        ".opencode/commands/manage.md",
+        ".agents/plugins/bkit/skills/manage/SKILL.md",
+        ".agents/skills/manage/SKILL.md",
+        "docs/data-schema.md",
+      ].map(readPair),
+    ];
+    const hits = files.flatMap(([id, content]) =>
+      content
+        .split("\n")
+        .filter((l) => !l.includes("**Decision order:**"))
+        .filter((l) => numbered.test(l))
+        .map((l) => `${id}: ${numbered.exec(l)![0]}`),
+    );
+    expect(hits).toEqual([]);
   });
 });
 
@@ -623,7 +719,7 @@ describe("the plan-runbook-tasks clause", () => {
     expect(carriersLine(entry, CORPUS)).toBe(
       "prompt `bkit-plan-*`, `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`",
     );
-    expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+    expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
   });
 });
 
@@ -652,7 +748,7 @@ describe("the plan-out-of-scope clause", () => {
         );
         expect(body, name).toContain(text);
       }
-      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+      expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
     },
   );
 });
@@ -708,7 +804,7 @@ describe("the plan-supersession-inventory clause", () => {
         );
         expect(body, name).toContain(text);
       }
-      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+      expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
     },
   );
 });
@@ -1851,7 +1947,7 @@ describe("ledgers query readers", () => {
 
       const summaryNames = new Set(summaryClauses.map((c) => c.name));
       expect(
-        checkClauses(CLAUSES, CORPUS)
+        repoFindings()
           .filter((f) => summaryNames.has(f.clause))
           .map(formatFinding),
       ).toEqual([]);
@@ -1881,7 +1977,7 @@ describe("ledgers query readers", () => {
       "prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`",
     );
     expect(
-      checkClauses(CLAUSES, CORPUS)
+      repoFindings()
         .filter((f) => f.clause === entry.name)
         .map(formatFinding),
     ).toEqual([]);
@@ -1970,7 +2066,7 @@ describe("ledgers query readers", () => {
       expect(shipStep6Scan).toMatch(/\b(whole|full)\b/i);
       expect(shipStep6Scan).toMatch(/`reason`|`references`|`description`/);
 
-      expect(checkClauses(CLAUSES, CORPUS).map(formatFinding)).toEqual([]);
+      expect(repoFindings().map(formatFinding)).toEqual([]);
       expect(syncStore(STORE, CORPUS)).toBe(STORE);
     },
   );
@@ -2464,7 +2560,7 @@ it(
       );
     }
 
-    expect(checkClauses(CLAUSES, CORPUS)).toEqual([]);
+    expect(repoFindings()).toEqual([]);
     expect(syncClauses(CLAUSES, CORPUS).size).toBe(0);
   },
 );

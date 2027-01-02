@@ -20,6 +20,7 @@ The orchestrator (the session that follows a workflow file) still routes on valu
 - **2026-11-17 (owner):** a gate box no command reads is deleted; a box a command can check from recorded evidence becomes an engine check; the deleted boxes are listed at the end, with no per-box approval. Working assumptions: new facts are fields on existing status rows, not new row types, and a status file written before the upgrade still resumes; the Design Grill counters stay with #908.
 - **2026-11-27 (owner):** all four bookkeeping pieces stay in scope, including the changes to values passed between steps; reconcile the inventory against what landed first (decision `910-v63-includes-all-four-bookkeeping-pieces`).
 - **2026-12-01:** #860 and #908 closed; #910 is unblocked.
+- **2026-12-28 (owner):** [#1375 — End every workflow run through bkit workflows fail or pause](https://github.com/cbartens/bkit/issues/1375) gives every failed run a handover, whatever caused the failure, and keeps `--max-exceeded` as the record of why a run failed (decision `workflow-runs-end-through-close-fail-or-pause`). It lands first, so this plan does not decide when a handover is written.
 - **2026-12-04:** findings K6 (debug loop values), N7 (design `REVIEW_SPIKE`, `SUMMARY_VERDICT`, `LOCK_TOKEN`, interview answers, `owner-answer` rows with no text) and O11 (plan "second exit 1", problem-kind scan, open-question check, verdict) from #964 fold in here.
 
 **Inventory reconciled against `dev` at `2372ab7bb`** (counts from `grep -c` on `.bkit/core/workflows/*.md`):
@@ -27,12 +28,12 @@ The orchestrator (the session that follows a workflow file) still routes on valu
 <!-- prettier-ignore -->
 | Issue group | Already engine-backed | Still held in memory (this plan) |
 | --- | --- | --- |
-| 1. Values | `DEBUG_MODE`, `CI_REPRODUCED`, `CI_FIX_DONE` (`status route --prompt-file`); `RUNTIME_HEADLESS` printed at debug Step 2 and design Step 3; ship records `--opened-pr` via `status meta` | ship `SHIP_OPENED_PR` (read back from memory at Step 2 sub-step 5), `RECONCILE_NEXT`, `RECONCILE_REQUIRED`, `REVALIDATE_REASON`, `LIMIT_NEXT`, Merge Question source, `RUNTIME_HEADLESS` at the Merge Question; debug `LOOP_POINT`, `LOOP_LIMIT`, `LOOP_ATTEMPT`, `LOOP_MAX`, `LOOP_ASK`, `LOOP_ARTIFACT` across the Loop Question's owner turn, `DIAGNOSE_MODE`; build "only if routed here" entries, `CONVERTED`, test exception written this pause, close outputs across a push retry, `SUMMARY_VERDICT` (`bkit-build.md:1328` → `:1367`); plan `REVIEW_PLAN`, `REVIEW_CHECK`, the block to re-run after exit 81, `SUMMARY_VERDICT` passed back as `steps finish --verdict` (`bkit-plan.md:463` → `:467`, `:485`), values held past the hard stop for the after-close owner-answers round (`bkit-plan.md:527-562`); design `REVIEW_SPIKE`, `SUMMARY_VERDICT`, `LOCK_TOKEN`, Grill turn and answers; every workflow's no-issue warning text, including the Failure Path STOP lines |
+| 1. Values | `DEBUG_MODE`, `CI_REPRODUCED`, `CI_FIX_DONE` (`status route --prompt-file`); `RUNTIME_HEADLESS` printed at debug Step 2 and design Step 3; ship records `--opened-pr` via `status meta` | ship `SHIP_OPENED_PR` (read back from memory at Step 2 sub-step 5), `RECONCILE_NEXT`, `RECONCILE_REQUIRED`, `REVALIDATE_REASON`, `LIMIT_NEXT`, Merge Question source, `RUNTIME_HEADLESS` at the Merge Question; debug `LOOP_POINT`, `LOOP_LIMIT`, `LOOP_ATTEMPT`, `LOOP_MAX`, `LOOP_ASK`, `LOOP_ARTIFACT` across the Loop Question's owner turn, `DIAGNOSE_MODE`; build "only if routed here" entries, `CONVERTED`, test exception written this pause, close outputs across a push retry, `SUMMARY_VERDICT` (`bkit-build.md:1328` → `:1367`); plan `REVIEW_PLAN`, `REVIEW_CHECK`, the block to re-run after exit 81, `SUMMARY_VERDICT` passed back as `steps finish --verdict` (`bkit-plan.md:463` → `:467`, `:485`), values held past the hard stop for the after-close owner-answers round (`bkit-plan.md:527-562`); design `REVIEW_SPIKE`, `SUMMARY_VERDICT`, `LOCK_TOKEN`, `PLANS` (the number of suggested plans, set at Step 11 and needed by the Step 12 label write), Grill turn and answers; every workflow's no-issue warning text, including the Failure Path STOP lines |
 | 2. Counts | debug CI turn-loop attempts (`runs handoff` derives them, #860) | plan "second exit 1" (3 places, one in the after-close round); plan problem-kind scan "every `kind` is `format\|stray`" (`bkit-plan.md:289`) and the open-question check before close (`bkit-plan.md:491`); debug exact-head gate poll "at most six turns"; "Max 1 transition per run" (all five headers); Grill turn number |
 | 3. Gate boxes | `steps gate` blocks: design 4, plan 4, build 5, debug 6, ship 8, auto 2 | 281 boxes: build 89, debug 57, ship 54, design 39, plan 35, auto 7 |
 | 4. Failure Path | `--stderr-file` names `{workflow}-stderr.md` and the engine keeps 20 lines | `--max-exceeded` "only when a `counters route` exit 1 sent the run here" (build, debug, ship; clause `workflow-max-exceeded`); `--step-number` / `--step-title` / `--sub-step` from memory in all five Failure Paths (`bkit-design.md:95` and `bkit-plan.md:95` included), with no rule for a failure inside a pause, the Failure Path or a header duty; `--pr` from memory |
 | 5. `gh` missing | ship facts files carry their shape (`ship-entry-facts.json`, `ship-gate-facts.json`); `gh` missing, unauthenticated (exit 4) or HTTP 403 already exits 80 (`ghUnavailable` in `.bkit/core/engine/commands/lib.ts`) | `issue-comments.json` shape not given (plan, design, build, ship fallbacks); debug `ci-evidence.json` "normalized" with no shape; `runtimeGithubCli` read from a status row by eye in 4 ship steps and in every header's clause `workflow-gh-fallback` (`.bkit/instructions.md:2932`) |
-| 6. Smaller | — | `status resume` run by no numbered step; ship coverage rows and `FEATURE_CODE_STATE` read by eye (`bkit-ship.md` Steps 5 and 6; Q2); owner answers after close committed by hand (plan `bkit-plan.md:562`, design `bkit-design.md:652`) |
+| 6. Smaller | the resume point, printed in Step 1 by `workflows start` once #1004 lands | ship coverage rows and `FEATURE_CODE_STATE` read by eye (`bkit-ship.md` Steps 5 and 6; Q2); owner answers after close committed by hand (plan `bkit-plan.md:562`, design `bkit-design.md:652`) |
 
 `--header=From={...}` (`bkit-build.md:152` in the issue) no longer exists: the Decision Pause header lists the `From:` values and maps each to `FROM_STEP` inline (`bkit-build.md:200`, `:294`), so it needs no task.
 
@@ -50,6 +51,7 @@ The orchestrator (the session that follows a workflow file) still routes on valu
 - #1136 — Run all orchestrators on top tier and default non-grill ask to false (CLOSED) — https://github.com/cbartens/bkit/issues/1136
 - #260 — Feature: Coordinate milestone workstreams with /bkit-manage (OPEN) — https://github.com/cbartens/bkit/issues/260
 - #1080 — How to organise work in the tracker (OPEN) — https://github.com/cbartens/bkit/issues/1080
+- #1375 — End every workflow run through bkit workflows fail or pause (OPEN) — https://github.com/cbartens/bkit/issues/1375
 
 ---
 
@@ -76,12 +78,12 @@ As the owner, I want every value, count and gate tick that a workflow step needs
 ### Process Sketch
 
 - **WHEN** ship's merge step uses up its attempts **→ THEN** the run records where `Try again` returns to with `status meta --state`, records the owner pause, and asks the Merge Question.
-- **WHEN** the owner answers in a new session **→ THEN** `status resume` prints the open pause and the recorded return step, and the run returns to the same step an uninterrupted run would.
+- **WHEN** the owner answers in a new session **→ THEN** Step 1's `workflows start` prints the open pause and the recorded return step in `resume`, and the run returns to the same step an uninterrupted run would.
 - **IF** the status file was written before the upgrade **→ THEN** every run-state key prints as null and the resume point is unchanged.
 - **IF** a step sets an unregistered key or a value outside its allowed set **→ THEN** `status meta` exits 2 and writes nothing.
 - **IF** a run that already switched from `gh` to the MCP tools records the switch again **→ THEN** `transport-row` writes no second row and exits 0, and `status route` prints `transportFallback: true`.
 - **IF** a second failed plan check happens, or an exact-head gate still runs when its wait budget ends **→ THEN** the command refuses it and the step routes to the Failure Path.
-- **IF** the run fails inside a pause, the Failure Path or a header duty **→ THEN** `workflows fail` names the step the run was in and writes the handover only when a recorded `failure-path` limit sent it there.
+- **IF** the run fails inside a pause, the Failure Path or a header duty **→ THEN** `workflows fail` names the step the run was in, and records `max-attempts` as the cause when a recorded `failure-path` limit sent it there.
 
 ### Concrete Example
 
@@ -91,7 +93,7 @@ As the owner, I want every value, count and gate tick that a workflow step needs
 
 1. Step 10 sub-step 1 gets exit 1 from the merge-attempt count → the orchestrator runs `status meta --state=LIMIT_NEXT=9` and goes to the **Merge Question**.
 2. The Merge Question runs `status route` → it prints `runtimeHeadless: false` and `state.LIMIT_NEXT: 9`; the orchestrator records the `owner-pause` row and asks.
-3. The session ends before the owner answers. The owner opens a new session and replies `B) Try again` → Steps 1-2 run again, and Step 2's `status resume` prints `pause.reason: merge` and `state.LIMIT_NEXT: 9`.
+3. The session ends before the owner answers. The owner opens a new session and replies `B) Try again` → Step 1's `workflows start` prints `resumed: true`, `resume.pause.reason: merge` and `resume.state.LIMIT_NEXT: 9`, and Step 2 runs again.
 4. The orchestrator records the `owner-answer` row, grants one more merge allowance (`counters grant`, which also clears the recorded exceeded limit) and clears `LIMIT_NEXT` with `status meta --clear-state=LIMIT_NEXT` → Step 9.
 
 **Outcome:** The resumed run re-validates CI at Step 9, the same step an uninterrupted run reaches, and no step read `LIMIT_NEXT` or the headless flag from memory.
@@ -119,9 +121,9 @@ As the owner, I want every value, count and gate tick that a workflow step needs
 | The exact-head gate's selected workflow still runs when `runs gate --wait` ends its budget | Exit 11; the step routes to the Failure Path. |
 | The exact-head gate's selected workflow differs from the configured one, on a branch other than `dev` | `runs gate --wait --head` polls the selected workflow on `--branch`. |
 | The host cannot block on sleep during the exact-head wait | Exit 81; the step ends the turn and re-runs the block, and the re-run spends only what is left of the first wait's budget. |
-| `counters route --exceeded=failure-path` exits 1 and the run then enters the Failure Path | `workflows fail` writes the handover with no `--max-exceeded` flag. |
-| `counters route` exits 1 on a routing call whose `--exceeded` is a step (debug `--max=0` routers, the soak switch) | No `limitExceeded` is recorded; a later unrelated failure writes no handover. |
-| `counters grant` after an exceeded limit | The recorded exceeded limit is cleared; a later unrelated failure writes no limit handover. |
+| `counters route --exceeded=failure-path` exits 1 and the run then enters the Failure Path | `workflows fail` records `max-attempts` as the cause, though the call passes no `--max-exceeded`. |
+| `counters route` exits 1 on a routing call whose `--exceeded` is a step (debug `--max=0` routers, the soak switch) | No `limitExceeded` is recorded; a later unrelated failure does not name `max-attempts` as its cause. |
+| `counters grant` after an exceeded limit | The recorded exceeded limit is cleared; a later unrelated failure does not name `max-attempts` as its cause. |
 | A failure inside the Decision Pause, the Failure Path or a header duty | `workflows fail` names the step the run was in, read from the run's resume point, when no `--step-number` is given. |
 | `workflows fail --post` with no `--step-number` | The failure comment names the resume-point step, the failed labels are written, and the cause (`ci-failed`, `summary-failed`) is derived from that step's title. |
 | `tests plan-check` exits 1 with only `format` or `stray` problems and no existence problem | It prints `reviewable: true`; the step continues to review. |
@@ -160,14 +162,15 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | an owner-answer row closes the open pause | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 3 |
 | status route counts this run's owner pauses of one reason as the turn | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 3 |
 | two owner pauses of one reason in the same second count as two turns | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 3 |
+| workflows start prints the state and pause of the open run inside resume | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
 | transport-row writes no second fallback row in the active run and exits 0 | Unit | `.bkit/core/engine/commands/workflow/prs.test.ts` | 4 |
 | transport-row accepts a fallback in a new run after a finished one | Unit | `.bkit/core/engine/commands/workflow/prs.test.ts` | 4 |
 | transport-row accepts a ship fallback after a finished build run in the same status file | Unit | `.bkit/core/engine/commands/workflow/prs.test.ts` | 4 |
 | counters route --exceeded=failure-path records the exceeded limit on the active run | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 5 |
 | a routing exit 1 whose --exceeded is a step records no limitExceeded | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 5 |
 | counters grant clears a recorded exceeded limit | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 5 |
-| workflows fail writes the handover when the active run recorded an exceeded limit | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
-| workflows fail after a routing exit 1 writes no handover | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
+| workflows fail records max-attempts as the cause when the active run recorded an exceeded limit | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
+| workflows fail after a routing exit 1 does not record max-attempts | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
 | workflows fail names the step the run was in when no step number is given | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
 | workflows fail --post with no --step-number posts the comment naming the resume-point step and writes the failed labels | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
 | workflows fail derives ci-failed from the resume-point step title | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
@@ -235,14 +238,14 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | bkit-design Grill appends each turn's answers to design-grill-{RUN}.md before the next turn | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | bkit-design resumed Grill reads earlier answers back from design-grill-{RUN}.md | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | bkit-design commits after-close answers with ledgers commit | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
+| bkit-design records PLANS at Step 11 and reads it back in Step 12 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | design resumes after each step that sets run state and reaches the same next step | Integration | `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` | 22 |
-| every workflow runs status resume in a numbered step | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 | every workflow header routes the gh fallback on transportFallback instead of counting switches | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 | every workflow header reads runtimeGithubCli from status route | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-28)_
 
 ---
 
@@ -255,12 +258,12 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | Surface | Change | Affected callers | Compatibility / mitigation |
 | --- | --- | --- | --- |
 | `bkit status meta` | Adds `--state=KEY=VALUE` (repeatable) and `--clear-state=KEY`; keys come from a new per-workflow registry `RUN_STATE` in `step-table.ts` and are written as top-level camelCase fields (e.g. `LIMIT_NEXT` → `limitNext`) on the existing `workflow-meta` row | The five workflow files | Additive; no new row type, so an old status file folds unchanged and prints every key as null. |
-| `bkit status route` / `bkit status resume` | Print a `state` block (every registered key of the active run, null when unset, plus `transportFallback` and the derived `routedFrom`), a `pause` block (`reason`, `fields`, `turn`) and a `close` block (`commentFile`, `finalReturn` of the latest `workflow-done` row); with no active run, print the latest finished run's number and `state` with `runActive: false` | Every workflow step that routes on a held value; the after-close owner-answers rounds; the build push retry | Additive output keys. `lockToken` is read from the lock file and printed, never written to `status.jsonl`. |
+| `bkit status route` / `bkit status resume` | Print a `state` block (every registered key of the active run, null when unset, plus `transportFallback` and the derived `routedFrom`), a `pause` block (`reason`, `fields`, `turn`) and a `close` block (`commentFile`, `finalReturn` of the latest `workflow-done` row); with no active run, print the latest finished run's number and `state` with `runActive: false` | Every workflow step that routes on a held value; the after-close owner-answers rounds; the build push retry | Additive output keys. `workflows start` (#1004) prints what `status resume` prints as its `resume` object, so it carries `state`, `pause` and `close` too. `lockToken` is read from the lock file and printed, never written to `status.jsonl`. |
 | Status fold (`identity` in `.bkit/core/engine/ledgers/status.ts`) | `workflow-meta` and `owner-pause` rows key on their full field set, so two rows written in the same second both fold and file order decides | Every `readRuns` reader (`status route`, `status resume`, `counters`, `workflows fail`, `steps gate`) | Rows that differ only in `at` were already distinct; rows identical in every field still fold as one. |
 | `bkit prs transport-row --kind=fallback` | A repeat fallback in a run that already has a `transport-fallback` row writes no row, exits 0 and names the first switch | Clause `workflow-gh-fallback` in all five headers; debug Steps 3 and 11 | Behaviour change that keeps the stated "Max 1 transition per run" without failing a resumed run. |
 | `bkit counters route` | On exit 1 with `--file` and `--exceeded=failure-path`, also appends a `workflow-meta` row with `limitExceeded: {name, point}`; a routing exit 1 whose `--exceeded` is a step records nothing; `counters grant` clears it, before its `allowance-granted` row | build, debug, ship, plan loops | Additive field on an existing row type. |
 | `bkit counters correction` | New `--operation-file=<path>`: the operation id is the hash of that file's content | plan check retries, the after-close round | Additive flag; `--operation` stays for other callers. |
-| `bkit workflows fail` | `--max-exceeded` removed (derived from `limitExceeded`); `--step-number` / `--step-title` / `--sub-step` default to the run's resume point, and `--post` posts without `--step-number`; `--pr` defaults to the run's recorded PR; prints the no-issue warning for an issue-less run | All five Failure Paths; clause `workflow-max-exceeded` | **Breaking flag removal.** Installed workflow text and the engine ship together through `bkit upgrade`, so no consumer workflow keeps passing the flag; no migration (`.agents/rules.md` § bkit migrations: agent-read text only). |
+| `bkit workflows fail` | `--max-exceeded` stays, and its value also comes from the run's recorded `limitExceeded`, so no workflow has to pass it; `--step-number` / `--step-title` / `--sub-step` default to the run's resume point, and `--post` posts without `--step-number`; `--pr` defaults to the run's recorded PR; prints the no-issue warning for an issue-less run | All five Failure Paths; clause `workflow-max-exceeded` | Additive defaults: a call that passes these flags behaves as before. When a handover is written is `#1375`'s rule and does not change here. |
 | `bkit workflows close` | `--warning` removed; the engine prints the no-issue warning as line 1 of `--final-return` when the FID has no issue; plan's `--final-return` adds the one-by-one suggestion when `plan-summary.md` lists an open question; the `workflow-done` row records `commentFile` and `finalReturn` | Close steps of all five workflows; clause `workflow-final-warning` | **Breaking flag removal**, shipped with the workflow text in the same change; open failure row `workflows-no-issue-warning-flag-inside-issue-only-block` becomes moot. |
 | `bkit tests plan-check` | Prints `reviewable: true` when it exits 1 with only `format` / `stray` problems and no existence problem | plan Steps 3 and 4 | Additive output key. |
 | `bkit steps finish` | With no `--verdict` and no `--agent`, reads `Verdict:` and `Failures:` from the `--artifact` header that `workflows summary` writes; new `--invocation=<id>` writes that invocation id onto the `step-done` row (decision `910-steps-finish-records-invocation`) | Summary steps of all five workflows; steps that finish a subagent's work | Additive; a call passing `--verdict` behaves as before, and a call with no `--invocation` writes no id. |
@@ -269,15 +272,15 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | `bkit steps gate` | New `--invocation=<id>` (a `step-done` row in the active run carries that invocation id, written by `steps finish --invocation`) and `--worktree` (cwd is the run's recorded worktree) checks | Gate blocks of build, debug, ship, plan, design | Additive flags. |
 | `bkit status resume` CLI label | `use` changes from `by-hand` to `workflow` | `.bkit/cli.md` | Label only. |
 | Workflow gate checklists | Boxes no command reads are deleted; every remaining box names its checking command; each `workflow-gate-*` clause in `.bkit/instructions.md` that loses its last user is retired (Q5 answer A: the owner's 19 November approval `1014-workflow-gate-blocks-retired-with-the-boxes` covers this build, decision `910-carries-1014-gate-box-scope`) | Owners reading gate blocks | Owner decision 2026-11-17; the deleted-box list is written to `docs/plans/202612/logs/910-bookkeeping-engine-keeps/deleted-gate-boxes.md` for the wave-end post. |
-| New names | Registry `RUN_STATE`; row fields `limitExceeded`, `limitNext`, `reconcileNext`, `reconcileRequired`, `revalidateReason`, `converted`, `diagnoseMode`, `gateWaitStart`, `commentFile`, `finalReturn`, `invocation` (on `step-done`); printed keys `routedFrom`, `transportFallback`, `runActive`, `reviewable`; flag `--operation-file`; test file `held-state-resume.integration.test.ts`; test helper `workflow-step-commands.ts` | — | Field names follow the existing camelCase meta fields (`debugMode`, `pushMode`, `openedPr`). |
+| New names | Registry `RUN_STATE`; row fields `limitExceeded`, `limitNext`, `reconcileNext`, `reconcileRequired`, `revalidateReason`, `converted`, `diagnoseMode`, `gateWaitStart`, `commentFile`, `finalReturn`, `invocation` and design's `plans` (both on `step-done`); printed keys `routedFrom`, `transportFallback`, `runActive`, `reviewable`; flag `--operation-file`; test file `held-state-resume.integration.test.ts`; test helper `workflow-step-commands.ts` | — | Field names follow the existing camelCase meta fields (`debugMode`, `pushMode`, `openedPr`). |
 
 **Sensitive-file changes:**
 
-- `scripts/gate/bkit-text-ceiling.json`: every task that edits `.bkit/core/workflows/*.md` (Tasks 5 and 10-23) ends with `pnpm bkit:text:ceiling check` exiting 0. It keeps its edit word-neutral where it can; when its edit lowers the total (the gate-box deletions in Tasks 13-17 always do), it writes the `workflows` ceiling down to the total `check` prints, lowering only. The owner approved exactly this change on 17 December 2026 (Q4 answer B, decision `910-build-lowers-text-ceiling-only`): the task writes the lower total into `scripts/gate/bkit-text-ceiling.json` itself and never raises it. Raising stays the owner's: a total above the ceiling is never raised by the build, and the owner runs `pnpm bkit:text:ceiling update --reason "<why>"` himself (`docs/security.md` § Word ceiling update).
+- `scripts/gate/bkit-text-ceiling.json`: every task that edits `.bkit/core/workflows/*.md` (Tasks 10-23) ends with `pnpm bkit:text:ceiling check` exiting 0. It keeps its edit word-neutral where it can; when its edit lowers the total (the gate-box deletions in Tasks 13-17 always do), it writes the `workflows` ceiling down to the total `check` prints, lowering only. The owner approved exactly this change on 17 December 2026 (Q4 answer B, decision `910-build-lowers-text-ceiling-only`): the task writes the lower total into `scripts/gate/bkit-text-ceiling.json` itself and never raises it. Raising stays the owner's: a total above the ceiling is never raised by the build, and the owner runs `pnpm bkit:text:ceiling update --reason "<why>"` himself (`docs/security.md` § Word ceiling update).
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above. _(Confirmed by owner on 2026-12-28)_
 
 ---
 
@@ -318,13 +321,14 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 - **Assumption [check this first]:** The `runs gate --wait` loop that `--squash-of` uses can poll an exact-head gate once Task 6 passes `waitFor` the `--branch` and the workflow id and path from `--ci-selection-file`; today `waitFor` polls only the configured `cfg.ciWorkflow` on the PR's base branch (`runs.ts:2555-2563`, `:2007-2016`) → if the selection check needs a call that is unsafe to repeat, Task 6 needs a separate wait helper, and the debug step keeps a bounded turn loop through `runs handoff`.
 - **Assumption:** Whether a run has an issue follows from its FID (`trackerTarget`, the same lookup `workflows close --final-return` uses for the issue link) → if an issue-shaped FID ever resolved no issue, the no-issue warning would be missed; Task 11's tests cover both FID shapes.
 - **Assumption:** `counters correction --operation-file=<checked plan file> --limit=1` gives each plan check one retry per run: the operation id is the plan's content hash, so each fix attempt is a fresh id, a resumed run keeps the spent retry, and an unchanged plan replays (`replayed: true` routes to the Failure Path) → if two checks shared a scope name they would share one retry; Task 21 names a distinct scope per check (`plan-generate-check`, `plan-update-check`, and `plan-answers-check:{UPDATE_INVOCATION}` per after-close round, which counts in the closed run because `spendCorrection` counts from the workflow's latest `workflow-started` row).
-- **Assumption:** `counters route` is called with `--file` and `--exceeded=failure-path` at every limit that can send a run to the Failure Path (`bkit-build.md:864`, `:1029`, `:1216`; `bkit-plan.md:351`; `bkit-ship.md:678-801`; `bkit-debug.md:482`) → a call without them records no `limitExceeded`, and `workflows fail` would miss the handover; Task 12's audit test checks every Failure-Path-bound `counters route` line.
+- **Assumption:** `counters route` is called with `--file` and `--exceeded=failure-path` at every limit that can send a run to the Failure Path (`bkit-build.md:864`, `:1029`, `:1216`; `bkit-plan.md:351`; `bkit-ship.md:678-801`; `bkit-debug.md:482`) → a call without them records no `limitExceeded`, and `workflows fail` would not name `max-attempts` as the cause; Task 12's audit test checks every Failure-Path-bound `counters route` line.
+- **Assumption:** `#1375` lands first and gives all five workflows one Failure Path, word for word the same, with a test that compares them → Task 12 edits that shared text once for all five; if the texts still differed, each workflow would need its own edit.
 - **Assumption:** `ledgers commit --path=<plan> --mode=commit` prints `nothing-to-commit` when the plan file has no change → Task 20 routes the test-exception commit on that printed result; if it errors instead, Task 20 needs a dirty-path check from the engine.
 - **Assumption:** The gate-box deletions shrink the workflow text overall, and the held-value tasks stay close to word-neutral → if a task's new commands outweigh what it removes, `bkit:text:ceiling check` fails above the ceiling and the owner runs `update` himself (the build never raises a ceiling).
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-28)_
 
 ---
 
@@ -337,9 +341,9 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 5. **Counting exact-head gate polls through `runs handoff`** — rejected: handoff derives retrigger and reconcile actions for CI waits, which an exact-head gate must never take; one blocking `runs gate --wait` call has fewer moving parts (`Decision order` step 5, goal `Engine over agents`).
 6. **Engine verbs that take raw MCP responses and write the files** — rejected for this plan: MCP response shapes differ by server and version, while the engine already parses and validates each file; stating the shape in flag help and naming the missing field gives the same result with no per-server adapter (`Decision order` step 5, decision `910-mcp-input-file-shapes-in-flag-help`).
 7. **Keep unread gate boxes as a reading aid** — rejected by the owner (2026-11-17); a workflow-shape audit enforces it (`Decision order` step 1 and goal `Checks over instructions`, decision `910-gate-boxes-name-their-checking-command`).
-8. **Future phase:** once #1004's `workflows begin` lands, Step 1's `status resume` call can move into it; recorded in deferral `1004-engine-persisted-held-values-across-later-steps`. #910 does not wait for #1004. **If** #910 lands first → #1004's plan moves Task 23's numbered `status resume` sub-step into `workflows begin`, and keeps the no-issue warning that Task 11 prints from the FID (decision `1004-workflows-begin-one-step-1-command`). **If** #1004 lands first → Tasks 11 and 23 rebase onto `workflows begin`: Task 23 reads the resume output it prints, and Task 11 removes only the close-side `--warning`.
+8. **A `status resume` sub-step of its own in every workflow** — rejected: #1004 lands first, and its one `bkit workflows start` prints the resume point in Step 1 for a new and a resumed run, so a second call would read the same facts again (`Decision order` step 4, goal `Same job, same steps`, decision `1004-one-workflows-start-command`). This plan adds `state` and `pause` to what that call prints, through the reader both commands share. `workflows start` keeps printing `noIssueWarning`; Task 11 removes only the close-side `--warning`.
 9. **Refusing a repeat `gh`-to-MCP switch with exit 1** — rejected: debug records a switch at Steps 3 and 11 of one run, and a resumed session cannot know a row exists, so a refusal fails honest runs; writing no second row keeps one switch per run with no failure (`Decision order` step 3, `bkit-debug.md:390`, `:784`; decision `910-transport-fallback-switch-refused-twice`).
-10. **Accepting `--max-exceeded` and `--warning` as ignored flags for one release** — rejected: engine code reads only the current shape with no fallback (`Decision order` step 1, `.agents/rules.md` § bkit migrations); workflow text and engine ship together through `bkit upgrade`.
+10. **Accepting `--warning` as an ignored flag for one release** — rejected: engine code reads only the current shape with no fallback (`Decision order` step 1, `.agents/rules.md` § bkit migrations); workflow text and engine ship together through `bkit upgrade`.
 
 ## Out of Scope
 
@@ -364,7 +368,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | Close and pull-request steps print their route; debug `status route --next` loop values | #1005 | Tasks 11, 18, 19 | Keep separate; needs its own design (label `bkit:design`). |
 | Engine reads the test verdict and routes the round | #1013 | Task 19 (debug loop values) | Keep separate; it builds on `pause.fields` from Task 3. |
 | One engine command decides each build fix-loop round | #1000 | Task 20 ("only if routed here" entries) | Keep separate; its plan is approved, and Task 20 touches only the entry route, not the loop decision. |
-| One start command for Step 1 of every workflow | #1004 | Tasks 11 and 23 | Keep separate; `workflows begin` can absorb the call later (`Alternative Approaches` item 8 says how each order rebases). |
+| One start command for Step 1 of every workflow | #1004 | Tasks 2, 3, 11 and 23 | Keep separate; #1004 lands first, and its `workflows start` prints the resume point this plan extends (`Alternative Approaches` item 8). |
 | Values the orchestrator holds in memory move to the engine | `docs/deferrals.jsonl` `958-orchestrator-held-values-move-to-engine` | Tasks 1-3, 18-22 | Covered by this plan; a human closes the row once it lands. |
 | Engine-persisted held values across later steps | `docs/deferrals.jsonl` `1004-engine-persisted-held-values-across-later-steps` | Tasks 1-3 | Covered by this plan; a human closes the row once it lands. |
 | No-issue `--warning` line sits inside an issue-only block | `docs/failures.jsonl` `workflows-no-issue-warning-flag-inside-issue-only-block` | Task 11 | Resolved by Task 11 removing the flag; a human closes the row once it lands. |
@@ -394,7 +398,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 - [ ] **User Context:** read and write access to the worktree confirmed; owner decisions Q1-Q5 answered on 17 December 2026.
 - [ ] **Project Context:** decisions `910-v63-includes-all-four-bookkeeping-pieces`, `1014-gate-boxes-no-command-reads-are-deleted` and `1014-workflow-gate-blocks-retired-with-the-boxes`, knowledge `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`, `instructions-store-clause-text-and-local-entries-need-hand-edits` and `status-ci-evidence-identity-needs-generation-with-second-resolution-timestamps`, deferrals `958-orchestrator-held-values-move-to-engine` and `1004-engine-persisted-held-values-across-later-steps`, and open failure `workflows-no-issue-warning-flag-inside-issue-only-block` read.
 - [ ] **Project Documents:** assessed through `.agents/docs.md`; see `Documentation Consultation`. The strategy matches `docs/testing.md` (Unit for engine verbs and Markdown invariants, Integration for the resume path through the built CLI).
-- [ ] **Prerequisite Plans:** None — #860 and #905 are closed; #1000, #982, #1003, #1004, #1005 and #1013 overlap but none must land first.
+- [ ] **Prerequisite Plans:** #1003, #1004, #1005, #1013 and #1375 land first (the issue's blocked-by list); #860, #905 and #1000 are closed; #982 overlaps but need not land first.
 
 ### Conditional
 
@@ -429,7 +433,7 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | observability | `docs/observability.md` | yes — new status-row fields | `docs/observability.md` § Bookkeeping effects and receipts, § Log Format | covered | None; fields are documented in `.bkit/core/.bkit/workflows.md`. |
 | workflows index | `.bkit/workflows.md` (source `.bkit/core/.bkit/workflows.md`) | yes — every workflow edit, including gate shapes | `.bkit/core/.bkit/workflows.md` § Status row types (`workflow-meta` row), § No issue | partial | Row-type table lists no run-state fields; Tasks 1-23 update it (`.agents/rules.md` § Index updates). |
 | CLI reference | `.bkit/cli.md` (source `.bkit/core/.bkit/cli.md`) | yes — verb flags change | `.bkit/core/.bkit/cli.md` counters table (`correction`, `route`, `grant`) | covered | `cli-doc.test.ts` compares the generated region with the verb specs, so every flag-changing task (1, 5, 6, 7, 9, 10, 11, 12, 23) runs `pnpm cli:sync`; Task 24 confirms it is current. |
-| shared clauses and local instructions | `.bkit/instructions.md` | yes — header clauses `workflow-gh-fallback`, `workflow-max-exceeded`, `workflow-final-warning`, the `workflow-gate-*` clauses and § Local Instructions entries of every edited workflow line | `.bkit/instructions.md` § Clauses, § Local Instructions; `.agents/rules.md` § Shared instructions, § Shared wording sync | covered | Every workflow-text task (5 and 10-23) runs `pnpm instructions:show --file {basename}` first, edits its clauses (with `retired` blocks whose text is not a prefix of the new text) and Local Instructions entries, runs `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, then `pnpm instructions:sync`. |
+| shared clauses and local instructions | `.bkit/instructions.md` | yes — header clauses `workflow-gh-fallback`, `workflow-max-exceeded`, `workflow-final-warning`, the `workflow-gate-*` clauses and § Local Instructions entries of every edited workflow line | `.bkit/instructions.md` § Clauses, § Local Instructions; `.agents/rules.md` § Shared instructions, § Shared wording sync | covered | Every workflow-text task (10-23) runs `pnpm instructions:show --file {basename}` first, edits its clauses (with `retired` blocks whose text is not a prefix of the new text) and Local Instructions entries, runs `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, then `pnpm instructions:sync`. |
 | ledgers | `.bkit/jsonl.md` | yes — ledger rows written by this plan | `.bkit/jsonl.md` § Write Idiom, § Deferral Reason | covered | None. |
 | data schema | `docs/data-schema.md` | no — no database | none | none | None. |
 | design / UI | `docs/design.md` | no — no UI | none | none | None. |
@@ -492,12 +496,12 @@ None — no database.
 #### [MODIFY] `.bkit/core/engine/commands/workflow/step-table.ts`
 
 - **Existence Check:** exists (`WORKFLOW_STEPS`, `resumePoint`).
-- Adds `RUN_STATE`: per workflow, each key's row field, source (`meta`, `step:<name>`, `runtime`, `lock`, `pause`) and allowed values.
+- Adds `RUN_STATE`: per workflow, each key's row field, source (`meta`, `step:<name>`, `runtime`, `lock`, `pause`) and allowed values. Design's `PLANS` has row field `plans`, source `step:design-workstream-suggest` and a whole number of 0 or more.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/status.ts`
 
 - **Existence Check:** exists (`statusCommand`, `META_FIELDS`, `META_MARKS`, `route`).
-- `status meta --state` / `--clear-state`; `status route` and `status resume` print `state` (with `transportFallback`, `routedFrom`, `runActive`), `pause` (`reason`, `fields`, `turn`) and `close` (`commentFile`, `finalReturn`); `status resume` is labelled `use: "workflow"`.
+- `status meta --state` / `--clear-state`; `status route` and `status resume` print `state` (with `transportFallback`, `routedFrom`, `runActive`), `pause` (`reason`, `fields`, `turn`) and `close` (`commentFile`, `finalReturn`); `status resume` is labelled `use: "workflow"`. `readResumeState` (#1004) returns the new blocks, so `workflows start` prints them inside `resume`.
 
 #### [MODIFY] `.bkit/core/engine/ledgers/status.ts`
 
@@ -518,7 +522,7 @@ None — no database.
 #### [MODIFY] `.bkit/core/engine/commands/workflow/workflows.ts`
 
 - **Existence Check:** exists (`failVerb`, `deriveFailureCause`, `failState`, `closeWorkflow`, `finalReturnParts`).
-- `fail`: drops `--max-exceeded`, derives it, the failed step, the sub-step and the PR; `--post` posts with the derived step; `fail` and `close --final-return` print the no-issue warning; `close` drops `--warning`, records `commentFile` and `finalReturn` on the `workflow-done` row, and adds plan's one-by-one suggestion from the summary; `input --comments-file` help states the shape.
+- `fail`: keeps `--max-exceeded`, and derives the exceeded limit, the failed step, the sub-step and the PR when no flag gives them; `--post` posts with the derived step; `fail` and `close --final-return` print the no-issue warning; `close` drops `--warning`, records `commentFile` and `finalReturn` on the `workflow-done` row, and adds plan's one-by-one suggestion from the summary; `input --comments-file` help states the shape.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/tests.ts`
 
@@ -545,7 +549,7 @@ None — no database.
 #### [MODIFY] `.bkit/core/workflows/bkit-ship.md`, `bkit-debug.md`, `bkit-build.md`, `bkit-plan.md`, `bkit-design.md`, `bkit-auto.md`
 
 - **Existence Check:** all exist.
-- Unread gate boxes deleted and every remaining box names its command (first, Tasks 13-17); then held values set with `status meta --state` and read from the `status route` / `status resume` the testing step runs; counts replaced by `counters correction --operation-file`, `runs gate --wait` and the `transport-row` record; Failure Path flags dropped in all five; `--warning` dropped; after-close answers committed with `ledgers commit`; Step 2 (resume) runs `status resume` as a numbered sub-step.
+- Unread gate boxes deleted and every remaining box names its command (first, Tasks 13-17); then held values set with `status meta --state` and read from the `status route` / `status resume` the testing step runs; counts replaced by `counters correction --operation-file`, `runs gate --wait` and the `transport-row` record; Failure Path flags dropped in all five; `--warning` dropped; after-close answers committed with `ledgers commit`. The resume point comes from Step 1's `workflows start`.
 
 #### [MODIFY] `.bkit/instructions.md`
 
@@ -593,8 +597,7 @@ None.
 <!-- prettier-ignore -->
 | Existing artifact | Replaced by | Decision | Justification |
 | --- | --- | --- | --- |
-| `--max-exceeded` flag of `workflows fail` in `.bkit/core/engine/commands/workflow/workflows.ts` | `limitExceeded` recorded by `counters route` | DELETE | The engine derives it; no caller outside the workflow text bkit ships. |
-| Clause `workflow-max-exceeded` sentence "`--max-exceeded` only when a `counters route` exit 1 ... sent the run here" in `.bkit/instructions.md` | Derived handover in `workflows fail` | DELETE | No flag left to pass. |
+| Clause `workflow-max-exceeded` sentence "`--max-exceeded` only when a `counters route` exit 1 ... sent the run here" in `.bkit/instructions.md` | The recorded limit that `workflows fail` reads | DELETE | The engine knows the limit was exceeded, so the workflow no longer has to remember it. |
 | `--warning` flag of `workflows close` in `.bkit/core/engine/commands/workflow/workflows.ts` | Warning printed from the FID | DELETE | The engine derives it. |
 | "**If** the no-issue warning was emitted → add `--warning=...`" lines in the five workflow close steps | Warning printed by the engine | DELETE | No flag left to pass. |
 | "**If** this is the second exit 1" routes (`bkit-plan.md` Steps 3, 4 and the after-close answers round) | `counters correction --operation-file --limit=1` per check scope | DELETE | The command counts and refuses. |
@@ -608,12 +611,11 @@ None.
 | Gate boxes no command reads (all six workflows) | Deleted; list in `deleted-gate-boxes.md` | DELETE | Owner decision 2026-11-17. |
 | `workflow-gate-*` clauses in `.bkit/instructions.md` with no user left after the box deletions | Retired with `retired` blocks | DELETE | Q5 answer A (decisions `1014-workflow-gate-blocks-retired-with-the-boxes` and `910-carries-1014-gate-box-scope`). |
 | `stepText` and `command` local functions in `debug-ci-evidence.integration.test.ts` | `workflow-step-commands.ts` | DELETE | Moved, so the resume test and the debug CI test share one copy. |
-| `workflows.test.ts` cases `--max-exceeded says a handover is due without any sentinel` and the two `runValid` cases passing `--max-exceeded` | Task 5 tests | UPDATE | Same behaviour, now from a recorded `limitExceeded` row. |
 | `counters.test.ts` cases reading the last row after `counters grant` (`:692`, `:788-789`, `:829-830`) | Task 5 grant order | UPDATE | The clear row is written before `allowance-granted`, so the assertions hold; any that still break are fixed in Task 5. |
 | `workflows.test.ts` case passing `--warning=No issue was found for this run.` | Task 11 tests | UPDATE | The flag is gone. |
 | `workflow-shape.test.ts` assertions on `second exit 1` (lines 2159, 2162, 2187) and on `--warning=` close lines (2613, 2762) | Tasks 11 and 21 audits | UPDATE | They assert the superseded wording. |
 | `ship-invariants.test.ts` assertion `Max 1 transition per run` (line 271) and `runtime-prose-audit.test.ts:132-145` (identical fallback line) | Task 23 audit | UPDATE | The sentence is replaced by the once-per-run record. |
-| `render/__snapshots__/bkit-{build,debug,design,plan,ship}.none.txt` | Re-rendered by each workflow-text task | UPDATE | They hold `--max-exceeded`, `--warning=` and "Max 1 transition per run". |
+| `render/__snapshots__/bkit-{build,debug,design,plan,ship}.none.txt` | Re-rendered by each workflow-text task | UPDATE | They hold `--warning=` and "Max 1 transition per run". |
 
 ## Documentation Updates
 
@@ -630,7 +632,7 @@ None.
 | `docs/observability.md` | None — no new log name; fields documented in the workflows index. |
 | `.bkit/core/.bkit/workflows.md` | `workflow-meta` and `workflow-done` fields, run-state keys, fold identity, Failure Path inputs, no-issue warning, once-per-run transport record, gate-box rule (Tasks 1-23). |
 | `.bkit/core/.bkit/cli.md` | Regenerated by `pnpm cli:sync` in every flag-changing task (1, 5, 6, 7, 9, 10, 11, 12, 23); checked current in Task 24. |
-| `.bkit/instructions.md` | Clauses `workflow-max-exceeded` (Tasks 5, 12), `workflow-final-warning` (Task 11), `workflow-gate-*` (Tasks 13-17, Q5), `workflow-gh-fallback` (Task 23); § Local Instructions entries of every edited workflow line (Tasks 5, 10-23). |
+| `.bkit/instructions.md` | Clauses `workflow-max-exceeded` (Task 12), `workflow-final-warning` (Task 11), `workflow-gate-*` (Tasks 13-17, Q5), `workflow-gh-fallback` (Task 23); § Local Instructions entries of every edited workflow line (Tasks 10-23). |
 | `.bkit/core/engine/render/__snapshots__/bkit-*.none.txt` | Re-rendered by each task that edits the matching workflow. |
 
 ## Rollback Strategy
@@ -640,7 +642,7 @@ None.
 | --- | --- | --- |
 | **DB** | None — no database. | Status files written with the new fields stay readable: the previous engine folds unknown `workflow-meta` fields onto the run and ignores them. |
 | **Code** | `git revert {COMMIT}` of the feature merge, then `pnpm build` and `bkit upgrade` re-render the previous workflow text. | Engine and workflow text revert together, so no workflow passes a flag the reverted engine lacks; the lowered `workflows` ceiling in `scripts/gate/bkit-text-ceiling.json` reverts in the same commit. |
-| **Risk window** | A run started under the new text and resumed under the reverted text. | The reverted text re-adds `--max-exceeded` and `--warning`, which the reverted engine accepts; a held value the new text stored is re-derived by the old prose. |
+| **Risk window** | A run started under the new text and resumed under the reverted text. | The reverted text re-adds `--warning`, which the reverted engine accepts; a held value the new text stored is re-derived by the old prose. |
 
 Code-only — `git revert` sufficient.
 
@@ -705,16 +707,17 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 - [ ] **TASK 3:** Print the open owner pause and its turn count
   - **UPDATE:** `route` in `.bkit/core/engine/commands/workflow/status.ts`: `pause` = the active run's latest `owner-pause` row with no later `owner-answer`, with its `reason` and `fields`; `turn` = the count of the run's `owner-pause` rows of that reason.
-  - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: `status resume` prints `pause` too.
+  - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: `readResumeState` returns `pause` too, so `status resume` prints it and `workflows start` prints it inside `resume`.
   - **UPDATE:** `identity` in `.bkit/core/engine/ledgers/status.ts`: an `owner-pause` row is keyed on its full field set, so two pauses of one reason in the same second both fold.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: `pause` output and the `owner-pause` identity.
   - **DEPENDS ON:** 2
-  - **DONE WHEN:** `status resume` prints `pause` with `reason`, `fields` and `turn`, or `pause: null` after an `owner-answer` row, `pnpm build` has run, and the four tests below pass.
+  - **DONE WHEN:** `status resume` prints `pause` with `reason`, `fields` and `turn`, or `pause: null` after an `owner-answer` row, `workflows start` prints the same `state` and `pause` inside `resume`, `pnpm build` has run, and the five tests below pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/status.test.ts` `status resume prints the open owner pause with its fields` fails on no `pause` printed
     - `.bkit/core/engine/commands/workflow/status.test.ts` `an owner-answer row closes the open pause` fails on an answered pause still printing
     - `.bkit/core/engine/commands/workflow/status.test.ts` `status route counts this run's owner pauses of one reason as the turn` fails on `turn` counting pauses of another reason or run
     - `.bkit/core/engine/commands/workflow/status.test.ts` `two owner pauses of one reason in the same second count as two turns` fails on `turn` printing 1
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start prints the state and pause of the open run inside resume` fails on `resume` carrying no `pause`
 
 <!-- bkit:task 3 end -->
 
@@ -739,34 +742,24 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Derive the Failure Path's limit handover, failed step and PR from status
+- [ ] **TASK 5:** Derive the Failure Path's exceeded limit, failed step and PR from status
   - **UPDATE:** `countersCommand` in `.bkit/core/engine/commands/workflow/counters.ts`: `route` exit 1 with `--file` and `--exceeded=failure-path` appends a `workflow-meta` row with `limitExceeded: {name, point}`; a routing exit 1 whose `--exceeded` names a step (debug `--max=0` routers, the soak switch) records nothing.
   - **UPDATE:** `grantLoopAllowance` in `.bkit/core/engine/commands/workflow/counters.ts`: a grant writes the row clearing `limitExceeded` before its `allowance-granted` row, so callers reading the last row still see the grant.
-  - **UPDATE:** `failVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: remove `--max-exceeded`; derive it from the active run's `limitExceeded`; with no `--step-number`, name the step, its title and sub-step from the run's resume point; with no `--pr`, read the PR number from the run's rows; `--post` posts the comment and writes the failed labels with the derived step.
+  - **UPDATE:** `failVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: keep `--max-exceeded`, and treat it as set when the active run holds `limitExceeded`; with no `--step-number`, name the step, its title and sub-step from the run's resume point; with no `--pr`, read the PR number from the run's rows; `--post` posts the comment and writes the failed labels with the derived step.
   - **UPDATE:** `failState` in `.bkit/core/engine/commands/workflow/workflows.ts`: no refusal of `--post` without `--step-number`.
   - **UPDATE:** `deriveFailureCause` in `.bkit/core/engine/commands/workflow/workflows.ts`: the cause comes from the recorded limit, or from the resume-point step title (`ci-failed`, `summary-failed`).
-  - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file bkit-build.md`, `bkit-debug.md` and `bkit-ship.md`.
-  - **UPDATE:** `.bkit/instructions.md`: clause `workflow-max-exceeded` drops the flag sentence, with a `retired` block; the Local Instructions entries of the edited lines; run the report, then `pnpm instructions:sync`.
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the Failure Path passes no `--max-exceeded` (the flag and its "only when" condition removed).
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the same.
-  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: the same.
-  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: re-rendered after its diff is reviewed.
-  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-debug.none.txt`: the same.
-  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt`: the same.
-  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: `workflows` ceiling lowered to the printed total (Q4 answer B).
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.test.ts`: `--max-exceeded says a handover is due without any sentinel` and the two `runValid` cases passing `--max-exceeded` record a `limitExceeded` row instead.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/counters.test.ts`: the cases reading the last row after `counters grant` (`:692`, `:788-789`, `:829-830`) stay green with the new row order.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Failure Path inputs.
-  - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the removed flag.
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the changed help.
   - **READ:** `docs/observability.md`: § Bookkeeping effects and receipts.
   - **DEPENDS ON:** 1, 2
-  - **DONE WHEN:** no workflow passes `--max-exceeded`, `workflows fail` writes the handover only after a recorded `failure-path` limit, `pnpm build` has run, `workflow-shape.test.ts`, `cli-doc.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the nine tests below pass.
+  - **DONE WHEN:** `workflows fail` records `max-attempts` as the cause only after `--max-exceeded` or a recorded `failure-path` limit, `pnpm build` has run, `workflows.test.ts`, `counters.test.ts` and `cli-doc.test.ts` pass, and the nine tests below pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters route --exceeded=failure-path records the exceeded limit on the active run` fails on no `limitExceeded` row after exit 1
     - `.bkit/core/engine/commands/workflow/counters.test.ts` `a routing exit 1 whose --exceeded is a step records no limitExceeded` fails on a router's exit 1 recording a limit
     - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters grant clears a recorded exceeded limit` fails on `limitExceeded` surviving the grant
-    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail writes the handover when the active run recorded an exceeded limit` fails on no handover without the flag
-    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail after a routing exit 1 writes no handover` fails on a handover written after a router's exit 1
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail records max-attempts as the cause when the active run recorded an exceeded limit` fails on the cause staying unset without the flag
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail after a routing exit 1 does not record max-attempts` fails on `max-attempts` recorded after a router's exit 1
     - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail names the step the run was in when no step number is given` fails on `state.lastStep` being named instead of the resume point
     - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail --post with no --step-number posts the comment naming the resume-point step and writes the failed labels` fails on `--post` being refused without `--step-number`
     - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail derives ci-failed from the resume-point step title` fails on the cause staying unset with no `--step-title`
@@ -889,7 +882,7 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 <!-- bkit:task 11 start -->
 
 - [ ] **TASK 11:** Print the no-issue warning from the engine
-  - **UPDATE:** `closeWorkflow` in `.bkit/core/engine/commands/workflow/workflows.ts`: remove `--warning`; `--final-return` prints the no-issue warning as line 1 when the FID resolves no issue.
+  - **UPDATE:** `closeWorkflow` in `.bkit/core/engine/commands/workflow/workflows.ts`: remove `--warning`; `--final-return` prints the no-issue warning as line 1 when the FID resolves no issue. `workflows start` keeps printing `noIssueWarning`.
   - **UPDATE:** `failVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: the failure message starts with the same warning for an issue-less run.
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file` for each of the five workflow files below.
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: drop the `--warning` line from the close step and the "Line 1 of the final message = the no-issue warning" line from the Failure Path STOP lines.
@@ -923,13 +916,13 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 - [ ] **TASK 12:** Failure Path and summary steps in all five workflows pass only what the engine cannot derive
   - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: `steps finish` with an `--artifact` whose header has a `Verdict:` line, and with no `--verdict` and no `--agent`, reads the verdict and `Failures:` from that header (`readHeader`, default verdict set); flag help says so.
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file` for each of the five workflow files below.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: the Failure Path (`:95`) passes no `--step-number`, `--step-title`, `--sub-step` or `--pr` from memory and reads `--token` from the `lockToken` its `status route` prints; its STOP line reads `SUMMARY_VERDICT` from `status route`; the summary step's `steps finish` passes no `--verdict` or `--failures` and drops "Hold `verdict` as `SUMMARY_VERDICT`".
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: the Failure Path passes no `--max-exceeded`, `--step-number`, `--step-title`, `--sub-step` or `--pr` from memory and reads `--token` from the `lockToken` its `status route` prints; its STOP line reads `SUMMARY_VERDICT` from `status route`; the summary step's `steps finish` passes no `--verdict` or `--failures` and drops "Hold `verdict` as `SUMMARY_VERDICT`".
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same (`:95`, `:110`, `:463-467`).
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the same (`:176`, `:1328-1332`).
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the same (`:136`, `:746-750`).
   - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: the same (`:116`, `:124`, `:599-603`).
   - **UPDATE:** `.bkit/core/engine/commands/workflow/step-table.ts`: `RUN_STATE` (added by Task 1) gains `SUMMARY_VERDICT` per workflow, sourced from its summary step's DONE row.
-  - **UPDATE:** `.bkit/instructions.md`: clause `workflow-max-exceeded` and the Local Instructions entries of the edited lines; report, then `pnpm instructions:sync`.
+  - **UPDATE:** `.bkit/instructions.md`: clause `workflow-max-exceeded` drops the flag sentence, with a `retired` block; the Failure Path wording the five workflows share, edited once; the Local Instructions entries of the edited lines; report, then `pnpm instructions:sync`.
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: re-rendered after its diff is reviewed.
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-debug.none.txt`: the same.
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-design.none.txt`: the same.
@@ -939,7 +932,7 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the Failure Path call and the summary step's finish.
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the changed help.
   - **DEPENDS ON:** 2, 5, 11
-  - **DONE WHEN:** no Failure Path passes a remembered step, sub-step or PR, no summary step passes a held verdict, every `counters route` line whose exit 1 leads to the Failure Path carries `--file` and `--exceeded=failure-path`, `pnpm build` has run, `cli-doc.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the three tests below pass.
+  - **DONE WHEN:** no Failure Path passes `--max-exceeded` or a remembered step, sub-step or PR, the five Failure Paths still carry the same text, no summary step passes a held verdict, every `counters route` line whose exit 1 leads to the Failure Path carries `--file` and `--exceeded=failure-path`, `pnpm build` has run, `cli-doc.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the three tests below pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish reads the verdict and failures from an engine-written artifact header when no --verdict is given` fails on the step row recording no verdict
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `no Failure Path passes --max-exceeded or a remembered step number` fails on `--step-number=` still passed in the design and plan Failure Paths, or a Failure-Path-bound `counters route` line with no `--exceeded=failure-path`
@@ -1140,14 +1133,14 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 - [ ] **TASK 22:** Design stores its held values and its Grill answers through the engine
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file bkit-design.md`.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: `REVIEW_SPIKE`, and `SUMMARY_VERDICT` at `:534`, `:551` and `:584`, read from `status route`; `LOCK_TOKEN` read from `lockToken`; the Grill reads its turn from `pause.turn`, appends each turn's answers to `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` before the next turn, and a resumed Grill reads earlier answers back from that file; the after-close owner answers (`:652`) are committed with `ledgers commit --path --mode=commit`.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: `REVIEW_SPIKE`, and `SUMMARY_VERDICT` at `:534`, `:551` and `:584`, read from `status route`; `LOCK_TOKEN` read from `lockToken`; Step 11's `steps finish` records the number of parsed plans with `--field=plans={count}`, and Step 12 reads it back as `PLANS` from a `status route` it runs before `workflows close`, so `NEXT` is plan for 0 or 1 and none for 2 or more; the Grill reads its turn from `pause.turn`, appends each turn's answers to `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` before the next turn, and a resumed Grill reads earlier answers back from that file; the after-close owner answers (`:652`) are committed with `ledgers commit --path --mode=commit`.
   - **UPDATE:** `.bkit/instructions.md`: Local Instructions entries of the edited lines; report, then `pnpm instructions:sync`.
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-design.none.txt`: re-rendered after its diff is reviewed.
   - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: `workflows` ceiling lowered to the printed total when it drops (Q4 answer B).
   - **UPDATE:** `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts`: the design table.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the design row of run-state keys.
   - **DEPENDS ON:** 3, 12, 17, 18
-  - **DONE WHEN:** no design step holds a value across steps or turns, `pnpm build` runs before `pnpm test:integration`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the seven tests below pass.
+  - **DONE WHEN:** no design step holds a value across steps or turns, `pnpm build` runs before `pnpm test:integration`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the eight tests below pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design sets run-state keys only through status meta` fails on "hold `REVIEW_SPIKE`" prose
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design routes on run-state keys only in steps that print them` fails on `LOCK_TOKEN` used with no `status route`
@@ -1155,16 +1148,17 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design Grill appends each turn's answers to design-grill-{RUN}.md before the next turn` fails on the answers written only at the end of the Grill
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design resumed Grill reads earlier answers back from design-grill-{RUN}.md` fails on a resumed Grill with no read of earlier answers
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design commits after-close answers with ledgers commit` fails on a hand `git commit` after close
-    - `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` `design resumes after each step that sets run state and reaches the same next step` fails on `REVIEW_SPIKE` printing null after a resume
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design records PLANS at Step 11 and reads it back in Step 12` fails on Step 11 recording no `plans` field and Step 12 routing on a remembered `PLANS`
+    - `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` `design resumes after each step that sets run state and reaches the same next step` fails on `REVIEW_SPIKE`, or `PLANS` in Step 12, printing null after a resume
 
 <!-- bkit:task 22 end -->
 
 <!-- bkit:task 23 start -->
 
-- [ ] **TASK 23:** Shared headers: resume in a numbered step and the gh fallback routed on printed values
+- [ ] **TASK 23:** Shared headers: the gh fallback routed on printed values
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file` for each of the five workflow files below.
   - **UPDATE:** `.bkit/instructions.md`: clause `workflow-gh-fallback` (`:2932`) replaces "Max 1 transition per run" and the by-eye `runtimeGithubCli` read with "use the MCP tools when `status route` prints `runtimeGithubCli: false` or `transportFallback: true`; `prs transport-row` records the first switch once per run", with a `retired` block; Local Instructions entries of the edited lines; report, then `pnpm instructions:sync`.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Step 2 runs `status resume` as a numbered sub-step.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: the header's `gh` fallback line follows the clause.
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same.
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the same.
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the same.
@@ -1178,12 +1172,11 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
   - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: `workflows` ceiling lowered to the printed total when it drops (Q4 answer B).
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-invariants.test.ts`: the `Max 1 transition per run` assertion (line 271) follows the new clause.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/runtime-prose-audit.test.ts`: the identical fallback line (`:132-145`) follows the new clause.
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: resume step and the once-per-run transport record.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the once-per-run transport record.
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the changed label.
   - **DEPENDS ON:** 2, 4, 18, 19, 20, 21, 22
-  - **DONE WHEN:** every workflow's resume step runs `status resume`, no header counts switches or reads `runtimeGithubCli` by eye, `pnpm build` has run, `cli-doc.test.ts`, `ship-invariants.test.ts`, `runtime-prose-audit.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the three tests below pass.
+  - **DONE WHEN:** no header counts switches or reads `runtimeGithubCli` by eye, `pnpm build` has run, `cli-doc.test.ts`, `ship-invariants.test.ts`, `runtime-prose-audit.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the two tests below pass.
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow runs status resume in a numbered step` fails on `status resume` appearing in no numbered step
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow header routes the gh fallback on transportFallback instead of counting switches` fails on "Max 1 transition per run"
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow header reads runtimeGithubCli from status route` fails on the header reading `runtimeGithubCli` from a status row by eye
 
@@ -1250,7 +1243,7 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 - [ ] **Step 1:** In a scratch consumer (`pnpm build`, then `node dist/cli.js`), start a ship run, run `status meta --state=LIMIT_NEXT=9`, and confirm `status resume` in a new shell prints `state.LIMIT_NEXT: 9`.
 - [ ] **Step 2:** Record two `transport-row --kind=fallback` rows in one run and confirm the second exits 0 with no second row written, and `status route` prints `transportFallback: true`.
-- [ ] **Step 3:** Run `counters route` past a limit with `--file` and `--exceeded=failure-path`, then `workflows fail` with no `--max-exceeded`, and confirm the handover is written.
+- [ ] **Step 3:** Run `counters route` past a limit with `--file` and `--exceeded=failure-path`, then `workflows fail` with no `--max-exceeded`, and confirm the failure names `max-attempts` as its cause.
 - [ ] **Step 4:** Read `docs/plans/202612/logs/910-bookkeeping-engine-keeps/deleted-gate-boxes.md` and confirm each deleted box had no command reading it.
 
 <!-- bkit:end -->

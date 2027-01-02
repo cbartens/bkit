@@ -787,7 +787,10 @@ describe("question option format: the debug questions in the shared shape", () =
     const [beforeStop, afterStop] = route.split(/answer is `Stop`/);
     expect(afterStop, "the route has no Stop answer").toBeDefined();
     expect(beforeStop).not.toMatch(/release the workflow lock|locks release/);
-    expect(afterStop).toMatch(/locks release/);
+    expect(afterStop).toMatch(/\*\*Loop Question\*\* steps 5-6|locks release/);
+    expect(numberedStep(section(workflow("bkit-debug"), /Loop Question/), 6)).toMatch(
+      /locks release/,
+    );
   });
 
   it("bkit-debug: the foreign-path stop shows the Action needed line", () => {
@@ -813,21 +816,22 @@ describe("question option format: the debug questions in the shared shape", () =
 });
 
 describe("question option format: the ship questions in the shared shape", () => {
-  const assumed = () => section(workflow("bkit-ship"), /Confirm Assumed Items/);
+  const assumed = () => section(workflow("bkit-ship"), /Assumed Items/);
   const merge = () => section(workflow("bkit-ship"), /Merge Question/);
 
-  it("bkit-ship: the assumed-item question gives each option its effect", () => {
+  it("ship reports and defers assumed items without confirm reject or reply instructions", () => {
     const text = assumed();
-    expect(text).toMatch(/A\) Confirm — \S/);
-    expect(text).toMatch(/B\) Reject — \S/);
-  });
-
-  it("bkit-ship: only the owner can accept an assumed item", () => {
-    expect(assumed()).toMatch(/^\s+- \*\*Owner only:\*\* /m);
-  });
-
-  it("bkit-ship: the owner confirms assumed items in their own section", () => {
-    expect(workflow("bkit-ship").split("\n")).toContain("## 🤖 Confirm Assumed Items");
+    expect(text, "bkit-ship.md has no assumed-items section").not.toBe("");
+    expect(text).toContain("decisions pending");
+    expect(text).toMatch(/decisions pending [^\n]*--defer/);
+    expect(text).toMatch(/non-zero[\s\S]*Failure Path/);
+    expect(text).not.toMatch(/A\) Confirm/);
+    expect(text).not.toMatch(/B\) Reject/);
+    expect(text).not.toMatch(/Reply with a letter/);
+    expect(text).not.toMatch(/\*\*Owner only:\*\*/);
+    expect(text).not.toMatch(/owner-pause|owner-answer|end turn|wait for answers/);
+    expect(text).not.toMatch(/decisions apply --by=owner|--confirm|--reject/);
+    expect(text).not.toMatch(/Confirm it\?|Ask the owner/);
   });
 
   it("bkit-ship: the merge question gives each option its effect", () => {
@@ -1011,10 +1015,6 @@ describe("question option format: tool-first presentation, fallback and overflow
       { label: "bkit-plan Step 8 one-by-one", text: section(workflow("bkit-plan"), /Step 8/) },
       { label: "bkit-ship Step 1 ambiguous issue", text: section(workflow("bkit-ship"), /Step 1/) },
       {
-        label: "bkit-ship Confirm Assumed Items",
-        text: numberedStep(section(workflow("bkit-ship"), /Confirm Assumed Items/), 2),
-      },
-      {
         label: "bkit-ship Merge Question",
         text: numberedStep(section(workflow("bkit-ship"), /Merge Question/), 2),
       },
@@ -1066,10 +1066,6 @@ describe("question option format: tool-first presentation, fallback and overflow
         numberedStep(section(workflow("bkit-build"), /Decision Pause/), 4),
       ],
       ["bkit-design Step 3 Grill", section(workflow("bkit-design"), /Step 3 — Grill/)],
-      [
-        "bkit-ship Confirm Assumed Items",
-        numberedStep(section(workflow("bkit-ship"), /Confirm Assumed Items/), 2),
-      ],
     ] as const) {
       expect(text, `${label}: drops round splitting`).toMatch(ROUND_SPLIT);
       expect(text, `${label}: drops oversized intact plain-text rule`).toMatch(OVERSIZED_INTACT);
@@ -1224,8 +1220,9 @@ describe("question option format: recommendations name their deciding step", () 
   const recommendationLines = (text: string): string[] =>
     text.split("\n").filter((l) => /Recommended: (?!none\b)[A-Z]\)/.test(l));
 
-  /** `— step 3: why`, `— step {n}: why` or `— step 6 (goal: …): why` after the option. */
-  const STEP_FORM = /Recommended: [A-Z]\)[^\n]*? — step (?:[1-6]|\{n\})(?: \(goal: [^)]+\))?:/;
+  /** `— step 3: why`, `— step {n}: why` or `— step {n} (goal: …): why` after the option; engine code fills the number in. */
+  const STEP_FORM =
+    /Recommended: [A-Z]\)[^\n]*? — step (?:\d|\{n\}|\$\{DECISION_STEP\.\w+\})(?: \(goal: [^)]+\))?:/;
 
   it("build pause Recommended lines name a step", () => {
     const build = src(`${WORKFLOWS}/bkit-build.md`);
@@ -1233,7 +1230,7 @@ describe("question option format: recommendations name their deciding step", () 
     expect(lines.length, "the build pause writes recommendations").toBeGreaterThan(0);
     for (const line of lines) expect(line, line).toMatch(STEP_FORM);
     expect(build).toContain("Recommended: A) {name} — step {n}: {reason}");
-    expect(build, "a step-6 pick names its goal").toMatch(/step 6 \(goal: \{goal\}\)/);
+    expect(build, "a pick a goal decided names it").toMatch(/step \{n\} \(goal: \{goal\}\)/);
     // The unresolved form stays, and says an item that no step decides is written as `none`.
     expect(build).toMatch(/`Recommended: none — \{why\}`[^\n]*\bno step\b/);
   });
@@ -1252,7 +1249,7 @@ describe("question option format: recommendations name their deciding step", () 
     }
     const design = src(`${WORKFLOWS}/bkit-design.md`);
     expect(design, "design's grill recommendation can name a goal").toMatch(
-      /step 6 \(goal: \{goal\}\)/,
+      /step \{n\} \(goal: \{goal\}\)/,
     );
     expect(design, "design no longer asks for a free-text why").not.toMatch(
       /Recommended: A\) \{answer\} — \{why\}/,
@@ -1282,17 +1279,43 @@ describe("question option format: recommendations name their deciding step", () 
     }
     // One review step serves both rounds (REVIEW_PLAN), so the one Read line reaches both.
     expect(readLineAfter(plan, "Invoke `@bkit-plan-review-1`")).toContain(RELATED);
-    // The file is saved from the decisions ledger and holds every row, never a truncated page.
-    for (const [name, text] of [
-      ["design", design],
-      ["plan", plan],
-    ] as const) {
-      expect(text, `${name} saves the file`).toMatch(
-        /ledgers query --ledger=decisions[^\n]*> "docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md"/,
+    // Design saves the file from the decisions ledger and holds every row, never a truncated page.
+    expect(design, "design saves the file").toMatch(
+      /ledgers query --ledger=decisions[^\n]*> "docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md"/,
+    );
+    expect(design, "design follows pagination").toMatch(/nextCursor[^\n]*null/);
+    expect(design, "design handles unreadable evidence").toMatch(
+      /(?:unreadable|incomplete)[^\n]*related-decisions\.md|related-decisions\.md[^\n]*(?:unreadable|incomplete)/,
+    );
+    // Plan writes the file in Step 4 from a search for the active decisions that match the plan.
+    const fetchStep = section(plan, /Step 4 —/);
+    const reviewStep = section(plan, /Step 5 —/);
+    const decisionSearch = fetchStep
+      .split("\n")
+      .filter((l) => l.includes("context ledger-scan"))
+      .filter((l) => l.includes("--source=docs/decisions.jsonl"))
+      .join("\n");
+    expect(decisionSearch, "plan searches the decisions ledger").toContain("--status=ACTIVE");
+    expect(decisionSearch, "plan writes the file").toContain(
+      `--artifact=docs/plans/{YYYYMM}/logs/{FID}/${RELATED}`,
+    );
+    expect(fetchStep, "Step 4 requires the file").toMatch(
+      /steps finish[^\n]*--required-derived-artifact=docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md/,
+    );
+    expect(reviewStep, "Step 5 is found").not.toBe("");
+    expect(reviewStep, "Step 5 saves no ledger").not.toContain("ledgers query");
+    for (const file of [RELATED, "related-knowledge.md"]) {
+      const name = file.replace(".", "\\.");
+      expect(reviewStep, `Step 5 names an unreadable ${file}`).toMatch(
+        new RegExp(
+          `(?:unreadable|incomplete)[^\\n]*${name}|${name}[^\\n]*(?:unreadable|incomplete)`,
+        ),
       );
-      expect(text, `${name} follows pagination`).toMatch(/nextCursor[^\n]*null/);
-      expect(text, `${name} handles unreadable evidence`).toMatch(
-        /(?:unreadable|incomplete)[^\n]*related-decisions\.md|related-decisions\.md[^\n]*(?:unreadable|incomplete)/,
+    }
+    // A reviewer never reads a whole ledger, and may search one for a row the files miss.
+    for (const prompt of ["bkit-plan-review-1", "bkit-plan-review-2"]) {
+      expect(src(`${PROMPTS}/${prompt}.md`), `${prompt} allows a search`).toMatch(
+        /never a whole ledger;[^\n]*search it for a key or word/,
       );
     }
     // A settled owner answer that new evidence contradicts is asked again.

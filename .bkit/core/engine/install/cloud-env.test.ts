@@ -1,7 +1,8 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   UNAVAILABLE_RELPATH,
   parseEnvrc,
@@ -9,8 +10,11 @@ import {
   resolveConsumerPnpm,
   renderCorepackLine,
   resolveCloudEnvVars,
+  renderCloudAgentRoute,
   renderCloudEnvBlock,
   renderCloudEnvNotes,
+  renderCloudKeysFile,
+  renderCloudFinalCheck,
   extractContextFetchProvisionRecipes,
   renderCloudContextFetchProvision,
   renderCloudCacheBust,
@@ -20,26 +24,27 @@ import {
   writeCursorCliPermissionsArtifact,
   extractMcpServers,
   resolveClaudeDerivedAllows,
-  renderCloudNetworkAllowlist,
   resolveNetworkAllowlist,
   cloudRepoPath,
   renderCloudWorkspaceTrust,
   cloudAutoModeEnvironment,
   renderCloudUserSettings,
   BKIT_SHIPPED_NETWORK_DOMAINS,
-  BKIT_SHIPPED_NETWORK_HOSTS,
   deriveEgressEntries,
   proposeEgressBase,
   isIpLiteral,
   writeClaudeCloudDoc,
   extractCloudToolchainScript,
   renderCursorContextFetchProvision,
-  renderCursorNetworkAllowlist,
   writeCursorCloudDoc,
-  renderCodexNetworkAllowlist,
   writeCodexCloudDoc,
+  writeAntigravityCloudDoc,
+  ANTIGRAVITY_CLOUD_RELPATH,
+  CLAUDE_CLOUD_RELPATH,
+  CODEX_CLOUD_RELPATH,
+  CURSOR_CLOUD_RELPATH,
+  cloudKeysRelpath,
   SESSION_HIJACK_KEYS,
-  egressFingerprint,
 } from "./cloud-env";
 import {
   OPENCODE_PROVIDER_DEFAULTS,
@@ -48,7 +53,9 @@ import {
   MULTI_TENANT_APEXES,
   type OpencodeProvider,
 } from "../shared/egress";
+import { compareSemver } from "../shared/bkit-latest";
 import { isOpencodeProvider } from "../render/models";
+import { readTemplate } from "../render/parts";
 import { parsePins } from "../commands/ci/pins";
 import { ISSUE_TRACKERS } from "./manifest";
 import { buildCursorShellDeny } from "./shell-permissions";
@@ -70,6 +77,24 @@ function write(rel: string, content: string): void {
   fs.writeFileSync(abs, content, "utf-8");
 }
 
+/** The lines under `# {heading}` in a keys file, or null when the heading is absent. */
+function envSection(keys: string, heading: "Needed" | "Optional"): string[] | null {
+  const section = `\n${keys}`.split(`\n# ${heading}\n`)[1]?.split("\n# Optional\n")[0];
+  return section === undefined ? null : section.trimEnd().split("\n");
+}
+
+/** The `#!/bin/bash` script that a rendered doc asks the reader to paste. */
+function setupScript(doc: string): string {
+  return String(/```bash\n(#!\/bin\/bash\n[\s\S]*?)```/.exec(doc)?.[1]);
+}
+
+/** The steps `text` holds, ordered by first occurrence; equals `steps` when all are there in order. */
+function stepsAsMet(text: string, steps: string[]): string[] {
+  return steps
+    .filter((step) => text.includes(step))
+    .sort((x, y) => text.indexOf(x) - text.indexOf(y));
+}
+
 describe("parseEnvrc", () => {
   it("extracts dotenv targets in order, unsets (single + multi), and exports", () => {
     const { dotenvFiles, unsets, exports } = parseEnvrc(
@@ -87,6 +112,25 @@ describe("parseEnvrc", () => {
     expect(dotenvFiles).toEqual([".bkit/.env", "apps/web/.env.local", ".env.plain"]);
     expect(unsets).toEqual(["UPSTASH_REDIS_REST_URL", "FOO", "BAR"]);
     expect(exports).toEqual([["DIRECT", "hello world"]]);
+  });
+
+  it("reads an export over several lines, drops a trailing comment and gives null for an open quote", () => {
+    const { exports, unsets } = parseEnvrc(
+      [
+        'export PEM="a',
+        "unset INSIDE",
+        'b"',
+        "export N=1 # one",
+        'export OPEN="x',
+        "unset FOO",
+      ].join("\n"),
+    );
+    expect(exports).toEqual([
+      ["PEM", "a\nunset INSIDE\nb"],
+      ["N", "1"],
+      ["OPEN", null],
+    ]);
+    expect(unsets).toEqual(["FOO"]);
   });
 });
 
@@ -110,6 +154,42 @@ describe("parseDotenv", () => {
       ["SINGLE", "single"],
       ["EXPORTED", "exp"],
       ["URL", "postgres://u:p@host/db?a=b"],
+    ]);
+  });
+
+  it.each([
+    [
+      "a quoted value over several lines",
+      'PEM="-----BEGIN\nabc==\n-----END"\nB=2',
+      "-----BEGIN\nabc==\n-----END",
+    ],
+    ["single quotes over several lines", "PEM='{\n  \"a\": 1\n}' # json\nB=2", '{\n  "a": 1\n}'],
+    ["Windows line endings", 'PEM="x\r\ny"\r\nB=2\r\n', "x\ny"],
+    [
+      "an escaped quote at the end of an inner line",
+      'PEM="say \\"hi\\"\nmore"\nB=2',
+      'say \\"hi\\"\nmore',
+    ],
+    ["a value that ends with a backslash", 'PEM="C:\\dir\\"\nB=2', "C:\\dir\\"],
+    ["quotes inside the quotes", 'PEM="{"a":"b"}"\nB=2', '{"a":"b"}'],
+    ["a comment after an unquoted value", "PEM=value # comment\nB=2", "value"],
+    ["a comment in place of a value", "PEM= # fill in\nB=2", ""],
+    ["a # with no space before it", "PEM=https://x/#frag\nB=2", "https://x/#frag"],
+    ["a # inside quotes, then a comment", 'PEM="a # b" # say "hi"\nB=2', "a # b"],
+  ])("reads %s", (_name, content, value) => {
+    expect(parseDotenv(content)).toEqual([
+      ["PEM", value],
+      ["B", "2"],
+    ]);
+  });
+
+  it("gives null for a quote that never closes, and reads the keys after it", () => {
+    // `abc==` looks like a key, but it is the end of the unread value.
+    expect(parseDotenv('PEM="-----BEGIN\nabc==\nB="x"\nC=\'it\nD=4')).toEqual([
+      ["PEM", null],
+      ["B", "x"],
+      ["C", null],
+      ["D", "4"],
     ]);
   });
 });
@@ -176,12 +256,12 @@ describe("resolveCloudEnvVars", () => {
     ]);
   });
 
-  it.each(SESSION_HIJACK_KEYS)("never lets %s into the paste block", (key) => {
+  it.each(SESSION_HIJACK_KEYS)("never lets %s into the keys file", (key) => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", ["BKIT_GH_TOKEN=real", `${key}=sk-must-not-leak`].join("\n"));
 
     const res = resolveCloudEnvVars(tmpDir);
-    const block = renderCloudEnvBlock(res);
+    const block = renderCloudKeysFile("codex", res);
 
     expect(res.hijackDropped).toContain(key);
     expect(res.included.map(([k]) => k)).not.toContain(key);
@@ -190,7 +270,7 @@ describe("resolveCloudEnvVars", () => {
     expect(block).toContain("BKIT_GH_TOKEN=real");
   });
 
-  it("never lets BKIT_OPENAI_API_KEY into the paste block", () => {
+  it("never lets BKIT_OPENAI_API_KEY into the keys file", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(
       ".bkit/.env",
@@ -198,7 +278,7 @@ describe("resolveCloudEnvVars", () => {
     );
 
     const res = resolveCloudEnvVars(tmpDir);
-    const block = renderCloudEnvBlock(res);
+    const block = renderCloudKeysFile("codex", res);
 
     expect(res.included.map(([k]) => k)).not.toContain("BKIT_OPENAI_API_KEY");
     expect(block).not.toContain("BKIT_OPENAI_API_KEY");
@@ -215,21 +295,161 @@ describe("resolveCloudEnvVars", () => {
   });
 });
 
-describe("renderCloudEnvBlock", () => {
-  it("emits only the resolved lines when every baseline token resolved", () => {
+describe("renderCloudKeysFile / renderCloudEnvBlock", () => {
+  const tracker = (name: string) =>
+    write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: name } } }));
+
+  it("splits needed from optional keys, and the guide names them without a value", () => {
+    tracker("linear");
     write(".envrc", "dotenv_if_exists .bkit/.env");
-    write(".bkit/.env", ["BKIT_GH_TOKEN=real", "APP_URL=https://x"].join("\n"));
-    const block = renderCloudEnvBlock(resolveCloudEnvVars(tmpDir));
-    expect(block.split("\n")).toEqual(["BKIT_GH_TOKEN=real", "APP_URL=https://x"]);
+    write(
+      ".bkit/.env",
+      [
+        "APP_URL=https://x",
+        "BKIT_JIRA_API_KEY=jira-value",
+        "BKIT_LINEAR_API_KEY=lin",
+        "BKIT_OTHER=o",
+        "BKIT_GH_TOKEN=real",
+      ].join("\n"),
+    );
+    const res = resolveCloudEnvVars(tmpDir);
+    const keys = renderCloudKeysFile("codex", res);
+    expect(envSection(keys, "Needed")).toEqual([
+      "BKIT_GH_TOKEN=real",
+      "BKIT_LINEAR_API_KEY=lin",
+      "APP_URL=https://x",
+    ]);
+    expect(envSection(keys, "Optional")).toEqual(["BKIT_JIRA_API_KEY=jira-value", "BKIT_OTHER=o"]);
+
+    const guide = renderCloudEnvBlock("codex", res);
+    const bullet = (heading: string) => guide.split("\n").find((l) => l.includes(`# ${heading}`));
+    expect(bullet("Needed")).toMatch(/`BKIT_GH_TOKEN`, `BKIT_LINEAR_API_KEY`, `APP_URL`/);
+    expect(bullet("Optional")).toMatch(/`BKIT_JIRA_API_KEY`, `BKIT_OTHER`/);
+    expect(guide).not.toMatch(/^[A-Z_]+=/m);
+    expect(guide).not.toContain("https://x");
+    expect(guide).not.toContain("jira-value");
   });
 
-  it("emits a placeholder line for an absent baseline token", () => {
+  it("emits a placeholder line for an absent baseline token, and no empty optional section", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", "APP_URL=https://x");
-    const lines = renderCloudEnvBlock(resolveCloudEnvVars(tmpDir)).split("\n");
-    expect(lines[0]).toBe("APP_URL=https://x");
-    expect(lines[1]).toMatch(/^BKIT_GH_TOKEN=<PAT/);
+    const res = resolveCloudEnvVars(tmpDir);
+    const keys = renderCloudKeysFile("codex", res);
+    const lines = envSection(keys, "Needed")!;
+    expect(lines[0]).toMatch(/^BKIT_GH_TOKEN=<PAT/);
+    expect(lines[1]).toBe("APP_URL=https://x");
     expect(lines).toHaveLength(2);
+    expect(envSection(keys, "Optional")).toBeNull();
+    const guide = renderCloudEnvBlock("codex", res);
+    expect(guide).not.toContain("<PAT");
+    expect(guide).not.toContain("# Optional");
+  });
+
+  it.each([
+    ["claude", /Anyone who uses this environment can read the keys/],
+    ["cursor", /only the person who runs the Cloud Agent can see a secret/],
+    ["codex", /anyone who can start a task in this environment/],
+    ["antigravity", /Code and commands that run in the environment can read/],
+  ] as const)("%s: says the first check needs no keys and who can read them", (host, readers) => {
+    const block = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir));
+    const prose = block.replaceAll("\n", " ");
+    expect(prose).toMatch(/first check[^.]*needs no keys/i);
+    expect(prose).toMatch(readers);
+  });
+
+  it.each(["claude", "cursor", "codex", "antigravity"] as const)(
+    "%s: the guide names the keys file and leaves its comment lines out of the paste",
+    (host) => {
+      const prose = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir)).replaceAll("\n", " ");
+      expect(prose).toContain(`\`${cloudKeysRelpath(host)}\``);
+      expect(prose).toMatch(/your own editor/);
+      expect(prose).toMatch(/Leave out the comment lines/);
+    },
+  );
+});
+
+describe("cloud env values that need care", () => {
+  const PEM = "-----BEGIN KEY-----\nabc==\n-----END KEY-----";
+  const HOSTS = ["claude", "cursor", "codex", "antigravity"] as const;
+
+  function rendered(host: (typeof HOSTS)[number], env: string): { block: string; notes: string } {
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", `BKIT_GH_TOKEN=real\n${env}`);
+    const res = resolveCloudEnvVars(tmpDir);
+    const notes = renderCloudEnvBlock(host, res) + renderCloudEnvNotes(host, res);
+    return { block: renderCloudKeysFile(host, res), notes };
+  }
+
+  it("claude: carries a value over several lines in quotes", () => {
+    const { block, notes } = rendered("claude", `APP_PEM='${PEM}'\nAFTER=1`);
+    expect(block).toContain(`\nAPP_PEM="${PEM}"\nAFTER=1\n`);
+    expect(notes).toContain("holds 3 keys");
+    expect(notes).toMatch(/^- [^\n]*`# Needed`[^\n]*`APP_PEM`/m);
+    expect(notes).not.toMatch(/Left out[^\n]*`APP_PEM`/);
+    expect(notes).not.toContain("BEGIN KEY");
+  });
+
+  it.each(["cursor", "codex", "antigravity"] as const)(
+    "%s: leaves a value over several lines out and names the key",
+    (host) => {
+      const { block, notes } = rendered(host, `APP_PEM="${PEM}"\nAFTER=1`);
+      expect(block).not.toContain("APP_PEM");
+      expect(block).not.toContain("BEGIN KEY");
+      expect(block).toContain("\nAFTER=1\n");
+      expect(notes).toContain("holds 2 keys");
+      expect(notes).toMatch(/^- \*\*Left out[^\n]*`APP_PEM`/m);
+      expect(notes).not.toContain("BEGIN KEY");
+    },
+  );
+
+  it.each(HOSTS)("%s: leaves an unclosed quote out and names the key, never its value", (host) => {
+    const { block, notes } = rendered(host, 'APP_PEM="-----BEGIN\nc2VjcmV0==\nAFTER=1');
+    expect(block).not.toContain("APP_PEM");
+    expect(block).toContain("\nAFTER=1\n");
+    expect(notes).toContain("holds 2 keys");
+    expect(notes).toMatch(/^- \*\*Left out[^\n]*quote[^\n]*`APP_PEM`/m);
+    expect(block + notes).not.toContain("c2VjcmV0");
+    expect(block + notes).not.toContain("-----BEGIN");
+  });
+
+  it.each(HOSTS)("%s: quotes a value that a reader would cut or strip, and no other", (host) => {
+    const { block } = rendered(
+      host,
+      [
+        'HASH="a # b"',
+        "FRAGMENT=https://x/#top",
+        "PADDED=' x '",
+        `INNER='"x"'`,
+        `BOTH='say "hi" #1'`,
+        'JSON=\'{"a":"b c"}\'',
+        "PLAIN=x y",
+      ].join("\n"),
+    );
+    expect(envSection(block, "Needed")!.filter((l) => !l.startsWith("BKIT_"))).toEqual([
+      'HASH="a # b"',
+      'FRAGMENT="https://x/#top"',
+      'PADDED=" x "',
+      `INNER='"x"'`,
+      `BOTH='say "hi" #1'`,
+      'JSON={"a":"b c"}',
+      "PLAIN=x y",
+    ]);
+  });
+
+  it("leaves out a value that no quotes can carry, and names the key", () => {
+    const { block, notes } = rendered("claude", `ODD="it's \"x\" # y"`);
+    expect(block).not.toContain("ODD");
+    expect(notes).toMatch(/^- \*\*Left out[^\n]*`ODD`/m);
+  });
+
+  it("uses a later source over an unclosed quote, and an unclosed quote over an earlier source", () => {
+    write(".envrc", "dotenv .env.a\ndotenv .env.b\nunset GONE");
+    write(".env.a", 'A="open\nB=old\nGONE="open');
+    write(".env.b", 'A=new\nB="open');
+    const res = resolveCloudEnvVars(tmpDir);
+    expect(res.included).toEqual([["A", "new"]]);
+    expect(res.unclosedSkipped).toEqual(["B"]);
+    expect(res.unset).toEqual(["GONE"]);
   });
 });
 
@@ -240,17 +460,29 @@ describe("renderCloudEnvNotes", () => {
       ".bkit/.env",
       ["BKIT_GH_TOKEN=x", "BKIT_ANTHROPIC_API_KEY=y", "SECRET_DROP=z", "EMPTY="].join("\n"),
     );
-    const notes = renderCloudEnvNotes(resolveCloudEnvVars(tmpDir));
-    expect(notes).toContain("resolved");
+    const notes = renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir));
+    expect(notes).toContain("holds 1 key from `.bkit/.env`");
     expect(notes).toContain("SECRET_DROP");
     expect(notes).toContain("BKIT_ANTHROPIC_API_KEY");
     expect(notes).toContain("EMPTY");
   });
 
+  it("names the configured tracker's key when no env file sets it", () => {
+    write("package.json", JSON.stringify({ name: "x", bkit: { tracker: { default: "jira" } } }));
+    const missing = /\*\*Needed but not found:\*\* `BKIT_JIRA_API_KEY`/;
+    expect(renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir))).toMatch(missing);
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=x");
+    expect(renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir))).toMatch(missing);
+    write(".bkit/.env", "BKIT_GH_TOKEN=x\nBKIT_JIRA_API_KEY=y");
+    expect(renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir))).not.toMatch(missing);
+  });
+
   it("emits a no-.envrc message when none exists", () => {
     write("package.json", JSON.stringify({ name: "x" }));
-    const notes = renderCloudEnvNotes(resolveCloudEnvVars(tmpDir));
+    const notes = renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir));
     expect(notes).toContain("No `.envrc` found");
+    expect(notes).not.toContain("above");
     expect(notes).toContain("Copy `.bkit/templates/.envrc` to the repo root");
     expect(notes).not.toContain("seeds one");
   });
@@ -273,7 +505,6 @@ describe("template generation sentinels", () => {
 
   it("template carries the generation sentinels the module substitutes", () => {
     expect(template).toContain("@@CLOUD_CACHE_BUST@@");
-    expect(template).toContain("@@CLOUD_NETWORK_ALLOWLIST@@");
     expect(template).toContain("@@CLOUD_ENV_VARS@@");
     expect(template).toContain("@@CLOUD_ENV_NOTES@@");
     expect(template).toContain("@@CLOUD_COREPACK@@");
@@ -284,7 +515,7 @@ describe("template generation sentinels", () => {
   });
 
   it("trust + user-settings sentinels sit AFTER the jq install (both regions need jq)", () => {
-    const jqIdx = template.indexOf("install -m 0755 jq-linux-amd64 /usr/local/bin/jq");
+    const jqIdx = template.indexOf('install -m 0755 jq-linux-amd64 "$TOOLS_PREFIX/bin/jq"');
     expect(jqIdx).toBeGreaterThan(-1);
     expect(template.indexOf("@@CLOUD_WORKSPACE_TRUST@@")).toBeGreaterThan(jqIdx);
     expect(template.indexOf("@@CLOUD_USER_SETTINGS@@")).toBeGreaterThan(jqIdx);
@@ -296,9 +527,9 @@ describe("template generation sentinels", () => {
 
   it("installs the pinned Node onto PATH before corepack runs", () => {
     const extractIdx = template.indexOf(
-      'tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C /usr/local --strip-components=1',
+      'tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C "$TOOLS_PREFIX" --strip-components=1',
     );
-    const pathIdx = template.indexOf('export PATH="/usr/local/bin:$PATH"');
+    const pathIdx = template.indexOf('export PATH="$TOOLS_PREFIX/bin:$PATH"');
     expect(extractIdx).toBeGreaterThan(-1);
     expect(template).toContain(
       'echo "${NODE_SHA256}  node-v${NODE_VERSION}-linux-x64.tar.xz" | sha256sum -c -',
@@ -307,14 +538,16 @@ describe("template generation sentinels", () => {
     expect(template.indexOf("@@CLOUD_COREPACK@@")).toBeGreaterThan(pathIdx);
   });
 
-  it("pins a Node major that satisfies package.json engines.node", () => {
+  it("pins a Node version that satisfies the full package.json engines.node floor", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf-8")) as {
       engines: { node: string };
     };
-    const minMajor = Number(/^>=(\d+)/.exec(pkg.engines.node)?.[1]);
+    // A floor that names only a major would admit the releases below the full version.
+    const floor = /^>=(\d+\.\d+\.\d+)$/.exec(pkg.engines.node)?.[1];
+    expect(floor, `engines.node ${pkg.engines.node} names a full version`).toBeDefined();
     const nodeVersion = pins(template).get("NODE_VERSION");
-    expect(minMajor).toBeGreaterThan(0);
-    expect(Number(nodeVersion?.split(".")[0])).toBeGreaterThanOrEqual(minMajor);
+    expect(nodeVersion).toBeDefined();
+    expect([0, 1]).toContain(compareSemver(nodeVersion!, floor!));
   });
 
   it("pairs every download *_VERSION with a *_SHA256", () => {
@@ -487,33 +720,9 @@ describe("writeClaudeCloudDoc — end-to-end render (real template)", () => {
     const out = fs.readFileSync(path.join(tmpDir, ".claude", "bkit-cloud.md"), "utf-8");
     expect(out).toMatch(/# cache-bust \d{4}-\d{2}-\d{2}-2\n/);
   });
-
-  it("renders the always-Custom block with shipped hosts when no allowed-domains are declared", () => {
-    writeClaudeCloudDoc(tmpDir, TOKENS);
-    const out = fs.readFileSync(path.join(tmpDir, ".claude", "bkit-cloud.md"), "utf-8");
-    // The tick instruction reaches the zero-declared path too. Without it a
-    // zero-declaration consumer drops to a bare Custom list and loses PyPI, crates.io,
-    // the Go proxy and the cloud SDK hosts the "also include defaults" tick preserves.
-    expect(out).toContain("Also include default list");
-    expect(out).toContain("githubcopilot.com");
-  });
-
-  it("renders the Custom allowlist when allowed-domains are declared", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsentry.io\n*.vercel.com\n<!-- allowed-domains:end -->\n",
-    );
-    writeClaudeCloudDoc(tmpDir, TOKENS);
-    const out = fs.readFileSync(path.join(tmpDir, ".claude", "bkit-cloud.md"), "utf-8");
-    expect(out).toContain("Set to **Custom**");
-    expect(out).toContain("Also include default list");
-    expect(out).toMatch(/sentry\.io\n\*\.sentry\.io/);
-    expect(out).toMatch(/vercel\.com\n\*\.vercel\.com/);
-  });
 });
 
-describe("extractAllowedDomains / expandAllowedDomains / renderCloudNetworkAllowlist", () => {
+describe("extractAllowedDomains / expandAllowedDomains / resolveNetworkAllowlist", () => {
   it("returns [] when context.md is absent or has no allowed-domains block", () => {
     expect(extractAllowedDomains(tmpDir)).toEqual([]);
     write(".agents/context.md", "<!-- bkit:end -->\nno domains here\n");
@@ -562,30 +771,6 @@ describe("extractAllowedDomains / expandAllowedDomains / renderCloudNetworkAllow
 
   it("networkAllowlistBases returns [] for an empty input", () => {
     expect(networkAllowlistBases([])).toEqual([]);
-  });
-
-  it("renders the always-Custom block (with pointer) when nothing is declared", () => {
-    const out = renderCloudNetworkAllowlist(tmpDir);
-    expect(out).toContain("Also include default list");
-    // the pointer prose renders alongside the always-Custom block
-    expect(out).toContain("No `allowed-domains` block is declared");
-    expect(out).toContain("```text");
-  });
-
-  it("renderCloudNetworkAllowlist names the .bkit/allowlist.json fingerprint and the BKIT_CLOUD_ALLOWLIST_FINGERPRINT step", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    const stamp = egressFingerprint(resolveNetworkAllowlist(tmpDir));
-    const out = renderCloudNetworkAllowlist(tmpDir);
-    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
-    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(out).toContain("operator");
-    expect(out).toContain("unverified");
-    expect(out).not.toContain("Derived set fingerprint");
-    // the stamp covers the consumer union: it differs from the derived-set stamp
-    expect(stamp).not.toBe(egressFingerprint());
   });
 
   it("resolveNetworkAllowlist stays stack-agnostic until consumer declares domains", () => {
@@ -638,9 +823,11 @@ describe("cloudAutoModeEnvironment / renderCloudUserSettings", () => {
     expect(cloudAutoModeEnvironment(tmpDir)[0]).toBe("$defaults");
   });
 
-  it("names the sandbox in a Host containment entry (default assumes an open-internet dev box)", () => {
+  it("names the sandbox and its open network in a Host containment entry", () => {
     const entries = cloudAutoModeEnvironment(tmpDir);
-    expect(entries.some((e) => e.startsWith("Host containment:"))).toBe(true);
+    const containment = entries.find((e) => e.startsWith("Host containment:"));
+    expect(containment).toContain("open internet access");
+    expect(entries.join("\n")).not.toMatch(/egress|restricted to/);
   });
 
   it("lists every allowlist host exactly once, from the same resolver the other consumers use", () => {
@@ -656,7 +843,7 @@ describe("cloudAutoModeEnvironment / renderCloudUserSettings", () => {
     for (const host of networkAllowlistBases(resolveNetworkAllowlist(tmpDir))) {
       expect(domains!.split(host).length - 1).toBe(1);
     }
-    // Apex-only: the `*.` wildcard forms are an egress-allowlist concern, not prose
+    // Apex-only: the `*.` wildcard forms are for the host match, not prose
     // the classifier reads.
     expect(domains).not.toContain("*.");
   });
@@ -683,15 +870,16 @@ describe("cloud setup scripts — the closing line names failed provision recipe
   const TOKENS: TokenMap = { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" };
 
   it.each([
-    [".claude", writeClaudeCloudDoc],
-    [".codex", writeCodexCloudDoc],
-  ] as const)("%s: closes with $BKIT_UNAVAILABLE, after the recipes run", (dir, render) => {
+    [CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc],
+    [CODEX_CLOUD_RELPATH, writeCodexCloudDoc],
+    [ANTIGRAVITY_CLOUD_RELPATH, writeAntigravityCloudDoc],
+  ] as const)("%s: closes with $BKIT_UNAVAILABLE, after the recipes run", (rel, render) => {
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- context-fetch:provision db -->\n```bash\ntrue\n```\n<!-- context-fetch:end -->\n",
     );
     render(tmpDir, TOKENS);
-    const doc = fs.readFileSync(path.join(tmpDir, dir, "bkit-cloud.md"), "utf-8");
+    const doc = fs.readFileSync(path.join(tmpDir, rel), "utf-8");
     const closing = doc.indexOf('echo "cloud setup done: ');
     expect(closing).toBeGreaterThan(doc.indexOf("bkit_provision 'db' bkit_provision_1"));
     expect(doc.slice(closing).split("\n")[0]).toContain(
@@ -700,48 +888,373 @@ describe("cloud setup scripts — the closing line names failed provision recipe
   });
 });
 
-describe("cloud docs — the env block never depends on the tracker", () => {
+describe("cloud docs — the parts every host shares", () => {
   const TOKENS: TokenMap = {
     DEFAULT_BRANCH: "main",
     PROJECT_NAME: "test-repo",
     REPO_SLUG: "acme/test-repo",
   };
   const docs = [
-    [".claude", (cwd: string) => writeClaudeCloudDoc(cwd, TOKENS)],
-    [".cursor", (cwd: string) => writeCursorCloudDoc(cwd, TOKENS)],
-    [".codex", (cwd: string) => writeCodexCloudDoc(cwd, TOKENS)],
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc],
+    ["codex", CODEX_CLOUD_RELPATH, writeCodexCloudDoc],
+    ["antigravity", ANTIGRAVITY_CLOUD_RELPATH, writeAntigravityCloudDoc],
   ] as const;
 
-  /** The first ```dotenv fence of a rendered doc — the paste block. */
-  function envBlock(dir: string): string {
-    const out = fs.readFileSync(path.join(tmpDir, dir, "bkit-cloud.md"), "utf-8");
-    return /```dotenv\n([\s\S]*?)\n```/.exec(out)?.[1] ?? "";
-  }
+  const rendered = (rel: string, render: (cwd: string, tokens: TokenMap) => boolean): string => {
+    expect(render(tmpDir, TOKENS)).toBe(true);
+    return fs.readFileSync(path.join(tmpDir, rel), "utf-8");
+  };
 
-  it.each(docs)("%s: every tracker renders the same block for the same .envrc", (dir, render) => {
-    write(".envrc", "dotenv_if_exists .bkit/.env");
-    write(".bkit/.env", "BKIT_GH_TOKEN=real\nBKIT_LINEAR_API_KEY=lin\nBKIT_JIRA_API_KEY=jira\n");
-    const blocks = ISSUE_TRACKERS.map((tracker) => {
-      write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: tracker } } }));
-      expect(render(tmpDir)).toBe(true);
-      return envBlock(dir);
-    });
-    expect(new Set(blocks).size).toBe(1);
-    expect(blocks[0]!.split("\n")).toEqual([
-      "BKIT_GH_TOKEN=real",
-      "BKIT_LINEAR_API_KEY=lin",
-      "BKIT_JIRA_API_KEY=jira",
-    ]);
+  const networkSection = (doc: string): string =>
+    doc.split(/^## \d+ · Network access$/m)[1]!.split("\n## ")[0]!;
+
+  /** The guide and the keys file that one render writes. */
+  const renderedPair = (
+    host: (typeof docs)[number][0],
+    rel: string,
+    render: (cwd: string, tokens: TokenMap) => boolean,
+  ): { guide: string; keys: string } => {
+    const guide = rendered(rel, render);
+    return { guide, keys: fs.readFileSync(path.join(tmpDir, cloudKeysRelpath(host)), "utf-8") };
+  };
+
+  it.each(docs)(
+    "%s: the values are in the keys file and never in the guide",
+    (host, rel, render) => {
+      write(".envrc", "dotenv_if_exists .bkit/.env");
+      write(".bkit/.env", "BKIT_GH_TOKEN=ghp_known_secret\nBKIT_OTHER=opt_secret\nAPP=app$&secret");
+      const { guide, keys } = renderedPair(host, rel, render);
+      expect(cloudKeysRelpath(host)).toBe(path.join(path.dirname(rel), ".env.bkit-cloud"));
+      expect(keys).toBe(
+        "# Needed\nBKIT_GH_TOKEN=ghp_known_secret\nAPP=app$&secret\n\n# Optional\nBKIT_OTHER=opt_secret\n",
+      );
+      expect(guide).not.toMatch(/known_secret|opt_secret|app\$&secret/);
+      expect(guide).not.toMatch(/CONTAINS REAL SECRETS|holds resolved secrets/);
+      expect(guide).toContain(`\`${cloudKeysRelpath(host)}\``);
+    },
+  );
+
+  it.each(docs)("%s: a guide without values also has no placeholder line", (host, rel, render) => {
+    const { guide, keys } = renderedPair(host, rel, render);
+    expect(keys).toMatch(/^# Needed\nBKIT_GH_TOKEN=<PAT/);
+    expect(guide).not.toMatch(/BKIT_GH_TOKEN=|<PAT/);
   });
 
-  it.each(docs)("%s: no tracker key gets a placeholder; only BKIT_GH_TOKEN does", (dir, render) => {
-    write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: "linear" } } }));
-    render(tmpDir);
-    expect(
-      envBlock(dir)
+  it.each(docs)("%s: the keys file is 0600, new or over a wider one", (host, rel, render) => {
+    const abs = path.join(tmpDir, cloudKeysRelpath(host));
+    const mode = () => fs.statSync(abs).mode & 0o777;
+    rendered(rel, render);
+    expect(mode()).toBe(0o600);
+    fs.writeFileSync(abs, "BKIT_GH_TOKEN=old\n");
+    fs.chmodSync(abs, 0o644);
+    // A handle on the readable file must never see the new keys.
+    const reader = fs.openSync(abs, "r");
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=new");
+    rendered(rel, render);
+    expect(mode()).toBe(0o600);
+    expect(fs.readFileSync(abs, "utf-8")).toBe("# Needed\nBKIT_GH_TOKEN=new\n");
+    expect(fs.readFileSync(reader, "utf-8")).not.toContain("new");
+    fs.closeSync(reader);
+  });
+
+  it("the keys file is not written in a folder that is its own Git folder and does not ignore it", () => {
+    const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+    const inTmp = { cwd: tmpDir, env };
+    expect(spawnSync("git", ["init", "-q"], inTmp).status).toBe(0);
+    const gitDir = path.join(tmpDir, ".git");
+    for (const entry of fs.readdirSync(gitDir)) {
+      fs.renameSync(path.join(gitDir, entry), path.join(tmpDir, entry));
+    }
+    fs.rmdirSync(gitDir);
+    const config = ["config", "-f", "config", "core.worktree", "."];
+    expect(spawnSync("git", config, inTmp).status).toBe(0);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=ghp_known_secret");
+
+    rendered(CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc);
+
+    expect(fs.existsSync(path.join(tmpDir, cloudKeysRelpath("claude")))).toBe(false);
+    expect(warn.mock.calls.flat().join("\n")).toContain(cloudKeysRelpath("claude"));
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("ghp_known_secret");
+    warn.mockRestore();
+  });
+
+  it.each(docs)("%s: no keys file where git would pick it up", (host, rel, render) => {
+    const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+    expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir, env }).status).toBe(0);
+    const abs = path.join(tmpDir, cloudKeysRelpath(host));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=ghp_known_secret");
+    rendered(rel, render);
+    expect(fs.existsSync(abs)).toBe(false);
+    expect(warn.mock.calls.flat().join("\n")).toContain(cloudKeysRelpath(host));
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("ghp_known_secret");
+    warn.mockRestore();
+    write(".gitignore", ".env.*\n");
+    rendered(rel, render);
+    expect(fs.existsSync(abs)).toBe(true);
+  });
+
+  it.each([
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc, "§ 4"],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc, "§ 4"],
+    ["codex", CODEX_CLOUD_RELPATH, writeCodexCloudDoc, "§ 5"],
+    ["antigravity", ANTIGRAVITY_CLOUD_RELPATH, writeAntigravityCloudDoc, "§ 4"],
+  ] as const)("%s: carries the agent route before § 1", (host, rel, render, keysSection) => {
+    const guide = rendered(rel, render);
+    const route = renderCloudAgentRoute(host);
+    expect(guide).toContain(route);
+    expect(guide.indexOf(route)).toBeLessThan(guide.indexOf("\n## 1 · "));
+    const message = /```text\n([\s\S]*?)\n```/.exec(route)![1]!;
+    expect(message).toContain(rel);
+    const keysLine = message.split("\n").find((l) => l.includes(cloudKeysRelpath(host)))!;
+    expect(keysLine).toContain("NEVER");
+    expect(keysLine).toContain(keysSection);
+    expect(message).toMatch(/NEVER read or take a screenshot of a page while it shows key values/);
+    // The section it points at is the one that holds the keys step.
+    const section = guide.split(`\n## ${keysSection.slice(2)} · `)[1]!.split("\n## ")[0]!;
+    expect(section).toContain(`\`${cloudKeysRelpath(host)}\``);
+  });
+
+  it("each host's agent route holds only the steps that host has", () => {
+    const route = (host: (typeof docs)[number][0]) => renderCloudAgentRoute(host);
+    expect(route("claude")).toContain("**Add environment**");
+    expect(route("cursor")).toMatch(/whole account/);
+    expect(route("codex")).toMatch(/\*\*Who can use\*\*/);
+    expect(route("antigravity")).toMatch(/permission preset/i);
+    expect(route("antigravity")).not.toContain("package.json");
+    for (const host of ["claude", "cursor", "codex"] as const) {
+      expect(route(host), host).toContain("`package.json`");
+      expect(route(host), host).not.toMatch(/permission preset/i);
+    }
+  });
+
+  it.each(docs)(
+    "%s: the proxy switch is a step of the Codex guide, never a key",
+    (host, rel, render) => {
+      const { guide, keys } = renderedPair(host, rel, render);
+      expect(keys).not.toContain("NODE_USE_ENV_PROXY");
+      const steps = guide.split("\n## ").filter((part) => /^ *NODE_USE_ENV_PROXY=1$/m.test(part));
+      const expected = {
+        claude: [],
+        cursor: [],
+        codex: ["5 · Environment variables"],
+        antigravity: [],
+      };
+      expect(steps.map((part) => part.split("\n")[0])).toEqual(expected[host]);
+    },
+  );
+
+  it.each(docs)("%s: splits needed from optional keys", (host, rel, render) => {
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
+    );
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(
+      ".bkit/.env",
+      "BKIT_GH_TOKEN=real\nBKIT_LINEAR_API_KEY=lin\nBKIT_JIRA_API_KEY=jira\nAPP_KEY=app\n",
+    );
+    const trackerKeys: Record<(typeof ISSUE_TRACKERS)[number], string[]> = {
+      github: [],
+      linear: ["BKIT_LINEAR_API_KEY=lin"],
+      jira: ["BKIT_JIRA_API_KEY=jira"],
+      none: [],
+    };
+    for (const tracker of ISSUE_TRACKERS) {
+      write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: tracker } } }));
+      const { keys } = renderedPair(host, rel, render);
+      const own = trackerKeys[tracker];
+      expect(envSection(keys, "Needed"), tracker).toEqual([
+        "BKIT_GH_TOKEN=real",
+        ...own,
+        "APP_KEY=app",
+      ]);
+      expect(envSection(keys, "Optional"), tracker).toEqual(
+        Object.values(trackerKeys)
+          .flat()
+          .filter((line) => !own.includes(line)),
+      );
+    }
+  });
+
+  it.each(docs)(
+    "%s: only BKIT_GH_TOKEN gets a placeholder, no tracker key",
+    (host, rel, render) => {
+      write(
+        "package.json",
+        JSON.stringify({ name: "c", bkit: { tracker: { default: "linear" } } }),
+      );
+      const needed = envSection(renderedPair(host, rel, render).keys, "Needed")!;
+      expect(needed.map((l) => l.split("=")[0])).toEqual(["BKIT_GH_TOKEN"]);
+    },
+  );
+
+  it.each([
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc, "Choose **Full**"],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc, "Choose **Allow all sites**"],
+    [
+      "codex",
+      CODEX_CLOUD_RELPATH,
+      writeCodexCloudDoc,
+      "turn **Allow unrestricted internet access** on",
+    ],
+  ] as const)("%s: opens the network and asks for no domain list", (_host, rel, render, step) => {
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
+    );
+    const network = networkSection(rendered(rel, render));
+    expect(network).toContain(step);
+    expect(network).not.toContain("```");
+    expect(network).not.toMatch(
+      /\*\*(Limited|Defaults \+ my allowlist|Additional allowed domains)\*\*/,
+    );
+  });
+
+  // Codex Cloud does not run the guard that reads the list.
+  it.each([
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc],
+  ] as const)("%s: names the list that the guard reads", (_host, rel, render) => {
+    expect(networkSection(rendered(rel, render))).toContain("`.bkit/allowlist.json`");
+  });
+
+  it.each(docs)("%s: carries no stamp of a pasted list", (_host, rel, render) => {
+    expect(rendered(rel, render)).not.toMatch(/fingerprint/i);
+  });
+
+  it.each(docs)("%s: carries the shared final check", (host, rel, render) => {
+    write("package.json", JSON.stringify({ name: "c", packageManager: "pnpm@10.34.3" }));
+    expect(rendered(rel, render)).toContain(renderCloudFinalCheck(host, tmpDir));
+  });
+
+  it.each(docs)(
+    "%s: is chmod 600, sentinel-free and names no tool version by hand",
+    (_host, rel, render) => {
+      const doc = rendered(rel, render);
+      expect(fs.statSync(path.join(tmpDir, rel)).mode & 0o777).toBe(0o600);
+      expect(doc).not.toMatch(/@@[A-Z_]+@@|\{\{[A-Z_]+\}\}/);
+      const template = fs.readFileSync(
+        path.join(import.meta.dirname, "../../../shared", rel),
+        "utf-8",
+      );
+      const prose = template.replace(/^# bkit-toolchain:start$[\s\S]*?^# bkit-toolchain:end$/m, "");
+      const versions = [...pins(extractCloudToolchainScript())]
+        .filter(([key]) => key.endsWith("_VERSION"))
+        .map(([, version]) => version);
+      expect(versions.length).toBeGreaterThanOrEqual(4);
+      for (const version of versions) expect(prose, version).not.toContain(version);
+    },
+  );
+
+  it.each(docs)(
+    "%s: gives the key that records this environment's ID, where the host has one",
+    (host, rel, render) => {
+      const recorded = rendered(rel, render).includes(`bkit.cloud.environments.${host}`);
+      expect(recorded).toBe(host !== "antigravity");
+    },
+  );
+});
+
+describe("renderCloudFinalCheck", () => {
+  it("expects the versions the pinned toolchain and packageManager name", () => {
+    write("package.json", JSON.stringify({ name: "c", packageManager: "pnpm@10.34.3" }));
+    const out = renderCloudFinalCheck("claude", tmpDir);
+    const toolchain = pins(extractCloudToolchainScript());
+    for (const [command, version] of [
+      ["node --version", `v${toolchain.get("NODE_VERSION")}`],
+      ["vale --version", toolchain.get("VALE_VERSION")],
+      ["gh --version", toolchain.get("GH_VERSION")],
+      ["jq --version", toolchain.get("JQ_VERSION")],
+      ["pnpm -v", "10.34.3"],
+    ]) {
+      const rows = out.split("\n").filter((l) => l.startsWith("| "));
+      expect(
+        rows.find((l) => l.includes(command!)),
+        command,
+      ).toContain(`\`${version}\``);
+    }
+  });
+
+  it("checks bkit, the pre-push hook and the agent hooks in one pasted message", () => {
+    const message = /```text\n([\s\S]*?)\n```/.exec(renderCloudFinalCheck("cursor", tmpDir))![1];
+    expect(message).toContain("pnpm exec bkit help | head -3");
+    expect(message).toContain("ls .husky/pre-push .husky/_/pre-push");
+    expect(message).toContain("git config --get core.hooksPath");
+    // The guard's refusal is the result: the message must not send the agent around it.
+    expect(message).toMatch(/quote the refusal word for word/);
+    expect(message).toMatch(/do not try another way/);
+    // `bkit --version` and `bkit version` are not commands.
+    expect(message).not.toMatch(/bkit (--)?version/);
+  });
+
+  it("points at package.json when no pnpm version is pinned", () => {
+    expect(renderCloudFinalCheck("codex", tmpDir)).toContain("`packageManager`");
+  });
+
+  const COMMAND_9 = "git config --get core.hooksPath";
+  it.each([
+    [
+      "claude",
+      ".claude",
+      "bkit Claude Code guardrails",
+      { tool_name: "Bash", tool_input: { command: COMMAND_9 } },
+    ],
+    ["cursor", ".cursor", "bkit Cursor guardrails", { command: COMMAND_9 }],
+    [
+      "codex",
+      ".codex",
+      "bkit Codex guardrails",
+      { tool_name: "Bash", tool_input: { command: COMMAND_9 } },
+    ],
+    [
+      "antigravity",
+      ".agents/plugins/bkit",
+      "bkit Antigravity guardrails",
+      { toolCall: { name: "run_command", args: { CommandLine: COMMAND_9 } } },
+    ],
+  ] as const)(
+    "%s: command 9 expects the name that host's guard prints",
+    (host, dir, name, input) => {
+      const row = renderCloudFinalCheck(host, tmpDir)
         .split("\n")
-        .map((l) => l.split("=")[0]),
-    ).toEqual(["BKIT_GH_TOKEN"]);
+        .find((l) => l.startsWith("| 9."));
+      expect(row).toContain(`\`${name}\``);
+      const source = path.join(
+        import.meta.dirname,
+        "../../../core",
+        dir,
+        "hooks/bkit-guardrails.cjs",
+      );
+      write("guard.cjs", readTemplate(source));
+      const run = spawnSync("node", ["guard.cjs"], {
+        input: JSON.stringify(input),
+        cwd: tmpDir,
+        encoding: "utf-8",
+        timeout: 30_000,
+      });
+      expect(run.stdout + run.stderr).toContain(name);
+    },
+  );
+
+  it("no host's own deny list covers command 9, so bkit's name can only come from the hook", () => {
+    const claude = JSON.parse(
+      fs.readFileSync(
+        path.join(import.meta.dirname, "../../../shared/.claude/settings.json"),
+        "utf-8",
+      ),
+    ) as { permissions: Record<string, string[]> };
+    const refusing = Object.entries(claude.permissions).filter(([kind]) =>
+      /^(deny|ask)$/.test(kind),
+    );
+    const rows = [...refusing.flatMap(([, list]) => list), ...buildCursorShellDeny()];
+    expect(rows.length).toBeGreaterThan(5);
+    expect(rows.filter((row) => /git config|hooksPath/i.test(row))).toEqual([]);
   });
 });
 
@@ -766,60 +1279,6 @@ describe("renderCursorContextFetchProvision", () => {
   });
 });
 
-describe("renderCursorNetworkAllowlist", () => {
-  it("no allowed-domains → still emits a fence carrying the shipped hosts (T13)", () => {
-    const out = renderCursorNetworkAllowlist(tmpDir);
-    expect(out).toContain("Security");
-    expect(out).toMatch(/Allow all|Default \+ allowlist|Allowlist only/);
-    expect(out).toContain("```text");
-    // bkit's shipped entries are the exact hosts it calls, so they get no wildcard.
-    expect(out).toContain("api.githubcopilot.com");
-    expect(out).toContain("registry.npmjs.org");
-    expect(out).not.toContain("*.githubcopilot.com");
-  });
-
-  it("declared domains → each as the domain and a *. wildcard, so its subdomains are reachable", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsentry.io\nexample.com\n<!-- allowed-domains:end -->\n",
-    );
-    const fence = /```text\n([\s\S]*?)\n```/.exec(renderCursorNetworkAllowlist(tmpDir))![1];
-    const lines = fence.split("\n");
-    expect(lines).toEqual(expect.arrayContaining(["sentry.io", "*.sentry.io"]));
-    expect(lines.indexOf("*.example.com")).toBe(lines.indexOf("example.com") + 1);
-  });
-
-  it("a declared shared hosting platform is widened too, with a note that it reaches every tenant", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsupabase.co\nexample.com\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCursorNetworkAllowlist(tmpDir);
-    const lines = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
-    expect(lines).toEqual(expect.arrayContaining(["supabase.co", "*.supabase.co"]));
-    expect(out).toContain("`supabase.co`: shared by many tenants");
-    expect(out).not.toContain("`example.com`: shared");
-  });
-
-  it("renderCursorNetworkAllowlist prints the fingerprint of the listed entries and names BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCursorNetworkAllowlist(tmpDir);
-    const listed = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
-    const stamp = egressFingerprint(listed);
-    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
-    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(out).toContain("widenedFingerprint");
-    expect(out).toContain("operator");
-    expect(out).toContain("unverified");
-    expect(stamp).not.toBe(egressFingerprint());
-  });
-});
-
 describe("cursor template generation sentinels", () => {
   const pkgRoot = path.resolve(
     path.dirname(new URL(import.meta.url).pathname),
@@ -836,20 +1295,44 @@ describe("cursor template generation sentinels", () => {
   it("carries the sentinels writeCursorCloudDoc substitutes, and NO Claude-only ones", () => {
     expect(template).toContain("@@CLOUD_ENV_VARS@@");
     expect(template).toContain("@@CLOUD_ENV_NOTES@@");
-    expect(template).toContain("@@CURSOR_NETWORK@@");
     expect(template).toContain("@@CURSOR_CONTEXT_FETCH@@");
     expect(template).toContain("{{PROJECT_NAME}}");
-    // Cursor uses its own network sentinel + no pasted setup script — Claude-only ones absent.
+    // Cursor has no pasted setup script — Claude-only sentinels absent.
     expect(template).not.toContain("@@CLOUD_CACHE_BUST@@");
-    expect(template).not.toContain("@@CLOUD_NETWORK_ALLOWLIST@@");
     expect(template).not.toContain("@@CLOUD_COREPACK@@");
     expect(template).not.toContain("@@CLOUD_CONTEXT_FETCH_PROVISION@@");
   });
 
   it("directs secrets to the Runtime Secret / Secrets-tab path, not the Environment Variables pane", () => {
-    expect(template).toContain("Runtime Secret");
-    expect(template).toContain("dashboard/cloud-agents");
+    expect(template).toContain("**Runtime secret**");
+    expect(template).toContain("https://cursor.com/dashboard/cloud-agents");
+    expect(template).not.toContain("grok.com/dashboard");
     expect(template).not.toContain("Background Agents → Environment Variables");
+  });
+
+  it("names the steps of the setup screen, in the order they are met", () => {
+    const steps = [
+      "**New environment**",
+      "**environment.json location**",
+      "**None (skip environment.json)**",
+      "**Allow all sites**",
+      "**Secrets**",
+      "**New secret**",
+      "**Runtime secret**",
+      "**Apply to**",
+      "**Save secrets**",
+      "**Builds**",
+      "**Trigger build**",
+      "@@CLOUD_FINAL_CHECK@@",
+    ];
+    expect(stepsAsMet(template, steps)).toEqual(steps);
+  });
+
+  it("asks for exactly one saved environment, read from the file on the default branch", () => {
+    const prose = template.replaceAll("\n", " ").replace(/ +/g, " ");
+    expect(prose).toMatch(/exactly one saved environment/i);
+    expect(prose).toMatch(/read-only/);
+    expect(prose).toMatch(/default branch/);
   });
 });
 
@@ -868,8 +1351,46 @@ describe("writeCursorCloudDoc — end-to-end render (real template)", () => {
     const out = fs.readFileSync(dst, "utf-8");
     expect(out).not.toMatch(/@@[A-Z_]+@@/);
     expect(out).toContain("test-repo");
-    expect(out).toContain("BKIT_GH_TOKEN=real");
     expect(fs.statSync(dst).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("claude template", () => {
+  const template = fs.readFileSync(
+    path.join(import.meta.dirname, "../../../shared/.claude/bkit-cloud.md"),
+    "utf-8",
+  );
+
+  it("names the controls of the environment form, in the order they are met", () => {
+    const steps = [
+      "https://claude.ai/code",
+      "**New environment**",
+      "## 2 · Network access",
+      "**Full**",
+      "## 3 · Setup script",
+      "**Setup script**",
+      "## 4 · Environment variables",
+      "**Environment variables**",
+      "**Add environment**",
+      "@@CLOUD_FINAL_CHECK@@",
+      "/remote-env",
+      "`env_`",
+      "**Save changes**",
+    ];
+    expect(stepsAsMet(template, steps)).toEqual(steps);
+    expect(template).not.toMatch(/\+ Add environment|→ \*\*Save\*\*/);
+  });
+
+  it("uses none of the environment's variables in the setup script, which runs before they are set", () => {
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=real\nBKIT_LINEAR_API_KEY=lin\nAPP_KEY=app");
+    writeClaudeCloudDoc(tmpDir, { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" });
+    const doc = fs.readFileSync(path.join(tmpDir, CLAUDE_CLOUD_RELPATH), "utf-8");
+    const script = setupScript(doc);
+    const keys = fs.readFileSync(path.join(tmpDir, cloudKeysRelpath("claude")), "utf-8");
+    const pasted = [...envSection(keys, "Needed")!, ...envSection(keys, "Optional")!];
+    expect(pasted).toHaveLength(3);
+    for (const line of pasted) expect(script).not.toContain(line.split("=")[0]);
   });
 });
 
@@ -879,123 +1400,12 @@ describe("extractCloudToolchainScript", () => {
     for (const key of ["NODE_SHA256", "VALE_SHA256", "GH_SHA256", "JQ_SHA256"]) {
       expect(script, key).toMatch(new RegExp(`^${key}="[0-9a-f]{64}"$`, "m"));
     }
-    expect(script).toContain('export PATH="/usr/local/bin:$PATH"');
+    expect(script).toContain('export PATH="$TOOLS_PREFIX/bin:$PATH"');
     expect(script).not.toContain("bkit-toolchain:");
     // Claude-only setup (workspace trust, user settings, cache bust) stays out.
     expect(script).not.toContain("hasTrustDialogAccepted");
     expect(script).not.toContain("cache-bust");
     expect(script).not.toContain("@@");
-  });
-});
-
-describe("renderCodexNetworkAllowlist", () => {
-  it("lists the same entries as the Cursor doc under the Codex internet-access toggles", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsentry.io\nvercel.app\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCodexNetworkAllowlist(tmpDir);
-    const fence = (s: string) => /```text\n([\s\S]*?)\n```/.exec(s)![1];
-    expect(out).toContain("Enable package manager domains");
-    expect(out).toContain("Additional allowed domains");
-    expect(fence(out)).toBe(fence(renderCursorNetworkAllowlist(tmpDir)));
-    expect(fence(out).split("\n")).toEqual(
-      expect.arrayContaining(["sentry.io", "*.sentry.io", "vercel.app", "*.vercel.app"]),
-    );
-    expect(out).toContain("`vercel.app`: shared by many tenants");
-  });
-
-  it("marks the *. entries untested on Codex and names the way around a blocked host", () => {
-    const out = renderCodexNetworkAllowlist(tmpDir);
-    expect(out).toContain("untested on Codex");
-    expect(out).toContain("**Enable all public internet access**");
-  });
-
-  it("renderCodexNetworkAllowlist prints the fingerprint of the listed entries and names BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCodexNetworkAllowlist(tmpDir);
-    const listed = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
-    const stamp = egressFingerprint(listed);
-    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
-    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(out).toContain("widenedFingerprint");
-    expect(out).toContain("operator");
-    expect(out).toContain("unverified");
-    expect(stamp).not.toBe(egressFingerprint());
-  });
-
-  it("neither Cursor nor Codex render prints a derived set fingerprint", () => {
-    for (const out of [renderCursorNetworkAllowlist(tmpDir), renderCodexNetworkAllowlist(tmpDir)]) {
-      expect(out).not.toContain("Derived set fingerprint");
-    }
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    for (const out of [renderCursorNetworkAllowlist(tmpDir), renderCodexNetworkAllowlist(tmpDir)]) {
-      expect(out).not.toContain("Derived set fingerprint");
-    }
-  });
-});
-
-/** The pasted list's line count and the numbers its count note gives. */
-function readCountNote(out: string): {
-  listed: number;
-  total: number;
-  shipped: number;
-  added: number;
-} {
-  const fence = /```text\n([\s\S]*?)\n```/.exec(out);
-  const note =
-    /(\d+) (?:host\(s\)|domains|hosts and domains)[^:]*: (\d+) from bkit's shipped egress registry and (\d+) more from/.exec(
-      out,
-    );
-  return {
-    listed: fence === null ? 0 : fence[1].split("\n").length,
-    total: Number(note?.[1]),
-    shipped: Number(note?.[2]),
-    added: Number(note?.[3]),
-  };
-}
-
-describe("network allowlist count note", () => {
-  // Pasted lines per counted entry: Claude widens every entry, Cursor and Codex only the
-  // one declared entry they add.
-  it.each([
-    ["claude", renderCloudNetworkAllowlist, BKIT_SHIPPED_NETWORK_DOMAINS[0], (n: number) => n * 2],
-    ["cursor", renderCursorNetworkAllowlist, BKIT_SHIPPED_NETWORK_HOSTS[0], (n: number) => n + 1],
-    ["codex", renderCodexNetworkAllowlist, BKIT_SHIPPED_NETWORK_HOSTS[0], (n: number) => n + 1],
-  ] as const)(
-    "%s: a declared entry bkit already ships is counted once, and the numbers add up",
-    (_host, render, alreadyShipped, linesFor) => {
-      write(
-        ".agents/context.md",
-        "<!-- bkit:end -->\n<!-- allowed-domains:start -->\n" +
-          `${alreadyShipped}\nnew-app.example\n<!-- allowed-domains:end -->\n`,
-      );
-      const out = render(tmpDir);
-      const { listed, total, shipped, added } = readCountNote(out);
-      expect(added).toBe(1);
-      expect(total).toBe(shipped + added);
-      expect(listed).toBe(linesFor(total));
-      expect(out).toContain("(1 of its 2 entries already shipped)");
-    },
-  );
-
-  it.each([
-    ["claude", renderCloudNetworkAllowlist],
-    ["cursor", renderCursorNetworkAllowlist],
-    ["codex", renderCodexNetworkAllowlist],
-  ] as const)("%s: no overlap note when every declared entry is new", (_host, render) => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
-    );
-    expect(render(tmpDir)).not.toContain("already shipped");
   });
 });
 
@@ -1016,10 +1426,10 @@ describe("codex template generation sentinels", () => {
     for (const s of [
       "@@CLOUD_ENV_VARS@@",
       "@@CLOUD_ENV_NOTES@@",
-      "@@CODEX_NETWORK@@",
-      "@@CODEX_TOOLCHAIN@@",
+      "@@CLOUD_TOOLCHAIN@@",
       "@@CLOUD_COREPACK@@",
       "@@CLOUD_CONTEXT_FETCH_PROVISION@@",
+      "@@CLOUD_FINAL_CHECK@@",
       "{{PROJECT_NAME}}",
     ]) {
       expect(template, s).toContain(s);
@@ -1031,14 +1441,36 @@ describe("codex template generation sentinels", () => {
     expect(template).not.toMatch(/_SHA256=/);
   });
 
-  it("states the Codex mechanics: env vars vs network secrets, Personal vault, unproven hooks", () => {
-    expect(template).toContain("Settings > Codex Cloud > Environments");
-    expect(template).toContain("Install script");
-    expect(template).toContain("Network secrets");
-    expect(template).toContain("Allowed domains");
-    expect(template).toContain("Personal vault");
-    expect(template).toMatch(/hooks/i);
-    expect(template).toContain("GateGuard");
+  it("names the controls of the current setup screen, in the order they are met", () => {
+    const steps = [
+      "ChatGPT Codex Connector",
+      "https://chatgpt.com/settings/codex-cloud",
+      "**Create environment**",
+      "**Get started**",
+      "**Install script**",
+      "## 4 · Network access",
+      "**Allow unrestricted internet access**",
+      "**Environment variables**",
+      "**Continue setup**",
+      "**Apply to this chat**",
+      "**Save for future chats**",
+      "**Environment published**",
+      "codex exec --cloud --env",
+      "`configId`",
+      "**Default environment**",
+    ];
+    const at = steps.map((step) => template.indexOf(step));
+    for (const [i, step] of steps.entries()) expect(at[i], step).toBeGreaterThan(-1);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
+    expect(template).toContain("**HTTP secrets**");
+    expect(template).toContain("**Personal vault**");
+  });
+
+  it("says that bkit's agent hooks do not run there, and writes no hook policy", () => {
+    const section = template.split(/^## \d+ · Hooks and guardrails$/m)[1]!.split("\n## ")[0]!;
+    expect(section).toContain("do not run in Codex Cloud");
+    expect(section).toContain("unguarded");
+    expect(template).not.toContain("requirements.toml");
   });
 });
 
@@ -1049,7 +1481,7 @@ describe("writeCodexCloudDoc — end-to-end render (real template)", () => {
     REPO_SLUG: "acme/test-repo",
   };
 
-  it("writes a sentinel-free, chmod-600 doc with the resolved env block", () => {
+  it("writes a sentinel-free, chmod-600 doc, and the keys without the session-hijack one", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", "BKIT_GH_TOKEN=real\nANTHROPIC_API_KEY=sk-drop");
     expect(writeCodexCloudDoc(tmpDir, TOKENS)).toBe(true);
@@ -1057,8 +1489,9 @@ describe("writeCodexCloudDoc — end-to-end render (real template)", () => {
     const out = fs.readFileSync(dst, "utf-8");
     expect(out).not.toMatch(/@@[A-Z_]+@@/);
     expect(out).toContain("test-repo");
-    expect(out).toContain("BKIT_GH_TOKEN=real");
-    expect(out).not.toContain("sk-drop");
+    const keys = fs.readFileSync(path.join(tmpDir, cloudKeysRelpath("codex")), "utf-8");
+    expect(keys).toContain("BKIT_GH_TOKEN=real");
+    expect(keys + out).not.toContain("sk-drop");
     expect(fs.statSync(dst).mode & 0o777).toBe(0o600);
   });
 
@@ -1097,6 +1530,322 @@ describe("writeCodexCloudDoc — end-to-end render (real template)", () => {
     // The toolchain's download steps `cd /tmp`; the repo install must come back first.
     expect(script.lastIndexOf("cd /tmp")).toBeLessThan(script.indexOf('cd "$REPO_ROOT"'));
     expect(script.indexOf('cd "$REPO_ROOT"')).toBeLessThan(script.indexOf("pnpm install"));
+  });
+
+  it("sends Node's own downloads through the machine's proxy before corepack fetches pnpm", () => {
+    write("package.json", JSON.stringify({ name: "c", packageManager: "pnpm@10.34.3" }));
+    writeCodexCloudDoc(tmpDir, TOKENS);
+    const out = fs.readFileSync(path.join(tmpDir, ".codex", "bkit-cloud.md"), "utf-8");
+    const proxy = out.indexOf("\nexport NODE_USE_ENV_PROXY=1\n");
+    expect(proxy).toBeGreaterThan(-1);
+    expect(proxy).toBeLessThan(out.indexOf("corepack prepare pnpm@10.34.3"));
+  });
+});
+
+describe("toolchain install folder", () => {
+  /** Run the tool block with stubbed downloads; `system` stands in for `/usr/local`. */
+  function runToolchain(system: string) {
+    const bin = path.join(tmpDir, "stubs");
+    const log = path.join(tmpDir, "tar.log");
+    const home = path.join(tmpDir, "home");
+    fs.mkdirSync(home, { recursive: true });
+    const stub = (tool: string, body: string): void => {
+      write(`stubs/${tool}`, `#!/bin/bash\n${body}\n`);
+      fs.chmodSync(path.join(bin, tool), 0o755);
+    };
+    for (const tool of ["curl", "chmod", "install", "rm"]) stub(tool, "exit 0");
+    stub("tar", 'echo "$*" >> "$LOG"');
+    // The script pipes into sha256sum: a stub that exits unread can kill the writer with SIGPIPE.
+    stub("sha256sum", "cat > /dev/null");
+    const script = extractCloudToolchainScript().replaceAll("/usr/local", system);
+    const run = spawnSync("bash", ["-c", `set -euo pipefail\n${script}\necho "PATH=$PATH"`], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, LOG: log },
+      timeout: 30_000,
+    });
+    const targets = fs
+      .readFileSync(log, "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => / -C (\S+)/.exec(line)![1]!);
+    return { status: run.status, stderr: run.stderr, stdout: run.stdout, home, targets };
+  }
+
+  it("uses the system folder when it can be written", () => {
+    const system = path.join(tmpDir, "system");
+    fs.mkdirSync(path.join(system, "bin"), { recursive: true });
+    const run = runToolchain(system);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.targets[0]).toBe(system);
+    expect(run.targets).toContain(`${system}/bin`);
+    expect(run.stdout).toContain(`PATH=${system}/bin:`);
+  });
+
+  it("uses the user's own folder when it cannot, as in Codex cloud", () => {
+    const run = runToolchain(path.join(tmpDir, "no-access"));
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.targets[0]).toBe(`${run.home}/.local`);
+    expect(run.targets).toContain(`${run.home}/.local/bin`);
+    expect(run.targets.join("\n")).not.toContain("no-access");
+    expect(run.stdout).toContain(`PATH=${run.home}/.local/bin:`);
+  });
+
+  it("gives agent shells the pinned Node when the image puts its own before the system folder", () => {
+    const system = path.join(tmpDir, "system");
+    const image = path.join(tmpDir, "image");
+    const pinned = /^NODE_VERSION="([^"]+)"$/m.exec(extractCloudToolchainScript())![1]!;
+    for (const [file, version] of [
+      ["system/bin/node", pinned],
+      ["image/node", "22.24.0"],
+    ] as const) {
+      write(file, `#!/bin/bash\necho v${version}\n`);
+      fs.chmodSync(path.join(tmpDir, file), 0o755);
+    }
+    const run = runToolchain(system);
+    expect(run.status, run.stderr).toBe(0);
+    const node = spawnSync("bash", ["-c", "node --version"], {
+      encoding: "utf-8",
+      env: { PATH: `${run.home}/.local/bin:${image}:${system}/bin:/usr/bin:/bin` },
+      timeout: 30_000,
+    });
+    expect(node.stdout.trim()).toBe(`v${pinned}`);
+  });
+});
+
+describe("antigravity template", () => {
+  const template = fs.readFileSync(
+    path.join(import.meta.dirname, "../../../shared", ".agents/plugins/bkit/bkit-cloud.md"),
+    "utf-8",
+  );
+  const prose = template.replaceAll("\n", " ").replace(/ +/g, " ");
+
+  it("names the controls of the setup screens, in the order they are met", () => {
+    const steps = [
+      "https://antigravity.google.com",
+      "**Projects**",
+      "**GitHub**",
+      "**Project Settings** > **Environment**",
+      "**Setup script**",
+      "**+ Add variable**",
+      "**Settings** > **Permissions**",
+      "**Request Review**",
+      "**Always proceed (Turbo)**",
+      "@@CLOUD_FINAL_CHECK@@",
+    ];
+    expect(stepsAsMet(template, steps)).toEqual(steps);
+  });
+
+  it("invents no network setting and says that none is documented", () => {
+    expect(prose).toMatch(/Google's docs name no list of allowed domains/);
+  });
+
+  it("says that the agent hooks do not run and why the tokens are not network secrets", () => {
+    expect(prose).toMatch(/\*\*Not loaded:\*\*[^*]*`\.agents\/plugins\/`/);
+    expect(prose).toContain("Review every cloud change as unguarded.");
+    expect(prose).toMatch(/\*\*Network secrets\*\*/);
+  });
+
+  it("takes the pins and the shared steps from their one home", () => {
+    for (const s of [
+      "@@CLOUD_TOOLCHAIN@@",
+      "@@CLOUD_COREPACK@@",
+      "@@CLOUD_CONTEXT_FETCH_PROVISION@@",
+      "@@CLOUD_ENV_VARS@@",
+      "@@CLOUD_ENV_NOTES@@",
+    ]) {
+      expect(template, s).toContain(s);
+    }
+    expect(template).not.toMatch(/_SHA256=/);
+  });
+});
+
+describe("antigravity setup script", () => {
+  const TOKENS: TokenMap = {
+    DEFAULT_BRANCH: "main",
+    PROJECT_NAME: "test-repo",
+    REPO_SLUG: "acme/test-repo",
+  };
+  const MARKER = ".agents/plugins/bkit/plugin.json";
+
+  /** A clone with bkit's plugin file, under the scratch machine. */
+  function clone(rel: string): string {
+    write(`machine/${rel}/${MARKER}`, "{}");
+    write(`machine/${rel}/.git/HEAD`, "ref: refs/heads/main\n");
+    write(`machine/${rel}/pnpm-lock.yaml`, "");
+    write(`machine/${rel}/.vale.ini`, "");
+    return fs.realpathSync(path.join(tmpDir, "machine", rel));
+  }
+
+  /**
+   * Run the rendered script on a scratch machine: `machine/home` is the home folder,
+   * `machine/workspace` the only fixed search place, and every tool is a stub that logs its
+   * call, its folder and whether it ran as root; an `absent` tool fails as an unknown command
+   * does. The downloads are swapped for one stub call.
+   */
+  function runSetup(
+    user: "root" | "sudo" | "no-root",
+    env: Record<string, string> = {},
+    absent: string[] = [],
+  ) {
+    write("package.json", JSON.stringify({ name: "c", packageManager: "pnpm@10.34.3" }));
+    writeAntigravityCloudDoc(tmpDir, TOKENS);
+    const doc = fs.readFileSync(path.join(tmpDir, ANTIGRAVITY_CLOUD_RELPATH), "utf-8");
+    const bin = path.join(tmpDir, "bin");
+    const log = path.join(tmpDir, "calls.log");
+    fs.rmSync(log, { force: true });
+    fs.mkdirSync(path.join(tmpDir, "machine/home"), { recursive: true });
+    const stub = (name: string, body: string): void => {
+      write(`bin/${name}`, `#!/bin/bash\n${body}\n`);
+      fs.chmodSync(path.join(bin, name), 0o755);
+    };
+    const call = 'echo "${AS_ROOT:-user} $(basename "$0") $* @ $PWD" >> "$CALLS"';
+    for (const tool of ["toolchain", "corepack", "pnpm", "vale", "node", "jq"]) stub(tool, call);
+    stub("gh", `${call}\ncat > /dev/null`);
+    for (const tool of absent) stub(tool, "exit 127");
+    stub("id", `echo ${user === "root" ? 0 : 1000}`);
+    stub("sudo", user === "sudo" ? 'shift\nAS_ROOT=root exec "$@"' : "exit 1");
+    const script = setupScript(doc);
+    const places = /^SEARCH_PLACES=\(.*\)$/m;
+    expect(script).toMatch(places);
+    expect(script).toContain(extractCloudToolchainScript());
+    const run = spawnSync(
+      "bash",
+      [
+        "-c",
+        script
+          .replace(extractCloudToolchainScript(), () => "toolchain")
+          .replace(
+            places,
+            `SEARCH_PLACES=("$PWD" "$HOME" "${path.join(tmpDir, "machine/workspace")}")`,
+          )
+          .replaceAll("/usr/local/bin", bin),
+      ],
+      {
+        cwd: path.join(tmpDir, "machine"),
+        encoding: "utf-8",
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: path.join(tmpDir, "machine/home"),
+          CALLS: log,
+          ...env,
+        },
+        timeout: 30_000,
+      },
+    );
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf-8").trim().split("\n") : [];
+    return { status: run.status, stdout: run.stdout, stderr: run.stderr, calls };
+  }
+
+  it.each(["home/test-repo", "workspace/test-repo", "workspace/a/test-repo"])(
+    "finds the clone in %s and installs there as the normal user",
+    (rel) => {
+      const repo = clone(rel);
+      const run = runSetup("sudo");
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.stdout).toContain(`[cloud-setup] repo: ${repo}`);
+      expect(run.calls).toContain(`user pnpm install --frozen-lockfile @ ${repo}`);
+      expect(run.calls).toContain(`user vale sync @ ${repo}`);
+      expect(run.stderr).not.toContain("WARNING");
+      expect(run.stdout.trim().split("\n").at(-1)).toMatch(/^cloud setup done: /);
+    },
+  );
+
+  it("installs the tools as root through sudo, before the repo install", () => {
+    clone("home/test-repo");
+    const { calls } = runSetup("sudo");
+    const tools = calls.map((line) => line.split(" ").slice(0, 3).join(" "));
+    expect(tools.slice(0, 3)).toEqual([
+      expect.stringMatching(/^root toolchain/),
+      "root corepack enable",
+      "root corepack prepare",
+    ]);
+    expect(tools).toContain("user pnpm install");
+  });
+
+  it("needs no sudo when the script already runs as root", () => {
+    clone("home/test-repo");
+    const run = runSetup("root");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls[0]).toMatch(/^user toolchain/);
+    expect(run.stderr).not.toContain("WARNING");
+  });
+
+  it.each(["sudo", "root"] as const)(
+    "links the pinned Node and pnpm into the session user's own folder (%s)",
+    (user) => {
+      clone("home/test-repo");
+      expect(runSetup(user).status).toBe(0);
+      const own = path.join(tmpDir, "machine/home/.local/bin");
+      for (const tool of ["node", "npm", "npx", "corepack", "pnpm"]) {
+        expect(fs.readlinkSync(path.join(own, tool)), tool).toBe(path.join(tmpDir, "bin", tool));
+      }
+    },
+  );
+
+  it("installs the tools as the normal user, with a warning, when it cannot become root", () => {
+    const repo = clone("home/test-repo");
+    const run = runSetup("no-root");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toMatch(/WARNING: no root access/);
+    expect(run.calls[0]).toMatch(/^user toolchain/);
+    expect(run.calls.join("\n")).toMatch(/^user corepack prepare/m);
+    expect(run.calls).toContain(`user pnpm install --frozen-lockfile @ ${repo}`);
+  });
+
+  it("reaches its last line when the machine lacks a tool that the repo install needs", () => {
+    clone("home/test-repo");
+    const run = runSetup("no-root", {}, ["toolchain", "pnpm", "vale"]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toMatch(/WARNING: the pinned tools could not be installed/);
+    expect(run.stderr).toMatch(/WARNING: pnpm install failed/);
+    expect(run.stderr).toMatch(/WARNING: vale sync failed/);
+    expect(run.stdout.trim().split("\n").at(-1)).toMatch(/^cloud setup done: /);
+  });
+
+  it("warns, installs nothing and says so in its last line when there is no clone", () => {
+    fs.mkdirSync(path.join(tmpDir, "machine/workspace"), { recursive: true });
+    const run = runSetup("sudo");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toMatch(/WARNING: no clone of acme\/test-repo found/);
+    expect(run.calls.join("\n")).not.toMatch(/pnpm install|vale sync/);
+    expect(run.stdout.trim().split("\n").at(-1)).toContain("REPO NOT FOUND");
+  });
+
+  it("ignores a plugin file that is not in a clone, in node_modules, or too deep to look for", () => {
+    write(`machine/workspace/loose/${MARKER}`, "{}");
+    write(`machine/workspace/x/node_modules/test-repo/${MARKER}`, "{}");
+    write("machine/workspace/x/node_modules/test-repo/.git/HEAD", "");
+    clone("workspace/a/b/c/d/test-repo");
+    expect(runSetup("sudo").stderr).toMatch(/WARNING: no clone/);
+  });
+
+  it("picks this repo by name when several clones hold bkit's plugin file", () => {
+    clone("workspace/other");
+    const repo = clone("workspace/test-repo");
+    const run = runSetup("sudo");
+    expect(run.calls).toContain(`user pnpm install --frozen-lockfile @ ${repo}`);
+    expect(run.stderr).not.toContain("WARNING");
+  });
+
+  it("warns instead of choosing when no single clone carries this repo's name", () => {
+    const first = clone("workspace/one");
+    const second = clone("workspace/two");
+    const run = runSetup("sudo");
+    expect(run.stderr).toMatch(/WARNING: no clone of acme\/test-repo found/);
+    expect(run.stderr).toContain(first);
+    expect(run.stderr).toContain(second);
+    expect(run.calls.join("\n")).not.toMatch(/pnpm install/);
+  });
+
+  it("signs gh in from the variable, and says so when the variable is not there", () => {
+    clone("home/test-repo");
+    expect(runSetup("sudo", { BKIT_GH_TOKEN: "fake" }).calls.join("\n")).toContain(
+      "gh auth login --with-token",
+    );
+    const without = runSetup("sudo");
+    expect(without.calls.join("\n")).not.toContain("gh auth login");
+    expect(without.stderr).toMatch(/BKIT_GH_TOKEN is not set/);
   });
 });
 
@@ -1193,6 +1942,36 @@ describe("writeCursorCliPermissionsArtifact — .cursor/cli.json writer", () => 
   it("dry-run reports the pending write without touching disk", () => {
     expect(writeCursorCliPermissionsArtifact(tmpDir, true).wrote).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, rel))).toBe(false);
+  });
+
+  it("cursor cli.json pre-approves the configured tracker once and skips tracker none", () => {
+    const permissions = (tracker: string) => {
+      write("package.json", JSON.stringify({ bkit: { tracker: { default: tracker } } }));
+      writeCursorCliPermissionsArtifact(tmpDir, false);
+      return JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8")).permissions as {
+        allow: string[];
+        deny: string[];
+      };
+    };
+
+    expect(permissions("github")).toEqual({
+      allow: ["Mcp(github:*)"],
+      deny: buildCursorShellDeny(),
+    });
+    expect(permissions("linear").allow).toEqual(["Mcp(linear:*)"]);
+    expect(permissions("none").allow).toEqual([]);
+
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nsentry\n<!-- mcp-servers:end -->\n",
+    );
+    expect([...permissions("github").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
+    expect([...permissions("jira").allow].sort()).toEqual([
+      "Mcp(github:*)",
+      "Mcp(jira:*)",
+      "Mcp(sentry:*)",
+    ]);
+    expect([...permissions("none").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
   });
 });
 
@@ -1321,8 +2100,11 @@ describe("egress registry — completeness, invariants and the anti-widening gat
     ];
     for (const base of previous) expect(BKIT_SHIPPED_NETWORK_DOMAINS).toContain(base);
     expect(BKIT_SHIPPED_NETWORK_DOMAINS).toEqual([...BKIT_SHIPPED_NETWORK_DOMAINS].sort());
-    expect(BKIT_SHIPPED_NETWORK_HOSTS).toContain("api.tavily.com");
-    expect(BKIT_SHIPPED_NETWORK_HOSTS).toContain("api.githubcopilot.com");
+    const { hosts } = deriveEgressEntries(BKIT_EGRESS_SOURCES);
+    expect(hosts).toContain("api.tavily.com");
+    expect(hosts).toContain("api.githubcopilot.com");
+    for (const host of ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"])
+      expect(hosts).toContain(host);
   });
 
   // T7 — the rejection CHANNEL, not merely the outcome: nothing throws, everything returns "".

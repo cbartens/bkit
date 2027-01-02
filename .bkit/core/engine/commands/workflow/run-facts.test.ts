@@ -9,8 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type StatusEvent, type StatusRow, appendLine, recordAction } from "../../ledgers/status";
 import { foldFrom, SCHEMA, totalsProblem, validate } from "../../ledgers/telemetry";
+import { runCommand, type CommandSpec } from "../lib";
 import { appendLedgerRows } from "./ledgers";
-import { readStatusEvents } from "./status";
+import { readStatusEvents, readStatusRows } from "./status";
+import { blockHash } from "./test-identity";
+import { testsReplayVerb } from "./test-proof";
 import {
   agentContextBlock,
   antigravityTranscripts,
@@ -3201,7 +3204,7 @@ describe("antigravityTranscripts", () => {
 });
 
 describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
-  it("vitest.setup.ts strips ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_APP_DATA_DIR alongside Claude session vars", () => {
+  it("vitest.setup.ts strips ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_APP_DATA_DIR alongside Claude session vars, and points the Claude and Codex chat folders at an empty temp folder", () => {
     const root = process.cwd();
     const dir = tmp();
     const observedFile = path.join(dir, "observed.json");
@@ -3219,6 +3222,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
         "const moduleEnv = {",
         "  CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID ?? null,",
         "  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
+        "  CODEX_HOME: process.env.CODEX_HOME ?? null,",
         "  ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
         "  ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
         "  hostChat: hostChat(process.env, { ancestry: [], hooks: [] }),",
@@ -3229,6 +3233,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
         "    testEnv: {",
         "      CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID ?? null,",
         "      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
+        "      CODEX_HOME: process.env.CODEX_HOME ?? null,",
         "      ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
         "      ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
         "      hostChat: hostChat(process.env, { ancestry: [], hooks: [] }),",
@@ -3243,6 +3248,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
       CI: "1",
       CLAUDE_CODE_SESSION_ID: "claude-live-session-123",
       CLAUDE_CONFIG_DIR: path.join(dir, "live-claude"),
+      CODEX_HOME: path.join(dir, "live-codex"),
       ANTIGRAVITY_CONVERSATION_ID: "agy-live-conversation-456",
       ANTIGRAVITY_APP_DATA_DIR: path.join(dir, "live-antigravity"),
     };
@@ -3259,7 +3265,8 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
     expect(run.status, output).toBe(0);
     const stripped = {
       CLAUDE_CODE_SESSION_ID: null,
-      CLAUDE_CONFIG_DIR: null,
+      CLAUDE_CONFIG_DIR: expect.stringMatching(/bkit-test-xdg-[^/\\]+[/\\]claude$/),
+      CODEX_HOME: expect.stringMatching(/bkit-test-xdg-[^/\\]+[/\\]codex$/),
       ANTIGRAVITY_CONVERSATION_ID: null,
       ANTIGRAVITY_APP_DATA_DIR: null,
       hostChat: { platform: "unknown" },
@@ -3267,6 +3274,119 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
     expect(JSON.parse(fs.readFileSync(observedFile, "utf-8"))).toEqual({
       moduleEnv: stripped,
       testEnv: stripped,
+    });
+  });
+
+  it("vitest.setup.ts isolates HOME and XDG_DATA_HOME so Antigravity, OpenCode, and Cursor chat stores stay empty under real process ancestry", () => {
+    const root = process.cwd();
+    const dir = tmp();
+    const hostHome = tmp();
+    const observedFile = path.join(dir, "observed-home-chats.json");
+    const agyId = "a7a7a7a7-1111-2222-3333-444455556666";
+    const agyDb = path.join(hostHome, ".gemini", "antigravity", "conversations", `${agyId}.db`);
+    fs.mkdirSync(path.dirname(agyDb), { recursive: true });
+    const agyConn = new DatabaseSync(agyDb);
+    agyConn.exec("create table steps (idx integer, step_type integer, step_payload blob)");
+    agyConn.close();
+    const cursorId = "c7c7c7c7-1111-2222-3333-444455556666";
+    const cursorFile = path.join(
+      hostHome,
+      ".cursor",
+      "projects",
+      "Users-me-repo",
+      "agent-transcripts",
+      cursorId,
+      `${cursorId}.jsonl`,
+    );
+    fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
+    fs.writeFileSync(
+      cursorFile,
+      `${JSON.stringify({ role: "user", message: { content: [{ type: "text", text: "go" }] } })}\n` +
+        `${JSON.stringify({ role: "assistant", message: { content: [{ type: "text", text: "ok" }] } })}\n`,
+    );
+    const opencodeDb = path.join(hostHome, ".local", "share", "opencode", "opencode.db");
+    fs.mkdirSync(path.dirname(opencodeDb), { recursive: true });
+    const db = new DatabaseSync(opencodeDb);
+    db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+      version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+      create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+      time_updated integer, data text)`);
+    db.prepare(
+      "insert into session_v2 values ('ses_iso_1', 'p', null, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+    ).run(T0, T0 + 10_000, T0 + 10_000);
+    db.prepare(
+      "insert into session_message values ('msg_iso_1', 'ses_iso_1', 'assistant', 1, ?, ?, ?)",
+    ).run(
+      T0 + 1000,
+      T0 + 1000,
+      JSON.stringify({
+        id: "msg_iso_1",
+        agent: "build",
+        model: { id: "anthropic/claude-opus-5.5", providerID: "openrouter", variant: "high" },
+        tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+        content: [],
+      }),
+    );
+    db.close();
+
+    fs.writeFileSync(
+      path.join(dir, "vitest.config.mjs"),
+      `export default { test: { globals: true, maxWorkers: 1, include: ["probe.test.mjs"], setupFiles: [${JSON.stringify(path.join(root, "vitest.setup.ts"))}] } };\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, "probe.test.mjs"),
+      [
+        'import fs from "node:fs";',
+        'import os from "node:os";',
+        "import { listChatsSync } from " +
+          JSON.stringify(path.join(root, ".bkit/core/engine/shared/chats.ts")) +
+          ";",
+        'it("keeps Antigravity, OpenCode, and Cursor chat stores empty", () => {',
+        "  const chats = listChatsSync(os.homedir(), {",
+        '    platforms: ["antigravity", "opencode", "cursor"],',
+        "  });",
+        `  const hostChats = listChatsSync(${JSON.stringify(hostHome)}, {`,
+        '    platforms: ["antigravity", "opencode", "cursor"],',
+        "  });",
+        `  fs.writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({`,
+        "    HOME: process.env.HOME ?? null,",
+        "    osHomedir: os.homedir(),",
+        "    XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,",
+        "    ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
+        "    chats: chats.map((c) => c.platform),",
+        "    hostChats: hostChats.map((c) => c.platform).sort(),",
+        "  }));",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: "1",
+      HOME: hostHome,
+      USERPROFILE: hostHome,
+      XDG_DATA_HOME: path.join(hostHome, ".local", "share"),
+      ANTIGRAVITY_APP_DATA_DIR: path.join(hostHome, ".gemini", "antigravity"),
+    };
+    delete childEnv.NODE_V8_COVERAGE;
+    delete childEnv.BKIT_TEST_REPORT;
+    delete childEnv.BKIT_TEST_REPORT_DIR;
+    const run = spawnSync(
+      path.join(root, "node_modules", ".bin", "vitest"),
+      ["run", "--root", dir, "--config", path.join(dir, "vitest.config.mjs")],
+      { cwd: root, encoding: "utf-8", timeout: localLimit(25_000), env: childEnv },
+    );
+    const output = `${run.stdout}${run.stderr}`;
+    expect(run.error, output).toBeUndefined();
+    expect(run.status, output).toBe(0);
+    const observed = JSON.parse(fs.readFileSync(observedFile, "utf-8"));
+    expect(observed).toEqual({
+      HOME: expect.stringMatching(/bkit-test-xdg-[^/\\]+$/),
+      osHomedir: expect.stringMatching(/bkit-test-xdg-[^/\\]+$/),
+      XDG_DATA_HOME: expect.stringMatching(/bkit-test-xdg-[^/\\]+[/\\]data$/),
+      ANTIGRAVITY_APP_DATA_DIR: null,
+      chats: [],
+      hostChats: ["antigravity", "cursor", "opencode"],
     });
   });
 
@@ -4122,6 +4242,111 @@ describe("modelsBlock", TIMEOUT, () => {
       home,
     });
     expect(models).toEqual([entry("main", "antigravity", "gemini-3.5-pro", "high", null, "read")]);
+  });
+
+  it("modelsBlock forwards antigravityDir into listChatsSync and skips home/.gemini/antigravity/conversations", () => {
+    const home = tmp();
+    const agyOverrideParent = tmp();
+    const MAIN = "a8a8a8a8-1111-2222-3333-444455556666";
+    agyConversation(home, MAIN, {
+      model: "gemini-3.5-flash",
+      packedCalls: [{ model: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Low)", min: 5 }],
+    });
+    agyConversation(agyOverrideParent, MAIN, {
+      model: "gemini-3.5-pro",
+      packedCalls: [{ model: "gemini-3.5-pro", label: "Gemini 3.5 Pro (High)", min: 5 }],
+    });
+    const isolatedAgy = path.join(agyOverrideParent, ".gemini", "antigravity");
+    const hostDb = path.join(home, ".gemini", "antigravity", "conversations", `${MAIN}.db`);
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    const logs: string[] = [];
+    let copiedSources: string[] = [];
+    let models: ReturnType<typeof modelsBlock>;
+    try {
+      models = modelsBlock({
+        rows: runRows(["antigravity", MAIN]),
+        startMs: mMs(0),
+        endMs: mMs(60),
+        root: tmp(),
+        home,
+        antigravityDir: isolatedAgy,
+        log: (m) => logs.push(m),
+      });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
+    } finally {
+      copySpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(logs).toEqual([]);
+    expect(copiedSources).not.toContain(hostDb);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
+    expect(models).toEqual([entry("main", "antigravity", "gemini-3.5-pro", "high", null, "read")]);
+  });
+
+  it("modelsBlock forwards opencodeDb into listChatsSync and skips home/.local/share/opencode/opencode.db", () => {
+    const home = tmp();
+    const SES = "ses_forward_1";
+    const seedOpencode = (dbFile: string, modelId: string, variant: string) => {
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      const db = new DatabaseSync(dbFile);
+      db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+        version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+        create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+        time_updated integer, data text)`);
+      db.prepare(
+        "insert into session_v2 values (?, 'p', null, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+      ).run(SES, mMs(0), mMs(10), mMs(10));
+      db.prepare("insert into session_message values ('msg_1', ?, 'assistant', 1, ?, ?, ?)").run(
+        SES,
+        mMs(5),
+        mMs(5),
+        JSON.stringify({
+          id: "msg_1",
+          agent: "build",
+          model: { id: modelId, providerID: "openrouter", variant },
+          tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+          content: [],
+        }),
+      );
+      db.close();
+    };
+    const hostOpencodeDb = path.join(home, ".local", "share", "opencode", "opencode.db");
+    const overrideDb = path.join(tmp(), "override-opencode.db");
+    seedOpencode(hostOpencodeDb, "anthropic/claude-sonnet-4", "low");
+    seedOpencode(overrideDb, "anthropic/claude-opus-5.5", "high");
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    const logs: string[] = [];
+    let copiedSources: string[] = [];
+    let models: ReturnType<typeof modelsBlock>;
+    try {
+      models = modelsBlock({
+        rows: runRows(["opencode", SES]),
+        startMs: mMs(0),
+        endMs: mMs(60),
+        root: tmp(),
+        home,
+        opencodeDb: overrideDb,
+        log: (m) => logs.push(m),
+      });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
+    } finally {
+      copySpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(logs).toEqual([]);
+    expect(copiedSources).not.toContain(hostOpencodeDb);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
+    expect(models).toEqual([
+      entry("main", "opencode", "anthropic/claude-opus-5.5", "high", null, "read"),
+    ]);
   });
 
   it("an empty Cursor CLI store.db does not blank the Claude Code chat's model and effort", () => {
@@ -5550,4 +5775,613 @@ describe("five-way time split helpers in run-facts", () => {
     });
     expect(emptyTime.activeSpans).toEqual([]);
   });
+
+  it("computes outcome.build.testProof counters from test-replay-receipt and test-proof rows", () => {
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:00Z",
+        run: 1,
+        evidenceHash: "ev-1",
+        task: 1,
+        originTask: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "b1",
+        candidateFileSha256: "s1",
+        candidateBlock: "k1",
+        originalRed: { state: "red", blob: "ob1", block: "ok1" },
+        testDiff: "",
+        preFixSha: "abc1234",
+        replay: { status: "red", redState: "red", failureMessage: "expected 1 to be 2" },
+        candidatePassed: true,
+      },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:01Z",
+        run: 1,
+        evidenceHash: "ev-2",
+        task: 2,
+        originTask: 2,
+        test: "b.test.ts",
+        testName: "t2",
+        candidateBlob: "b2",
+        candidateFileSha256: "s2",
+        candidateBlock: "k2",
+        originalRed: { state: "red", blob: "ob2", block: "ok2" },
+        testDiff: "",
+        preFixSha: "def5678",
+        replay: { status: "rejected-floor", redState: "passed" },
+        candidatePassed: true,
+      },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:02Z",
+        run: 1,
+        evidenceHash: "ev-3",
+        task: 3,
+        originTask: 3,
+        test: "c.test.ts",
+        testName: "t3",
+        candidateBlob: "b3",
+        candidateFileSha256: "s3",
+        candidateBlock: "k3",
+        originalRed: { state: "missing", blob: null, block: null },
+        testDiff: "",
+        preFixSha: null,
+        replay: { status: "skipped", skipReason: "shared-stack" },
+        candidatePassed: true,
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:06:00Z",
+        run: 1,
+        proofId: "p-1",
+        evidenceHash: "ev-1",
+        task: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "b1",
+        candidateFileSha256: "s1",
+        candidateBlock: "k1",
+        outcome: "red-replayed",
+        originalRed: { state: "red", blob: "ob1", block: "ok1" },
+        testDiff: "",
+        preFixSha: "abc1234",
+        replayFailure: { message: "expected 1 to be 2" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(1).toBe(2)",
+          rationale: "reproduced failure",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:06:01Z",
+        run: 1,
+        proofId: "p-2",
+        evidenceHash: "ev-2",
+        task: 2,
+        test: "b.test.ts",
+        testName: "t2",
+        candidateBlob: "b2",
+        candidateFileSha256: "s2",
+        candidateBlock: "k2",
+        outcome: "history-equivalent",
+        originalRed: { state: "red", blob: "ob2", block: "ok2" },
+        testDiff: "",
+        preFixSha: null,
+        replayFailure: null,
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+          verdict: "HISTORY_EQUIVALENT",
+          assertion: "expect(ok).toBe(true)",
+          rationale: "refactor preserved assertion",
+        },
+      },
+    ];
+
+    const block = buildBlock(rows, [], []);
+    expect(block).toMatchObject({
+      testProof: {
+        unprovenInput: 3,
+        replayAttempted: 2,
+        replayRed: 1,
+        replayRejectedFloor: 1,
+        replaySkippedByReason: { "shared-stack": 1 },
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 1,
+        verdictOwnerRequired: 0,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 0,
+      },
+    });
+
+    const cleanRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+    ];
+    const clean = buildBlock(cleanRows, [], []);
+    expect("testProof" in clean).toBe(false);
+  });
+
+  it("counts verdictOwnerRequired, reviewerErrors, and hashDriftRefusals from test-proof-apply rows", () => {
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-proof-apply",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-27T00:05:00Z",
+        artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+        ownerRequired: 1,
+        reviewerErrors: 2,
+        hashDriftRefusals: 1,
+      },
+      {
+        type: "test-proof-apply",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-27T00:06:00Z",
+        artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+        ownerRequired: 2,
+        reviewerErrors: 0,
+        hashDriftRefusals: 1,
+      },
+    ];
+    const block = buildBlock(rows, [], []);
+    expect(block.testProof).toMatchObject({
+      verdictOwnerRequired: 2,
+      reviewerErrors: 2,
+      hashDriftRefusals: 2,
+    });
+  });
+
+  it("counts load-high tests-replay test-span waitMinutes and giveUps in outcome.testsLock", () => {
+    const rows: StatusRow[] = [
+      {
+        type: "test-span",
+        workflow: "build",
+        kind: "tests-replay",
+        at: "2026-12-27T00:05:00Z",
+        slots: 2,
+        lockWaitMs: 90_000,
+        testMs: 0,
+        outcome: "load-high",
+      },
+      {
+        type: "test-span",
+        workflow: "build",
+        kind: "tests-replay",
+        at: "2026-12-27T00:07:00Z",
+        slots: 2,
+        lockWaitMs: 30_000,
+        testMs: 60_000,
+        outcome: "pass",
+      },
+    ];
+
+    expect(testsLockBlock(rows)).toEqual({
+      slots: 2,
+      heldMinutes: 1,
+      waitMinutes: 2,
+      giveUps: 1,
+    });
+  });
+
+  it("counts ownerWaivers from real decision-answer rows referencing Question UNPROVEN decision files", () => {
+    const decisionDir = tmp();
+    write(
+      decisionDir,
+      "build-decision-1-1.md",
+      [
+        "Question: UNPROVEN",
+        "From: tests",
+        "Run: 2026-12-27T00:00:00Z",
+        "Attempt: 1",
+        "",
+        "**Q1 — Task 1 (`a.test.ts` `t1`):** Test could not prove red.",
+        "A) Accept — record an owner TEST EXCEPTION",
+        "B) Fix now — rewrite the test",
+        "Recommended: A) Accept — step 5",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      decisionDir,
+      "build-decision-1-2.md",
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — Task 2:** Verify gap.",
+        "A) Accept — accept gap",
+        "B) Fix now — fix gap",
+        "Recommended: A) Accept — step 5",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:00Z",
+        run: 1,
+        evidenceHash: "ev-1",
+        task: 1,
+        originTask: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "b1",
+        candidateFileSha256: "s1",
+        candidateBlock: "k1",
+        originalRed: { state: "missing", blob: null, block: null },
+        testDiff: "",
+        preFixSha: null,
+        replay: { status: "skipped", skipReason: "shared-stack" },
+        candidatePassed: true,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-27T00:06:00Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        answer: "Accept — the owner's choice (owner, 2026-12-27)",
+        by: "owner",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-27T00:06:30Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        answer: "Accept — updated owner choice (owner, 2026-12-27)",
+        by: "owner",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-27T00:07:00Z",
+        file: "build-decision-1-2.md",
+        q: 1,
+        answer: "Accept — the owner's choice (owner, 2026-12-27)",
+        by: "owner",
+      },
+    ];
+
+    const block = buildBlock(rows, [], [], decisionDir);
+    expect(block.testProof).toMatchObject({
+      ownerWaivers: 1,
+    });
+  });
+
+  it(
+    "resets stale ownerRequired after clean retry, preserves it across malformed retries, and folds superseded test-proof rows by test key",
+    TIMEOUT,
+    async () => {
+      const replayGroup: CommandSpec = {
+        noun: "tests",
+        summary: "test-proof retry harness",
+        verbs: { replay: testsReplayVerb },
+      };
+      const runApply = async (cwd: string, statusPath: string, verdictPath: string) =>
+        runCommand(
+          [
+            "tests",
+            "replay",
+            "--apply",
+            `--file=${statusPath}`,
+            "--workflow=build",
+            `--verdict=${verdictPath}`,
+            "--json",
+          ],
+          [replayGroup],
+          { classicVerbs: new Set(), cwd, io: { stdout: () => {}, stderr: () => {} } },
+        );
+
+      const { cwd } = repo();
+      const testBody = ['it("t1", () => {', "  expect(1).toBe(1);", "});", ""].join("\n");
+      write(cwd, "tests/a.test.ts", testBody);
+      const blob = git(cwd, "hash-object", "-w", "tests/a.test.ts");
+      const fileSha = createHash("sha256").update(testBody, "utf-8").digest("hex");
+      const block = blockHash(testBody, "t1");
+      const evidenceHash = "e".repeat(64);
+      const statusPath = path.join(cwd, "logs", "status.jsonl");
+      const verdictPath = path.join(cwd, "logs", "build-test-proof-1.md");
+
+      const seedStatus = (targetStatus: string) => {
+        write(
+          cwd,
+          path.relative(cwd, targetStatus),
+          [
+            { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+            {
+              type: "test-replay-receipt",
+              workflow: "build",
+              run: 1,
+              at: "2026-12-27T00:01:00Z",
+              evidenceHash,
+              task: 1,
+              originTask: 1,
+              test: "tests/a.test.ts",
+              testName: "t1",
+              candidateBlob: blob,
+              candidateFileSha256: fileSha,
+              candidateBlock: block,
+              originalRed: { state: "red", blob, block },
+              testDiff: "",
+              preFixSha: "1".repeat(40),
+              replay: { status: "red", redState: "red", failureMessage: "expected 1" },
+              candidatePassed: true,
+            },
+          ]
+            .map((r) => JSON.stringify(r))
+            .join("\n") + "\n",
+        );
+      };
+
+      const ownerVerdict = [
+        "Verdict: CONCERNS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "### Task 1 — `tests/a.test.ts` :: `t1`",
+        "- **Proof:** OWNER_REQUIRED",
+        `- **evidenceHash:** \`${evidenceHash}\``,
+        "- **failingAssertion:** `none`",
+        "- **rationale:** needs owner review",
+        "",
+      ].join("\n");
+
+      const cleanVerdict = [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "### Task 1 — `tests/a.test.ts` :: `t1`",
+        "- **Proof:** REPLAY_PROVEN",
+        `- **evidenceHash:** \`${evidenceHash}\``,
+        "- **failingAssertion:** `expect(1).toBe(1)`",
+        "- **rationale:** clean retry proved replay",
+        "",
+      ].join("\n");
+
+      // Scenario 1: OWNER_REQUIRED followed by a malformed retry preserves verdictOwnerRequired: 1,
+      // then a clean retry resets verdictOwnerRequired back to 0.
+      seedStatus(statusPath);
+      fs.writeFileSync(verdictPath, ownerVerdict);
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      fs.writeFileSync(verdictPath, "Verdict: PASS\nmissing verdict end marker\n");
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+        reviewerErrors: 1,
+      });
+
+      fs.writeFileSync(verdictPath, cleanVerdict);
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictReplayProven: 1,
+        verdictOwnerRequired: 0,
+      });
+
+      // Scenario 2: Superseded test-proof rows for the same (task, test, testName) with different proofIds
+      // must fold by test key instead of double-counting both history-equivalent and red-replayed.
+      const supersededRows: StatusRow[] = [
+        { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+        {
+          type: "test-proof",
+          workflow: "build",
+          run: 1,
+          at: "2026-12-27T00:05:00Z",
+          proofId: "proof-old",
+          evidenceHash: "ev-1",
+          task: 1,
+          test: "tests/a.test.ts",
+          testName: "t1",
+          candidateBlob: blob,
+          candidateFileSha256: fileSha,
+          candidateBlock: block,
+          outcome: "history-equivalent",
+          originalRed: { state: "red", blob, block },
+          testDiff: "",
+          preFixSha: null,
+          replayFailure: null,
+          candidatePassed: true,
+          reviewer: {
+            artifact: "logs/build-test-proof-1.md",
+            verdict: "HISTORY_EQUIVALENT",
+            assertion: "expect(1).toBe(1)",
+            rationale: "initial history classification",
+          },
+        },
+        {
+          type: "test-proof",
+          workflow: "build",
+          run: 1,
+          at: "2026-12-27T00:06:00Z",
+          proofId: "proof-new",
+          evidenceHash: "ev-2",
+          task: 1,
+          test: "tests/a.test.ts",
+          testName: "t1",
+          candidateBlob: blob,
+          candidateFileSha256: fileSha,
+          candidateBlock: block,
+          outcome: "red-replayed",
+          originalRed: { state: "red", blob, block },
+          testDiff: "",
+          preFixSha: "1".repeat(40),
+          replayFailure: { message: "expected 1" },
+          candidatePassed: true,
+          reviewer: {
+            artifact: "logs/build-test-proof-1.md",
+            verdict: "REPLAY_PROVEN",
+            assertion: "expect(1).toBe(1)",
+            rationale: "superseded by replay proof",
+          },
+        },
+      ];
+      expect(buildBlock(supersededRows, [], []).testProof).toMatchObject({
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 0,
+      });
+    },
+  );
+
+  it(
+    "preserves verdictOwnerRequired across empty-body and unparsed-heading malformed retries",
+    TIMEOUT,
+    async () => {
+      const replayGroup: CommandSpec = {
+        noun: "tests",
+        summary: "test-proof malformed body retry harness",
+        verbs: { replay: testsReplayVerb },
+      };
+      const runApply = async (cwd: string, statusPath: string, verdictPath: string) =>
+        runCommand(
+          [
+            "tests",
+            "replay",
+            "--apply",
+            `--file=${statusPath}`,
+            "--workflow=build",
+            `--verdict=${verdictPath}`,
+            "--json",
+          ],
+          [replayGroup],
+          { classicVerbs: new Set(), cwd, io: { stdout: () => {}, stderr: () => {} } },
+        );
+
+      const { cwd } = repo();
+      const testBody = ['it("t1", () => {', "  expect(1).toBe(1);", "});", ""].join("\n");
+      write(cwd, "tests/a.test.ts", testBody);
+      const blob = git(cwd, "hash-object", "-w", "tests/a.test.ts");
+      const fileSha = createHash("sha256").update(testBody, "utf-8").digest("hex");
+      const block = blockHash(testBody, "t1");
+      const evidenceHash = "e".repeat(64);
+      const statusPath = path.join(cwd, "logs", "status.jsonl");
+      const verdictPath = path.join(cwd, "logs", "build-test-proof-1.md");
+
+      write(
+        cwd,
+        path.relative(cwd, statusPath),
+        [
+          { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+          {
+            type: "test-replay-receipt",
+            workflow: "build",
+            run: 1,
+            at: "2026-12-27T00:01:00Z",
+            evidenceHash,
+            task: 1,
+            originTask: 1,
+            test: "tests/a.test.ts",
+            testName: "t1",
+            candidateBlob: blob,
+            candidateFileSha256: fileSha,
+            candidateBlock: block,
+            originalRed: { state: "red", blob, block },
+            testDiff: "",
+            preFixSha: "1".repeat(40),
+            replay: { status: "red", redState: "red", failureMessage: "expected 1" },
+            candidatePassed: true,
+          },
+        ]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n",
+      );
+
+      // Pass 1: valid OWNER_REQUIRED verdict sets verdictOwnerRequired: 1.
+      fs.writeFileSync(
+        verdictPath,
+        [
+          "Verdict: CONCERNS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "### Task 1 — `tests/a.test.ts` :: `t1`",
+          "- **Proof:** OWNER_REQUIRED",
+          `- **evidenceHash:** \`${evidenceHash}\``,
+          "- **failingAssertion:** `none`",
+          "- **rationale:** needs owner review",
+          "",
+        ].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      // Retry 1: valid header + empty body must preserve verdictOwnerRequired: 1.
+      fs.writeFileSync(
+        verdictPath,
+        ["Verdict: CONCERNS", "", "<!-- verdict:end -->", "", "# Build Test Proof", ""].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      // Retry 2: valid header + wholly unparsed `### Task 1` heading must preserve verdictOwnerRequired: 1.
+      fs.writeFileSync(
+        verdictPath,
+        [
+          "Verdict: CONCERNS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "### Task 1",
+          "- **Proof:** OWNER_REQUIRED",
+          "",
+        ].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      // Retry 3: clean parsed retry resets verdictOwnerRequired back to 0.
+      fs.writeFileSync(
+        verdictPath,
+        [
+          "Verdict: PASS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "### Task 1 — `tests/a.test.ts` :: `t1`",
+          "- **Proof:** REPLAY_PROVEN",
+          `- **evidenceHash:** \`${evidenceHash}\``,
+          "- **failingAssertion:** `expect(1).toBe(1)`",
+          "- **rationale:** clean retry proved replay",
+          "",
+        ].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictReplayProven: 1,
+        verdictOwnerRequired: 0,
+      });
+    },
+  );
 });

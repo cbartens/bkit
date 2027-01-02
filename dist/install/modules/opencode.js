@@ -5,12 +5,12 @@ import * as path from "node:path";
 import { writeTier2, deepMergeJson, ensureDir, isJsonObject, mergeTrackerEntry, RETIRED_SETTINGS_ENTRIES, findRetiredSettingsEntries, pruneRetiredSettingsEntries, reportRetiredSettingsEntries, } from "../write.js";
 import { buildOpencodeShellPermissions } from "../shell-permissions.js";
 import { stampManagedVersion } from "../version-file.js";
-import { applyOpencodeAgent, applyOpencodeCommand } from "../../render/hosts.js";
+import { applyOpencodeAgent, applyOpencodeCommand, rewritePromptFrontmatter, } from "../../render/hosts.js";
 import { getBkitDocsRoot, getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { extractMcpServers } from "../cloud-env.js";
-import { OPENCODE_PROVIDER_DEFAULTS } from "../../shared/egress.js";
+import { OPENCODE_PROVIDERS, OPENCODE_PROVIDER_DEFAULTS } from "../../shared/egress.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -49,6 +49,28 @@ export function renderOpencodeAgentsCommands(ctx) {
                 const rel = path.join(dest, f);
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.opencode ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedFile = `${spec.raised}.md`;
+                sourceSet.add(raisedFile);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    return stampManagedVersion(applyOpencodeAgent(rewritten, opencodeModelLookup, effortMap, provider), version);
+                };
+                if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+                    const rel = path.join(dest, raisedFile);
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         // dryRun still reports would-deletes into ws.writes so `bkit check` fails on stale mirrors.
@@ -118,8 +140,7 @@ export function opencodeProviderEnvVar(providerKey) {
  * the hand-edit.
  *
  * bkit-cloud.yml runs `opencode run` against the committed `.opencode/` config and passes
- * the provider's `BKIT_` secret (`BKIT_OPENCODE_API_KEY`, `BKIT_OPENROUTER_API_KEY` or
- * `BKIT_OLLAMA_API_KEY`) under its own env var name, so it is not checked.
+ * the provider's `BKIT_` secret under its own env var name, so it is not checked.
  *
  * No-op when opencode.yml is absent. No equivalent check for claude.yml (provider-fixed to
  * Claude). Severity "advisory": never gates `bkit check`; surfaces on both check and postinstall.
@@ -251,12 +272,15 @@ export function renderOpencodeJson(templatePath, tracker, provider, cwd = proces
             : undefined;
         perm.bash = buildOpencodeShellPermissions(baseBash);
     }
-    // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
-    // so there is no npm driver and no baseURL — emit a minimal block keyed by the
-    // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
+    // Built-in opencode providers (Zen/Go and the direct vendors): opencode resolves the
+    // provider from models.dev, so there is no npm driver and no baseURL — emit a minimal
+    // block keyed by the opencode-side provider id, carrying the apiKey and any cache lifetime.
+    // The lifetime goes under `options`: opencode ignores `settings` in a `provider` block.
     if (providerDefaults.builtin) {
         const pid = providerDefaults.providerId ?? provider;
         const options = { apiKey: providerDefaults.apiPlaceholder };
+        if (providerDefaults.cacheTtl)
+            options.cache = { ttl: providerDefaults.cacheTtl };
         parsed.provider = { [pid]: { options } };
         injectOpencodeDerivedAllows(parsed, cwd);
         return JSON.stringify(parsed, null, 2) + "\n";
@@ -502,11 +526,13 @@ export function runOpencodeModule(ctx) {
                     return (`  1. Set ${provider.toUpperCase()}_API_KEY in your environment / .bkit/.env.\n` +
                         `  2. Update .opencode/opencode.json provider.${provider}.options.baseURL for your endpoint.\n`);
                 }
-                // opencode-native gateways (opencode-zen / opencode-go) → BKIT_OPENCODE_API_KEY only.
-                // Built-in: no baseURL to seed; models use the opencode-side provider id.
-                if (pd.builtin || pd.envVar === "BKIT_OPENCODE_API_KEY") {
+                // Built-in: no baseURL to seed; models use the opencode-side provider id. The
+                // opencode-native gateways (opencode-zen / opencode-go) share one key.
+                if (pd.builtin) {
                     const modelPrefix = opencodeProviderId(provider);
-                    return (`  1. opencode gateway "${provider}". Create an API key at https://opencode.ai/auth (one BKIT_OPENCODE_API_KEY covers both opencode-zen and opencode-go).\n` +
+                    return ((pd.keyPage
+                        ? `  1. Direct provider "${provider}". Create an API key at ${pd.keyPage}, or skip step 2 and connect your account with \`opencode auth login\`. OpenCode uses a connected account before the key.\n`
+                        : `  1. opencode gateway "${provider}". Create an API key at https://opencode.ai/auth (one BKIT_OPENCODE_API_KEY covers both opencode-zen and opencode-go).\n`) +
                         `  2. Set ${pd.envVar} in your environment / .bkit/.env:\n` +
                         `     ${pd.envVar}=<your-api-key>\n` +
                         `  3. Built-in provider (no npm/baseURL). Models are referenced as ${modelPrefix}/<id>.\n`);
@@ -520,7 +546,7 @@ export function runOpencodeModule(ctx) {
             `     macOS GUI apps launched from the Dock/Finder do not inherit the login-shell / direnv\n` +
             `     env — {env:KEY} placeholders in opencode.json resolve empty without this. Quit the\n` +
             `     running app first (a running instance ignores the new env).\n` +
-            `  4. Model IDs: all four providers (openrouter, ollama, opencode-zen, opencode-go) install ready-to-run curated per-agent pins. ` +
+            `  4. Model IDs: every provider (${OPENCODE_PROVIDERS.join(", ")}) installs ready-to-run curated per-agent pins. ` +
             `Re-pin any agent via .bkit/prompts.md § Model Overrides or by probing the provider's live /v1/models — see .bkit/providers.md § Provider models. NOTE: every ollama pin (${shippedPins("ollama")}) needs a paid Ollama plan. opencode-go pins (${shippedPins("opencode-go")}) — prefer pins that stay within the Go 5h usage window; opencode-zen pins are existence-validated via models.dev (the /zen/v1/models REST probe cannot see Go-only models — models.dev is the source of truth).\n` +
             `  5. Verify with: \`bkit doctor\` (credentials + tools) and \`bkit status\` (installed hosts + providers).`,
     });
