@@ -46,7 +46,7 @@ import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, fetchIssueForSession, issu
 import { scrubSecrets } from "./scrub-secrets.js";
 export { scrubSecrets };
 import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, commitDirtyCoreLedgers, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
-import { explicitRefSpans, fidProblem, issueIdOf, logged, namedFid, parsePromptIssues, readIssueTracker, recoverBranchFid, resolvePlanInputs, resolveWorkflowFid, } from "./fids.js";
+import { explicitRefSpans, fidProblem, devRef, issueIdOf, logged, namedFid, parsePromptIssues, readIssueTracker, recoverBranchFid, resolvePlanInputs, resolveWorkflowFid, } from "./fids.js";
 import { agentContextBlock, buildBlock, chatFingerprint, ciList, chatTimestamps, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, testsLockBlock, timeBlock, undeliveredCompactionAdvice, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
@@ -836,7 +836,9 @@ async function startFromPrompt(run) {
         });
         return askBranch(`the checkout is on ${branch}, the branch of another issue${none}`, own);
     }
-    const month = resolveMonth(root, fid, undefined);
+    const month = (monthBuckets(root, fid).length === 0
+        ? monthBucketsFromRef(root, devRef(root), fid)[0]
+        : undefined) ?? resolveMonth(root, fid, undefined);
     const noIssueWarning = tracker !== "none" && issue === ""
         ? `Warning: no issue named — running issue-less as ${fid}; no tracker reads, labels or comments. Name ${fid} in the next prompt to continue this run.`
         : null;

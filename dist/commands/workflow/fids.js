@@ -216,7 +216,7 @@ function loggedNames(roots) {
     return names;
 }
 /** The ref the Git lookups read: `origin/dev`, else local `dev`. */
-function devRef(cwd) {
+export function devRef(cwd) {
     return git(cwd, ["rev-parse", "--verify", "-q", "origin/dev"]) ? "origin/dev" : "dev";
 }
 /** Features logged for an issue on `origin/dev` (else local `dev`), read from git, not the working tree. */
@@ -428,7 +428,7 @@ export function auditPaths(...texts) {
     }
     return [...seen];
 }
-function pickDesign(tree, fid, month, buckets) {
+function pickDesign(tree, fid, month, buckets, promoted) {
     const months = buckets
         .filter((m) => /^[0-9]{6}$/.test(m))
         .sort()
@@ -436,15 +436,17 @@ function pickDesign(tree, fid, month, buckets) {
     const order = month !== undefined && months.includes(month)
         ? [month, ...months.filter((m) => m !== month)]
         : months;
-    const promoted = order.find((m) => tree.isFile(`docs/plans/${m}/${fid}-design.md`));
-    if (promoted !== undefined) {
-        return { month: promoted, path: `docs/plans/${promoted}/${fid}-design.md`, promoted: true };
-    }
     for (const m of order) {
-        const logDir = `docs/plans/${m}/logs/${fid}`;
-        const draft = highestName(tree.names(logDir), "design");
-        if (draft !== null) {
-            return { month: m, path: `${logDir}/${draft.file}`, promoted: false };
+        if (promoted) {
+            const file = `docs/plans/${m}/${fid}-design.md`;
+            if (tree.isFile(file))
+                return { month: m, path: file, promoted };
+        }
+        else {
+            const logDir = `docs/plans/${m}/logs/${fid}`;
+            const draft = highestName(tree.names(logDir), "design");
+            if (draft !== null)
+                return { month: m, path: `${logDir}/${draft.file}`, promoted };
         }
     }
     return null;
@@ -452,7 +454,7 @@ function pickDesign(tree, fid, month, buckets) {
 function isFileAt(root, rel) {
     return fs.statSync(path.join(root, rel), { throwIfNoEntry: false })?.isFile() ?? false;
 }
-function designOnDisk(root, fid, month) {
+function designOnDisk(root, fid, month, promoted) {
     const plans = path.join(root, "docs", "plans");
     if (!fs.existsSync(plans))
         return null;
@@ -463,9 +465,9 @@ function designOnDisk(root, fid, month) {
             return fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(abs) : [];
         },
     };
-    return pickDesign(tree, fid, month, fs.readdirSync(plans));
+    return pickDesign(tree, fid, month, fs.readdirSync(plans), promoted);
 }
-function designOnDev(root, fid, month) {
+function designOnDev(root, fid, month, promoted) {
     const out = git(root, ["ls-tree", "-r", "--name-only", devRef(root), "--", "docs/plans"]);
     if (!out)
         return null;
@@ -474,17 +476,21 @@ function designOnDev(root, fid, month) {
         isFile: (rel) => files.includes(rel),
         names: (dir) => files.filter((f) => path.posix.dirname(f) === dir).map((f) => path.posix.basename(f)),
     };
-    return pickDesign(tree, fid, month, [...new Set(files.map((f) => f.split("/")[2]))]);
+    const months = [...new Set(files.map((f) => f.split("/")[2]))];
+    return pickDesign(tree, fid, month, months, promoted);
 }
 /**
- * The design doc for a feature: canonical `docs/plans/{YYYYMM}/{fid}-design.md` first
- * (`promoted: true`), else the highest `design-v{N}-{name}.md` draft under
- * `docs/plans/{YYYYMM}/logs/{fid}/` (`promoted: false`). Checks the `month` bucket first,
- * then the newest bucket holding one. Reads the disk, and `origin/dev` (else `dev`) when the
- * disk holds no design. null when neither does.
+ * The design doc for a feature: the canonical `docs/plans/{YYYYMM}/{fid}-design.md`
+ * (`promoted: true`) on disk, then on `origin/dev` (else `dev`); only then the highest
+ * `design-v{N}-{name}.md` draft under `docs/plans/{YYYYMM}/logs/{fid}/` (`promoted: false`), on
+ * disk first. Each look checks the `month` bucket first, then the newest bucket holding one.
+ * null when none of them holds one.
  */
 export function designDoc(root, fid, month) {
-    return designOnDisk(root, fid, month) ?? designOnDev(root, fid, month);
+    return (designOnDisk(root, fid, month, true) ??
+        designOnDev(root, fid, month, true) ??
+        designOnDisk(root, fid, month, false) ??
+        designOnDev(root, fid, month, false));
 }
 /** `package.json` `bkit` config at the main checkout (cwd outside git). */
 function mainConfig(cwd) {
@@ -954,7 +960,7 @@ export const fidsCommand = {
             },
         },
         design: {
-            summary: "The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md or highest design-v{N}-*.md log draft; plus the audit reports and the **Workstreams:** ids they name; a file not on disk is read from origin/dev, else dev (exit 0 a parent, exit 1 none).",
+            summary: "The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md, else its highest design-v{N}-*.md log draft; plus the audit reports and the **Workstreams:** ids they name; a file not on disk is read from origin/dev, else dev, and a finished design there comes before a draft on disk (exit 0 a parent, exit 1 none).",
             use: "by-hand",
             flags: [
                 { name: "fid", type: "string", required: true, help: "feature id" },

@@ -162,6 +162,7 @@ import {
 import {
   explicitRefSpans,
   fidProblem,
+  devRef,
   issueIdOf,
   logged,
   namedFid,
@@ -1227,7 +1228,10 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     });
     return askBranch(`the checkout is on ${branch}, the branch of another issue${none}`, own);
   }
-  const month = resolveMonth(root, fid, undefined);
+  const month =
+    (monthBuckets(root, fid).length === 0
+      ? monthBucketsFromRef(root, devRef(root), fid)[0]
+      : undefined) ?? resolveMonth(root, fid, undefined);
   const noIssueWarning =
     tracker !== "none" && issue === ""
       ? `Warning: no issue named — running issue-less as ${fid}; no tracker reads, labels or comments. Name ${fid} in the next prompt to continue this run.`
