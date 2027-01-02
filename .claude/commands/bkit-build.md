@@ -144,6 +144,14 @@ Steps 7-14 code, test, gate, challenge, verify or CI failures hold `/bkit-debug 
 Blocker, missing-plan, lock, auth and argument failures omit `NEXT_STEP`.
 Drop `--next-step` when `NEXT_STEP` is not held.
 
+**If** compacted after Step 2 **and** `PUBLISH` is not held → first:
+
+```bash
+"{BKIT}" status route --workflow=build --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md"
+```
+
+Hold `publish` as `PUBLISH`. A failed read leaves it not held: go on, never re-enter this path.
+
 1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md`. `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{LOG_DIR}` is not held, `--stderr-file` also when no shell command failed; drop `--token` when `{LOCK_TOKEN}` is empty; `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry. Record the failure, abort any rebase, release the lock, delete the session folder (drop `--session-dir` while `{SESSION_DIR}` is not held):
    ```bash
    "{BKIT}" workflows fail --post --issue="{ISSUE_ID}" --workflow=build --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} {LABEL_FLAGS} --step-number={N} --step-title="{Step Name}" --sub-step={M} --error-file="{LOG_DIR}/build-error.md" --stderr-file="{LOG_DIR}/build-stderr.md" --next-step="{NEXT_STEP}" --session-dir="{SESSION_DIR}"
@@ -704,7 +712,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
 
 **Run only if** the chat was compacted after Step 2.
 
-1. **If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
+1. **If** this run ended → take `PUBLISH` from its last build `workflow-done` row, `ending` `done`: published, `held`: not published. **If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
    ```bash
    "{BKIT}" status route --workflow=build --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md"
    ```
