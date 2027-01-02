@@ -11927,3 +11927,83 @@ describe("bkit workflows start — an issue key with no configured team or proje
     },
   );
 });
+
+describe("bkit workflows start — a lone bare number in a ship prompt", () => {
+  const own = `feat/${CSV_FID}`;
+  const withBranches = (names: string[]) => {
+    const t = startRepo();
+    for (const name of names) t.branch(name);
+    return t;
+  };
+
+  it("workflows start asks ship for the issue when a bare number is all that the prompt names", async () => {
+    const other = "feat/102-import";
+    const t = withBranches([own, other]);
+    const results: object[] = [];
+    for (const checkout of ["dev", other]) {
+      git(t.cwd, "checkout", "-q", checkout);
+      const r = await t.session("ship", "/bkit-ship 101").start("--post");
+      const { route, askKind, question } = r.json;
+      const writes = t.ghCalls().filter((c) => /--method (POST|PATCH|PUT|DELETE)/.test(c));
+      results.push({ checkout, code: r.code, route, askKind, question, locks: t.locks(), writes });
+    }
+
+    const asked = {
+      code: 0,
+      route: "ask",
+      askKind: "issue-reference",
+      question:
+        '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".',
+      locks: [],
+      writes: [],
+    };
+    expect(results).toEqual([
+      { checkout: "dev", ...asked },
+      { checkout: other, ...asked },
+    ]);
+  });
+
+  it("workflows start ships the issue that answers a lone bare number", async () => {
+    // A bare reply names an issue on GitHub for `plan`, so it does for ship too.
+    const cases: Array<[workflow: string, reply: string]> = [
+      ["ship", "#101"],
+      ["ship", "101"],
+      ["plan", "101"],
+    ];
+    const results: object[] = [];
+    for (const [workflow, reply] of cases) {
+      const t = withBranches([own]);
+      const s = t.session(workflow, `/bkit-${workflow} 101`);
+      const { askKind } = (await s.start()).json;
+      const r = await s.answer(reply);
+      const { route, issueId, fid, shipBranch } = r.json;
+      results.push({ workflow, reply, askKind, code: r.code, route, issueId, fid, shipBranch });
+    }
+
+    const go = {
+      askKind: "issue-reference",
+      code: 0,
+      route: "go",
+      issueId: "101",
+      fid: CSV_FID,
+    };
+    expect(results).toEqual([
+      { workflow: "ship", reply: "#101", ...go, shipBranch: own },
+      { workflow: "ship", reply: "101", ...go, shipBranch: own },
+      { workflow: "plan", reply: "101", ...go, shipBranch: null },
+    ]);
+  });
+
+  it.each<[words: string, offered: string[]]>([
+    ["101 and 102", []],
+    ["101 into dev", []],
+    ["feat/x 101", ["feat/x"]],
+  ])(
+    "workflows start keeps the branch question for a bare number beside another word: `%s`",
+    async (words, offered) => {
+      const t = withBranches([own, "feat/x"]);
+
+      expect(await askShip(t, words)).toEqual(branchAsk(offered));
+    },
+  );
+});

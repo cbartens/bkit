@@ -1162,3 +1162,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:12:48Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:13:44Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:13:45Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:14:11Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:14:11Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:15:30Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","trend","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/6/2/comment","hash":"81d0c311a7e97fe49a980d09d78529f340b98f5a8f52ed2deda58f92f11c3fcb","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8307704589","at":"2027-01-02T13:16:22Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-02T13:16:22Z","parentSha":"2f5b222aef52ef617275ccb4fa4a4a93fa56759a","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tests-6-log.md"],"verdict":"PASS","attempt":2,"group":6,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
