@@ -528,3 +528,15 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:51:49Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T10:12:07Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-02T10:12:07Z","by":"owner","via":"manager","words":"Q152 A"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:54:19Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"invocation","workflow":"build","at":"2027-01-02T11:54:38Z","id":"inv-41f51ef047a575cbd923b9f1ee109bb9","step":"build-plan-verify","number":8,"title":"Plan Verify","run":1,"statusPath":"docs/plans/202612/logs/1305-compaction-re-read/status.jsonl","bookRoot":".","group":null,"attempt":null,"agent":null,"host":null,"configuredModel":null,"observedModel":null,"worktree":"b5061ad29fb00508"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:54:38Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:55:28Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:55:28Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:55:29Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:55:29Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:56:56Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:00:34Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:00:34Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/3/comment","hash":"faa850906f8adf84282cc80fa036e60f1f4641b68bfd67af4c31f8e95f005c7f","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8306332578","at":"2027-01-02T12:00:36Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-02T12:00:36Z","parentSha":"aea1318fb7d045b85b38092e8d6c510ac006d546","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-plan-verify-holistic-1-3.md"],"verdict":"PASS","attempt":3,"failures":0}
