@@ -2714,6 +2714,74 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(causeOf(again.err)).toContain(`feat/${FID}`);
   });
 
+  it("a re-run without --pr after exit 81 pushes the merge of dev past the skip-token hook", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "push", "-q", "origin", `feat/${FID}`);
+    // dev gains a doc, so the retry merges it, and a code file, which CI has to check.
+    landOnDev(remote, { "docs/notes.md": "a later note\n", "src.txt": "code from dev\n" });
+    const devMoved = sha(remote, "dev");
+    protectDev(remote);
+    const base = tmp("gh-reuse");
+    const git_ = `"${REAL_GIT}"`;
+    // PR 5 is already open. GitHub refuses the merge until the remote branch contains dev, then
+    // squash-merges it onto the protected dev.
+    const bin = stubBin({
+      gh: [
+        `case "$1 $2" in`,
+        `  "pr list") echo '[{"number":5,"url":"u","title":"t","state":"OPEN","baseRefName":"dev"}]' ;;`,
+        `  "pr merge")`,
+        `    ${git_} -C "${remote}" merge-base --is-ancestor dev feat/${FID} || { echo "not mergeable" >&2; exit 1; }`,
+        `    ${git_} clone -q -b dev "${remote}" "${base}/c" && cd "${base}/c" && ${git_} merge -q --squash origin/feat/${FID} && ${git_} -c user.email=t@t -c user.name=t commit -qm "docs(${FID}): design DONE" && ${git_} push -q origin HEAD:refs/heads/gh-merge && ${git_} -C "${remote}" update-ref refs/heads/dev "$(${git_} rev-parse HEAD)" && ${git_} rev-parse HEAD > "${base}/merged" ;;`,
+        `  "pr view") if [ -f "${base}/merged" ]; then printf '{"number":5,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"%s"}}\\n' "$(cat "${base}/merged")"; else echo '{"number":5,"state":"OPEN","baseRefName":"dev"}'; fi ;;`,
+        `esac`,
+      ].join("\n"),
+    });
+    const rerun = () =>
+      land(
+        repo,
+        { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(bin) },
+        "--issue=12",
+        `--branch=feat/${FID}`,
+      );
+    const remoteHoldsDev = () =>
+      git(remote, "merge-base", "--is-ancestor", devMoved, `feat/${FID}`).ok;
+    // As the shipped pre-push hook does with a PR open: a [skip ci] HEAD is refused when the push
+    // changes code. While `busy` exists, the push of a merge commit waits on the tests lock.
+    const busy = path.join(base, "busy");
+    write(base, "busy", "");
+    fs.writeFileSync(
+      path.join(repo, ".git", "hooks", "pre-push"),
+      [
+        "#!/bin/sh",
+        "while read -r _ new ref old; do",
+        '  [ "$ref" = refs/heads/dev ] && continue',
+        `  if [ -f "${busy}" ] && git rev-parse -q --verify "$new^2" >/dev/null; then ${LOCK_WAIT}; exit 1; fi`,
+        '  case "$(git log -1 --format=%B "$new")" in *"[skip ci]"*) ;; *) continue ;; esac',
+        '  case "$old" in *[!0]*) since=$old ;; *) since=origin/dev ;; esac',
+        '  if git diff --name-only "$since" "$new" | grep -qvE \'^(docs/|\\.bkit/issues\\.jsonl$)\'; then',
+        '    echo "[pre-push] BLOCKED: HEAD carries a CI-suppressing token and the push changes code" >&2; exit 1',
+        "  fi",
+        "done",
+        "exit 0",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const waited = await rerun();
+    expect(waited.code, waited.err).toBe(81);
+    expect(git(repo, "merge-base", "--is-ancestor", devMoved, `feat/${FID}`).ok).toBe(true);
+    expect(remoteHoldsDev()).toBe(false);
+
+    fs.rmSync(busy);
+    const again = await rerun();
+
+    expect({ code: again.code, remoteHoldsDev: remoteHoldsDev() }, again.err).toEqual({
+      code: 0,
+      remoteHoldsDev: true,
+    });
+  });
+
   it("a --pr run with nothing to push does not push the PR branch", async () => {
     const { repo, remote } = fixture();
     git(repo, "push", "-q", "origin", `feat/${FID}`);
