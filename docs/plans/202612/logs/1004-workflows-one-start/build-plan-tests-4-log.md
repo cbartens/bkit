@@ -21,3 +21,4 @@ WROTE — TASK 17: `.bkit/core/engine/commands/workflow/workflows.test.ts` `work
 WROTE — TASK 17: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start asks when the prompt rules out a branch with a slash in its name`
 WROTE — TASK 18: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships a branch with a slash named in quotes or with end punctuation`
 WROTE — TASK 18: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start reads origin/ before a branch name as that branch`
+WROTE — TASK 16: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start asks about a branch word after switch, change or set` — changed its last case only: `#101 switch to claude/fix-login` now expects the branch question offering `claude/fix-login` and the feature branch, not a silent choice, and its comment is corrected; allowed by the owner's answer Q132 A

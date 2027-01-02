@@ -9667,9 +9667,11 @@ describe("bkit workflows start — one rule for the branch words of a prompt", (
     const asked = await ship("#101 switch to hotfix-login", [BRANCH, "hotfix-login"]);
     const go = await asked.s.answer("A");
     expect(go.json, go.err).toMatchObject({ route: "go", shipBranch: "hotfix-login" });
-    // A name with a slash is clear in a sentence.
-    const clear: Cases = [["#101 switch to claude/fix-login", "claude/fix-login"]];
-    expect(await shipped(clear, [BRANCH, "claude/fix-login"])).toEqual(without(clear));
+    // A name with a slash asks too after `switch`, `change` or `set`.
+    const slash = await ship("#101 switch to claude/fix-login", [BRANCH, "claude/fix-login"]);
+    expect(outcome(slash.t, slash.s.dir, slash.r)).toEqual(asksBranch);
+    expect(slash.r.json.question).toContain("A) Use branch claude/fix-login");
+    expect(slash.r.json.question).toContain(`B) Use branch ${BRANCH}`);
   });
 
   it("workflows start ships a branch word next to a merge target", async () => {

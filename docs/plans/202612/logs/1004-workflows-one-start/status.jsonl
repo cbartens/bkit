@@ -945,3 +945,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:46:56Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-02T04:46:56Z","by":"owner","via":"manager"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:51:41Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:51:44Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:52:22Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","trend","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/4/2/comment","hash":"a0a5a53183559e7062b0c8668de36fe7453f02c365bf1cbf27d1f854c8785bbb","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8299231192","at":"2027-01-02T04:52:53Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-02T04:52:53Z","parentSha":"e295a2824d1dce528ee83ab87a6b32083182e362","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tests-4-log.md"],"verdict":"PASS","attempt":2,"group":4,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
