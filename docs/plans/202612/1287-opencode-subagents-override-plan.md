@@ -8,7 +8,7 @@
 
 Generated OpenCode agent tool grants override project permissions. Permission-reply submissions also need a shared hard denial. The latest Q20 C scope in `build-input-1.md` supersedes older wording: preserve inspection and ordinary API use.
 
-Plan caps (`bkit.workflows.plan.tasks`): 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 test files per task. This plan uses one group, three tasks and eight TEST FIRST tests.
+Plan caps (`bkit.workflows.plan.tasks`): 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 test files per task. This plan uses one group, four tasks and nine TEST FIRST tests.
 
 ## Narrative
 
@@ -21,6 +21,7 @@ An owner runs bkit subagents with project permissions intact. Agents cannot subm
 3. Shared guardrails on all five hosts hard-deny submitting permission replies through `opencode api` and `curl` / `wget` to `/api/session/*/permission/*/reply`. Ordinary API requests and read-only permission inspection keep their existing classification.
 4. Generated OpenCode `permission.bash` patterns distinguish reply submissions from inspection. Matching tests, provider documentation, `dist/` and the approved generated copies agree with the sources.
 5. Verification uses inert command strings and isolated scratch configuration only. If the distinction cannot be represented, or regeneration changes unrelated permissions or files, stop for review before broadening scope.
+6. The two hand-written release agents in `.opencode/agents/` grant no tool either, and disable exactly the built-in tools that their `.claude/agents/` masters omit.
 
 ## Process Sketch
 
@@ -42,6 +43,7 @@ A prompt declaring `Read` and `Bash` renders `write: false` and `edit: false`, w
 | All eight built-ins declared | Omit the whole tools block. |
 | Inline tools array or declared MCP tools | Preserve parsing; emit no MCP or built-in `true` grants. Custom MCP restriction remains outside scope. |
 | No declared tools | Preserve the existing omitted-field behavior. |
+| A release agent that the generator does not write | Its `tools` block equals what the generator would write for its Claude master. |
 | CLI permission-reply submission | Hard deny, including repeated calls. |
 | HTTP reply submission through curl or wget | Hard deny through shared hooks. |
 | Read-only inspection, including GET on a permission route | The new denial does not match. |
@@ -61,6 +63,7 @@ A prompt declaring `Read` and `Bash` renders `write: false` and `edit: false`, w
 | Every rendered host hook rejects the inert CLI and curl/wget reply strings | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 3 |
 | Every rendered host hook preserves ordinary request and inspection classifications | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 3 |
 | Scratch rendered agents retain project asks and denies without trailing generated allows | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 3 |
+| The hand-written OpenCode release agents disable what their Claude masters omit and grant nothing | Unit | `.bkit/core/engine/render/hosts.test.ts` | 4 |
 
 ## Out of Scope
 
@@ -121,6 +124,12 @@ No consumer-facing name or API changes. Keep the shared rule id `opencode-permis
 - `.opencode/agents/bkit-utility-update-knowledge.md` — Replace grants with `false` only for `webfetch`, `websearch`.
 - `.opencode/agents/bkit-utility-update-roadmap.md` — Replace grants with `false` only for `webfetch`, `websearch`.
 - `.opencode/agents/bkit-utility-update-tracker.md` — Replace grants with `false` only for `write`, `edit`, `webfetch`, `websearch`.
+- The next five files, and the three fingerprints of the first three in `.bkit/version`, approved by the owner on 2 January 2027 with "Q147 B" ([details](https://github.com/cbartens/bkit/issues/1287#issuecomment-8302877454)):
+  - `.opencode/agents/bkit-build-plan-gaps-remediate-raised.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+  - `.opencode/agents/bkit-build-test-proof.md` — Replace grants with `false` only for `bash`, `webfetch`, `websearch`.
+  - `.opencode/agents/bkit-debug-failure-diagnose-raised.md` — Remove the `tools` block because all eight built-ins are declared.
+  - `.opencode/agents/utility-new-release.md` — By hand: replace grants with `false` only for `grep`, `glob`, `webfetch`, `websearch`.
+  - `.opencode/agents/utility-pre-release-check.md` — By hand: replace grants with `false` only for `webfetch`, `websearch`.
 - `.opencode/opencode.json` — Regenerate only the submission denials in `permission.bash`.
 - `.claude/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
 - `.codex/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
@@ -129,7 +138,7 @@ No consumer-facing name or API changes. Keep the shared rule id `opencode-permis
 - `.agents/plugins/bkit/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
 - `.bkit/core/.bkit/providers.md` — Document inherited OpenCode permissions and the submission-only denial.
 - `.bkit/providers.md` — Mirror the provider guide changes.
-- `.bkit/version` — Refresh only changed existing `canonicalHashes` values for the 40 listed agents, OpenCode config, Claude, Codex, Cursor and OpenCode hooks, and provider mirror. Add no keys.
+- `.bkit/version` — Refresh only changed existing `canonicalHashes` values for the 43 listed agents that the generator writes, OpenCode config, Claude, Codex, Cursor and OpenCode hooks, and provider mirror. Add no keys.
 
 - [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
@@ -244,6 +253,20 @@ Searches used filtered file discovery, capped symbol matches and reads of the ma
     - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `scratch OpenCode agents preserve project permission rules without generated allows` fails on rendered scratch agents introducing true grants after project asks/denies or failing to disable omitted editing tools.
 
 <!-- bkit:task 3 end -->
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** Remove the tool grants from the two hand-written OpenCode release agents
+  - **READ:** `docs/testing.md`: unit test placement and repository files as test input.
+  - **UPDATE:** `.opencode/agents/utility-new-release.md`: by hand, replace the lines of the `tools` block with `grep: false`, `glob: false`, `webfetch: false` and `websearch: false`; change nothing else.
+  - **UPDATE:** `.opencode/agents/utility-pre-release-check.md`: by hand, replace the lines of the `tools` block with `webfetch: false` and `websearch: false`; change nothing else.
+  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: add the named test below.
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** The named test passes, and the diff of the two agent files against `origin/dev` shows only their `tools` blocks. Their `.claude/agents/` and `.codex/agents/` copies are unchanged.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/render/hosts.test.ts` `the hand-written OpenCode release agents disable what their Claude masters omit` fails on `read: true` and the other grants in both files, where the `tools` block must equal `opencodeToolsBlock` of the matching `.claude/agents/` file.
+
+<!-- bkit:task 4 end -->
 
 <!-- bkit:group 1 end -->
 
