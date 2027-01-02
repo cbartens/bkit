@@ -760,9 +760,11 @@ function readShipPrompt(
   const ids: string[] = [];
   let shared: string | undefined;
   let missing: string | undefined;
+  let count = 0;
   for (const { 0: raw, index: at } of text.matchAll(/\S+/g)) {
     const word = cleaned(raw);
     if (/^[/$]bkit-ship$/.test(word)) continue;
+    count += 1;
     const inRef = spans.some(
       (s) =>
         s.at < at + raw.length &&
@@ -807,7 +809,8 @@ function readShipPrompt(
     problem = `the prompt names more than one feature (${[...fids].join(", ")})`;
   const picks = missing === undefined ? branches : [missing];
   const featured = [...fids].map((f) => `feat/${f}`);
-  return { problem, fid: [...fids][0], featured, branches, shared, picks };
+  const lone = tracker !== "none" && count === 1 && Number.isInteger(Number(ids[0]));
+  return { problem, fid: [...fids][0], featured, branches, shared, picks, lone };
 }
 
 /**
@@ -920,6 +923,11 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     log(`${step}: the tracker read is unavailable (${String(out.reason)})`);
     return EXIT.USE_MCP;
   };
+  const askIssue = (): number =>
+    ask(
+      "issue-reference",
+      '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".',
+    );
   const askBranch = (problem: string, candidates: string[]): number =>
     ask(
       "branch-select",
@@ -1046,7 +1054,9 @@ async function startFromPrompt(run: StartRun): Promise<number> {
   let namedBranch: string | null = null;
   if (workflow === "debug" || workflow === "ship") {
     const own = `feat/${issue.toLowerCase()}-`;
-    if (reading?.problem !== undefined) {
+    // A lone bare number asks for the issue, not the branch, until the issue is answered.
+    if (reading?.lone && state.issue === undefined) return askIssue();
+    if (!reading?.lone && reading?.problem !== undefined) {
       // Without an issue, the checkout's feature branch is the only one that is the run's own.
       const offered = [...lookup.names].filter((name) =>
         issue === "" ? name === branch && name.startsWith("feat/") : name.startsWith(own),
@@ -1151,10 +1161,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     log(found.hint);
     // A question holds no issue.
     Object.assign(out, { issueId: null, ref: null });
-    return ask(
-      "issue-reference",
-      '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".',
-    );
+    return askIssue();
   }
   if (found.kind === "no-free") {
     out.reason = `no free FID for ${found.minted}`;

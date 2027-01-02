@@ -434,10 +434,12 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
     const ids = [];
     let shared;
     let missing;
+    let count = 0;
     for (const { 0: raw, index: at } of text.matchAll(/\S+/g)) {
         const word = cleaned(raw);
         if (/^[/$]bkit-ship$/.test(word))
             continue;
+        count += 1;
         const inRef = spans.some((s) => s.at < at + raw.length &&
             s.end > at &&
             unwrapped(raw.slice(0, Math.max(0, s.at - at)) + raw.slice(Math.max(0, s.end - at))) === "");
@@ -488,7 +490,8 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
         problem = `the prompt names more than one feature (${[...fids].join(", ")})`;
     const picks = missing === undefined ? branches : [missing];
     const featured = [...fids].map((f) => `feat/${f}`);
-    return { problem, fid: [...fids][0], featured, branches, shared, picks };
+    const lone = tracker !== "none" && count === 1 && Number.isInteger(Number(ids[0]));
+    return { problem, fid: [...fids][0], featured, branches, shared, picks, lone };
 }
 /**
  * Whether the name of a `feat/` branch starts with the id of an issue other than `issue`.
@@ -584,6 +587,7 @@ async function startFromPrompt(run) {
         log(`${step}: the tracker read is unavailable (${String(out.reason)})`);
         return EXIT.USE_MCP;
     };
+    const askIssue = () => ask("issue-reference", '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".');
     const askBranch = (problem, candidates) => ask("branch-select", startQuestion("Branch", `${problem}. Which existing branch did you mean?`, [
         ...candidates.map((b) => [
             `Use branch ${b}`,
@@ -684,7 +688,10 @@ async function startFromPrompt(run) {
     let namedBranch = null;
     if (workflow === "debug" || workflow === "ship") {
         const own = `feat/${issue.toLowerCase()}-`;
-        if (reading?.problem !== undefined) {
+        // A lone bare number asks for the issue, not the branch, until the issue is answered.
+        if (reading?.lone && state.issue === undefined)
+            return askIssue();
+        if (!reading?.lone && reading?.problem !== undefined) {
             // Without an issue, the checkout's feature branch is the only one that is the run's own.
             const offered = [...lookup.names].filter((name) => issue === "" ? name === branch && name.startsWith("feat/") : name.startsWith(own));
             const prompted = [...reading.branches, ...reading.featured.filter(lookup.has)];
@@ -782,7 +789,7 @@ async function startFromPrompt(run) {
         log(found.hint);
         // A question holds no issue.
         Object.assign(out, { issueId: null, ref: null });
-        return ask("issue-reference", '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".');
+        return askIssue();
     }
     if (found.kind === "no-free") {
         out.reason = `no free FID for ${found.minted}`;

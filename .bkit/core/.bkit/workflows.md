@@ -1819,7 +1819,7 @@ One FID for all artifacts once set. A workflow never takes `FID` from the newest
 - A feature id: a `docs/plans/` path, or `feat/{FID}` or `{FID}` with a `logs/{FID}/` folder or a `feat/{FID}` branch.
 - The bare number of the issue of a feature id that the prompt names, or its Linear or Jira key when no team or project is configured.
 
-Ship asks which branch to take when a word is none of these (a link into another repo included), when the prompt names more than one branch, or when it names more than one feature and fewer than two branches. The question names the unknown words and offers the branches that the prompt and the issue name. A `branch=` name that does not exist exits 3, or asks when `origin` cannot be read.
+Ship asks which branch to take when a word is none of these (a link into another repo included), when the prompt names more than one branch, or when it names more than one feature and fewer than two branches. The question names the unknown words and offers the branches that the prompt and the issue name. Exception: on a wired tracker, a bare number that is none of these and is the prompt's only word gets the issue question instead (**Bare number**). A `branch=` name that does not exist exits 3, or asks when `origin` cannot be read.
 
 Later ship steps (CI dispatch and poll, merge gate, branch cleanup) use `SHIP_BRANCH`, never a hardcoded `feat/{FID}`; cleanup refuses to delete `dev` / `main`.
 

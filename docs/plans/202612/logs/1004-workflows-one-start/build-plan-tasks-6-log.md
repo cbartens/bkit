@@ -20,3 +20,10 @@ DONE — TASK 22: the ship command writes /bkit-ship with its arguments to the p
 RUN — pnpm typecheck; lint; prettier; pnpm build; pnpm bkit:generate (second pass: waitingPause restored, lookup holds one set of branch names)
 RUN — pnpm exec node scripts/ci/bkit-test-powers.mjs vitest run .bkit/core/engine/commands/workflow/workflows.test.ts
 RUN — pnpm exec node scripts/ci/bkit-test-powers.mjs vitest run .bkit/core/engine/commands/workflow/fids.test.ts .bkit/core/engine/commands/workflow/worktrees.test.ts
+RUN — pnpm exec node scripts/ci/bkit-test-powers.mjs vitest run .bkit/core/engine/commands/workflow/workflows.test.ts -t "keeps the branch question for a bare number" (throwaway: condition widened)
+RUN — bkit ledgers append (failures); pnpm build; cli upgrade
+RUN — pnpm exec node scripts/ci/bkit-test-powers.mjs vitest run .bkit/core/engine/commands/workflow/workflows.test.ts
+RUN — vitest run question-option-format.test.ts workflow-shape.test.ts fids.test.ts
+RUN — pnpm typecheck; oxlint; prettier --check; bkit:lint:prose; bkit:text:ceiling check
+RUN — pnpm bkit:generate
+DONE — TASK 23: ship asks for the issue on a lone bare number — one case before the branch question, sharing askIssue; the three neighbour tests failed with the condition widened (throwaway, restored); the failure row is CLOSED (.bkit/core/engine/commands/workflow/workflows.ts, .bkit/core/.bkit/workflows.md)
