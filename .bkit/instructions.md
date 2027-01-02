@@ -11596,7 +11596,8 @@ Before `tests plan-check`, record the fix task `{N}`:
 Write the decisions through the engine. **If** an owner answer is left that step 5 did not record → one call naming each such question (`Q1` = the loop question on a loop pause, answered `Try again`, `Decide` or `Stop`; else the first item). **Else** → skip the call:
 **If** exit non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool, run `decisions answers` and show the owner's words beside each recorded option and fix task.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
-**If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
+**If** compacted after Step 2 **and** `PUBLISH` is not held → first:
+**If** this run ended → take `PUBLISH` from its last build `workflow-done` row, `ending` `done`: published, `held`: not published. **If** `PUBLISH` is not held **and** `SESSION_DIR` is → run Step 2's route, NEVER with a new prompt file, which loses `publish=false`:
 **If** `status route` failed **or** `PUBLISH` is still not held → read the recorded runtime:
 Find the run's state:
 **If** `active` = false → the run has ended: finish what is left of Step 16 or the **Failure Path**. NEVER run `workflows start` or enter the **Failure Path** anew.
