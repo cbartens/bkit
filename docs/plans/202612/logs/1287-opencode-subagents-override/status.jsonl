@@ -116,3 +116,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:08:38Z","noun":"ci","verb":"prose","flags":["glob"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:08:41Z","noun":"ci","verb":"slop","flags":[]}
 {"type":"test-span","workflow":"build","step":"tests-changed","at":"2027-01-02T09:09:28Z","startedAt":"2027-01-02T08:53:28.289Z","endedAt":"2027-01-02T09:09:28.122Z","testMs":959272,"lockWaitMs":57,"outcome":"acquired","slots":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:19:00Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-02T09:19:00Z","reason":"decision"}
