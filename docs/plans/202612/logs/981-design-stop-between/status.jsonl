@@ -193,3 +193,8 @@
 {"type":"owner-pause","workflow":"build","at":"2027-01-02T08:44:00Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:04:39Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:04:44Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:47:05Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:51:13Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
+{"workflow":"build","at":"2027-01-02T08:51:14Z","file":"docs/plans/202612/logs/981-design-stop-between/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:51:15Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:52:14Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
