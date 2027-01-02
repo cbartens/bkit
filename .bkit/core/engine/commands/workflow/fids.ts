@@ -735,6 +735,7 @@ export type ResolvedFid =
  * The run's FID, first hit wins: a FID the prompt names, the `feat/{FID}` branch, a FID
  * logged for the issue, a mint from the title (or prompt), a free suffix of the mint.
  * `branch` is the branch the run works on; without it the checkout's branch counts.
+ * `named` is what the caller's own search of the prompt found, null for no FID.
  */
 export function resolveWorkflowFid(o: {
   cwd: string;
@@ -744,6 +745,7 @@ export function resolveWorkflowFid(o: {
   title: string;
   workflow: string;
   branch?: string | null;
+  named?: string | null;
 }): ResolvedFid {
   const { cwd, tracker, issue, prompt, title, workflow } = o;
   const roots = fidRoots(cwd);
@@ -752,7 +754,7 @@ export function resolveWorkflowFid(o: {
 
   let fids: string[] = [];
   let pick: { fid: string; source: string } | null = null;
-  const named = namedFid(prompt, roots);
+  const named = o.named === undefined ? namedFid(prompt, roots) : o.named;
   if (named !== null) pick = { fid: named, source: "prompt" };
   const onBranch = branch?.startsWith("feat/") ? branch.slice("feat/".length) : null;
   if (pick === null && onBranch !== null && SLUG.test(onBranch)) {
@@ -786,12 +788,8 @@ export function resolveWorkflowFid(o: {
   const fid = normaliseFid(pick.fid, tracker);
   const problem = fidProblem(fid, tracker, issue);
   if (problem !== undefined) return { kind: "invalid", problem: `${pick.source} FID: ${problem}` };
-  const month =
-    roots
-      .flatMap((r) => monthBuckets(r, fid))
-      .sort()
-      .at(-1) ?? null;
-  return { kind: "ok", fid, source: pick.source, month, fids };
+  const months = roots.flatMap((r) => monthBuckets(r, fid)).sort();
+  return { kind: "ok", fid, source: pick.source, month: months.at(-1) ?? null, fids };
 }
 
 /**

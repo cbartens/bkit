@@ -12204,4 +12204,47 @@ describe("bkit workflows start — a bare number after the ship branch is answer
       });
     },
   );
+
+  const csv = { ...go, fid: CSV_FID, issueId: "101", shipBranch: "claude/x" };
+
+  it.each([
+    ["101,102", unnamed],
+    ["#101,102", csv],
+    ["101;102", unnamed],
+    ["please ship 101,thanks", { ...unnamed, fid: "x-claude-x-ship" }],
+  ])(
+    "workflows start reads no bare number beside punctuation as a feature id: `%s`",
+    async (words, expected) => {
+      const results: object[] = [];
+      for (const t of [startRepo(), withLogFolder([])]) {
+        t.branch("claude/x");
+        results.push(await started(t, "ship", words, "claude/x"));
+      }
+
+      expect(results).toEqual([expected, expected]);
+    },
+  );
+
+  it.each([
+    ["without a log folder", () => startRepo()],
+    ["with the log folder `101`", () => withLogFolder([])],
+  ])(
+    "workflows start asks for the issue when the answered branch is `101`, %s",
+    async (_, repository) => {
+      const t = repository();
+      t.branch("101");
+      const s = t.session("ship", "/bkit-ship 101 please");
+      await s.start();
+      const asked = await s.answer("101");
+      const done = await s.answer("#101");
+
+      expect(asked.json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+      expect(done.json).toMatchObject({
+        route: "go",
+        fid: CSV_FID,
+        issueId: "101",
+        shipBranch: "101",
+      });
+    },
+  );
 });

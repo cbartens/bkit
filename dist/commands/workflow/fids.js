@@ -618,6 +618,7 @@ export function recoverBranchFid(cwd, branch, tracker) {
  * The run's FID, first hit wins: a FID the prompt names, the `feat/{FID}` branch, a FID
  * logged for the issue, a mint from the title (or prompt), a free suffix of the mint.
  * `branch` is the branch the run works on; without it the checkout's branch counts.
+ * `named` is what the caller's own search of the prompt found, null for no FID.
  */
 export function resolveWorkflowFid(o) {
     const { cwd, tracker, issue, prompt, title, workflow } = o;
@@ -626,7 +627,7 @@ export function resolveWorkflowFid(o) {
     const prefix = KEYED.has(tracker) ? `${issue.toLowerCase()}-` : `${issue}-`;
     let fids = [];
     let pick = null;
-    const named = namedFid(prompt, roots);
+    const named = o.named === undefined ? namedFid(prompt, roots) : o.named;
     if (named !== null)
         pick = { fid: named, source: "prompt" };
     const onBranch = branch?.startsWith("feat/") ? branch.slice("feat/".length) : null;
@@ -664,11 +665,8 @@ export function resolveWorkflowFid(o) {
     const problem = fidProblem(fid, tracker, issue);
     if (problem !== undefined)
         return { kind: "invalid", problem: `${pick.source} FID: ${problem}` };
-    const month = roots
-        .flatMap((r) => monthBuckets(r, fid))
-        .sort()
-        .at(-1) ?? null;
-    return { kind: "ok", fid, source: pick.source, month, fids };
+    const months = roots.flatMap((r) => monthBuckets(r, fid)).sort();
+    return { kind: "ok", fid, source: pick.source, month: months.at(-1) ?? null, fids };
 }
 /**
  * The plan's parent design (the one `texts` link, else the feature's own), and the audit

@@ -989,10 +989,13 @@ async function startFromPrompt(run: StartRun): Promise<number> {
   for (const name of bare) if (name.includes("/") || isSharedBranch(name)) bare.delete(name);
   const promptText = bare.size === 0 ? typed : withoutBareBranches(ctx.cwd, typed, bare, tracker);
   const namingText = featureText(ctx.cwd, promptText, state.branch);
-  // With a tracker, ship's feature search skips every number, also the one in `#N` or `issue: N`.
+  // With a tracker, ship's feature search skips each bare number, except a name after `branch=`.
+  // Its words end where the bare words of `namedFid` end.
   const fidText =
     workflow === "ship" && tracker !== "none"
-      ? namingText.replace(/[^\s#:]+/g, (w) => (isBareNumber(w) ? "" : w))
+      ? namingText.replace(/(?<![\w/-]|\bbranch=["'`]*)[\w/-]+/gi, (w) =>
+          isBareNumber(w) ? "" : w,
+        )
       : namingText;
   const roots = [...new Set([git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root, root])];
   /** A bare word that starts with an issue id also names a feature by its branch alone. */
@@ -1044,11 +1047,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       issue = candidates[0] ?? "";
     }
     if (issue === "" && (fidWord !== null || branch.startsWith("feat/"))) {
-      const recovered = recoverBranchFid(
-        ctx.cwd,
-        fidWord === null ? branch : `feat/${fidWord}`,
-        tracker,
-      );
+      const ref = fidWord === null ? branch : `feat/${fidWord}`;
+      const recovered = recoverBranchFid(ctx.cwd, ref, tracker);
       if (recovered.ok) issue = recovered.parsed.issueId ?? "";
       if (fidWord === null) checkout = recovered.ok ? "read" : "unnamed";
       // A word that only its branch makes a feature id has no feature row: it names its issue.
@@ -1147,7 +1147,8 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       cwd: ctx.cwd,
       tracker,
       issue,
-      prompt: fidWord === null ? fidText : `feat/${fidWord}`,
+      prompt: namingText,
+      named: fidWord,
       title: facts?.title ?? "",
       workflow,
       branch: namedBranch,
