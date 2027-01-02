@@ -229,3 +229,11 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:07:01Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2027-01-02T09:07:01Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T12:00:28Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:23:33Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
+{"workflow":"build","at":"2027-01-02T10:23:33Z","file":"docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner","guardFiles":["[.bkit/core/engine/install/shell-permissions.ts:299]",".bkit/core/engine/install/shell-permissions.ts",".bkit/core/engine/install/shell-permissions.test.ts"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:23:34Z","noun":"decisions","verb":"apply","flags":["by","file","answer"]}
+{"workflow":"build","at":"2027-01-02T10:23:34Z","file":"docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-3.md","type":"decision-answer","q":2,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner","guardFiles":["[.bkit/core/engine/install/shell-permissions.ts:286]",".bkit/core/engine/install/shell-permissions.ts"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:23:34Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:47:42Z","noun":"tests","verb":"plan-check","flags":["plan","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:48:23Z","noun":"tests","verb":"plan-check","flags":["plan","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:48:23Z","noun":"tests","verb":"plan-check","flags":["plan","log","input"]}
