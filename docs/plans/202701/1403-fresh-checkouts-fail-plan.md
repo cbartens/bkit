@@ -231,7 +231,7 @@ A run in a new checkout can fail before any code is written, because something i
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Do not count bkit's own Step 1 files against a clean `dev`
+- [x] **TASK 5:** Do not count bkit's own Step 1 files against a clean `dev`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: the `leavesDev` check of `worktreesCommand` asks git for every untracked file (`--untracked-files=all`, read with `-z`) and leaves out exactly `tmp/bkit-comment-*.md` and `.bkit/friction.jsonl`, only when they are untracked. Everything else stays refused, and the message names only the files that caused the refusal. Ship's own check, `main`, a detached checkout and debug stay as they are
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: one sentence where a clean `dev` is described
   - **UPDATE:** `.bkit/core/.bkit/README.md`: one line after the install line in the list of what setup does
