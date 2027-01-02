@@ -65,3 +65,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:03:17Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-02T08:03:17Z","by":"owner","via":"manager"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:44:50Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:36:38Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-02T08:36:38Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:39:53Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-02T08:39:53Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:40:50Z","noun":"tests","verb":"plan-check","flags":["plan","log"]}
