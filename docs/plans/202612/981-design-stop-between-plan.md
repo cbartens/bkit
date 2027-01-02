@@ -355,7 +355,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Return exits 81 and 19 from `branches land`, and print the command to repeat, in `branches.ts`
+- [x] **TASK 5:** Return exits 81 and 19 from `branches land`, and print the command to repeat, in `branches.ts`
   - **UPDATE:** `landDirect` in `.bkit/core/engine/commands/workflow/branches.ts`: turn `LandLockWait` into exit `81`
   - **UPDATE:** `mergeDevIntoPrBranch` in `.bkit/core/engine/commands/workflow/branches.ts`: pass on `EXIT.AGENT_WAIT` from `pushBranch`
   - **UPDATE:** `landPr` in `.bkit/core/engine/commands/workflow/branches.ts`: pass on `EXIT.AGENT_WAIT` from the first `pushBranch`
