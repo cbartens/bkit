@@ -270,3 +270,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:30Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"f12c916d0e6d6b2478b2cae508e9abb532ad3d8ed06c599851997402cf931e90","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8316110063","at":"2027-01-02T20:32:31Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-02T20:32:31Z","parentSha":"ca721ae8a7fc0de05ab184c81bfa8f7278885176","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-decision-1-2.md"],"attempt":2,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:34Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:34Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-02T20:32:34Z","parentSha":"7cf89ce8f08b1f7213b9b9ee0505a73fa82a69b6","artifacts":[],"group":4,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:34Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:46Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:49Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:32:53Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T20:35:30Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","trend","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/4/1/comment","hash":"1f6f002f4b128a959612196889b7caf4a4dfa2a877e5ff62c9a6837761a5c06f","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8316178229","at":"2027-01-02T20:36:02Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-02T20:36:02Z","parentSha":"7cf89ce8f08b1f7213b9b9ee0505a73fa82a69b6","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-tests-4-log.md"],"verdict":"PASS","attempt":1,"group":4,"trend":"worse","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

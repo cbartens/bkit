@@ -8786,6 +8786,187 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     expect((go.json.advisories as string[]).join("\n")).not.toContain("no parent design found");
   });
 
+  /**
+   * A `git` first on `PATH` whose first `failures` fetches of `dev` into `origin/dev` fail.
+   * `tried` counts those made before the first design or month lookup in Git (`ls-tree`): the
+   * worktree setup fetches later. `restore` takes the stand-in off `PATH` again.
+   */
+  const failDevFetches = (failures: number) => {
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-start-git-")));
+    dirs.push(bin);
+    const calls = path.join(bin, "calls");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh
+[ "$1" = "ls-tree" ] && echo lookup >> "${calls}"
+if [ "$*" = "fetch origin +refs/heads/dev:refs/remotes/origin/dev" ]; then
+  echo fetch >> "${calls}"
+  [ "$(grep -c fetch "${calls}")" -le ${failures} ] && exit 128
+fi
+exec "${real}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const savedPath = String(process.env.PATH);
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${savedPath}`);
+    return {
+      tried: () => {
+        const lines = fs.existsSync(calls) ? fs.readFileSync(calls, "utf-8").split("\n") : [];
+        const lookup = lines.indexOf("lookup");
+        return lines.slice(0, lookup < 0 ? undefined : lookup).filter((l) => l === "fetch").length;
+      },
+      restore: () => vi.stubEnv("PATH", savedPath),
+    };
+  };
+  const NOT_FETCHED = /origin\/dev`? could not be fetched/;
+
+  it("workflows start for plan fetches dev again in the same session after a failed fetch", async () => {
+    const design = `docs/plans/202607/${CSV_FID}-design.md`;
+    const designRow = (type: string) =>
+      `${JSON.stringify({ type, workflow: "design", at: "2026-07-01T00:00:00Z" })}\n`;
+    const designOnlyOnOrigin = () => {
+      const t = startRepo();
+      t.advanceDev({
+        [design]: "# Design\n",
+        [`docs/plans/202607/logs/${CSV_FID}/status.jsonl`]:
+          designRow("workflow-started") + designRow("workflow-done"),
+      });
+      return t;
+    };
+    const taken = {
+      route: "go",
+      fid: CSV_FID,
+      month: "202607",
+      parentFid: CSV_FID,
+      parentMonth: "202607",
+      parentPath: design,
+    };
+
+    const t = designOnlyOnOrigin();
+    git(t.cwd, "remote", "set-url", "origin", `${t.remote}-missing`);
+    const s = t.session("plan", "/bkit-plan #101 #102");
+    const ask = await s.start();
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "issue-ambiguous" });
+
+    git(t.cwd, "remote", "set-url", "origin", t.remote);
+    const go = await s.answer("#101");
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject(taken);
+    expect((go.json.advisories as string[]).join("\n")).not.toMatch(NOT_FETCHED);
+
+    // One call: the fetch that fails once is tried once more, before the lookups.
+    const once = designOnlyOnOrigin();
+    const flaky = failDevFetches(1);
+    const retried = await once.session("plan", "/bkit-plan #101").start();
+    flaky.restore();
+    expect(retried.code, retried.err).toBe(0);
+    expect(retried.json).toMatchObject(taken);
+    expect(flaky.tried()).toBe(2);
+    expect((retried.json.advisories as string[]).join("\n")).not.toMatch(NOT_FETCHED);
+  });
+
+  it("workflows start for plan says that origin/dev could not be fetched when it finds no design", async () => {
+    const line = "[bkit-plan] no parent design found: this plan is written without one";
+
+    const unreachable = startRepo();
+    git(unreachable.cwd, "remote", "set-url", "origin", `${unreachable.remote}-missing`);
+    const lost = await unreachable.session("plan", "/bkit-plan #101").start();
+    expect((lost.json.advisories as string[]).join("\n")).toMatch(NOT_FETCHED);
+
+    // The fetch is tried exactly once more, and the start that goes on still says so.
+    const down = startRepo();
+    const failing = failDevFetches(2);
+    const without = await down.session("plan", "/bkit-plan #101").start();
+    failing.restore();
+    expect(without.code, without.err).toBe(0);
+    expect(without.json).toMatchObject({ route: "go", parentFid: "" });
+    expect((without.json.advisories as string[]).join("\n")).toMatch(NOT_FETCHED);
+    expect(failing.tried()).toBe(2);
+
+    // A design that is found needs no such line.
+    const local = startRepo({
+      files: { [`docs/plans/202607/${CSV_FID}-design.md`]: "# Design\n" },
+    });
+    const alsoFailing = failDevFetches(2);
+    const found = await local.session("plan", "/bkit-plan #101").start();
+    alsoFailing.restore();
+    expect(found.code, found.err).toBe(0);
+    expect(found.json).toMatchObject({ route: "go", parentFid: CSV_FID });
+    expect((found.json.advisories as string[]).join("\n")).not.toMatch(NOT_FETCHED);
+
+    // With `--no-fetch`, and with a fetch that works, only the no-design line is printed.
+    const skipped = await startRepo().session("plan", "/bkit-plan #101").start("--no-fetch");
+    expect(skipped.code, skipped.err).toBe(0);
+    expect(skipped.json.advisories).toEqual([line]);
+    const working = startRepo();
+    const counted = failDevFetches(0);
+    const fetched = await working.session("plan", "/bkit-plan #101").start();
+    counted.restore();
+    expect(fetched.code, fetched.err).toBe(0);
+    expect(fetched.json.advisories).toEqual([line]);
+    expect(counted.tried()).toBe(1);
+  });
+
+  it("workflows start for plan keeps the month folder of the design after a start that could not reach origin", async () => {
+    const t = startRepo();
+    const design = `docs/plans/202607/${CSV_FID}-design.md`;
+    const designRow = (type: string) =>
+      `${JSON.stringify({ type, workflow: "design", at: "2026-07-01T00:00:00Z" })}\n`;
+    t.advanceDev({
+      [design]: "# Design\n",
+      [`docs/plans/202607/logs/${CSV_FID}/status.jsonl`]:
+        designRow("workflow-started") + designRow("workflow-done"),
+    });
+    const logs = `docs/plans/${thisMonth()}/logs/${CSV_FID}`;
+    /** A plan start while `origin` is out of reach: it fails, then the address is restored. */
+    const failedStart = async (repo: ReturnType<typeof startRepo>) => {
+      git(repo.cwd, "remote", "set-url", "origin", `${repo.remote}-missing`);
+      const failed = await repo.session("plan", "/bkit-plan #101").start();
+      git(repo.cwd, "remote", "set-url", "origin", repo.remote);
+      expect(failed.code, failed.err).not.toBe(0);
+      expect(repo.locks()).toEqual([]);
+    };
+
+    await failedStart(t);
+    const left = fs.existsSync(path.join(t.cwd, logs));
+    const go = await t.session("plan", "/bkit-plan #101").start();
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: CSV_FID,
+      month: "202607",
+      parentMonth: "202607",
+      parentPath: design,
+    });
+    expect(left).toBe(false);
+
+    // The run ends, local `dev` catches up, and the next start still exits 0.
+    for (const lock of t.locks()) fs.rmSync(lock);
+    git(t.cwd, "merge", "-q", "--ff-only", "origin/dev");
+    const again = await t.session("plan", "/bkit-plan #101").start();
+    expect(again.code, again.err).toBe(0);
+    expect(again.json).toMatchObject({ route: "go", fid: CSV_FID, month: "202607" });
+
+    // A log folder that holds a file stays, and decides the month.
+    const kept = startRepo();
+    write(kept.cwd, `${logs}/note.md`, "note\n");
+    await failedStart(kept);
+    expect(fs.readFileSync(path.join(kept.cwd, logs, "note.md"), "utf-8")).toBe("note\n");
+    const held = await kept.session("plan", "/bkit-plan #101").start();
+    expect(held.code, held.err).toBe(0);
+    expect(held.json).toMatchObject({ route: "go", month: thisMonth() });
+
+    // The month folder stays when it holds anything else.
+    const shared = startRepo();
+    const other = `docs/plans/${thisMonth()}/other.md`;
+    write(shared.cwd, other, "other\n");
+    await failedStart(shared);
+    expect(fs.existsSync(path.join(shared.cwd, logs))).toBe(false);
+    expect(fs.readFileSync(path.join(shared.cwd, other), "utf-8")).toBe("other\n");
+  });
+
   it("workflows start routes build across go ask and stop and exits 14 on open blockers", async () => {
     const t = startRepo();
     t.advanceDev({ "b.txt": "moved\n" });
