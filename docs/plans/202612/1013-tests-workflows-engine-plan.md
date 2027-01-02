@@ -143,6 +143,8 @@ After each test round, in build and in debug, `bkit steps finish` reads the verd
 | Build test blocks advance to completion only on `tests run` exit `0` or `1`, retain the header's confirmed-lock-wait retry for `81`, and route no-gate, could-not-run, and artifact/output errors to `Failure Path` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
 | Multi-round `/bkit-debug` simulation finishes local and CI `debug-run-tests` rounds without `--verdict` or `--scope` | Integration | `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` | 3 |
 | loopProgress reads an ungated round as closing when fewer cases of the same failing name fail | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 5 |
+| loopProgress reads a round as closing when fewer cases of an earlier failing name fail beside a new failing test | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 6 |
+| loopProgress reads an unnamed failure followed by named failures without a source change as unknown | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 7 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -573,6 +575,30 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 <!-- bkit:task 5 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 2 findings
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** A round reads `worse` and recommends `stop` when a fix clears some of several failing cases that share one recorded name and exposes one new failing test (3 → 2)
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:950` · **Round:** 2
+  - **DONE WHEN:** Under `1013-fix-round-progress-is-any-earlier-failure-gone`, a round that still names every earlier failing test and adds new ones reads `closing` on changed code when the last test row's `failures` minus the number of new names is below the previous test row's `failures`, because then at least one earlier failing case is gone. A gated round uses the gate rows' own `failures`, not the sum with the verify gaps. `["A"]` → `["A", "B"]` with 1 → 2 still reads `worse`, unchanged code never reads `closing`, and the cut-list cases still read `unknown`. `trendLine` does not say that no failing test passes in the `closing` case.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress reads a round as closing when fewer cases of an earlier failing name fail beside a new failing test` fails on `trend: "worse"` and `recommend: "stop"` for `failures` 3 with `["A"]`, then 2 with `["A", "B"]` and changed code, on a tests loop and on a gated verify loop
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** A round reads `stuck` and recommends `stop` with no previous count when a `FAIL` that named no test is followed by named failures and no source change (? → 3)
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:954` · **Round:** 2
+  - **DONE WHEN:** Under `912-unknown-count-is-an-unknown-trend`, a `FAIL` with no test names followed by named failures or a `PASS` reads `closing` only when `codeChanged` is not false. With no source change it reads `unknown` with `recommend` null, and `trendLine` says that a round recorded no count. A named test that passes with no source change still reads `stuck`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress reads an unnamed failure followed by named failures without a source change as unknown` fails on `trend: "stuck"`, `recommend: "stop"` and a `trendLine` that says the count did not fall for `? → 3`
+
+<!-- bkit:task 7 end -->
+<!-- bkit:group 3 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
