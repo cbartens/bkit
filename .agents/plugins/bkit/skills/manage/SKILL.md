@@ -281,6 +281,11 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Check live state before replacing a queued instruction, and name what it supersedes.
    - After a second identical block, inspect the last command and simplify its shape without evading any permission check.
    - Respect host refusals, and never retry one through another agent. Your own planned landing and board moves are not retries of a worker's refusal, so run them yourself.
+   - Count as a refusal only what the host, or an agent that was started, returned for an action it was asked to do. Quote it word for word.
+   - **If** an agent, you included, declines a required step without trying it:
+     - Note it as `declined, not tried` for that issue only, and hold no other build for it.
+     - Start a fresh worker for the step (§ Route and start workers, step 11).
+     - **If** that worker also declines → ask the owner.
 8. Return a broken existing promise to the writer, and refer any proposed change to one to the owner.
 9. Keep plans consistent:
    - When you add constraints to a plan's task blocks, update its `Derived Test Matrix` in the same edit.
@@ -342,11 +347,12 @@ description: "Manage — Run one parent issue or milestone to completion, only w
     - Checkout, branch, starting `dev` SHA, prior state and resume rules.
     - Mandate, decision keys, approved protected edits, allowed and excluded files, `Removes:`, available tools and the repo's own ask rules for this host.
     - Each forbidden command, written out exactly, because a loose ban can block one of the workflow's own steps.
+    - Any stop before a required step, only where this file or the owner sets one.
     - `.agents/rules.md`, naming its managed-run worker rules (§ Orchestrator Rules, `Workflows & Process`).
     - The worker lines in § Workarounds and any brief lines in § Host tools, copied from `{RUN_DIR}/prompt.md`, not from memory.
     - Under `publish=false`, the stop before remote close (`bkit branches land` for design and plan) and the final branch SHA request.
     - For a build under `Landing: local`: add only `--changed-since=feature-base` to the `tests run` command in Step 12 — Run Tests, because the push runs the full suite. Never skip the step, because an untested build can still reach landing.
-11. Replace a worker without asking in these cases: a host safeguard stopped it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
+11. Replace a worker without asking in these cases: a host safeguard stopped it, it declined a required step without trying it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
     - Record its open decisions, unfinished helper work and current commit.
     - Close it, and ignore its late messages.
     - Wait for its workflow lock to free itself (up to 30 idle minutes). Never delete the lock.
