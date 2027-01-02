@@ -12,7 +12,9 @@ Verdict: PASS
 
 ## What to Build First
 
-**Build only the prompt part first**, by the owner's decision of 1 January 2027 (#1441 — Scope audit — https://github.com/cbartens/bkit/issues/1441). The manager numbers each compaction in its notes. At 10 it tells the owner, in the chat and in the parent's status comment, to start a fresh manager. At 15 it stands down as § 4 describes. That is WS-4 without the command.
+**Build only the prompt part first**, by the owner's decision of 1 January 2027 (#1441 — Scope audit — https://github.com/cbartens/bkit/issues/1441). The manager numbers each compaction in its notes. At 10, and at every 5 after that, it alerts the owner, suggests a fresh manager chat and carries on with the run. That is WS-4 without the command and without the stop.
+
+**Warn only, never stop:** the owner decided on 2 January 2027 that the count must not stop a run, after a run stopped by itself at 15. Only the owner's reply `stop` hands the run to a fresh manager. This replaces every automatic stop at a count below: the stop at 15, the `carry on` reply with its raised limit, and the `stop` and `stopAt` settings. **If** the parts that wait are built later → take those out of their sections first.
 
 **What it gives up:** the chat that loses detail also keeps the count, so it can miss one.
 

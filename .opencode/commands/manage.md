@@ -59,7 +59,7 @@ $ARGUMENTS
 - **Speed:** Save time constantly. At every start, wait, hand-off and landing, ask what can start now, what can overlap and what need not run twice, and act on it.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
-- **One manager:** Keep this chat and its model for the whole run, up to the compaction limit (§ Watch and recover context, step 5).
+- **One manager:** Keep this chat and its model for the whole run, unless the owner hands it to a fresh manager (§ Watch and recover context, step 5).
 - **Parent:** `{PARENT}` = the one issue or milestone this run works on, taken from whatever the owner gives with the command.
   - A comment link → the issue the comment is on.
   - A list of issues → the closest parent they all share, else their milestone. Only the listed issues and everything below them are in scope.
@@ -384,8 +384,8 @@ $ARGUMENTS
    - Read the run summary and every log entry after its `Updated:` time, then the tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and any recovery notes in § Host tools.
    - Git, the worktrees and the tracker's current state win over the notes, and the notes win over older comments.
    - After compaction, add 1 to this chat's compaction count, because each compaction loses detail. A fresh manager chat starts at 0.
-     - **If** it reaches 10 → alert the owner that this chat stops the run at 15, and that the reply `stop` hands it to a fresh manager now.
-     - **If** it reaches 15, or 20 once the owner has said `carry on` → run § Stand down.
+     - **If** it reaches 10, and at every 5 after that → alert the owner with the count, suggest a fresh manager chat, and say that the run carries on and that the reply `stop` hands it over.
+     - NEVER stop the run or hold work because of the count.
    - Never dispatch a task that is already running.
    - Replace lost workers from saved state, on a restart only after § Set up the run is finished.
 6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits.
@@ -692,4 +692,4 @@ In a finished run's final message, also link the parent report.
 >
 > - **`ship` mode:** Every delivery issue is closed with `bkit:merged` and `Done`, `origin/dev` contains all deliveries, CI is green, no owner question is open and the final report is on the parent.
 > - **`plan` mode:** Every unblocked issue has a current plan or settled `change`-shape spec with `next:build` and `Ready`, and the parent has the report.
-> - **Early, through § Stand down:** The owner says stop, the whole run has waited on the owner for 6 hours with nothing else to start, quota is low (§ Quota, step 5), this chat reached its compaction limit, or every remaining issue waits on outside input that no active worker can supply.
+> - **Early, through § Stand down:** The owner says stop, the whole run has waited on the owner for 6 hours with nothing else to start, quota is low (§ Quota, step 5), or every remaining issue waits on outside input that no active worker can supply.
