@@ -460,7 +460,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** After exit 81 on the push that follows the merge of `dev`, the re-run without `--pr` puts a `[skip ci]` commit on top of that merge, and the pre-push hook bkit ships refuses the push
+- [x] **TASK 10:** After exit 81 on the push that follows the merge of `dev`, the re-run without `--pr` puts a `[skip ci]` commit on top of that merge, and the pre-push hook bkit ships refuses the push
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3505` · **Round:** 3
   - **DONE WHEN:** A `branches land` re-run without `--pr` after exit 81 on the push that follows the merge of `dev` gets that merge onto the remote PR branch with the shipped pre-push hook active, and tries the PR merge again. The hook's rule stays as it is, and the first push of a landing still carries the roadmap row. In `landPr`, the roadmap commit leaves out `[skip ci]` only when the branch holds a merge of `dev` that the remote branch lacks, as the existing `holdsUnpushedDevMerge` reports it. Every other landing keeps its commit message exactly as it is now. The task adds no second check of that fact, no flag and no exit code, and it does not change the pre-push hook or its template. **If** the planned test does not fail on the code before this task → change nothing and stop, because the finding was only read in the code.
   - **TEST FIRST:**

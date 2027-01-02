@@ -398,3 +398,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T12:39:36Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","trend","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/4/1/comment","hash":"4925b2bf4919ab9057d5d67015e4d9b0e5d6a772adce41659fcd89ef8638cfc4","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8307049366","at":"2027-01-02T12:41:06Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-02T12:41:06Z","parentSha":"270d859a434787c3e035253a2708221d6760b94d","artifacts":["docs/plans/202612/logs/981-design-stop-between/build-plan-tasks-4-log.md"],"verdict":"PASS","attempt":1,"group":4,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:41:11Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:41:16Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:41:16Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:41:16Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T12:41:59Z","startedAt":"2027-01-02T12:41:16.450Z","endedAt":"2027-01-02T12:41:59.485Z","testMs":0,"lockWaitMs":0,"outcome":"gave-up","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:41:59Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:41:59Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:42:17Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:42:17Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:42:18Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:42:18Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:44:40Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/4/1/comment","hash":"15913a066e3a672784f78a84431b39ef8fbc4f027943411092a4b3f6501f3f87","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8307111269","at":"2027-01-02T12:44:41Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T12:44:41Z","parentSha":"effa72975d81de41231bc232f5648e82c70347ca","artifacts":["docs/plans/202612/logs/981-design-stop-between/build-plan-verify-4-1.md"],"verdict":"PASS","attempt":1,"group":4,"failures":0,"loosened":"none"}
