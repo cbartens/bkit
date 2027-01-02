@@ -252,3 +252,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T09:14:34Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate/1/1/comment","hash":"318a3958ec49f1a0b90b4db2ca3a5e1f16dec559cca968b0807d9b429060474f","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8271958159","at":"2027-01-01T09:23:15Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-01T09:23:15Z","parentSha":"d8b307797031061a4387f898e80060a592aa49ee","artifacts":["docs/plans/202612/logs/1013-tests-workflows-engine/build-plan-gaps-remediate-1-1-log.md"],"verdict":"PASS","attempt":1,"group":1,"tier":"normal","model":"anthropic/claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:23:31Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:23:39Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:23:40Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:23:40Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:25:41Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T09:28:44Z","startedAt":"2027-01-01T09:25:41.459Z","endedAt":"2027-01-01T09:28:44.420Z","testMs":182961,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T09:29:01Z","startedAt":"2027-01-01T09:28:44.433Z","endedAt":"2027-01-01T09:29:01.037Z","testMs":16604,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T09:29:02Z","startedAt":"2027-01-01T09:29:01.046Z","endedAt":"2027-01-01T09:29:02.885Z","testMs":1839,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T09:29:56Z","startedAt":"2027-01-01T09:29:02.896Z","endedAt":"2027-01-01T09:29:56.060Z","testMs":53164,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T09:29:56Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
