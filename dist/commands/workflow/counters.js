@@ -558,7 +558,8 @@ const newTestsFailed = (n) => `${n} new test${n === 1 ? "" : "s"} failed`;
  * a `sinceClean` loop never closes on a gate that did not run. The last round is compared with the
  * previous one that had the same scope and the same gate state (ran or not): by the names of the
  * failing tests where the test step or gate recorded them, else by the problem counts. The counts
- * also judge two rounds with the same failing names.
+ * also judge two rounds with the same failing names, and the test rows' failing cases judge a
+ * round that adds new names beside every earlier one.
  */
 export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean = false, gate) {
     const runs = readRuns(file);
@@ -685,12 +686,21 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
                 return "unknown";
             if (fixed > 0)
                 return progressed;
-            if (added > 0)
-                return "worse";
+            if (added > 0) {
+                // Each new name holds at least one failing case, so the earlier names hold at most the
+                // rest of the test row's cases.
+                const fewerEarlier = typeof prevRow?.failures === "number" &&
+                    typeof lastRow?.failures === "number" &&
+                    lastRow.failures - added < prevRow.failures;
+                return fewerEarlier && codeChanged !== false ? "closing" : "worse";
+            }
             // The same names fail: the counts show whether fewer cases or verify gaps remain.
             return loopTrend([from, to], codeChanged);
         }
-        return recovered ? progressed : loopTrend([from, to], codeChanged);
+        // With no source change, a round that named no test gives nothing to judge this one by.
+        if (recovered)
+            return codeChanged === false ? "unknown" : "closing";
+        return loopTrend([from, to], codeChanged);
     };
     const trend = rounds.length < 2 ? "first-round" : prev && last ? compare(prev, last) : "unknown";
     const countOf = (r) => (r?.failures === undefined ? "?" : String(r.failures));
@@ -710,14 +720,16 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
         trendLine =
             prev?.failures === undefined || last?.failures === undefined
                 ? `A round recorded no count (${rounds.map(countOf).join(" → ")}), so progress cannot be judged.`
-                : `The latest round failed without naming a failing test (${pairCounts}), so progress cannot be judged.`;
+                : `A round failed without naming a failing test (${pairCounts}), so progress cannot be judged.`;
     else if (trend === "closing")
         trendLine =
             fixed > 0
                 ? `${fixedLine} and ${newTestsFailed(added)} (${pairCounts}), and the code changed.`
-                : recovered
-                    ? `The previous round failed without naming a test and this one names its results (${pairCounts}), and the code changed.`
-                    : `The count fell since the previous round (${pairCounts}), and the code changed.`;
+                : added > 0
+                    ? `Fewer cases of the earlier failing tests fail and ${newTestsFailed(added)} (failing cases: ${prevRow?.failures} → ${lastRow?.failures}), and the code changed.`
+                    : recovered
+                        ? `The previous round failed without naming a test and this one names its results (${pairCounts}), and the code changed.`
+                        : `The count fell since the previous round (${pairCounts}), and the code changed.`;
     else if (trend === "worse")
         trendLine =
             added > 0
