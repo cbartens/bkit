@@ -910,7 +910,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 19 end -->
 <!-- bkit:task 20 start -->
 
-- [ ] **TASK 20:** The owner names a branch that another machine or a cloud session pushed and this checkout has never fetched, and ship does not find it
+- [x] **TASK 20:** The owner names a branch that another machine or a cloud session pushed and this checkout has never fetched, and ship does not find it
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:843` · **Round:** 3
   - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: the branch names of `origin`, read with one `git ls-remote --heads` and a time limit
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: the lookup of a name that is unknown here
@@ -940,7 +940,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 21 end -->
 <!-- bkit:task 22 start -->
 
-- [ ] **TASK 22:** Ship asks at every start inside a manager's brief and through `/bkit-auto ship`, because Step 1 writes the whole session prompt and not only ship's own command (manager, 2 January 2027, part of TASK 19, which is at its limit of 10 tests)
+- [x] **TASK 22:** Ship asks at every start inside a manager's brief and through `/bkit-auto ship`, because Step 1 writes the whole session prompt and not only ship's own command (manager, 2 January 2027, part of TASK 19, which is at its limit of 10 tests)
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-ship.md:160` · **Round:** 3
   - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: the sentence of Step 1 that writes `prompt.md`
   - **UPDATE:** `.bkit/instructions.md`: a wording of its own for ship; the other four workflows keep the shared clause
