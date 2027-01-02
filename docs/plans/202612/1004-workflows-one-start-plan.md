@@ -848,7 +848,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 15 start -->
 
-- [ ] **TASK 15:** With Linear read through MCP, the owner's first branch is refused after its issue was read, the owner picks the branch of another issue, and every further start exits 80 although the issue files it asks for are there
+- [x] **TASK 15:** With Linear read through MCP, the owner's first branch is refused after its issue was read, the owner picks the branch of another issue, and every further start exits 80 although the issue files it asks for are there
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1046` · **Round:** 2
   - **DONE WHEN:** After an exit 80 for an issue, the next start in that session uses the issue files written since then for that issue, also when an earlier issue of the session was read before. Files of the earlier issue are still not used for the new one.
   - **TEST FIRST:**
