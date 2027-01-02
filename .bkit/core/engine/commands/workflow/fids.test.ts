@@ -919,6 +919,41 @@ describe("bkit fids design", () => {
     expect(fs.existsSync(path.join(other.d, own))).toBe(false);
     expect((await run(other.d, ["design", "--fid=50-sync"])).code).toBe(1);
   });
+
+  it("fids design takes a finished design on origin/dev before a draft on disk", async () => {
+    const finished = "docs/plans/202607/50-sync-design.md";
+    const draft = "docs/plans/202607/logs/50-sync/design-v2-reviewed.md";
+    const { d } = behindRepo({ [finished]: "# ref\n" }, { [draft]: "# disk draft\n" });
+    for (const argv of [[], ["--month=202607"]]) {
+      expect(await run(d, ["design", "--fid=50-sync", ...argv])).toMatchObject({
+        code: 0,
+        json: {
+          month: "202607",
+          path: finished,
+          promoted: true,
+          parentPath: finished,
+          parentPromoted: true,
+          parentSource: "fid",
+        },
+      });
+    }
+
+    // A finished design on disk wins over one on the ref.
+    const local = "docs/plans/202606/50-sync-design.md";
+    const disk = behindRepo({ [finished]: "# ref\n" }, { [local]: "# disk\n" }).d;
+    expect(await run(disk, ["design", "--fid=50-sync", "--month=202607"])).toMatchObject({
+      code: 0,
+      json: { month: "202606", path: local, promoted: true },
+    });
+
+    // A draft on disk wins over a draft on the ref, even a newer one in the `--month` folder.
+    const localDraft = "docs/plans/202606/logs/50-sync/design-v1-draft.md";
+    const drafts = behindRepo({ [draft]: "# ref draft\n" }, { [localDraft]: "# disk draft\n" }).d;
+    expect(await run(drafts, ["design", "--fid=50-sync", "--month=202607"])).toMatchObject({
+      code: 0,
+      json: { month: "202606", path: localDraft, promoted: false },
+    });
+  });
 });
 
 /** A git repo on `branch` with bkit.tracker.default = `tracker`, one commit, and `files` written. */

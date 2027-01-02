@@ -8671,7 +8671,13 @@ describe("bkit workflows start from the session prompt: design, plan and build",
   it("workflows start for plan takes the design from origin/dev when local dev is behind", async () => {
     const t = startRepo();
     const design = `docs/plans/202607/${CSV_FID}-design.md`;
-    t.advanceDev({ [design]: "# Design\n" });
+    const designRow = (type: string) =>
+      `${JSON.stringify({ type, workflow: "design", at: "2026-07-01T00:00:00Z" })}\n`;
+    t.advanceDev({
+      [design]: "# Design\n",
+      [`docs/plans/202607/logs/${CSV_FID}/status.jsonl`]:
+        designRow("workflow-started") + designRow("workflow-completed"),
+    });
     expect(fs.existsSync(path.join(t.cwd, design))).toBe(false);
 
     const go = await t.session("plan", "/bkit-plan #101").start();
@@ -8680,6 +8686,7 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     expect(go.json).toMatchObject({
       route: "go",
       fid: CSV_FID,
+      month: "202607",
       parentFid: CSV_FID,
       parentMonth: "202607",
       parentPath: design,
@@ -8687,6 +8694,14 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     });
     expect(fs.readFileSync(path.join(go.json.worktreePath, design), "utf-8")).toBe("# Design\n");
     expect(fs.existsSync(path.join(t.cwd, design))).toBe(false);
+
+    // The first run ends, local `dev` catches up, and the plan is started again.
+    for (const lock of t.locks()) fs.rmSync(lock);
+    git(t.cwd, "merge", "-q", "--ff-only", "origin/dev");
+    expect(fs.existsSync(path.join(t.cwd, design))).toBe(true);
+    const again = await t.session("plan", "/bkit-plan #101").start();
+    expect(again.code, again.err).toBe(0);
+    expect(again.json).toMatchObject({ route: "go", fid: CSV_FID, month: "202607" });
   });
 
   it("workflows start for plan prints one line only when no design was found", async () => {
