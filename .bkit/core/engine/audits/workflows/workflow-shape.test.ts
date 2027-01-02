@@ -964,12 +964,23 @@ describe("Step 1 FID check", () => {
     },
   );
 
-  it.each(PHASES)(
+  const wholePrompt = "Write the session prompt verbatim to `{SESSION_DIR}/prompt.md`";
+  // Ship asks about any word it does not know, so it gets only its own command.
+  const shipCommand =
+    "Write `/bkit-ship` with all its arguments verbatim, no surrounding brief or `/bkit-auto` command, to `{SESSION_DIR}/prompt.md`";
+
+  it.each([
+    ["design", wholePrompt],
+    ["plan", wholePrompt],
+    ["build", wholePrompt],
+    ["debug", wholePrompt],
+    ["ship", shipCommand],
+  ] as const)(
     "%s writes the session prompt to a file and passes it to `workflows start`",
-    (name) => {
+    (name, sentence) => {
       const step1 = section(workflow(name), /Step 1 — Start Workflow/);
       expect(step1).toContain("`sessionDir` as `SESSION_DIR`");
-      expect(step1).toContain("Write the session prompt verbatim to `{SESSION_DIR}/prompt.md`");
+      expect(step1).toContain(sentence);
       expect(step1).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
       expect(step1).not.toContain("tr '[:upper:]' '[:lower:]'");
       // The parser reads the prompt's text with an answered branch in place of its branch names.

@@ -321,22 +321,12 @@ const ANY_URL = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
  * or a bare Linear / Jira key carrying the `scope.key` prefix; with no prefix configured a
  * bare key never counts and lands in `skipped` instead. A tracker URL or `owner/repo#N`
  * pointing elsewhere counts as neither, and a key or `#N` inside any URL is never bare.
+ * Each hit ends where its reference does; a link ends after its title or comment part.
  */
 export function issueRefs(
   text: string,
   tracker: IssueTracker,
   scope: IssueScope = {},
-): { explicit: Hit[]; bare: Hit[]; skipped: Hit[] } {
-  const { explicit, bare, skipped } = refMatches(text, tracker, scope);
-  const plain = (list: Match[]): Hit[] => list.map(({ value, at }) => ({ value, at }));
-  return { explicit: plain(explicit), bare: plain(bare), skipped: plain(skipped) };
-}
-
-/** What `issueRefs` reads, each hit with the end of its match. */
-function refMatches(
-  text: string,
-  tracker: IssueTracker,
-  scope: IssueScope,
 ): { explicit: Match[]; bare: Match[]; skipped: Match[] } {
   const id = (m: RegExpExecArray) => m[1]!;
   const upper = (m: RegExpExecArray) => {
@@ -352,7 +342,8 @@ function refMatches(
     // With no origin to compare against, a URL to any repo counts and `owner/repo#N` stays bare.
     const ours = scope.ownerRepo?.toLowerCase() ?? null;
     const isOurs = (m: RegExpExecArray) => m[1]!.toLowerCase() === ours;
-    urlForm = /https?:\/\/[^\s/]+\/([^\s/]+\/[^\s/]+)\/issues\/([0-9]+)(?![\w])/g;
+    urlForm =
+      /https?:\/\/[^\s/]+\/([^\s/]+\/[^\s/]+)\/issues\/([0-9]+)(?![\w])(?:[/#?][^\s,;|]*)?/g;
     const shortRef = /(?<![\w&#/])([\w.-]+\/[\w.-]+)#([0-9]+)(?![\w-])/g;
     const inShortRef = spans(text, shortRef);
     explicit = [
@@ -376,13 +367,12 @@ function refMatches(
     // bkit has no Linear workspace setting, so a Linear URL is matched on the team key alone.
     // With no team / project / site configured, that part of the URL is not compared.
     const site = tracker === "jira" && scope.site ? hostOf(scope.site) : null;
-    urlForm =
+    const scheme = "(?:[a-z][a-z0-9+.-]*:\\/\\/";
+    const link =
       tracker === "linear"
-        ? new RegExp(`()linear\\.app\\/[^\\s/]+\\/issue\\/(${k})`, "gi")
-        : new RegExp(
-            `(?:[a-z][a-z0-9+.-]*:\\/\\/)?([^\\s/]+)(?:\\/\\S*?)?\\/browse\\/(${k})`,
-            "gi",
-          );
+        ? `${scheme}[^\\s/]*)?()linear\\.app\\/[^\\s/]+\\/issue\\/(${k})`
+        : `${scheme})?([^\\s/]+)(?:\\/\\S*?)?\\/browse\\/(${k})`;
+    urlForm = new RegExp(`${link}(?:[/#?][^\\s,;|]*)?`, "gi");
     const ourUrl = (m: RegExpExecArray) => {
       const key = m[2]!.toUpperCase();
       if (prefix !== null && !key.startsWith(prefix)) return null;
@@ -443,8 +433,15 @@ function bareNumberHint(n: string, tracker: IssueTracker, key: string | null): s
   return `${n} reads as a bare number; write ${write}`;
 }
 
-/** The FID a prompt names explicitly: `feat/` and `docs/plans/` paths always, a bare word only when `logs/{word}/` exists. */
-export function namedFid(text: string, roots: string[]): string | null {
+/**
+ * The FID a prompt names explicitly: `feat/` and `docs/plans/` paths always, a bare word only
+ * when `logs/{word}/` exists or `hasFeat` finds its branch.
+ */
+export function namedFid(
+  text: string,
+  roots: string[],
+  hasFeat?: (word: string) => boolean,
+): string | null {
   const fid = (m: RegExpExecArray) => {
     const f = m[1]!.replace(/-+$/, "");
     return SLUG.test(f) ? f : null;
@@ -459,7 +456,7 @@ export function namedFid(text: string, roots: string[]): string | null {
       fid,
     ),
     ...hits(text, /(?<![\w/-])([a-z0-9][a-z0-9-]*[a-z0-9])(?![\w/-])/g, (m) =>
-      logged.has(m[1]!) ? m[1]! : null,
+      logged.has(m[1]!) || hasFeat?.(m[1]!) === true ? m[1]! : null,
     ),
   ].sort((a, b) => a.at - b.at);
   return found[0]?.value ?? null;
@@ -773,11 +770,6 @@ export function parsePromptIssues(cwd: string, text: string, tracker: IssueTrack
   return { refs, candidates: issueCandidates(refs), key: scope.key ?? null };
 }
 
-/** The tag, label and link references a session prompt makes, each with the text it spans. */
-export function explicitRefSpans(cwd: string, text: string, tracker: IssueTracker) {
-  return refMatches(text, tracker, issueScope(cwd, tracker)).explicit;
-}
-
 /** The FID and issue a `feat/{fid}` branch name carries, checked against the repo's feature rows. */
 export function recoverBranchFid(cwd: string, branch: string, tracker: IssueTracker) {
   const top = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
@@ -801,6 +793,7 @@ export type ResolvedFid =
  * The run's FID, first hit wins: a FID the prompt names, the `feat/{FID}` branch, a FID
  * logged for the issue, a mint from the title (or prompt), a free suffix of the mint.
  * `branch` is the branch the run works on; without it the checkout's branch counts.
+ * `named` is what the caller's own search of the prompt found, null for no FID.
  */
 export function resolveWorkflowFid(o: {
   cwd: string;
@@ -810,6 +803,7 @@ export function resolveWorkflowFid(o: {
   title: string;
   workflow: string;
   branch?: string | null;
+  named?: string | null;
 }): ResolvedFid {
   const { cwd, tracker, issue, prompt, title, workflow } = o;
   const roots = fidRoots(cwd);
@@ -818,7 +812,7 @@ export function resolveWorkflowFid(o: {
 
   let fids: string[] = [];
   let pick: { fid: string; source: string } | null = null;
-  const named = namedFid(prompt, roots);
+  const named = o.named === undefined ? namedFid(prompt, roots) : o.named;
   if (named !== null) pick = { fid: named, source: "prompt" };
   const onBranch = branch?.startsWith("feat/") ? branch.slice("feat/".length) : null;
   if (pick === null && onBranch !== null && SLUG.test(onBranch)) {
@@ -852,12 +846,8 @@ export function resolveWorkflowFid(o: {
   const fid = normaliseFid(pick.fid, tracker);
   const problem = fidProblem(fid, tracker, issue);
   if (problem !== undefined) return { kind: "invalid", problem: `${pick.source} FID: ${problem}` };
-  const month =
-    roots
-      .flatMap((r) => monthBuckets(r, fid))
-      .sort()
-      .at(-1) ?? null;
-  return { kind: "ok", fid, source: pick.source, month, fids };
+  const months = roots.flatMap((r) => monthBuckets(r, fid)).sort();
+  return { kind: "ok", fid, source: pick.source, month: months.at(-1) ?? null, fids };
 }
 
 /**

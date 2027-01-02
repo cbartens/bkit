@@ -346,7 +346,7 @@ function remoteHas(cwd: string, branch: string): "yes" | "no" | "error" {
  * refspec does not cover `dev`, leaving `origin/dev` stale, and a branch cut
  * from it silently builds against superseded work.
  */
-function fetchBranch(cwd: string, branch: string): void {
+function fetchBranch(cwd: string, branch: string, failed = EXIT_FETCH): void {
   const res = runGit(cwd, [
     "fetch",
     "origin",
@@ -354,8 +354,48 @@ function fetchBranch(cwd: string, branch: string): void {
   ]);
   if (!res.ok) {
     const hint = isReadOnlyGitError(res.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
-    throw new CommandError(EXIT_FETCH, `could not fetch origin ${branch}: ${res.stderr}${hint}`);
+    throw new CommandError(failed, `could not fetch origin ${branch}: ${res.stderr}${hint}`);
   }
+}
+
+/**
+ * The branches here and on `origin`, for one command. `names` holds the local and
+ * remote-tracking ones. `origin` is read at most once, with a time limit, and is null when
+ * it cannot be read. `has` fetches a branch that only `origin` has, and a failed fetch exits
+ * `failed`.
+ */
+export function branchLookup(cwd: string, failed: number) {
+  const refs = ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"];
+  const names = new Set(
+    runGit(cwd, refs)
+      .stdout.split("\n")
+      .map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""))
+      .filter((name) => name !== "" && name !== "HEAD"),
+  );
+  let heads: string[] | null | undefined;
+  const onOrigin = (): string[] | null => {
+    if (heads !== undefined) return heads;
+    const res = spawnSync("git", ["ls-remote", "--heads", "origin"], {
+      cwd,
+      encoding: "utf-8",
+      env: gitEnv(),
+      timeout: 15_000,
+    });
+    heads =
+      res.status === 0
+        ? res.stdout.split("\n").flatMap((line) => line.split("\trefs/heads/").slice(1))
+        : null;
+    return heads;
+  };
+  const here = (name: string): boolean => names.has(name);
+  const has = (name: string): boolean => {
+    if (here(name)) return true;
+    if (onOrigin()?.includes(name) !== true) return false;
+    fetchBranch(cwd, name, failed);
+    names.add(name);
+    return true;
+  };
+  return { names, onOrigin, here, has };
 }
 
 /**
@@ -471,15 +511,11 @@ function openSharedRecord(
   return guarded.value;
 }
 
-/** Whether `branch` exists here or on `origin`; an unreadable `origin` counts as without it. */
-export const branchExists = (cwd: string, branch: string) =>
-  hasLocal(cwd, branch) || remoteHas(cwd, branch) === "yes";
-
 /** Ship's branch: the one the prompt names, else `feat/{fid}` when it exists, else the session's. */
 function shipBranch(root: string, fid: string, named: string | undefined, session: string) {
   if (named) return named;
   const feat = `feat/${fid}`;
-  if (branchExists(root, feat)) return feat;
+  if (hasLocal(root, feat) || remoteHas(root, feat) === "yes") return feat;
   return isSharedBranch(session) || session === "" ? feat : session;
 }
 

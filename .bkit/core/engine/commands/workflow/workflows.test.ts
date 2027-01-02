@@ -8552,6 +8552,44 @@ const commentsOn = (t: ReturnType<typeof startRepo>, n: string): string[] =>
 const CSV_FID = "101-export-csv-report";
 const outboxOf = (cwd: string, fid: string) => path.join(cwd, ".git", "bkit-outbox", fid);
 
+/** The branches a branch question offers, in its order. */
+const offeredBranches = (question: unknown) =>
+  [...String(question).matchAll(/Use branch (\S+)/g)].map((m) => m[1]);
+
+/** One `ship --post` call for `words` in a session of its own: what it asked and touched. */
+const askShip = async (t: ReturnType<typeof startRepo>, words: string) => {
+  const r = await t.session("ship", `/bkit-ship ${words}`).start("--post");
+  const { route, askKind, question } = r.json;
+  const writes = [...posts(t.ghCalls(), "labels"), ...posts(t.ghCalls(), "comments")];
+  const offered = offeredBranches(question);
+  return { code: r.code, route, askKind, offered, locks: t.locks(), writes };
+};
+
+/** What `askShip` returns when ship asks for the branch and offers `offered`. */
+const branchAsk = (offered: string[]) => ({
+  code: 0,
+  route: "ask",
+  askKind: "branch-select",
+  offered,
+  locks: [],
+  writes: [],
+});
+
+/** Pushes `branch` to `origin` from a second clone, so the checkout never learns of it. */
+const pushElsewhere = (t: ReturnType<typeof startRepo>, branch: string, file = "elsewhere.md") => {
+  const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-start-clone-")));
+  dirs.push(clone);
+  git(clone, "clone", "-q", "-b", "dev", t.remote, ".");
+  git(clone, "checkout", "-q", "-b", branch);
+  write(clone, file, `${branch}\n`);
+  git(clone, "add", "-A");
+  git(clone, "commit", "-qm", "pushed from elsewhere");
+  git(clone, "push", "-q", "origin", branch);
+  expect(git(t.remote, "for-each-ref", `refs/heads/${branch}`), branch).not.toBe("");
+  const here = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+  expect(git(t.cwd, "for-each-ref", ...here), branch).toBe("");
+};
+
 describe("bkit workflows start from the session prompt: design, plan and build", () => {
   it("workflows start routes design across go ask and stop with held values and start comment", async () => {
     const t = startRepo();
@@ -10389,9 +10427,7 @@ describe("bkit workflows start — branch words and ruled-out issue replies", ()
 
     const into = startRepo();
     into.branch(BRANCH);
-    const merged = await into.session("ship", "/bkit-ship #101 to dev").start();
-    expect(merged.code, merged.err).toBe(0);
-    expect(merged.json).toMatchObject({ route: "go", shipBranch: BRANCH });
+    expect(await askShip(into, "#101 to dev")).toEqual(branchAsk([BRANCH]));
 
     const debugging = startRepo();
     debugging.branch("main");
@@ -10537,22 +10573,6 @@ describe("bkit workflows start — branch words and ruled-out issue replies", ()
     }
     expect(results).toEqual(expected);
   });
-});
-
-describe("bkit workflows start — words that only name the merge target", () => {
-  const BRANCH = `feat/${CSV_FID}`;
-
-  it.each(["into main", "onto dev", "into the dev branch", "and merge to main."])(
-    "workflows start ships the feature branch for `%s`",
-    async (words) => {
-      const t = startRepo();
-      t.branch("main");
-      t.branch(BRANCH);
-      const r = await t.session("ship", `/bkit-ship #101 ${words}`).start();
-      expect(r.code, r.err).toBe(0);
-      expect(r.json).toMatchObject({ route: "go", shipBranch: BRANCH });
-    },
-  );
 });
 
 describe("bkit workflows start — key-named branches and the edges of an issue reply", () => {
@@ -10859,18 +10879,6 @@ describe("bkit workflows start — which branch an answer or a ship prompt picks
     },
   );
 
-  it.each([
-    "to staging",
-    "into staging",
-    "to the `staging` branch",
-    "and merge to production",
-    `${BRANCH} to staging`,
-  ])("workflows start ignores a merge target that is not dev or main: `%s`", async (words) => {
-    const t = withBranches([BRANCH, "staging", "production"]);
-    const r = await t.session("ship", `/bkit-ship #101 ${words}`).start();
-    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: BRANCH });
-  });
-
   it.each(["linear", "jira"] as const)(
     "workflows start ships the feature branch when the prompt names only the issue key on %s",
     async (tracker) => {
@@ -11151,8 +11159,11 @@ describe("bkit workflows start — one rule for the branch words of a prompt", (
       "into (release/2.0).",
       "to origin/release/2.0",
     ];
-    const cases: Cases = targets.map((words) => [`#101 ${words}`, BRANCH]);
-    expect(await shipped(cases, [BRANCH, "release/2.0"])).toEqual(without(cases));
+    const t = withBranches([BRANCH, "release/2.0"]);
+    for (const words of targets) {
+      const prompt = `#101 ${words}`;
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(["release/2.0", BRANCH]));
+    }
   });
 
   it("workflows start asks about a branch word after switch, change or set", async () => {
@@ -11179,27 +11190,30 @@ describe("bkit workflows start — one rule for the branch words of a prompt", (
   });
 
   it("workflows start ships a branch word next to a merge target", async () => {
-    const words = [
-      "hotfix-login to dev",
-      "#101 hotfix-login to main",
-      "#101 hotfix-login into the dev branch",
-      "#101 hotfix-login onto `staging`.",
-      "#101 hotfix-login to release/2.0",
+    const prompts: Array<[prompt: string, offered: string[]]> = [
+      ["hotfix-login to dev", ["hotfix-login"]],
+      ["#101 hotfix-login to main", ["hotfix-login", BRANCH]],
+      ["#101 hotfix-login into the dev branch", ["hotfix-login", BRANCH]],
+      ["#101 hotfix-login onto `staging`.", ["hotfix-login", "staging", BRANCH]],
+      ["#101 hotfix-login to release/2.0", ["hotfix-login", "release/2.0", BRANCH]],
     ];
-    const cases: Cases = words.map((w) => [w, "hotfix-login"]);
-    const names = ["main", BRANCH, "hotfix-login", "staging", "release/2.0"];
-    expect(await shipped(cases, names)).toEqual(without(cases));
+    const t = withBranches(["main", BRANCH, "hotfix-login", "staging", "release/2.0"]);
+    for (const [prompt, offered] of prompts)
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
   });
 
   it("workflows start ignores a merge target with a slash in its name", async () => {
-    const targets = [
-      "to release/1.0",
-      "into release/1.0",
-      "onto the release/1.0",
-      `${BRANCH} to release/1.0`,
+    const targets: Array<[words: string, offered: string[]]> = [
+      ["to release/1.0", ["release/1.0", BRANCH]],
+      ["into release/1.0", ["release/1.0", BRANCH]],
+      ["onto the release/1.0", ["release/1.0", BRANCH]],
+      [`${BRANCH} to release/1.0`, [BRANCH, "release/1.0"]],
     ];
-    const cases: Cases = targets.map((words) => [`#101 ${words}`, BRANCH]);
-    expect(await shipped(cases, [BRANCH, "release/1.0"])).toEqual(without(cases));
+    const t = withBranches([BRANCH, "release/1.0"]);
+    for (const [words, offered] of targets) {
+      const prompt = `#101 ${words}`;
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+    }
   });
 
   it("workflows start asks when the prompt rules out a branch with a slash in its name", async () => {
@@ -11262,20 +11276,6 @@ describe("bkit workflows start — one rule for the branch words of a prompt", (
   });
 });
 
-describe("bkit workflows start — switch, change and set as nouns", () => {
-  it.each(["ship the change to dev", "merge this change to main", "ship the change set to dev"])(
-    "workflows start keeps the merge target in `#101 %s`",
-    async (words) => {
-      const branch = `feat/${CSV_FID}`;
-      const t = startRepo();
-      t.branch("main");
-      t.branch(branch);
-      const r = await t.session("ship", `/bkit-ship #101 ${words}`).start();
-      expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: branch });
-    },
-  );
-});
-
 describe("bkit workflows start — the words around a merge target", () => {
   const own = `feat/${CSV_FID}`;
   /** `ship` for `words` in a fresh repository holding #101's branch, `main` and `names`. */
@@ -11286,35 +11286,12 @@ describe("bkit workflows start — the words around a merge target", () => {
   };
 
   it.each([
-    ["claude/change-login to dev", "claude/change-login"],
-    ["#101 claude/change-login to dev", "claude/change-login"],
-    ["#101 claude/switch-db to main", "claude/switch-db"],
-    ["feat/102-set-password to dev", "feat/102-set-password"],
-    ["#101 branch=claude/change-login to dev", "claude/change-login"],
-    ["#101 claude/change-login to staging", "claude/change-login"],
-    ["#101 change-password to dev", "change-password"],
     ["#101 fix/login-(v2)", "fix/login-(v2)"],
     ["#101 branch=fix/login-(v2)", "fix/login-(v2)"],
     ["#101 claude/done!", "claude/done!"],
   ])("workflows start ships the branch `%s` names", async (words, shipBranch) => {
     const r = await ship(words, [shipBranch, "staging"]);
     expect(r.json, r.err).toMatchObject({ route: "go", shipBranch });
-  });
-
-  it.each([
-    "#101 https://x.io/change-log to dev",
-    "#101 ship the CSV change to dev",
-    "#101 merge the login change to main",
-    "#101 ship the full set to main",
-    "#101 ship the config switch to dev",
-    "#101 ship all change to dev",
-    "#101 set auto-merge and ship to dev",
-    "#101 set auto-merge\nand ship to dev",
-    "#101 the login change is approved and goes to dev",
-    "#101 ship the change-set to release/2.0",
-  ])("workflows start reads a merge target after `to` in `%s`", async (words) => {
-    const r = await ship(words, ["staging", "release/2.0"]);
-    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: own });
   });
 
   it.each([
@@ -11497,7 +11474,7 @@ describe("bkit workflows start — a second issue read through MCP", () => {
 describe("bkit workflows start — the word branch before a merge target", () => {
   it("workflows start reads `branch` between `to` and a merge target", async () => {
     const own = `feat/${CSV_FID}`;
-    const ship = async (words: string): Promise<unknown> => {
+    const ship = async (words: string) => {
       const t = startRepo();
       for (const name of ["main", own, "claude/fix-login", "release/2.0"]) t.branch(name);
       return (await t.session("ship", `/bkit-ship ${words}`).start()).json;
@@ -11509,10 +11486,16 @@ describe("bkit workflows start — the word branch before a merge target", () =>
       await ship("#101 change the base to branch release/2.0"),
     ];
     expect(got).toMatchObject([
-      { route: "go", shipBranch: own },
-      { route: "go", shipBranch: own },
       { route: "ask", askKind: "branch-select" },
       { route: "ask", askKind: "branch-select" },
+      { route: "ask", askKind: "branch-select" },
+      { route: "ask", askKind: "branch-select" },
+    ]);
+    expect(got.map((json) => offeredBranches(json.question))).toEqual([
+      ["release/2.0", own],
+      ["release/2.0", own],
+      ["claude/fix-login", own],
+      ["release/2.0", own],
     ]);
   });
 });
@@ -11615,4 +11598,706 @@ describe("bkit workflows start — ship from the checkout of another issue", () 
       askKind: "branch-select",
     });
   });
+});
+
+describe("bkit workflows start — ship knows every word or asks", () => {
+  const own = `feat/${CSV_FID}`;
+  type Repo = ReturnType<typeof startRepo>;
+  const withBranches = (names: string[], o: Parameters<typeof startRepo>[0] = {}) => {
+    const t = startRepo(o);
+    for (const name of names) t.branch(name);
+    return t;
+  };
+  /** Prompts that ask, each with the branches its question offers. */
+  type Prompts = Array<[prompt: string, offered: string[]]>;
+
+  it("workflows start asks when a ship prompt names a merge target", async () => {
+    const t = withBranches(["main", own, "staging", "production"]);
+    const prompts: Prompts = [
+      ["#101 into main", [own]],
+      ["#101 onto dev", [own]],
+      ["#101 into the dev branch", [own]],
+      ["#101 and merge to main.", [own]],
+      ["#101 to staging", ["staging", own]],
+      ["#101 into staging", ["staging", own]],
+      ["#101 to the `staging` branch", ["staging", own]],
+      ["#101 and merge to production", ["production", own]],
+      [`#101 ${own} to staging`, [own, "staging"]],
+      ["#101 ship the change to dev", [own]],
+      ["#101 merge this change to main", [own]],
+      ["#101 ship the change set to dev", [own]],
+    ];
+    for (const [prompt, offered] of prompts)
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+  });
+
+  it("workflows start asks when a merge target follows the branch to ship", async () => {
+    const t = withBranches([
+      "main",
+      own,
+      "claude/change-login",
+      "claude/switch-db",
+      "feat/102-set-password",
+      "change-password",
+      "staging",
+    ]);
+    const prompts: Prompts = [
+      ["claude/change-login to dev", ["claude/change-login"]],
+      ["#101 claude/change-login to dev", ["claude/change-login", own]],
+      ["#101 claude/switch-db to main", ["claude/switch-db", own]],
+      ["feat/102-set-password to dev", ["feat/102-set-password"]],
+      ["#101 branch=claude/change-login to dev", ["claude/change-login", own]],
+      ["#101 claude/change-login to staging", ["claude/change-login", "staging", own]],
+      ["#101 change-password to dev", ["change-password", own]],
+    ];
+    for (const [prompt, offered] of prompts)
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+  });
+
+  it("workflows start asks about a merge target at the end of a sentence", async () => {
+    const t = withBranches(["main", own, "staging", "release/2.0"]);
+    const prompts: Prompts = [
+      ["#101 https://x.io/change-log to dev", [own]],
+      ["#101 ship the CSV change to dev", [own]],
+      ["#101 merge the login change to main", [own]],
+      ["#101 ship the full set to main", [own]],
+      ["#101 ship the config switch to dev", [own]],
+      ["#101 ship all change to dev", [own]],
+      ["#101 set auto-merge and ship to dev", [own]],
+      ["#101 set auto-merge\nand ship to dev", [own]],
+      ["#101 the login change is approved and goes to dev", [own]],
+      ["#101 ship the change-set to release/2.0", ["release/2.0", own]],
+    ];
+    for (const [prompt, offered] of prompts)
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+  });
+
+  it("workflows start asks about a word that ship does not know", async () => {
+    const t = withBranches([own, "claude/fix-export", "claude/fix-login"]);
+    const prompts: Prompts = [
+      ["#101 claude/fix-logn", [own]],
+      ["#101 branch:claude/fix-export", [own]],
+      ["#101 https://github.com/o/r/tree/claude/fix-export", [own]],
+      ["#101 please", [own]],
+      ["#101 publish=true", [own]],
+      ["#101 102", [own]],
+      [
+        "#101 claude/fix-export and claude/fix-login",
+        ["claude/fix-export", "claude/fix-login", own],
+      ],
+    ];
+    for (const [prompt, offered] of prompts)
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+  });
+
+  /** Starts each prompt in a session of its own in `t` and says where it went. */
+  const startEach = async (t: Repo, prompts: string[]) => {
+    const got: object[] = [];
+    for (const prompt of prompts) {
+      const r = await t.session("ship", prompt).start();
+      const { route, shipBranch } = r.json;
+      got.push({ prompt, route, shipBranch });
+      // The next prompt starts its own run of the same feature.
+      for (const lock of t.locks()) fs.rmSync(lock);
+    }
+    return got;
+  };
+  /** What `startEach` returns when every prompt ships `shipBranch` without a question. */
+  const allShip = (shipBranch: string, prompts: string[]) =>
+    prompts.map((prompt) => ({ prompt, route: "go", shipBranch }));
+
+  it("workflows start ships without a question when it knows every word of the prompt", async () => {
+    const named = [
+      "/bkit-ship #101 --branch=claude/fix-export",
+      "/bkit-ship #101 Branch=claude/fix-export",
+      "/bkit-ship #101 BRANCH=claude/fix-export",
+      "$bkit-ship #101 claude/fix-export",
+    ];
+    const t = withBranches([own, "claude/fix-export"]);
+    expect(await startEach(t, named)).toEqual(allShip("claude/fix-export", named));
+
+    const plan = `docs/plans/202607/${CSV_FID}-plan.md`;
+    const feature = withBranches([own], { files: { [plan]: "# Plan\n" } });
+    const slug = feature.remote.split(path.sep).slice(-2).join("/");
+    const referred = [`/bkit-ship ${plan}`, `/bkit-ship https://github.com/${slug}/issues/101`];
+    expect(await startEach(feature, referred)).toEqual(allShip(own, referred));
+  });
+
+  it("workflows start ships without a question for the forms that bkit itself sends", async () => {
+    const sent = [
+      "/bkit-ship #101",
+      `/bkit-ship 101 ${own}`,
+      `/bkit-ship ${CSV_FID} #101`,
+      `/bkit-ship ${own}`,
+      "/bkit-ship issue #101",
+    ];
+    const t = withBranches([own]);
+    expect(await startEach(t, sent)).toEqual(allShip(own, sent));
+  });
+});
+
+describe("bkit workflows start — a branch this checkout never fetched", () => {
+  const own = `feat/${CSV_FID}`;
+  const withBranches = (names: string[]) => {
+    const t = startRepo();
+    for (const name of names) t.branch(name);
+    return t;
+  };
+
+  it("workflows start ships a branch of origin that this checkout never fetched", async () => {
+    const cases: Array<[words: string, branch: string]> = [
+      ["#101 claude/fix-login", "claude/fix-login"],
+      ["#101 hotfix-login", "hotfix-login"],
+      ["#101 branch=claude/fix-login", "claude/fix-login"],
+    ];
+    for (const [words, branch] of cases) {
+      const t = withBranches([own]);
+      pushElsewhere(t, branch);
+      const trace = path.join(t.cwd, ".git", "bkit-trace.log");
+      vi.stubEnv("GIT_TRACE", trace);
+      const r = await t.session("ship", `/bkit-ship ${words}`).start();
+      // The worktree setup asks for one branch with `--exit-code`; the lookup does not.
+      const lookups = fs
+        .readFileSync(trace, "utf-8")
+        .split("\n")
+        .filter((line) => /built-in: git ls-remote (?!.*--exit-code).*--heads/.test(line));
+      const { route, shipBranch } = r.json;
+      expect({ route, shipBranch, lookups: lookups.length }, `${words}: ${r.err}`).toEqual({
+        route: "go",
+        shipBranch: branch,
+        lookups: 1,
+      });
+    }
+  });
+
+  it("workflows start refuses dev, main and a missing branch after --branch=", async () => {
+    const t = withBranches(["main", own]);
+    for (const shared of ["main", "dev"]) {
+      const r = await t.session("ship", `/bkit-ship #101 --branch=${shared}`).start();
+      expect(r.json, `${shared}: ${r.err}`).toMatchObject({
+        route: "stop",
+        message: expect.stringContaining(`refusing to ship ${shared}`),
+      });
+      expect(t.locks(), shared).toEqual([]);
+    }
+
+    const missing = await t.session("ship", "/bkit-ship #101 --branch=nope/none").start();
+
+    expect(missing.code, missing.err).toBe(3);
+    expect(missing.json.reason).toContain("nope/none");
+    expect(t.locks()).toEqual([]);
+  });
+
+  it("workflows start takes an answer that names a branch only origin has", async () => {
+    const t = withBranches(["feat/101-one", "feat/101-two"]);
+    const s = t.session("ship", "/bkit-ship #101 feat/101-one feat/101-two");
+    expect((await s.start()).json).toMatchObject({ askKind: "branch-select" });
+    pushElsewhere(t, "claude/fix-login");
+
+    const go = await s.answer("claude/fix-login");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({ route: "go", shipBranch: "claude/fix-login" });
+  });
+
+  it("workflows start offers the branches of the issue that only origin has", async () => {
+    const t = withBranches([own]);
+    git(t.cwd, "checkout", "-q", own);
+    pushElsewhere(t, "feat/102-import");
+    const s = t.session("ship", "/bkit-ship #102");
+
+    const ask = await s.start();
+
+    expect(ask.json, ask.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(offeredBranches(ask.json.question)).toEqual(["feat/102-import"]);
+    const go = await s.answer("A");
+    expect(go.json, go.err).toMatchObject({ route: "go", shipBranch: "feat/102-import" });
+  });
+
+  it("workflows start asks when origin cannot be read", async () => {
+    const t = withBranches([own]);
+    pushElsewhere(t, "claude/fix-login");
+    git(t.cwd, "remote", "set-url", "origin", path.join(t.remote, "missing"));
+
+    for (const words of ["#101 claude/fix-login", "#101 branch=claude/fix-login"])
+      expect(await askShip(t, words), words).toEqual(branchAsk([own]));
+  });
+});
+
+describe("bkit workflows start — a bare feature id and the checkout of another issue", () => {
+  const own = `feat/${CSV_FID}`;
+
+  it("workflows start works on the feature a bare feature id names when only its branch exists", async () => {
+    type Repo = ReturnType<typeof startRepo>;
+    const other = "feat/102-import";
+    const held: Array<[where: string, hold: (t: Repo) => void]> = [
+      ["local branch", (t) => git(t.cwd, "fetch", "-q", "origin", `${other}:${other}`)],
+      ["only on origin", () => undefined],
+    ];
+    const results: object[] = [];
+    for (const workflow of ["ship", "debug"]) {
+      for (const [where, hold] of held) {
+        const t = startRepo();
+        t.branch(own);
+        pushElsewhere(t, other, "docs/plans/202607/logs/102-import/note.md");
+        hold(t);
+        git(t.cwd, "checkout", "-q", own);
+        const r = await t.session(workflow, `/bkit-${workflow} 102-import`).start();
+        const { route, fid, issueId } = r.json;
+        results.push({ workflow, where, route, fid, issueId });
+      }
+    }
+    expect(results).toEqual(
+      ["ship", "debug"].flatMap((workflow) =>
+        held.map(([where]) => ({
+          workflow,
+          where,
+          route: "go",
+          fid: "102-import",
+          issueId: "102",
+        })),
+      ),
+    );
+  });
+
+  it("workflows start says that the branch of the checkout cannot be chosen for another issue", async () => {
+    const t = startRepo();
+    t.branch(own);
+    t.branch("feat/102-import");
+    git(t.cwd, "checkout", "-q", own);
+
+    const r = await t.session("ship", "/bkit-ship #102").start();
+
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(offeredBranches(r.json.question)).toEqual(["feat/102-import"]);
+    expect(r.json.question).toContain(own);
+    expect(r.json.question).toContain("cannot be chosen");
+  });
+});
+
+describe("bkit workflows start — the order of the words and where a branch is", () => {
+  it("workflows start counts a feat/ branch that only origin has as a branch, in any order", async () => {
+    const t = startRepo();
+    const names = ["feat/102-import", "claude/x"];
+    for (const name of names) pushElsewhere(t, name);
+    const prompts: Array<[prompt: string, offered: string[]]> = [
+      ["feat/102-import claude/x", names],
+      ["claude/x feat/102-import", ["claude/x", "feat/102-import"]],
+      ["#102 feat/102-import claude/x", names],
+      ["feat/102-import please", ["feat/102-import"]],
+      ["#101 feat/102-import please", ["feat/102-import"]],
+    ];
+    for (const [prompt, offered] of prompts) {
+      // Each prompt meets a checkout that has fetched neither branch.
+      for (const name of names) git(t.cwd, "update-ref", "-d", `refs/remotes/origin/${name}`);
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+    }
+  });
+
+  it.each([
+    ["only origin has", [] as string[]],
+    ["is fetched", ["+refs/heads/feat/102-import:refs/remotes/origin/feat/102-import"]],
+  ])(
+    "workflows start ships a feat/ branch named alone that %s, without a question",
+    async (_, fetched) => {
+      const t = startRepo();
+      pushElsewhere(t, "feat/102-import");
+      git(t.cwd, "fetch", "-q", "origin", "dev", ...fetched);
+
+      const go = await t.session("ship", "/bkit-ship feat/102-import").start();
+
+      expect(go.json, go.err).toMatchObject({
+        route: "go",
+        fid: "102-import",
+        issueId: "",
+        shipBranch: "feat/102-import",
+      });
+    },
+  );
+
+  it("workflows start counts a branch that an issue reference spells when only origin has it", async () => {
+    const t = startRepo({ tracker: "linear" });
+    for (const name of ["ENG-101", "claude/x"]) pushElsewhere(t, name);
+
+    expect(await askShip(t, "ENG-101 claude/x")).toEqual(branchAsk(["ENG-101", "claude/x"]));
+  });
+
+  it("workflows start offers the branch of a feature id that the prompt names", async () => {
+    const t = startRepo();
+    t.branch("feat/csv-import");
+
+    expect(await askShip(t, "csv-import please")).toEqual(branchAsk(["feat/csv-import"]));
+  });
+});
+
+describe("bkit workflows start — an issue key with no configured team or project", () => {
+  /** A repo on `tracker` without a team or a project, with the feature `{key}-export` logged. */
+  const keyed = (tracker: "linear" | "jira") => {
+    const bkit = {
+      tracker: { default: tracker },
+      workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+    };
+    const t = startRepo({
+      tracker,
+      files: {
+        "package.json": JSON.stringify({ bkit }),
+        "docs/plans/202607/logs/eng-101-export/note.md": "one\n",
+      },
+    });
+    t.branch("feat/eng-101-export");
+    return t;
+  };
+
+  it.each([
+    ["linear", "eng-101-export ENG-101"],
+    ["linear", "feat/eng-101-export ENG-101"],
+    ["jira", "eng-101-export ENG-101"],
+    ["jira", "feat/eng-101-export ENG-101"],
+  ] as const)(
+    "workflows start on %s knows the key of the feature in `%s`",
+    async (tracker, words) => {
+      const go = await keyed(tracker).session("ship", `/bkit-ship ${words}`).start();
+
+      expect(go.json, go.err).toMatchObject({
+        route: "go",
+        fid: "eng-101-export",
+        shipBranch: "feat/eng-101-export",
+      });
+    },
+  );
+
+  it.each(["linear", "jira"] as const)(
+    "workflows start on %s asks about a key that belongs to no named feature",
+    async (tracker) => {
+      const t = keyed(tracker);
+      const prompts: Array<[prompt: string, offered: string[]]> = [
+        ["eng-101-export ENG-999", ["feat/eng-101-export"]],
+        ["feat/eng-101-export ENG-999", ["feat/eng-101-export"]],
+        ["ENG-101", []],
+      ];
+      for (const [prompt, offered] of prompts)
+        expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+    },
+  );
+});
+
+describe("bkit workflows start — a lone bare number in a ship prompt", () => {
+  const own = `feat/${CSV_FID}`;
+  const withBranches = (names: string[]) => {
+    const t = startRepo();
+    for (const name of names) t.branch(name);
+    return t;
+  };
+
+  it("workflows start asks ship for the issue when a bare number is all that the prompt names", async () => {
+    const other = "feat/102-import";
+    const t = withBranches([own, other]);
+    const results: object[] = [];
+    for (const checkout of ["dev", other]) {
+      git(t.cwd, "checkout", "-q", checkout);
+      const r = await t.session("ship", "/bkit-ship 101").start("--post");
+      const { route, askKind, question } = r.json;
+      const writes = t.ghCalls().filter((c) => /--method (POST|PATCH|PUT|DELETE)/.test(c));
+      results.push({ checkout, code: r.code, route, askKind, question, locks: t.locks(), writes });
+    }
+
+    const asked = {
+      code: 0,
+      route: "ask",
+      askKind: "issue-reference",
+      question:
+        '**Action needed — Issue reference:** name the issue as #N, its key or its URL. Then say "continue".',
+      locks: [],
+      writes: [],
+    };
+    expect(results).toEqual([
+      { checkout: "dev", ...asked },
+      { checkout: other, ...asked },
+    ]);
+  });
+
+  it("workflows start ships the issue that answers a lone bare number", async () => {
+    // A bare reply names an issue on GitHub for `plan`, so it does for ship too.
+    const cases: Array<[workflow: string, reply: string]> = [
+      ["ship", "#101"],
+      ["ship", "101"],
+      ["plan", "101"],
+    ];
+    const results: object[] = [];
+    for (const [workflow, reply] of cases) {
+      const t = withBranches([own]);
+      const s = t.session(workflow, `/bkit-${workflow} 101`);
+      const { askKind } = (await s.start()).json;
+      const r = await s.answer(reply);
+      const { route, issueId, fid, shipBranch } = r.json;
+      results.push({ workflow, reply, askKind, code: r.code, route, issueId, fid, shipBranch });
+    }
+
+    const go = {
+      askKind: "issue-reference",
+      code: 0,
+      route: "go",
+      issueId: "101",
+      fid: CSV_FID,
+    };
+    expect(results).toEqual([
+      { workflow: "ship", reply: "#101", ...go, shipBranch: own },
+      { workflow: "ship", reply: "101", ...go, shipBranch: own },
+      { workflow: "plan", reply: "101", ...go, shipBranch: null },
+    ]);
+  });
+
+  it.each<[words: string, offered: string[]]>([
+    ["101 and 102", []],
+    ["101 into dev", []],
+    ["feat/x 101", ["feat/x"]],
+  ])(
+    "workflows start keeps the branch question for a bare number beside another word: `%s`",
+    async (words, offered) => {
+      const t = withBranches([own, "feat/x"]);
+
+      expect(await askShip(t, words)).toEqual(branchAsk(offered));
+    },
+  );
+
+  type Repo = ReturnType<typeof startRepo>;
+  it.each<[name: string, setup: (t: Repo) => unknown]>([
+    ["a branch `101`", (t) => t.branch("101")],
+    ["a branch `101` that only origin has", (t) => pushElsewhere(t, "101")],
+    ["a branch `feat/101`", (t) => t.branch("feat/101")],
+    ["a branch `feat/101` that only origin has", (t) => pushElsewhere(t, "feat/101")],
+    [
+      "the checkout of `feat/101`",
+      (t) => {
+        t.branch("feat/101");
+        git(t.cwd, "checkout", "-q", "feat/101");
+      },
+    ],
+    ["a log folder `101`", (t) => write(t.cwd, "docs/plans/202612/logs/101/status.jsonl", "")],
+  ])(
+    "workflows start asks ship for the issue and ships it from the answer `#101`: %s",
+    async (_name, setup) => {
+      const t = withBranches([own]);
+      setup(t);
+      const s = t.session("ship", "/bkit-ship 101");
+      const asked = await s.start();
+      const go = await s.answer("#101");
+
+      expect([
+        { code: asked.code, askKind: asked.json.askKind },
+        {
+          code: go.code,
+          route: go.json.route,
+          issueId: go.json.issueId,
+          fid: go.json.fid,
+          shipBranch: go.json.shipBranch,
+        },
+      ]).toEqual([
+        { code: 0, askKind: "issue-reference" },
+        { code: 0, route: "go", issueId: "101", fid: CSV_FID, shipBranch: own },
+      ]);
+    },
+  );
+});
+
+describe("bkit workflows start — a bare number beside another word of a ship prompt", () => {
+  const own = `feat/${CSV_FID}`;
+  const withBranches = (...names: string[]) => {
+    const t = startRepo();
+    for (const name of names) t.branch(name);
+    return t;
+  };
+
+  it("workflows start never ships a branch that a bare number names beside another word", async () => {
+    const t = withBranches(own, "feat/102-import", "101", "102");
+    const prompts: Array<[words: string, offered: string[]]> = [
+      ["#101 101", [own]],
+      ["101 #101", [own]],
+      ["#102, 102", ["feat/102-import"]],
+      ["#101 102", [own]],
+      ["#102 101", ["feat/102-import"]],
+      ["101 102-import", ["feat/102-import"]],
+      ["102-import 101", ["feat/102-import"]],
+      ["101 102", []],
+    ];
+    for (const [words, offered] of prompts)
+      expect(await askShip(t, words), words).toEqual(branchAsk(offered));
+  });
+
+  it("workflows start ships the named feature beside its own bare number, not a branch of that name", async () => {
+    const t = withBranches("feat/102-import", "102");
+    const r = await t.session("ship", "/bkit-ship 102 102-import").start();
+    const { route, shipBranch } = r.json;
+
+    expect({ route, shipBranch }).toEqual({ route: "go", shipBranch: "feat/102-import" });
+  });
+
+  it("workflows start asks when a bare number beside another word is also a `feat/` branch", async () => {
+    const t = withBranches(own, "feat/101");
+    for (const [words, offered] of [
+      ["#101 101", [own]],
+      ["101 101", []],
+      ["101 dev", []],
+    ] as const)
+      expect(await askShip(t, words), words).toEqual(branchAsk([...offered]));
+  });
+
+  it("workflows start still ships a branch named as a number after branch= and without a tracker", async () => {
+    const t = withBranches(own, "101");
+    const named = await t.session("ship", "/bkit-ship #101 branch=101").start();
+    const bare = startRepo({ tracker: "none" });
+    bare.branch("101");
+    const untracked = await bare.session("ship", "/bkit-ship 101").start();
+
+    expect([named.json.shipBranch, untracked.json.shipBranch]).toEqual(["101", "101"]);
+  });
+});
+
+describe("bkit workflows start — a bare number after the ship branch is answered", () => {
+  /** A repository with the branches of `names` and the log folder that `feat/101` leaves behind. */
+  const withLogFolder = (names: string[], o?: Parameters<typeof startRepo>[0]) => {
+    const t = startRepo(o);
+    for (const name of names) t.branch(name);
+    write(t.cwd, "docs/plans/202612/logs/101/status.jsonl", "");
+    return t;
+  };
+
+  /** What `words` starts in the end, answered with `reply` when a reply is given. */
+  const started = async (
+    t: ReturnType<typeof startRepo>,
+    workflow: string,
+    words: string,
+    reply?: string,
+  ) => {
+    const s = t.session(workflow, `/bkit-${workflow} ${words}`);
+    const first = await s.start();
+    const r = reply === undefined ? first : await s.answer(reply);
+    const { route, fid, issueId, shipBranch } = r.json;
+    return { code: r.code, route, fid, issueId, shipBranch };
+  };
+
+  const go = { code: 0, route: "go" };
+  const unnamed = { ...go, fid: "x-claude-x", issueId: "", shipBranch: "claude/x" };
+  const feature101 = { ...go, fid: "101", issueId: "" };
+
+  it("workflows start reads no bare number as a feature id after the ship branch is answered", async () => {
+    const t = withLogFolder(["claude/x"]);
+
+    expect(await started(t, "ship", "101 please", "claude/x")).toEqual(unnamed);
+  });
+
+  it("workflows start ships the issue named beside a bare number after the ship branch is answered", async () => {
+    const results: object[] = [];
+    for (const words of ["#101 101", "#102 101"])
+      results.push(await started(withLogFolder(["claude/x"]), "ship", words, "claude/x"));
+
+    expect(results).toEqual([
+      { ...go, fid: CSV_FID, issueId: "101", shipBranch: "claude/x" },
+      { ...go, fid: "102-import-csv-report", issueId: "102", shipBranch: "claude/x" },
+    ]);
+  });
+
+  it("workflows start reads no bare number as a feature id on a keyed tracker", async () => {
+    const t = withLogFolder(["claude/x"], { tracker: "linear" });
+
+    expect(await started(t, "ship", "101 please", "claude/x")).toEqual(unnamed);
+  });
+
+  it("workflows start keeps `GitHub issue: 101` as the issue beside a log folder `101`", async () => {
+    const t = withLogFolder([]);
+    const r = await t.session("ship", "/bkit-ship GitHub issue: 101").start();
+
+    expect(r.json.issueId).toBe("101");
+  });
+
+  it("workflows start keeps the feature `101` for the answer `feat/101`", async () => {
+    const t = withLogFolder(["feat/101"]);
+
+    expect(await started(t, "ship", "101 please", "feat/101")).toEqual({
+      ...feature101,
+      shipBranch: "feat/101",
+    });
+  });
+
+  it.each(["feat/101", "docs/plans/202612/logs/101/status.jsonl"])(
+    "workflows start keeps the feature `101` that `%s` names in a ship prompt",
+    async (words) => {
+      const t = withLogFolder(["feat/101"]);
+
+      expect(await started(t, "ship", words)).toEqual({ ...feature101, shipBranch: "feat/101" });
+    },
+  );
+
+  it("workflows start keeps the branch that `branch=101` names beside a log folder `101`", async () => {
+    const t = withLogFolder(["101"]);
+
+    expect(await started(t, "ship", "branch=101")).toEqual({ ...feature101, shipBranch: "101" });
+  });
+
+  it("workflows start keeps `101` as a feature id without a tracker", async () => {
+    const alone = withLogFolder([], { tracker: "none" });
+    const first = await started(alone, "ship", "101");
+    const beside = withLogFolder(["claude/x"], { tracker: "none" });
+    const second = await started(beside, "ship", "101 please", "claude/x");
+
+    expect([first, second]).toEqual([
+      { ...feature101, shipBranch: "feat/101" },
+      { ...feature101, shipBranch: "claude/x" },
+    ]);
+  });
+
+  it.each(["design", "plan", "build", "debug"])(
+    "workflows start keeps the feature `101` for `%s 101 please`",
+    async (workflow) => {
+      const t = withLogFolder([]);
+
+      expect(await started(t, workflow, "101 please")).toEqual({
+        ...feature101,
+        shipBranch: null,
+      });
+    },
+  );
+
+  const csv = { ...go, fid: CSV_FID, issueId: "101", shipBranch: "claude/x" };
+
+  it.each([
+    ["101,102", unnamed],
+    ["#101,102", csv],
+    ["101;102", unnamed],
+    ["please ship 101,thanks", { ...unnamed, fid: "x-claude-x-ship" }],
+  ])(
+    "workflows start reads no bare number beside punctuation as a feature id: `%s`",
+    async (words, expected) => {
+      const results: object[] = [];
+      for (const t of [startRepo(), withLogFolder([])]) {
+        t.branch("claude/x");
+        results.push(await started(t, "ship", words, "claude/x"));
+      }
+
+      expect(results).toEqual([expected, expected]);
+    },
+  );
+
+  it.each([
+    ["without a log folder", () => startRepo()],
+    ["with the log folder `101`", () => withLogFolder([])],
+  ])(
+    "workflows start asks for the issue when the answered branch is `101`, %s",
+    async (_, repository) => {
+      const t = repository();
+      t.branch("101");
+      const s = t.session("ship", "/bkit-ship 101 please");
+      await s.start();
+      const asked = await s.answer("101");
+      const done = await s.answer("#101");
+
+      expect(asked.json).toMatchObject({ route: "ask", askKind: "issue-reference" });
+      expect(done.json).toMatchObject({
+        route: "go",
+        fid: CSV_FID,
+        issueId: "101",
+        shipBranch: "101",
+      });
+    },
+  );
 });
