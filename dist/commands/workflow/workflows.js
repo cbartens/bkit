@@ -507,6 +507,19 @@ function releaseStartLock(run) {
     releaseLock(run.lock.file, { workflow: run.workflow, ...run.lock });
     run.out.lockToken = null;
 }
+/**
+ * After a failed start, removes the log folder its lock made when nothing is in it: an empty one
+ * would count as the feature's month.
+ */
+function removeEmptyLogDir(run) {
+    if (run.lock === undefined || run.opened)
+        return;
+    const dir = path.dirname(run.lock.file);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+        fs.rmdirSync(dir);
+        run.log(`removed the empty log folder ${dir}`);
+    }
+}
 /** `start` end to end: fills `run.out` and returns the exit code. */
 async function startFromPrompt(run) {
     const { ctx, workflow, out, log } = run;
@@ -533,12 +546,22 @@ async function startFromPrompt(run) {
         sessionDir,
         bkit: resolveBkitBinary(root),
     });
+    // A failed fetch is tried once more, and is not saved as done: the next call fetches again.
+    let fetchFailed = false;
     if (ctx.flags.noFetch !== true && state.fetched !== true) {
-        const res = fetchDev(ctx.cwd);
-        if (!res.ok)
+        let res = fetchDev(ctx.cwd);
+        if (!res.ok) {
+            log(`git fetch origin ${DEV} failed, trying once more: ${res.stderr}`);
+            res = fetchDev(ctx.cwd);
+        }
+        if (res.ok) {
+            state.fetched = true;
+            save();
+        }
+        else {
+            fetchFailed = true;
             log(`git fetch origin ${DEV} failed: ${res.stderr}`);
-        state.fetched = true;
-        save();
+        }
     }
     const resolved = resolveOwnerRepo(ctx.cwd);
     if (resolved === null)
@@ -858,8 +881,11 @@ async function startFromPrompt(run) {
             auditPaths: inputs.auditPaths,
             workstreams: inputs.workstreams,
         });
-        if (inputs.parent === null)
+        if (inputs.parent === null) {
             advise("[bkit-plan] no parent design found: this plan is written without one");
+            if (fetchFailed)
+                advise(`[bkit-plan] \`origin/${DEV}\` could not be fetched, so a design there may be missing`);
+        }
     }
     let budget = "";
     if (workflow === "debug") {
@@ -4595,6 +4621,7 @@ export const workflowsCommand = {
                     run.out.reason = err instanceof Error ? err.message : String(err);
                     run.log(String(run.out.reason));
                     releaseStartLock(run);
+                    removeEmptyLogDir(run);
                 }
                 if (code !== EXIT.OK)
                     run.out.route = null;
