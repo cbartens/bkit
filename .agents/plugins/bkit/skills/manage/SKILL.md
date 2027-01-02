@@ -59,7 +59,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Speed:** Save time constantly. At every start, wait, hand-off and landing, ask what can start now, what can overlap and what need not run twice, and act on it.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
-- **One manager:** Keep this chat and its model for the whole run, unless the owner hands it to a fresh manager (§ Watch and recover context, step 5).
+- **One manager:** Keep this chat and its model until the run ends or the owner replies `stop`.
 - **Parent:** `{PARENT}` = the one issue or milestone this run works on, taken from whatever the owner gives with the command.
   - A comment link → the issue the comment is on.
   - A list of issues → the closest parent they all share, else their milestone. Only the listed issues and everything below them are in scope.
@@ -395,8 +395,8 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Read the run summary and every log entry after its `Updated:` time, then the tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and any recovery notes in § Host tools.
    - Git, the worktrees and the tracker's current state win over the notes, and the notes win over older comments.
    - After compaction, add 1 to this chat's compaction count, because each compaction loses detail. A fresh manager chat starts at 0.
-     - **If** it reaches 10, and at every 5 after that → alert the owner with the count, suggest a fresh manager chat, and say that the run carries on and that the reply `stop` hands it over.
-     - NEVER stop the run or hold work because of the count.
+     - **If** it is 10 or more → alert the owner each time with the count, and suggest the reply `stop`, which hands the run to a fresh manager.
+     - The count alone never stops the run.
    - Never dispatch a task that is already running.
    - Replace lost workers from saved state, on a restart only after § Set up the run is finished.
 6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits.
