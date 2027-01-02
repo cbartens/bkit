@@ -251,3 +251,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:22Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/3/comment","hash":"af3b586732f2e8574bd747b6453b975ace5df88e9b097a53fc13f1c18fe24263","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8306346705","at":"2027-01-02T12:01:23Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-02T12:01:23Z","parentSha":"a8a85ce9a0eba0f2ebea0bf36a2e88dda84d2627","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-3.md"],"attempt":3,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:40Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:41Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:41Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:02:34Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:02:57Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-02T12:02:57Z","parentSha":"4a0c2624db1f265c905fcf983d09a7dd0fe0532e","artifacts":[],"group":2,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:02:57Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:05:44Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/2/1/comment","hash":"f90346d7f8fae56f78022d052a8d5c2890923bd830c3967f62c39391a9b1db8c","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8306437607","at":"2027-01-02T12:06:29Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-02T12:06:29Z","parentSha":"4a0c2624db1f265c905fcf983d09a7dd0fe0532e","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-plan-tests-2-log.md"],"verdict":"PASS","attempt":1,"group":2,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

@@ -506,6 +506,21 @@ function cursorDenies(deny: readonly string[], cmd: string): boolean {
 }
 
 describe("cursor deny", () => {
+  it("a force push after a git option is refused by the deny rows Grok Build loads", async () => {
+    const perms = await loadShellPerms();
+    // Grok Build runs no bkit hook: it loads Claude's rows and Cursor's rows, and either may refuse.
+    const claude = perms.buildClaudeShellPermissions();
+    const cursorDeny = perms.buildCursorShellDeny();
+
+    for (const cmd of ["git -C ../x push upstream +dev", "git -C ../x push origin dev -f --tags"]) {
+      const byClaude = evaluateClaudeBash(claude, cmd);
+      const byModel = perms.evaluateCursorShellVerdict(cursorDeny, cmd);
+      expect([byClaude, byModel], `model: ${cmd}`).toContain("deny");
+      const byMatcher = [byClaude === "deny", cursorDenies(cursorDeny, cmd)];
+      expect(byMatcher, `cursor matcher: ${cmd}`).toContain(true);
+    }
+  });
+
   it("cursor deny › every entry denies its own sample under Cursor's matcher, where * is any text and a backslash is literal", async () => {
     const perms = await loadShellPerms();
     const deny = perms.buildCursorShellDeny();

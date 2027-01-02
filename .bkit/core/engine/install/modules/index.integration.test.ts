@@ -1319,6 +1319,30 @@ describe("permissions-parity", () => {
     expect(held.sort()).toEqual(narrower.sort());
   });
 
+  it("Claude's deny rows refuse a short-flag force push whose output goes to tail or a file", () => {
+    const { deny } = claudePermissions();
+    const redirected = [
+      "git push origin dev -f 2>&1 | tail -5",
+      "git push origin dev -f > push.log",
+    ];
+    for (const cmd of redirected) {
+      // Claude Code checks these as one piece, so each row sees the whole text, unsplit.
+      const refused = deny
+        .filter((row) => row.startsWith("Bash("))
+        .some((row) => claudeRuleMatches(row.slice("Bash(".length, -1), cmd));
+      expect({ cmd, refused }).toEqual({ cmd, refused: true });
+    }
+  });
+
+  it("Claude's deny rows refuse a short-flag force push with another flag before -f", () => {
+    const { deny } = claudePermissions();
+    const cmd = "git push -u -f origin dev";
+    const refused = deny
+      .filter((row) => row.startsWith("Bash("))
+      .some((row) => claudeRuleMatches(row.slice("Bash(".length, -1), cmd));
+    expect({ cmd, refused }).toEqual({ cmd, refused: true });
+  });
+
   const RETRY_LINE = /Repeat the same call to proceed/;
   let hostCalls = 0;
   function cursorVerdict(payload: unknown): Verdict {
