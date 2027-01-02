@@ -387,3 +387,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:13:23Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/2/1/comment","hash":"5eaa5cb762eb479d268bc769baa19d6f906a1bd4b602df47f5580df689e3ef01","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8302500549","at":"2027-01-02T08:13:24Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T08:13:24Z","parentSha":"747d510a021c423b7dbf6dd8b0a0c1a2e45bb672","artifacts":["docs/plans/202612/logs/1013-tests-workflows-engine/build-plan-verify-2-1.md"],"verdict":"PASS","attempt":1,"group":2,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:13:26Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:13:26Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:13:37Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:13:37Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:14:21Z","noun":"ledgers","verb":"query","flags":["ledger","key"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:14:22Z","noun":"ledgers","verb":"query","flags":["ledger","key"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:21:41Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:22:28Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/2/comment","hash":"bfd84713044b2905cc222861121acf5528c7bfaed00f862eefbe9cace6bee135","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8302648357","at":"2027-01-02T08:22:29Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-02T08:22:29Z","parentSha":"539da6a1b19ff87c9217eb3a3c0b2d76e52223ee","artifacts":["docs/plans/202612/logs/1013-tests-workflows-engine/build-plan-verify-holistic-1-2.md"],"verdict":"PASS","attempt":2,"failures":0}
