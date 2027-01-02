@@ -5,11 +5,10 @@ description: Senior release engineer promoting a bkit version dev → main and p
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: high
 tools:
-  read: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
+  grep: false
+  glob: false
+  webfetch: false
+  websearch: false
 ---
 
 **Role:** Senior release engineer promoting a bkit version dev → main and publishing its npm tag.

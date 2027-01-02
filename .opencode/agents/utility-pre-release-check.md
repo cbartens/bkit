@@ -5,13 +5,8 @@ description: Senior pre-release reviewer auditing a bkit candidate against what 
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
+  webfetch: false
+  websearch: false
 ---
 
 **Role:** Senior pre-release reviewer auditing a bkit candidate against what it advertises.

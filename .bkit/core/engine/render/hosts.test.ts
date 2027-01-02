@@ -1864,3 +1864,17 @@ describe("Workflows / commands orchestrator rule", () => {
     expect(retiredText).toContain(oldClaudeOnly);
   });
 });
+
+function agentToolsBlock(host: string, name: string): string {
+  const file = path.join(REPO_ROOT, host, "agents", `${name}.md`);
+  const fmBlock = fs.readFileSync(file, "utf-8").split(/^---$/m)[1] ?? "";
+  return fmBlock.match(/^tools:.*\n(?:[ \t]+.*\n)*/m)?.[0] ?? "";
+}
+
+it("the hand-written OpenCode release agents disable what their Claude masters omit", () => {
+  for (const name of ["utility-new-release", "utility-pre-release-check"]) {
+    const expected = opencodeToolsBlock(agentToolsBlock(".claude", name));
+    expect(expected, `${name} master omits built-ins`).toContain(": false\n");
+    expect(agentToolsBlock(".opencode", name), name).toBe(expected);
+  }
+});
