@@ -11594,7 +11594,7 @@ Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, 
 **If** `status route` failed **or** `PUBLISH` is still not held → read the recorded runtime:
 Find the run's state:
 **If** `active` = false → the run has ended: finish what is left of Step 16 or the **Failure Path**. NEVER run `workflows start` or enter the **Failure Path** anew.
-**If** `verificationRecovery` != null → its **Resume** route.
+**If** `verificationRecovery` != null → its **Resume** route, from sub-step 1.
 **If** `questions` != null → get the open question, dropping `--token` when not held:
 **If** exit 6 → the lock is missing or another run's: **STOP**, report it and push nothing.
 **Else** → the **Resume** rule's **Open decision** steps for `openDecision`.
