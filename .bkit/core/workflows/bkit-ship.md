@@ -157,7 +157,7 @@ description: "Ship Feature — Autonomous merge and archive"
    "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" repo info
    ```
    Hold `bkit` as `BKIT`, `sessionDir` as `SESSION_DIR`.
-2. Write the session prompt verbatim to `{SESSION_DIR}/prompt.md` → resolve the issue, `FID`, lock and worktree and open the run:
+2. Write `/bkit-ship` with all its arguments verbatim, no surrounding brief or `/bkit-auto` command, to `{SESSION_DIR}/prompt.md` → open the run:
    ```bash
    "{BKIT}" workflows start --workflow=ship<!-- bkit:tracker true start --> --post<!-- bkit:tracker true end --> --session-dir="{SESSION_DIR}" --prompt-file="{SESSION_DIR}/prompt.md"
    ```

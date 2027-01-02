@@ -6627,7 +6627,7 @@ Input file written (`workflows input`)
 ### workflow-session-prompt
 
 - workflow: where-used
-- carriers: workflow all except `bkit-auto`
+- carriers: workflow all except `bkit-auto`, `bkit-ship`
 
 ```text
 Write the session prompt verbatim to `{SESSION_DIR}/prompt.md` → resolve the issue, `FID`, lock and worktree and open the run:
@@ -12042,6 +12042,7 @@ Latest review checked (`status route`)
 **Else** → log `Lock removal failed` with the printed `lock` to stderr, then continue.
 **If** `SUMMARY_VERDICT` = FAIL → read `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-summary.md` now, because the flush removes the worktree.
 **If** the push failed → do not claim success on the tracker.
+Write `/bkit-ship` with all its arguments verbatim, no surrounding brief or `/bkit-auto` command, to `{SESSION_DIR}/prompt.md` → open the run:
 **If** `branchWarning` non-null → emit it → continue.
 Outbox created
 Find the branch's PR — open first, then merged:
