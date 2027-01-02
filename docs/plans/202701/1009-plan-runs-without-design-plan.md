@@ -200,7 +200,7 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** When the first fetch of `dev` fails, a plan `workflows start` goes on with the old `origin/dev`, says `no parent design found` and writes the plan without its design, and a re-run in the same session never fetches again
+- [x] **TASK 5:** When the first fetch of `dev` fails, a plan `workflows start` goes on with the old `origin/dev`, says `no parent design found` and writes the plan without its design, and a re-run in the same session never fetches again
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:873` · **Round:** 2
   - **DONE WHEN:** a failed fetch of `dev` is not recorded as done, so a re-run with the same `--session-dir` fetches again before the FID, month and design lookups. Within one call, a failed fetch is tried exactly once more before those lookups, with no long wait and no new setting. When it still fails and the plan finds no design, an `advisories` line says that `origin/dev` could not be fetched, so a design there may be missing. A start with `--no-fetch`, and a start whose fetch works, print the same as today. The start tests of all five workflows pass, and `dist/` is rebuilt.
   - **TEST FIRST:**
@@ -210,7 +210,7 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 <!-- bkit:task 5 end -->
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** After a plan `workflows start` that failed because `origin` was out of reach, the next start writes the plan to another month folder than the design, because the empty log folder left on disk counts as the feature's month
+- [x] **TASK 6:** After a plan `workflows start` that failed because `origin` was out of reach, the next start writes the plan to another month folder than the design, because the empty log folder left on disk counts as the feature's month
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1204` · **Round:** 2
   - **DONE WHEN:** a start that fails after it took the lock removes the `docs/plans/{YYYYMM}/logs/{FID}` folder when nothing else is in it, so the next start takes `month` from `origin/dev` and exits 0 after local `dev` has caught up. A folder with any file in it stays and decides the month as today, and two such folders still exit 7. Only a start that failed removes the folder, and the month folder above it stays when it holds anything else. Choosing the ref's month while the empty folder stays is not enough, because `resolveMonth` then counts two folders. The start tests of all five workflows pass, and `dist/` is rebuilt.
   - **TEST FIRST:**
