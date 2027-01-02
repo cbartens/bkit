@@ -26,6 +26,7 @@ import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, installCommand, scriptCommand, } from "../../shared/package-manager.js";
 import { CommandError, DEV, EXIT, git, inLinkedWorktree, isIgnoredPath, isSharedBranch, MAIN, mainCheckoutRoot, repoRoot, runGit, sessionCheckout, } from "../lib.js";
 import { ensureDiskSpace } from "./disk.js";
+import { loadGateEnv } from "./gate-env.js";
 import { RUN_COMMITS_ROW, listRecords, newRecord, readParkedCommits, readRecord, readRunCommits, removeParkedCommits, removeRecord, runCommitsIn, withSetupGuard, writeRecord, } from "./ledgers.js";
 import { workflowLockFresh, workflowLockLive } from "./locks.js";
 import { detect, parseWorktreeHolding, resolveFeatureWorktree } from "./runtime.js";
@@ -349,6 +350,9 @@ function landedRunCommits(root, statusFile, workflow) {
         return null;
     return runCommitsIn(landed.stdout, workflow);
 }
+/** A closed run that has not released its lock still pushes and waits for CI. */
+const holdsCheckout = (root, fid) => workflowLockLive(root, fid) || workflowLockFresh(root, fid);
+const sharedBusy = (other) => new CommandError(EXIT_SHARED_BUSY, `${other} is running in this checkout (workflow lock held) — wait for it to finish, then re-run`);
 /**
  * The shared-checkout record for an in-place run on `dev`. Another feature's
  * record with a live workflow lock means that run owns the checkout; one
@@ -362,15 +366,12 @@ function landedRunCommits(root, statusFile, workflow) {
  * copy is removed once the record is written.
  */
 function openSharedRecord(root, checkout, fid, workflow, logDir) {
-    const busy = (other) => new CommandError(EXIT_SHARED_BUSY, `${other} is running in this checkout (workflow lock held) — wait for it to finish, then re-run`);
     const guarded = withSetupGuard(root, () => {
         for (const other of listRecords(checkout)) {
             if (other.fid === fid)
                 continue;
-            // A closed run that has not released its lock still pushes and waits for CI.
-            if (workflowLockLive(root, other.fid) || workflowLockFresh(root, other.fid)) {
-                throw busy(other.fid);
-            }
+            if (holdsCheckout(root, other.fid))
+                throw sharedBusy(other.fid);
             removeRecord(checkout, other.fid);
         }
         const existing = readRecord(checkout, fid);
@@ -394,7 +395,7 @@ function openSharedRecord(root, checkout, fid, workflow, logDir) {
         return rebuilt;
     });
     if (guarded === null)
-        throw busy("another run");
+        throw sharedBusy("another run");
     return guarded.value;
 }
 /** Ship's branch: the one the prompt names, else `feat/{fid}` when it exists, else the session's. */
@@ -1545,7 +1546,10 @@ function runLogged(cwd, argv, log, env, ms) {
 }
 /** The `package.json` script a project declares to finish preparing a worktree. */
 const SETUP_SCRIPT = "bkit:worktree:setup";
-/** Run the declared setup script in `wt`; 0 when the project declares none. */
+/**
+ * Run the declared setup script in `wt` with the variables a gate there gets; 0 when the project
+ * declares none, 127 when those variables cannot be loaded, so the script never starts.
+ */
 function runSetupScript(wt, log) {
     const read = readPackageJson(wt);
     const scripts = read.ok ? read.pkg["scripts"] : undefined;
@@ -1554,7 +1558,12 @@ function runSetupScript(wt, log) {
     const script = scripts[SETUP_SCRIPT];
     if (typeof script !== "string" || script === "")
         return 0;
-    return runLogged(wt, scriptCommand(SETUP_SCRIPT), log, process.env, null).status;
+    const loaded = loadGateEnv(wt, process.env);
+    if (!loaded.ok) {
+        log(loaded.message);
+        return 127;
+    }
+    return runLogged(wt, scriptCommand(SETUP_SCRIPT), log, loaded.env, null).status;
 }
 /** pnpm's error when it must remove `node_modules` and has no terminal to ask in. */
 const PNPM_NO_TTY_PURGE = "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY";
@@ -2041,8 +2050,8 @@ export const worktreesCommand = {
             exitCodes: {
                 [EXIT_REBASE_CONFLICT]: "resume rebase stopped on a conflict, left in progress — run `bkit branches rebase`, then re-run setup; on its failure, Failure Path",
                 [EXIT_FETCH]: "could not fetch from origin",
-                [EXIT_INSTALL]: "dependency install, or the project's bkit:worktree:setup script, failed",
-                [EXIT_INSTALL_COULD_NOT_RUN]: "the package manager could not run (exit 126 / 127)",
+                [EXIT_INSTALL]: "dependency install, or the project's bkit:worktree:setup script, failed (a failing script does not stop debug, or a build resumed in its worktree)",
+                [EXIT_INSTALL_COULD_NOT_RUN]: "the package manager or the setup script could not run (exit 126 / 127), or the script's .envrc variables could not be loaded",
                 [EXIT_REFUSED]: "refused: main as the working branch, dev with uncommitted changes (design / plan / build), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (bring local dev level with origin/dev by hand, then re-run)",
                 [EXIT_WORKTREE_ADD]: "git worktree add failed",
                 [EXIT_REBASE_NOT_STARTED]: "resume rebase could not start, even after committing what an earlier run left (e.g. a commit hook refused that commit)",
@@ -2243,6 +2252,9 @@ export const worktreesCommand = {
                     // Design, plan and build leave a clean dev for the feature branch.
                     const leavesDev = checkedOut === DEV && workflow !== "ship" && workflow !== "debug";
                     if (leavesDev) {
+                        const holder = listRecords(adoptRoot).find((other) => other.fid !== fid && holdsCheckout(root, other.fid));
+                        if (holder)
+                            throw sharedBusy(holder.fid);
                         // `--no-renames` keeps each NUL-separated entry to one status and one file name.
                         const dirty = cleanupRead(adoptRoot, [
                             "status",
@@ -2461,7 +2473,10 @@ export const worktreesCommand = {
                 }
                 if (scriptStatus !== 0) {
                     ctx.log(`${SETUP_SCRIPT} failed (exit ${scriptStatus})`);
-                    return EXIT_INSTALL;
+                    // Debug, and a build resumed in its worktree, go on to fix what does not build.
+                    const goesOn = workflow === "debug" || (workflow === "build" && mode === "resumed");
+                    if (!goesOn)
+                        return EXIT_INSTALL;
                 }
                 return EXIT.OK;
             },
