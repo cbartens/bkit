@@ -8759,6 +8759,33 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     expect(withDesign.json.advisories.join("\n")).not.toContain("no parent design found");
   });
 
+  it("workflows start for plan takes the design from origin/dev when the fetch refspec omits dev", async () => {
+    const t = startRepo();
+    // A plain `git fetch` in this clone no longer moves `origin/dev`.
+    git(t.cwd, "config", "remote.origin.fetch", "+refs/heads/none:refs/remotes/origin/none");
+    const design = `docs/plans/202607/${CSV_FID}-design.md`;
+    const designRow = (type: string) =>
+      `${JSON.stringify({ type, workflow: "design", at: "2026-07-01T00:00:00Z" })}\n`;
+    t.advanceDev({
+      [design]: "# Design\n",
+      [`docs/plans/202607/logs/${CSV_FID}/status.jsonl`]:
+        designRow("workflow-started") + designRow("workflow-done"),
+    });
+
+    const go = await t.session("plan", "/bkit-plan #101").start();
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: CSV_FID,
+      month: "202607",
+      parentFid: CSV_FID,
+      parentMonth: "202607",
+      parentPath: design,
+    });
+    expect((go.json.advisories as string[]).join("\n")).not.toContain("no parent design found");
+  });
+
   it("workflows start routes build across go ask and stop and exits 14 on open blockers", async () => {
     const t = startRepo();
     t.advanceDev({ "b.txt": "moved\n" });

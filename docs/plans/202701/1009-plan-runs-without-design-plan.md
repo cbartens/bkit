@@ -51,6 +51,8 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 | A plan `workflows start` prints one line in `advisories` when no design was found, and none when one was | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 2 |
 | `fids design` takes a finished design on `origin/dev` before a draft on disk, and a draft on disk before one on the ref | Unit | `.bkit/core/engine/commands/workflow/fids.test.ts` | 3 |
 | A plan `workflows start` takes the design and its month folder from `origin/dev` when local `dev` is behind | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
+| workflows start for plan takes the design from origin/dev when the fetch refspec omits dev | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 4 |
+| workflows start for plan takes the design from origin/dev when local dev is behind | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 4 |
 
 The Task 2 row replaces the issue's `workflow-shape.test.ts` row: the line now comes from the engine, so the test reads what `workflows start` prints instead of the text of `bkit-plan.md`.
 
@@ -172,3 +174,19 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 <!-- bkit:task 3 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** In a clone whose fetch refspec omits `dev`, a plan `workflows start` still misses a design that is on `dev` at `origin`, and writes the plan to another month folder
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1205` · **Round:** 1
+  - **DONE WHEN:** `workflows start` refreshes `origin/dev` whatever the clone's fetch refspec covers (`fetchDev` from `../land.js`, which `workflows.ts` already imports), before the FID, month and design lookups. A plan start in such a clone prints the design's `parentPath` and month folder and no `no parent design found` line. `dist/` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan takes the design from origin/dev when the fetch refspec omits dev` fails on an empty `parentFid` and on `month` being the current month instead of `202607`, with `remote.origin.fetch` set to `+refs/heads/none:refs/remotes/origin/none` before `advanceDev` adds the design and its `status.jsonl`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan takes the design from origin/dev when local dev is behind` fails on `month` being the current month when the start does not read `origin/dev` (taken over from TASK 3 only for its fixture row, which reads `workflow-done` instead of `workflow-completed` as the manager asked on 2 January 2027; no assertion changes, so it already passes before this task's code)
+
+<!-- bkit:task 4 end -->
+<!-- bkit:group 3 end -->
