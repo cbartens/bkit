@@ -471,11 +471,15 @@ function openSharedRecord(
   return guarded.value;
 }
 
+/** Whether `branch` exists here or on `origin`; an unreadable `origin` counts as without it. */
+export const branchExists = (cwd: string, branch: string) =>
+  hasLocal(cwd, branch) || remoteHas(cwd, branch) === "yes";
+
 /** Ship's branch: the one the prompt names, else `feat/{fid}` when it exists, else the session's. */
 function shipBranch(root: string, fid: string, named: string | undefined, session: string) {
   if (named) return named;
   const feat = `feat/${fid}`;
-  if (hasLocal(root, feat) || remoteHas(root, feat) === "yes") return feat;
+  if (branchExists(root, feat)) return feat;
   return isSharedBranch(session) || session === "" ? feat : session;
 }
 
