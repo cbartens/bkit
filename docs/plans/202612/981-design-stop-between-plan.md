@@ -341,7 +341,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Report a tests-lock wait in the landing gate as its own error in `land.ts`
+- [x] **TASK 4:** Report a tests-lock wait in the landing gate as its own error in `land.ts`
   - **UPDATE:** `checkLanding` in `.bkit/core/engine/commands/land.ts`: run the gate inside `underTestsLock`, pass its environment to `runPushGate` in `env` beside `BKIT_ENGINE_JOURNAL` so the lock's status file is handed back, and throw the new exported `LandLockWait` (code `EXIT.NO`) on `lock-wait`
   - **UPDATE:** `.bkit/core/engine/commands/land.test.ts`: add the unit test below, with a fixture gate that writes `lock=tests` and `outcome=gave-up` to `LOCAL_STACK_LOCK_STATUS_FILE` and exits 75
   - **READ:** `underTestsLock` in `.bkit/core/engine/commands/workflow/junit.ts`: how a wait is told from a failed gate
@@ -380,7 +380,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Route exits 18 and 19 as landed in `bkit-design.md` and `bkit-plan.md`, and update the docs and generated copies
+- [x] **TASK 6:** Route exits 18 and 19 as landed in `bkit-design.md` and `bkit-plan.md`, and update the docs and generated copies
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: the Step 12 landing routes and final return, `**Locks:**` and Gate 12
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same changes in Step 8, `**Locks:**` and Gate 8
   - **UPDATE:** `.bkit/instructions.md`: the entries that hold those lines, then `pnpm instructions:sync`
