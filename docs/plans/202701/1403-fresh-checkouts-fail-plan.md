@@ -1,0 +1,213 @@
+# Fresh checkouts fail their first gate because setup is incomplete Implementation Plan
+
+## Context
+
+[#1403 — Fresh checkouts fail their first gate because setup is incomplete](https://github.com/cbartens/bkit/issues/1403). Tasks 1, 3 and 4 are open, and task 2 is done (`ed08117af`, `0e6adebaa`, `af288d0d7`). The four short-check lines in `.husky/pre-push` on this branch stay unchanged (owner, ["Q18 A"](https://github.com/cbartens/bkit/issues/1383#issuecomment-8200351870)), and the manager removes them before the code lands.
+
+## Narrative
+
+A run in a new checkout can fail before any code is written, because something its first check needs is missing.
+
+1. **Workspace packages are not built.** `bkit worktrees setup` installs dependencies and stops there. In a repo whose packages import each other's build output, the first type check or test fails.
+2. **Gates do not load the env files.** The pre-push hook starts the gate through direnv (the tool that loads a folder's env files). A gate started from an agent's shell does not, so tests that check env values fail before they test anything.
+3. **A secret that is set can be reported as missing.** The build's code prompt tells the agent to log BLOCKED for a missing secret, and does not name the direnv check that would find it.
+4. **A run without worktrees refuses to start on `dev`.** Design, plan and build stop instead of switching to the feature branch. Ship already switches. This affects cloud sessions that start on `dev`.
+
+## Success Criteria
+
+- A project can name one setup script, and a new worktree runs it after the install. A failing script fails the setup with its output.
+- A gate that bkit starts loads the same env files as the pre-push hook.
+- The code prompt checks direnv before it reports a secret as missing.
+- Design, plan and build without worktrees start on `dev` by switching to the feature branch when the checkout is clean.
+
+## Edge Cases
+
+<!-- prettier-ignore -->
+| Scenario | Expected Behavior |
+| --- | --- |
+| The project declares no setup script | Setup behaves as today |
+| `.envrc` exists and direnv is missing or has not been allowed | The gate stops and names the command to run |
+| The checkout on `dev` has uncommitted changes | The run still refuses, and names the changed files |
+
+## Derived Test Matrix
+
+<!-- prettier-ignore -->
+| Test description | Type | Target file | Task |
+| --- | --- | --- | --- |
+| Setup runs the declared script after the install, and fails when the script fails | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 1 |
+| A gate starts through `direnv exec` when `.envrc` exists | unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
+| The push gate starts through `direnv exec` when `.envrc` exists | unit | `.bkit/core/engine/commands/ci/push-gate.test.ts` | 2 |
+| A run without worktrees switches from a clean `dev` to the feature branch | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 4 |
+| A run without worktrees on a `dev` with uncommitted changes refuses and names the changed files | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 4 |
+
+## Out of Scope
+
+- `pnpm` asking to rebuild `node_modules` on a resumed run. #1367 covers it.
+
+## Breaking Changes & Naming Review
+
+- **New name:** the `package.json` script `bkit:worktree:setup`, which a project may declare.
+- **Behaviour change:** design, plan and build without worktrees, on a clean `dev`, switch to `feat/{fid}` instead of refusing.
+
+**Sensitive-file changes:**
+
+- `.bkit/core/engine/commands/workflow/worktrees.ts`: Task 1, `worktrees setup` runs the declared `package.json` script `bkit:worktree:setup` after the install step and fails when it fails (exit 5, or 6 when it could not run). Task 4, design, plan and build in adopt mode on a clean `dev` switch to `feat/{fid}` instead of refusing, and on a `dev` with uncommitted changes refuse and name the files.
+- `dist/commands/workflow/worktrees.js`: Tasks 1 and 4, the compiled copy of those two changes, written by `pnpm build`.
+- `.bkit/core/.bkit/workflows.md`: Task 1, § Local gate scripts gains one paragraph on `bkit:worktree:setup`. Task 4, § Worktree Model and § Design Rationale say that a clean `dev` is left for `feat/{fid}` and an unclean one is refused.
+- `.bkit/workflows.md`: Tasks 1 and 4, the re-rendered installed copy of those edits.
+- `.bkit/core/prompts/bkit-build-plan-tasks.md`: Task 3, one bullet is added to the `**Rules:**` block: "- **Check secrets first:** Before asking for a secret, token or env var, probe direnv for its presence with `direnv exec . sh -c '[ -n "${VAR}" ] && echo set || echo unset'`, and ask only when it prints `unset`. Report names, NEVER values (`Secrets in output`)."
+- `.claude/agents/bkit-build-plan-tasks.md`: Task 3, the same bullet in the re-rendered copy.
+- `.cursor/agents/bkit-build-plan-tasks.md`: Task 3, the same bullet in the re-rendered copy.
+- `.opencode/agents/bkit-build-plan-tasks.md`: Task 3, the same bullet in the re-rendered copy.
+- `.codex/agents/bkit-build-plan-tasks.toml`: Task 3, the same bullet in the re-rendered copy.
+- `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md`: Task 3, the same bullet in the re-rendered copy.
+- `.bkit/instructions.md`: Task 3, in `### check-secrets-first`, `bkit-build-plan-tasks` joins the `- carry:` line and the prompt `verbatim` line, as `pnpm instructions:sync` writes them.
+- `.bkit/core/.bkit/prompts.md`: Task 3, the `bkit-build-plan-tasks` row of the subagent behaviour table gains the sentence "Probes direnv for a secret before it logs it as missing."
+- `.bkit/prompts.md`: Task 3, the re-rendered installed copy of that sentence.
+- `.bkit/version`: Tasks 1, 3 and 4, the `canonicalHashes` entries of `.bkit/workflows.md`, `.bkit/prompts.md` and the `.claude`, `.cursor`, `.opencode` and `.codex` copies of `bkit-build-plan-tasks` take the new hashes.
+- `scripts/gate/bkit-text-ceiling.json`: Task 3, `prompts.ceiling` rises from 90062 to 90110 (48 words, the added bullet), with its `reason` naming #1403 and the approval. Under a manager's approval, `managerRaises` also gains `"1403": 48`.
+
+- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+
+## Open Questions & Assumptions
+
+- **Assumption:** the script is called `bkit:worktree:setup`, in line with the other `bkit:` scripts a project owns.
+- **Sensitive files:** the gate change changes how gates start, so the owner approves the exact edit.
+- **Assumption:** the script runs wherever setup's install step applies (a new or resumed worktree), after a successful install, and also when a project sets `bkit.workflows.worktrees.install` to false [check this first] → a project that turned the install off gets the script run without one.
+- **Assumption:** the code prompt gains only the `Check secrets first` bullet, although its last words cite `Secrets in output`, a rule this prompt does not carry → the prompt names a rule its agent cannot read.
+
+## Alternative Approaches & Recommendations
+
+- **Smallest approach (taken):** one script call after the existing install step, one bullet in one prompt, and ship's existing switch opened to design, plan and build on `dev`. It leaves out any app-stack build logic in bkit, any new exit code and any change to ship. It gives up nothing the Success Criteria ask for. `Decision order` step 8, goal `Runs finish unattended`.
+- **How it was found:** "The October and December 2026 friction audits, from recorded runs and reading the code."
+- **Rejected:** a second switch block for design, plan and build (step 4, goal `Engine over agents`, and `Improve over duplicate`).
+- **Rejected:** running the script inside `install()`. `tests-base.ts` also calls it, and the issue asks only for `bkit worktrees setup` (`Scope discipline`).
+- **Overlap with #1004:** its branch `feat/1004-workflows-one-start` (read at `3de6f0e5d`) still refuses design, plan and build on `dev`, so it does not give task 4 its result. It also edits the `worktrees setup` exit-code help and calls setup from `workflows start`. Keep the edits in `worktrees.ts` to the adopt block, the install step and the two help lines.
+- **Future (not in this plan):** `tests-base.ts` installs a scratch base worktree without running `bkit:worktree:setup`, so a repo with unbuilt packages can fail there too.
+
+## Documentation Consultation
+
+<!-- prettier-ignore -->
+| Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
+| --- | --- | --- | --- | --- | --- |
+| Architecture | `docs/architecture.md` | yes | § Package boundaries, § File placement | covered | None. No new file. |
+| Technology | `docs/technology.md` | yes | § Conventions (stack independence, canonical sources) | covered | None |
+| Security | `docs/security.md` | yes | § Trust boundaries | partial | It does not name package scripts run at setup. The script comes from the checked-out branch, as the install's own lifecycle scripts do, so no new input source. None. |
+| Testing | `docs/testing.md` | yes | § Test first, § Key test files (the `worktrees` row) | covered | Tasks 1 and 4 update the `worktrees` row. |
+| Data schema | `docs/data-schema.md` | no — no stored data changes | none | none | None |
+| Design | `docs/design.md` | no — no UI | none | none | None |
+| Observability | `docs/observability.md` | no — CLI messages follow the file's `ctx.log` use | none | none | None |
+| Deployments, noise, setup | `docs/deployments.md` | no — no release, signal or local setup change | none | none | None |
+
+## Reuse Inventory
+
+<!-- prettier-ignore -->
+| Capability | File | Search performed | Existing candidates | Decision | Justification |
+| --- | --- | --- | --- | --- | --- |
+| Run a declared setup script after the install | `.bkit/core/engine/commands/workflow/worktrees.ts` | `grep -rn "scriptCommand"`, `grep -rn "readPackageJson"`, `git grep "install("`, `pnpm` lifecycle scripts (from memory) | `install()` and its inner runner; `scriptCommand` in `shared/package-manager.ts`; `readPackageJson` in `shared/package-json.ts`. A `pnpm` lifecycle script runs on every install, also outside worktrees | EXTEND | Setup reuses the two shared helpers and the runner that logs a failure's last lines |
+| Check direnv before reporting a secret missing | `.bkit/core/prompts/bkit-build-plan-tasks.md` | `grep -n "Check secrets" .bkit/instructions.md .bkit/core/prompts/*.md .bkit/core/.agents/rules.md` | The `check-secrets-first` rule, carried by `bkit-audit-generate` and `bkit-design-spike` | EXTEND | The prompt joins the rule's carriers |
+| Leave a clean `dev` for the feature branch | `.bkit/core/engine/commands/workflow/worktrees.ts` | `grep -n "switch\|refusing to work in place"` in the file and in #1004's branch | Ship's adopt-mode switch; `addWorktree` (branch source order); `worktreeBase` | EXTEND | Ship's switch also serves design, plan and build on `dev` |
+
+## Architecture & Component Changes
+
+**Ledger rows:** None
+
+### Engine
+
+#### [MODIFY] `.bkit/core/engine/commands/workflow/worktrees.ts`
+
+- The setup script step (task 1) and the switch from `dev` (task 4).
+
+### Agent instructions
+
+#### [MODIFY] `.bkit/core/prompts/bkit-build-plan-tasks.md`
+
+- The `Check secrets first` bullet (task 3).
+
+## Documentation Updates
+
+<!-- prettier-ignore -->
+| Doc | Change required |
+| --- | --- |
+| `.bkit/core/.bkit/workflows.md` | The setup script (task 1) and the switch from `dev` (task 4) |
+| `.bkit/core/.bkit/prompts.md` | One sentence on the code prompt's secret check (task 3) |
+| `docs/testing.md` | The `worktrees` test row names the two behaviours (tasks 1 and 4) |
+
+## Agent Execution Runbook
+
+<!-- bkit:group 1 start -->
+
+### TASK GROUP 1: A checkout that is ready for its first check
+
+<!-- bkit:task 1 start -->
+
+- [ ] **TASK 1:** Run a declared setup script in a new worktree
+  - **UPDATE:** `worktreesCommand` in `.bkit/core/engine/commands/workflow/worktrees.ts`: where setup's install step applies, after an install that did not fail, run `scriptCommand("bkit:worktree:setup")` in the worktree when `readPackageJson` shows that script with a non-empty value
+  - **UPDATE:** `install` in `.bkit/core/engine/commands/workflow/worktrees.ts`: lift its inner runner so the script reuses it and a failure logs the last output lines; `install` keeps its signature and does not run the script
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: a failing script exits 5, or 6 when it could not run, with a message naming `bkit:worktree:setup`; the exit-code help for 5 names the script
+  - **READ:** `scriptCommand` in `.bkit/core/engine/shared/package-manager.ts`: the command that runs a script
+  - **READ:** `readPackageJson` in `.bkit/core/engine/shared/package-json.ts`: how to read the scripts
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Local gate scripts describes the script in one plain paragraph (when it runs, that a failure fails setup with its output, that a project without it sees no change)
+  - **UPDATE:** `.bkit/workflows.md`: re-rendered copy
+  - **UPDATE:** `.bkit/version`: the hash of that copy
+  - **UPDATE:** `dist/commands/workflow/worktrees.js`: rebuilt by `pnpm build`
+  - **UPDATE:** `docs/testing.md`: the `worktrees` row of § Key test files names the setup script
+  - **DONE WHEN:** a repo that builds its packages in that script passes its first type check; the test below shows the script running in the worktree after the install, and a failing script exiting 5 with its output; a failed install runs no script; the existing test `cuts feat/{fid} off a freshly fetched origin/dev` still records the install as the only package-manager call
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `setup runs the declared script and reports its failure` fails on the script not being run
+
+<!-- bkit:task 1 end -->
+<!-- bkit:task 2 start -->
+
+- [x] **TASK 2:** Start gates through direnv
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: use `direnv exec .` when `.envrc` exists
+  - **UPDATE:** `.bkit/core/engine/commands/ci/push-gate.ts`: use `direnv exec .` when `.envrc` exists
+  - **READ:** `.bkit/templates/.husky/pre-push`: how the hook does it
+  - **DONE WHEN:** a gate sees the same variables from an agent's shell and from the hook
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `a gate starts through direnv when .envrc exists` fails on the direct start
+    - `.bkit/core/engine/commands/ci/push-gate.test.ts` `the push gate starts through direnv when .envrc exists` fails on the direct start
+
+<!-- bkit:task 2 end -->
+<!-- bkit:task 3 start -->
+
+- [ ] **TASK 3:** Check direnv before reporting a missing secret
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: carry the `Check secrets first` clause word for word, in the `**Rules:**` block between `Slop gate` and `Shared local stack`
+  - **READ:** `.bkit/core/prompts/bkit-design-spike.md`: it already carries the clause
+  - **UPDATE:** `.bkit/instructions.md`: add the prompt to `### check-secrets-first`, then run the instructions report and `pnpm instructions:sync` as `.agents/rules.md` § Repo Authoring says
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: the sentence under `Sensitive-file changes`, in this prompt's behaviour row
+  - **UPDATE:** `.claude/agents/bkit-build-plan-tasks.md`: re-rendered copy
+  - **UPDATE:** `.cursor/agents/bkit-build-plan-tasks.md`: re-rendered copy
+  - **UPDATE:** `.opencode/agents/bkit-build-plan-tasks.md`: re-rendered copy
+  - **UPDATE:** `.codex/agents/bkit-build-plan-tasks.toml`: re-rendered copy
+  - **UPDATE:** `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md`: re-rendered copy
+  - **UPDATE:** `.bkit/prompts.md`: re-rendered copy
+  - **UPDATE:** `.bkit/version`: the hashes of the re-rendered copies
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: raise `prompts` only after approval. If `pnpm bkit:text:ceiling check` refuses, do not run the command it prints; send the manager the old and new counts and the added sentences
+  - **DONE WHEN:** both prompts hold the same clause; the five installed copies hold it; `.bkit/core/engine/tools/instructions.test.ts` passes; `pnpm bkit:text:ceiling check` passes after the approved raise
+  - **TEST FIRST:** n/a — text only an agent reads
+
+<!-- bkit:task 3 end -->
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** Switch from `dev` to the feature branch when there are no worktrees
+  - **UPDATE:** `worktreesCommand` in `.bkit/core/engine/commands/workflow/worktrees.ts`: give design, plan and build the switch that ship has, in the same adopt-mode block, when the adopted checkout is on `dev`. Any `git status --porcelain` entry, or a failed status, exits 7 naming the files before any switch. The branch is the local `feat/{fid}`, else `origin`'s after a fetch, else a new one off `worktreeBase` after a fresh fetch of `dev`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: the exit-code help for 7 says that only a `dev` with uncommitted changes is refused for design, plan and build
+  - **READ:** `addWorktree` in `.bkit/core/engine/commands/workflow/worktrees.ts`: the order that picks a branch source
+  - **READ:** `worktreeBase` in `.bkit/core/engine/commands/workflow/worktrees.ts`: design and plan cut from `origin/dev`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.test.ts`: the title and comment of `%s refuses to work in place on dev` say that the `dev` there is not clean; assertions unchanged
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Worktree Model (the `adopted` row and the `Refused (exit 7)` paragraph) and the `Adopt mode does no git worktree add` bullet of § Design Rationale
+  - **UPDATE:** `.bkit/workflows.md`: re-rendered copy, by one `pnpm tsx .bkit/core/engine/cli.ts upgrade` run after every source edit of the group
+  - **UPDATE:** `.bkit/version`: the hash of that copy
+  - **UPDATE:** `dist/commands/workflow/worktrees.js`: rebuilt by `pnpm build`
+  - **UPDATE:** `docs/testing.md`: the `worktrees` row of § Key test files names the switch from `dev`
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** a cloud session that starts on a clean `dev` can run all three; on a `dev` with uncommitted changes setup exits 7, names the files and stays on `dev`; ship's tests pass unchanged and `worktrees.ts` gains no second switch block. The new tests sit in a block of their own, and remove the fixture's untracked `.env` where they need a clean checkout
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a run without worktrees leaves a clean dev for its branch` fails on the refusal
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a run without worktrees on a dev with uncommitted changes refuses and names the files` fails on the refusal naming no changed file
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a run without worktrees takes the feature branch that origin holds` fails on the refusal
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a design run without worktrees cuts its branch off origin/dev while local dev is ahead` fails on the refusal
+
+<!-- bkit:task 4 end -->
+<!-- bkit:group 1 end -->
