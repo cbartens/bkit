@@ -1817,7 +1817,7 @@ One FID for all artifacts once set. A workflow never takes `FID` from the newest
 - `branch={name}` or `--branch={name}`: the branch to ship.
 - The name of a branch here or on `origin`. A branch that only `origin` has is fetched, and a failed fetch exits 3.
 - A feature id: a `docs/plans/` path, or `feat/{FID}` or `{FID}` with a `logs/{FID}/` folder or a `feat/{FID}` branch.
-- The bare number of the issue of a feature id that the prompt names.
+- The bare number of the issue of a feature id that the prompt names, or its Linear or Jira key when no team or project is configured.
 
 Ship asks which branch to take when a word is none of these (a link into another repo included), when the prompt names more than one branch, or when it names more than one feature and fewer than two branches. The question names the unknown words and offers the branches that the prompt and the issue name. A `branch=` name that does not exist exits 3, or asks when `origin` cannot be read.
 

@@ -1135,3 +1135,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:52:58Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/6/1/comment","hash":"ec34e269ef136fd5bbe37db1a7638524dfc08d1c25f6fd5664eca15b6d1f2b14","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8304171247","at":"2027-01-02T09:52:59Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T09:52:59Z","parentSha":"1de89222bd93f13724c8229df4491dfc8fdb30ef","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-verify-6-1.md"],"verdict":"CONCERNS","attempt":1,"group":6,"failures":2,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:53:02Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:53:14Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:57:33Z","noun":"tests","verb":"changed","flags":["fallback"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:16:39Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:17:12Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:17:33Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:17:35Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:18:04Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:18:07Z","noun":"ci","verb":"slop","flags":[]}
+{"type":"test-span","workflow":"build","step":"tests-changed","at":"2027-01-02T10:18:52Z","startedAt":"2027-01-02T09:57:34.005Z","endedAt":"2027-01-02T10:18:52.241Z","testMs":1277858,"lockWaitMs":51,"outcome":"acquired","slots":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:28:49Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:29:31Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate/6/1/comment","hash":"131e102857cf89cb62975facc4a854cf780ba7c0c9b184224d11459eb1dc631c","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8304800714","at":"2027-01-02T10:30:56Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-02T10:30:56Z","parentSha":"76e1e98e667e939eb935f0ec4e9bc0fb1ee23184","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-gaps-remediate-6-1-log.md"],"verdict":"FAIL","attempt":1,"group":6,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}

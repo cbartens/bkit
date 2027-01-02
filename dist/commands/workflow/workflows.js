@@ -425,12 +425,13 @@ const BRANCH_WORD = /^(?:--)?branch=/i;
  */
 function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
     const kind = tracker === "none" ? "github" : tracker;
-    const { explicit, bare } = parsePromptIssues(cwd, text, kind).refs;
+    const { explicit, bare, skipped } = parsePromptIssues(cwd, text, kind).refs;
     const spans = [...explicit, ...bare];
     const named = [];
     const fids = new Set();
     const unknown = [];
-    const numbers = [];
+    /** Bare numbers, and keys of a Linear or Jira team or project that is not configured. */
+    const ids = [];
     let shared;
     let missing;
     for (const { 0: raw, index: at } of text.matchAll(/\S+/g)) {
@@ -444,49 +445,38 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
         const value = written.replace(BRANCH_WORD, "");
         const option = value !== written;
         const names = option ? [value, cleaned(value)] : [raw, word];
-        let branch = names.find(lookup.here);
+        if (!inRef && isSharedBranch(names[1])) {
+            shared ??= names[1];
+            continue;
+        }
+        // An existing branch counts as one whether it is here or only on `origin`.
+        const branch = names.find(lookup.here) ?? names.find(lookup.has);
         if (inRef) {
             if (branch !== undefined)
                 named.push({ branch, ofRef: true });
             continue;
         }
-        if (isSharedBranch(names[1])) {
-            shared ??= names[1];
-            continue;
-        }
         const unmatched = !option && branch === undefined;
         const fid = unmatched ? /^(?:feat\/)?([a-z0-9][a-z0-9-]*)$/.exec(word)?.[1] : undefined;
         const planFid = !option && /^(?:\.\/)?docs\/plans\//.test(word) ? namedFid(word, []) : null;
-        if (planFid !== null)
+        if (branch !== undefined)
+            named.push({ branch, ofRef: false });
+        else if (planFid !== null)
             fids.add(planFid);
-        else if (fid !== undefined && fidNamed(fid))
+        else if (fid !== undefined && (fidNamed(fid) || lookup.has(`feat/${fid}`)))
             fids.add(fid);
-        else if (unmatched && /^[0-9]+$/.test(word))
-            numbers.push(word);
-        else {
-            branch ??= names.find(lookup.has);
-            if (branch !== undefined)
-                named.push({ branch, ofRef: false });
-            else if (fid !== undefined && lookup.has(`feat/${fid}`))
-                fids.add(fid);
-            else if (option && value !== "" && lookup.onOrigin() !== null)
-                missing = names[1];
-            else
-                unknown.push(raw);
-        }
+        else if (unmatched && (/^[0-9]+$/.test(word) || skipped.some((s) => s.value === word)))
+            ids.push(word);
+        else if (option && value !== "" && lookup.onOrigin() !== null)
+            missing = names[1];
+        else
+            unknown.push(raw);
     }
     for (const b of named)
         fids.add(namedFid(b.branch, []));
     fids.delete(null);
-    // A bare number is known as the issue of a feature id that the prompt names.
-    for (const n of numbers) {
-        if ([...fids].some((f) => issueIdOf(f, tracker) === n))
-            continue;
-        if (lookup.has(n))
-            named.push({ branch: n, ofRef: false });
-        else
-            unknown.push(n);
-    }
+    // Such a word is known as the issue of a feature id that the prompt names.
+    unknown.push(...ids.filter((id) => ![...fids].some((f) => issueIdOf(f, tracker) === id)));
     const branches = named.some((b) => !b.ofRef) ? [...new Set(named.map((b) => b.branch))] : [];
     if (unknown.length > 0 && missing !== undefined)
         unknown.push(`branch=${missing}`);
@@ -497,7 +487,8 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
     else if (fids.size > 1 && branches.length < 2)
         problem = `the prompt names more than one feature (${[...fids].join(", ")})`;
     const picks = missing === undefined ? branches : [missing];
-    return { problem, fid: [...fids][0], branches, shared, picks };
+    const featured = [...fids].map((f) => `feat/${f}`);
+    return { problem, fid: [...fids][0], featured, branches, shared, picks };
 }
 /**
  * Whether the name of a `feat/` branch starts with the id of an issue other than `issue`.
@@ -696,7 +687,8 @@ async function startFromPrompt(run) {
         if (reading?.problem !== undefined) {
             // Without an issue, the checkout's feature branch is the only one that is the run's own.
             const offered = [...lookup.names].filter((name) => issue === "" ? name === branch && name.startsWith("feat/") : name.startsWith(own));
-            return askBranch(reading.problem, [...new Set([...reading.branches, ...offered])]);
+            const prompted = [...reading.branches, ...reading.featured.filter(lookup.has)];
+            return askBranch(reading.problem, [...new Set([...prompted, ...offered])]);
         }
         const picks = reading?.picks ?? (state.branch === undefined ? undefined : [state.branch]);
         const parsed = reading?.shared !== undefined

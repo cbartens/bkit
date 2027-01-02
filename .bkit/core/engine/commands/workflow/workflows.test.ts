@@ -11821,3 +11821,109 @@ describe("bkit workflows start — a bare feature id and the checkout of another
     expect(r.json.question).toContain("cannot be chosen");
   });
 });
+
+describe("bkit workflows start — the order of the words and where a branch is", () => {
+  it("workflows start counts a feat/ branch that only origin has as a branch, in any order", async () => {
+    const t = startRepo();
+    const names = ["feat/102-import", "claude/x"];
+    for (const name of names) pushElsewhere(t, name);
+    const prompts: Array<[prompt: string, offered: string[]]> = [
+      ["feat/102-import claude/x", names],
+      ["claude/x feat/102-import", ["claude/x", "feat/102-import"]],
+      ["#102 feat/102-import claude/x", names],
+      ["feat/102-import please", ["feat/102-import"]],
+      ["#101 feat/102-import please", ["feat/102-import"]],
+    ];
+    for (const [prompt, offered] of prompts) {
+      // Each prompt meets a checkout that has fetched neither branch.
+      for (const name of names) git(t.cwd, "update-ref", "-d", `refs/remotes/origin/${name}`);
+      expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+    }
+  });
+
+  it.each([
+    ["only origin has", [] as string[]],
+    ["is fetched", ["+refs/heads/feat/102-import:refs/remotes/origin/feat/102-import"]],
+  ])(
+    "workflows start ships a feat/ branch named alone that %s, without a question",
+    async (_, fetched) => {
+      const t = startRepo();
+      pushElsewhere(t, "feat/102-import");
+      git(t.cwd, "fetch", "-q", "origin", "dev", ...fetched);
+
+      const go = await t.session("ship", "/bkit-ship feat/102-import").start();
+
+      expect(go.json, go.err).toMatchObject({
+        route: "go",
+        fid: "102-import",
+        issueId: "",
+        shipBranch: "feat/102-import",
+      });
+    },
+  );
+
+  it("workflows start counts a branch that an issue reference spells when only origin has it", async () => {
+    const t = startRepo({ tracker: "linear" });
+    for (const name of ["ENG-101", "claude/x"]) pushElsewhere(t, name);
+
+    expect(await askShip(t, "ENG-101 claude/x")).toEqual(branchAsk(["ENG-101", "claude/x"]));
+  });
+
+  it("workflows start offers the branch of a feature id that the prompt names", async () => {
+    const t = startRepo();
+    t.branch("feat/csv-import");
+
+    expect(await askShip(t, "csv-import please")).toEqual(branchAsk(["feat/csv-import"]));
+  });
+});
+
+describe("bkit workflows start — an issue key with no configured team or project", () => {
+  /** A repo on `tracker` without a team or a project, with the feature `{key}-export` logged. */
+  const keyed = (tracker: "linear" | "jira") => {
+    const bkit = {
+      tracker: { default: tracker },
+      workflows: { worktrees: { install: false, minFreeGb: 0, copy: [] } },
+    };
+    const t = startRepo({
+      tracker,
+      files: {
+        "package.json": JSON.stringify({ bkit }),
+        "docs/plans/202607/logs/eng-101-export/note.md": "one\n",
+      },
+    });
+    t.branch("feat/eng-101-export");
+    return t;
+  };
+
+  it.each([
+    ["linear", "eng-101-export ENG-101"],
+    ["linear", "feat/eng-101-export ENG-101"],
+    ["jira", "eng-101-export ENG-101"],
+    ["jira", "feat/eng-101-export ENG-101"],
+  ] as const)(
+    "workflows start on %s knows the key of the feature in `%s`",
+    async (tracker, words) => {
+      const go = await keyed(tracker).session("ship", `/bkit-ship ${words}`).start();
+
+      expect(go.json, go.err).toMatchObject({
+        route: "go",
+        fid: "eng-101-export",
+        shipBranch: "feat/eng-101-export",
+      });
+    },
+  );
+
+  it.each(["linear", "jira"] as const)(
+    "workflows start on %s asks about a key that belongs to no named feature",
+    async (tracker) => {
+      const t = keyed(tracker);
+      const prompts: Array<[prompt: string, offered: string[]]> = [
+        ["eng-101-export ENG-999", ["feat/eng-101-export"]],
+        ["feat/eng-101-export ENG-999", ["feat/eng-101-export"]],
+        ["ENG-101", []],
+      ];
+      for (const [prompt, offered] of prompts)
+        expect(await askShip(t, prompt), prompt).toEqual(branchAsk(offered));
+    },
+  );
+});
