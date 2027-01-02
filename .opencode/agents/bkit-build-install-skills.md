@@ -5,7 +5,6 @@ description: Senior technical lead matching feature requirements to relevant ins
 model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
-  edit: false
   webfetch: false
   websearch: false
 ---

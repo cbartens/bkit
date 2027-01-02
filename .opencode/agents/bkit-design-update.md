@@ -5,7 +5,6 @@ description: Senior architect merging design-review critiques into the design, n
 model: anthropic/claude-opus-5-6
 variant: high
 tools:
-  write: false
   webfetch: false
   websearch: false
 ---

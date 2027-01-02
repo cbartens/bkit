@@ -5,7 +5,6 @@ description: Senior architect proposing 2-3 long-term design approaches with exp
 model: anthropic/claude-sonnet-5-6
 variant: high
 tools:
-  edit: false
   bash: false
   webfetch: false
   websearch: false

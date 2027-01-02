@@ -4,7 +4,9 @@ import { formatModelPin, lookupEffort } from "./models.js";
 import { LOG_PREFIX } from "../shared/log-prefix.js";
 /**
  * Disable omitted OpenCode built-ins while preserving inherited permissions for declared
- * tools. MCP tools remain inherited. Missing declarations and empty blocks are omitted.
+ * tools. `write` and `edit` are disabled only when both are omitted, because OpenCode has one
+ * permission for both. MCP tools remain inherited. Missing declarations and empty blocks are
+ * omitted.
  */
 export function opencodeToolsBlock(toolsBlock) {
     if (!toolsBlock)
@@ -26,7 +28,8 @@ export function opencodeToolsBlock(toolsBlock) {
     if (names.length === 0)
         return "";
     const declared = new Set(names.map((name) => name.toLowerCase()));
-    const omitted = ["read", "write", "edit", "grep", "glob", "bash", "webfetch", "websearch"].filter((name) => !declared.has(name));
+    const changesFiles = declared.has("write") || declared.has("edit");
+    const omitted = ["read", "write", "edit", "grep", "glob", "bash", "webfetch", "websearch"].filter((name) => !declared.has(name) && !(changesFiles && (name === "write" || name === "edit")));
     return omitted.length ? `tools:\n${omitted.map((name) => `  ${name}: false\n`).join("")}` : "";
 }
 /**

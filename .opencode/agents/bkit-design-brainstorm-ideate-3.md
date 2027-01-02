@@ -5,7 +5,6 @@ description: Senior architect proposing 2-3 risk-tested design approaches with e
 model: anthropic/claude-opus-5-6
 variant: high
 tools:
-  edit: false
   bash: false
   webfetch: false
   websearch: false

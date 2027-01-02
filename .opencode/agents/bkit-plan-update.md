@@ -5,7 +5,6 @@ description: Senior editor merging review and scope critiques into the plan, no 
 model: anthropic/claude-opus-5-6
 variant: high
 tools:
-  write: false
   webfetch: false
   websearch: false
 ---

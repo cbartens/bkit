@@ -1,4 +1,4 @@
-Verdict: FAIL
+Verdict: PASS
 
 <!-- verdict:end -->
 
@@ -23,3 +23,12 @@ RUN — bkit tests changed --base=21aba59bb080ea543b8e92527add2b0f964062d4
 DONE — TASK 4: Remove the tool grants from the two hand-written OpenCode release agents — both tools blocks replaced by hand; named test passes (hosts suite 165/165); diff against origin/dev shows only the two tools blocks, .claude/agents and .codex/agents unchanged (.opencode/agents/utility-new-release.md; .opencode/agents/utility-pre-release-check.md)
 BLOCKED — TASK 3: Prove five-host parity, document behavior and regenerate approved artifacts — only the live OpenCode check is open; the manager runs it on the owner's computer. Other checks pass on the merged code: parity integration 118/118, guardrails-tiers 77/77, shell-permissions 24/24, hosts 165/165; changed-files check (base 21aba59bb, 67 files) PASS, with vitest related 157 files 10490 passed 14 skipped and named 61 files 3071 passed 1 skipped; lint and typecheck pass; bkit check reports 0 writes; no .opencode agent tool field is true; provider mirror differs from its source only in the managed marker line
 RUN — not run: pnpm bkit:generate, because the manager says not to rerun the generator without drift and bkit check reports 0 writes
+RUN — BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file .bkit/core/engine/render/hosts.test.ts
+RUN — pnpm build; pnpm tsx .bkit/core/engine/cli.ts upgrade (isolated preview in a scratch clone, then here)
+RUN — BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file .bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts
+RUN — pnpm bkit:lint:file .bkit/core/engine/render/hosts.ts .bkit/core/engine/render/hosts.test.ts
+RUN — pnpm typecheck
+DONE — TASK 5: Disable `write` and `edit` only when an agent omits both — hosts suite 166/166; isolated preview and real upgrade change only the six agents (one line each), dist/render/hosts.js, .bkit/providers.md and seven hashes in .bkit/version; utility-update-tracker keeps both false; lint and typecheck pass (.bkit/core/engine/render/hosts.ts; .bkit/core/.bkit/providers.md)
+RUN — bkit tests changed --base=21aba59bb080ea543b8e92527add2b0f964062d4
+DONE — TASK 3: Prove five-host parity, document behavior and regenerate approved artifacts — judged on the code after TASK 5: parity integration 118/118; isolated preview before real generation with no unexpected delta; no .opencode agent tool field is true; bkit check reports 0 writes; the live check is manager-live-check-1.md (no second run); changed-files check (base 21aba59bb, 67 files) PASS, vitest related 157 files 10491 passed 14 skipped, named 61 files 3071 passed 1 skipped (.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts; .bkit/providers.md)
+RUN — not run: pnpm bkit:generate, because the caller limits generation to pnpm build and the upgrade, stops on any other generated change and does not want docs/capabilities.md refreshed
