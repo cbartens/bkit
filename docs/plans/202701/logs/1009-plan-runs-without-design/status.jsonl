@@ -13,3 +13,9 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:29:40Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"1f19fefc6db0267bf5d6481ad074b1856b1b1ee1d8a61fde8e1910296c9c7e68","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8302765492","at":"2027-01-02T08:29:41Z"}
 {"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-02T08:29:41Z","parentSha":"247fa9a66cbfa46444e9b446885af277f2b90348","artifacts":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:29:43Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:32:47Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:32:56Z","noun":"tests","verb":"plan-check","flags":["plan","existence","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:33:12Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8302823302","at":"2027-01-02T08:33:13Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2027-01-02T08:33:13Z","parentSha":"68c469bb1dfc24d65e0ff89a1bd5f5d839fb17bd","artifacts":["docs/plans/202701/1009-plan-runs-without-design-plan.md","docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-check.md"],"attempt":1}
