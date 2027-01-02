@@ -596,7 +596,7 @@ const EDIT_LIVE_PATTERNS = [
   /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
   /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
   /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
-  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.agents\/(?:hooks\.json|plugins\/[^/]+\/(?:hooks\.json|hooks\/.+))$/,
 ];
 // Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
 const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;

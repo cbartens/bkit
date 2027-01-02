@@ -1,6 +1,6 @@
 // audits/hooks/antigravity-hook-commands.integration.test.ts — the shell commands in the
-// INSTALLED `.agents/plugins/bkit/hooks.json` find and run their scripts from both places
-// Antigravity may start them: the plugin folder (`.agents/plugins/bkit/`) and the workspace root.
+// INSTALLED `.agents/hooks.json` find and run their scripts from both places they may be started:
+// `.agents/`, where Antigravity starts them, and the workspace root.
 //
 // Every command ends in `|| true`, so its exit code is always 0 and proves nothing. Only the
 // output does: the hook answers with a JSON `{ decision }` on stdout, and a command that
@@ -15,7 +15,7 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
 
 const CLI = path.resolve(".bkit/core/engine/cli.ts");
 
-const PLUGIN_REL = ".agents/plugins/bkit";
+const AGENTS_REL = ".agents";
 const HOOKS = ["gateguard", "guardrails", "readguard", "rules"] as const;
 type HookName = (typeof HOOKS)[number];
 
@@ -31,16 +31,16 @@ function newConversation(): string {
 
 function commandFor(name: HookName): string {
   const hooksJson = JSON.parse(
-    fs.readFileSync(path.join(consumer, PLUGIN_REL, "hooks.json"), "utf-8"),
+    fs.readFileSync(path.join(consumer, AGENTS_REL, "hooks.json"), "utf-8"),
   ) as {
-    hooks: {
+    bkit: {
       SessionStart?: { command: string }[];
       PreToolUse: { hooks: { command: string }[] }[];
     };
   };
   const allCommands = [
-    ...(hooksJson.hooks.SessionStart ?? []).map((h) => h.command),
-    ...hooksJson.hooks.PreToolUse.flatMap((g) => g.hooks).map((h) => h.command),
+    ...(hooksJson.bkit.SessionStart ?? []).map((h) => h.command),
+    ...hooksJson.bkit.PreToolUse.flatMap((g) => g.hooks).map((h) => h.command),
   ];
   const matches = allCommands.filter((c) => c.includes(`bkit-${name}.cjs`));
   expect(matches, `exactly one ${name} command in the installed hooks.json`).toHaveLength(1);
@@ -73,7 +73,7 @@ beforeAll(() => {
   // Same install with every hook script deleted: the commands must print nothing there.
   control = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ag-cmd-control-"));
   fs.cpSync(path.join(consumer, ".agents"), path.join(control, ".agents"), { recursive: true });
-  fs.rmSync(path.join(control, PLUGIN_REL, "hooks"), { recursive: true, force: true });
+  fs.rmSync(path.join(control, AGENTS_REL, "plugins/bkit/hooks"), { recursive: true, force: true });
 }, localLimit(120_000));
 
 afterAll(() => {
@@ -134,9 +134,9 @@ const viewCall = (file: string) => ({
 });
 
 describe("installed Antigravity hook commands", () => {
-  for (const where of ["plugin folder", "workspace root"] as const) {
+  for (const where of [".agents folder", "workspace root"] as const) {
     describe(`started from the ${where}`, () => {
-      const cwd = () => (where === "plugin folder" ? path.join(consumer, PLUGIN_REL) : consumer);
+      const cwd = () => (where === ".agents folder" ? path.join(consumer, AGENTS_REL) : consumer);
 
       it("gateguard: a create of a new file gets the one-time advisory deny", () => {
         const r = runCommand(commands.gateguard, cwd(), newFileCall(), newConversation());
@@ -177,10 +177,10 @@ describe("installed Antigravity hook commands", () => {
 
   describe("control: hook scripts missing", () => {
     const cwdFor = {
-      "plugin folder": () => path.join(control, PLUGIN_REL),
+      ".agents folder": () => path.join(control, AGENTS_REL),
       "workspace root": () => control,
     };
-    for (const where of ["plugin folder", "workspace root"] as const) {
+    for (const where of [".agents folder", "workspace root"] as const) {
       it(`prints nothing from the ${where}, though the exit code is still 0`, () => {
         const cwd = cwdFor[where]();
         const calls: [HookName, object | null][] = [

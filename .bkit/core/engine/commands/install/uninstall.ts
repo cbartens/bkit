@@ -42,7 +42,16 @@ import {
   isLinkedCodexConfig,
   stripCodexConfigToml,
 } from "../../install/codex-config.js";
-import { detectInstalledHostModules } from "../../install/hosts.js";
+import {
+  ANTIGRAVITY_HOOKS_FILE,
+  ANTIGRAVITY_HOOKS_KEY,
+  detectInstalledHostModules,
+  holdsAntigravityHooks,
+} from "../../install/hosts.js";
+import {
+  ANTIGRAVITY_OLD_HOOKS_FILE,
+  removeOldAntigravityHooks,
+} from "../../install/modules/antigravity.js";
 import { parseJson } from "../../shared/json.js";
 import {
   hashFile,
@@ -454,6 +463,17 @@ export function buildDecisionTable(
       continue;
     }
 
+    // Without bkit's entry the file is the project's own, so --nuke leaves it too.
+    if (entry.path === ANTIGRAVITY_HOOKS_FILE && holdsAntigravityHooks(ctx.cwd) === false) {
+      table.push({
+        file: entry.path,
+        decision: "preserve",
+        reason: "json — no bkit entry to strip",
+        format: entry.format,
+      });
+      continue;
+    }
+
     if (ctx.nuke) {
       // Nuke: delete everything regardless of format
       table.push({
@@ -835,7 +855,13 @@ export async function runUninstall(
                 ? stripMcpTrackerEntries(consumerDoc, templateDoc)
                 : isOpencodeJson
                   ? stripOpencodeJsonScope(consumerDoc, templatePath, ctx.cwd)
-                  : stripTier2JsonScope(consumerDoc, templateDoc);
+                  : summary.file === ANTIGRAVITY_HOOKS_FILE
+                    ? Object.fromEntries(
+                        Object.entries(consumerDoc).filter(
+                          ([key]) => key !== ANTIGRAVITY_HOOKS_KEY,
+                        ),
+                      )
+                    : stripTier2JsonScope(consumerDoc, templateDoc);
               if (summary.file === path.join(".claude", "settings.json")) {
                 const remaining = (stripped.permissions as { allow?: unknown } | undefined)?.allow;
                 if (Array.isArray(remaining)) {
@@ -1029,6 +1055,25 @@ export async function runUninstall(
         const msg = (err as Error).message;
         console.error(`${ctx.logPrefix} error cleaning up ${skillsDir}: ${msg}`);
       }
+    }
+  }
+
+  // bkit's entries in the Antigravity plugin's own hooks file, from an install that was never
+  // upgraded. The file is not in the manifest, so the table-driven pass never sees it.
+  if (moduleList.includes("antigravity")) {
+    try {
+      const outcome = removeOldAntigravityHooks(ctx.cwd, ctx.dryRun);
+      if (outcome !== null) {
+        (outcome === "deleted" ? result.deleted : result.stripped).push(ANTIGRAVITY_OLD_HOOKS_FILE);
+        if (!ctx.dryRun) {
+          const verb = outcome === "deleted" ? "delete" : "strip-json-scope";
+          console.log(`${ctx.logPrefix} ${verb}: ${ANTIGRAVITY_OLD_HOOKS_FILE}`);
+        }
+      }
+    } catch (err) {
+      console.error(
+        `${ctx.logPrefix} error stripping ${ANTIGRAVITY_OLD_HOOKS_FILE}: ${(err as Error).message}`,
+      );
     }
   }
 

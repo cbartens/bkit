@@ -67,9 +67,9 @@ function view(
 describe("antigravity hooks.json — guardrails registration", () => {
   it("registers bkit-guardrails.cjs on view_file, read_file and run_command", () => {
     const hooks = JSON.parse(
-      fs.readFileSync(path.resolve(".bkit/shared/.agents/plugins/bkit/hooks.json"), "utf-8"),
-    ) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
-    const groups = hooks.hooks.PreToolUse.filter((g) =>
+      fs.readFileSync(path.resolve(".bkit/shared/.agents/hooks.json"), "utf-8"),
+    ) as { bkit: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
+    const groups = hooks.bkit.PreToolUse.filter((g) =>
       g.hooks.some((h) => h.command.includes("bkit-guardrails.cjs")),
     );
     expect(groups.map((g) => g.matcher)).toEqual(["view_file|read_file|run_command"]);
@@ -364,9 +364,9 @@ describe("antigravity gateguard — multi-replace, shell targets and retry trans
   it("routes Antigravity multi-replace and shell targets", () => {
     // Matcher and payload agree.
     const hooks = JSON.parse(
-      fs.readFileSync(path.resolve(".bkit/shared/.agents/plugins/bkit/hooks.json"), "utf-8"),
-    ) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
-    const gate = hooks.hooks.PreToolUse.find((g) =>
+      fs.readFileSync(path.resolve(".bkit/shared/.agents/hooks.json"), "utf-8"),
+    ) as { bkit: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
+    const gate = hooks.bkit.PreToolUse.find((g) =>
       g.hooks.some((h) => h.command.includes("bkit-gateguard.cjs")),
     );
     expect(String(gate?.matcher).split("|")).toEqual(

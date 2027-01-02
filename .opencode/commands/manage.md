@@ -639,6 +639,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - Tell the session to push and stop, and check that it is idle before a local worker starts, so that the branch has one writer.
    - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false` and the Step 12 line from § Route and start workers, step 10. Then follow § Review and land, and have the landing reviewer cover the `dev` merge too.
    - At § Review and land, step 10, leave `--branch` out of the command, because it also deletes the branch on GitHub, the only copy outside this computer until `dev` is pushed. Once `origin/dev` contains the landing, run the command again with `--branch`.
+   - Once the build lands or is dropped, archive its session. **If** no tool can → list its link under `Cleanup` for the owner.
 8. At § Stand down, tell each session to push and stop, and record its ID, SHA and resume step.
 
 ## Reports and finish

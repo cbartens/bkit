@@ -2690,7 +2690,7 @@ describe("smooth-run host settings", () => {
       expect(cursor.deny).toEqual(buildCursorShellDeny());
       expect(read(".codex/rules/bkit.rules")).toBe(buildCodexRules());
       expect(read(".codex/hooks.json")).toContain(".codex/hooks/bkit-guardrails.cjs");
-      expect(read(".agents/plugins/bkit/hooks.json")).toContain("bkit-guardrails.cjs");
+      expect(read(".agents/hooks.json")).toContain("bkit-guardrails.cjs");
 
       /** One hook-gated host's answer to a shell command, as the installed hook prints it. */
       const hookAnswer = (hook: string, payload: unknown): string =>
@@ -2733,7 +2733,7 @@ describe("smooth-run host settings", () => {
       expect(read(".codex/rules/bkit.rules")).not.toMatch(/decision\s*=\s*"prompt"/);
       for (const rel of [
         ".codex/hooks.json",
-        ".agents/plugins/bkit/hooks.json",
+        ".agents/hooks.json",
         ".agents/plugins/bkit/plugin.json",
       ]) {
         expect(read(rel), rel).not.toContain('"ask"');

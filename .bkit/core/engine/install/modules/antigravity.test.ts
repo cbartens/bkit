@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ANTIGRAVITY_AGENTS_DIR,
   ANTIGRAVITY_HOOKS_DIR,
+  ANTIGRAVITY_OLD_HOOKS_FILE,
   ANTIGRAVITY_PLUGIN_DIR,
   ANTIGRAVITY_SKILLS_DIR,
   applyAntigravityWorkflowSkill,
@@ -21,6 +22,7 @@ import {
 } from "../../render/models";
 import { getBkitDocsRoot } from "../../shared/package-roots";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest";
+import { ANTIGRAVITY_HOOKS_FILE } from "../hosts";
 import { stampManagedVersion } from "../version-file";
 import { applyCodexSkill } from "./codex";
 import type { ModuleContext } from "./index";
@@ -299,13 +301,140 @@ describe("renderAntigravityAgentsSkills", () => {
   });
 });
 
+describe("runAntigravityModule — hook registration", () => {
+  type Handler = { type: string; command: string; statusMessage?: string };
+  type Group = { matcher?: string; hooks: Handler[] };
+  type Events = { SessionStart?: Handler[]; PreToolUse?: Group[]; Stop?: Handler[] };
+
+  const OWN: Handler = { type: "command", command: "node scripts/consumer-audit.cjs" };
+  const oldCommand = (file: string): string =>
+    `f=hooks/${file}; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true`;
+  const oldHandler = (file: string): Handler => ({ type: "command", command: oldCommand(file) });
+  /** The registration an earlier release wrote into the plugin's hooks.json. */
+  const oldEvents = (): Required<Pick<Events, "SessionStart" | "PreToolUse">> => ({
+    SessionStart: [oldHandler("bkit-rules.cjs")],
+    PreToolUse: [
+      { matcher: "write_to_file|edit_file", hooks: [oldHandler("bkit-gateguard.cjs")] },
+      { matcher: "run_command", hooks: [oldHandler("bkit-guardrails.cjs")] },
+      { matcher: "run_command", hooks: [oldHandler("bkit-readguard.cjs")] },
+    ],
+  });
+
+  const write = (rel: string, content: string): void => {
+    fs.mkdirSync(path.dirname(path.join(tmpDir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, rel), content, "utf-8");
+  };
+  const writeJson = (rel: string, doc: unknown): void =>
+    write(rel, JSON.stringify(doc, null, 2) + "\n");
+  const read = (rel: string): string => fs.readFileSync(path.join(tmpDir, rel), "utf-8");
+  const readJson = (rel: string): Record<string, Events> =>
+    JSON.parse(read(rel)) as Record<string, Events>;
+  const exists = (rel: string): boolean => fs.existsSync(path.join(tmpDir, rel));
+  const run = (overrides: Partial<ModuleContext> = {}): string[] => {
+    const ctx = makeCtx(overrides);
+    runAntigravityModule(ctx);
+    return ctx.ws.writes.map((w) => w.path);
+  };
+
+  it("registers the four hooks under the bkit key of the workspace hooks.json", () => {
+    run();
+    const doc = readJson(ANTIGRAVITY_HOOKS_FILE);
+    expect(Object.keys(doc)).toEqual(["bkit"]);
+    const { SessionStart, PreToolUse } = doc.bkit!;
+    expect(SessionStart!.map((h) => h.statusMessage)).toEqual(["bkit rules"]);
+    expect(SessionStart![0]!.command).toContain("bkit-rules.cjs");
+    expect(PreToolUse!.map((g) => [g.matcher, g.hooks.map((h) => h.statusMessage)])).toEqual([
+      [
+        "write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file",
+        ["bkit GateGuard"],
+      ],
+      ["view_file|read_file|run_command", ["bkit guardrails"]],
+      ["view_file|read_file|run_command", ["bkit ReadGuard"]],
+    ]);
+  });
+
+  it("keeps the project's own named hooks and writes nothing on a second run", () => {
+    const own = { enabled: false, PreToolUse: [{ matcher: "*", hooks: [OWN] }], Stop: [OWN] };
+    writeJson(ANTIGRAVITY_HOOKS_FILE, { mine: own });
+    expect(run()).toContain(ANTIGRAVITY_HOOKS_FILE);
+    const doc = readJson(ANTIGRAVITY_HOOKS_FILE);
+    expect(doc.mine).toEqual(own);
+    expect(JSON.stringify(doc.bkit)).toContain("bkit-guardrails.cjs");
+
+    const after = read(ANTIGRAVITY_HOOKS_FILE);
+    expect(run()).toEqual([]);
+    expect(read(ANTIGRAVITY_HOOKS_FILE)).toBe(after);
+  });
+
+  it("deletes the plugin hooks.json that holds only bkit's entries, in the same run", () => {
+    writeJson(ANTIGRAVITY_OLD_HOOKS_FILE, { hooks: oldEvents() });
+    const writes = run();
+    expect(writes).toEqual(
+      expect.arrayContaining([ANTIGRAVITY_HOOKS_FILE, ANTIGRAVITY_OLD_HOOKS_FILE]),
+    );
+    expect(exists(ANTIGRAVITY_HOOKS_FILE)).toBe(true);
+    expect(exists(ANTIGRAVITY_OLD_HOOKS_FILE)).toBe(false);
+    expect(run()).toEqual([]);
+  });
+
+  it("keeps every hook of the project's own in the plugin hooks.json and drops only bkit's", () => {
+    const events = oldEvents();
+    events.PreToolUse[1]!.hooks.push(OWN);
+    events.PreToolUse.push({ matcher: "view_file", hooks: [OWN] });
+    const mine = { PreToolUse: [{ matcher: "*", hooks: [OWN] }] };
+    writeJson(ANTIGRAVITY_OLD_HOOKS_FILE, { hooks: { ...events, Stop: [OWN] }, mine });
+    run();
+    expect(readJson(ANTIGRAVITY_OLD_HOOKS_FILE)).toEqual({
+      hooks: {
+        PreToolUse: [
+          { matcher: "run_command", hooks: [OWN] },
+          { matcher: "view_file", hooks: [OWN] },
+        ],
+        Stop: [OWN],
+      },
+      mine,
+    });
+    expect(JSON.stringify(readJson(ANTIGRAVITY_HOOKS_FILE))).not.toContain(OWN.command);
+    const after = read(ANTIGRAVITY_OLD_HOOKS_FILE);
+    expect(run()).toEqual([]);
+    expect(read(ANTIGRAVITY_OLD_HOOKS_FILE)).toBe(after);
+  });
+
+  it("leaves a plugin hooks.json without a bkit hook byte for byte", () => {
+    const own = '{"hooks":{"Stop":[{"type":"command","command":"node bkit-mine.cjs"}]}}';
+    write(ANTIGRAVITY_OLD_HOOKS_FILE, own);
+    expect(run()).not.toContain(ANTIGRAVITY_OLD_HOOKS_FILE);
+    expect(read(ANTIGRAVITY_OLD_HOOKS_FILE)).toBe(own);
+  });
+
+  it("a dry run reports both files and writes neither", () => {
+    writeJson(ANTIGRAVITY_OLD_HOOKS_FILE, { hooks: oldEvents() });
+    const before = read(ANTIGRAVITY_OLD_HOOKS_FILE);
+    expect(run({ dryRun: true })).toEqual(
+      expect.arrayContaining([ANTIGRAVITY_HOOKS_FILE, ANTIGRAVITY_OLD_HOOKS_FILE]),
+    );
+    expect(exists(ANTIGRAVITY_HOOKS_FILE)).toBe(false);
+    expect(read(ANTIGRAVITY_OLD_HOOKS_FILE)).toBe(before);
+  });
+
+  it.each([ANTIGRAVITY_HOOKS_FILE, ANTIGRAVITY_OLD_HOOKS_FILE])(
+    "stops on malformed JSON in %s and leaves the file as it is",
+    (rel) => {
+      write(rel, "{ not json");
+      expect(() => run()).toThrow(`${rel} is malformed JSON — fix manually`);
+      expect(read(rel)).toBe("{ not json");
+    },
+  );
+});
+
 describe("runAntigravityModule", () => {
   it("writes plugin.json, hooks.json, both hook scripts, and emits the setup advisory", () => {
     const ctx = makeCtx();
     runAntigravityModule(ctx);
 
     expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_PLUGIN_DIR, "plugin.json"))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_PLUGIN_DIR, "hooks.json"))).toBe(true);
+    expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_HOOKS_FILE))).toBe(true);
+    expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_OLD_HOOKS_FILE))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_HOOKS_DIR, "bkit-gateguard.cjs"))).toBe(
       true,
     );
@@ -357,7 +486,8 @@ describe("runAntigravityModule", () => {
 
     expect(action).toContain("SessionStart");
     expect(action).toContain("PreToolUse");
-    expect(action).toContain(".agents/plugins/bkit/hooks.json");
+    expect(action).toContain("`.agents/hooks.json`");
+    expect(`${setup!.detect}\n${action}`).not.toContain("plugins/bkit/hooks.json");
     for (const tool of [
       "write_to_file",
       "replace_file_content",

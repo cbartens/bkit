@@ -1048,7 +1048,7 @@ const LIVE_FILE_PATTERNS = [
   /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
   /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
   /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
-  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.agents\/(?:hooks\.json|plugins\/[^/]+\/(?:hooks\.json|hooks\/.+))$/,
 ];
 
 /** The folders that hold a live file (`LIVE_FILE_PATTERNS`): deleting one deletes the files in it. */

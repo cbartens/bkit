@@ -1333,9 +1333,11 @@ describe("Scenario — Codex + Antigravity install side by side without conflict
       expect(read(CODEX_SKILL)).toContain("`Skill` tool");
       expect(read(CODEX_SKILL)).not.toContain("`view_file`");
 
-      // Antigravity lives entirely in the plugin, with its own (view_file) vocabulary.
+      // Antigravity lives in the plugin, with its own (view_file) vocabulary; its hooks are
+      // registered in the workspace file.
       expect(exists(".agents/plugins/bkit/plugin.json")).toBe(true);
-      expect(exists(".agents/plugins/bkit/hooks.json")).toBe(true);
+      expect(exists(".agents/hooks.json")).toBe(true);
+      expect(exists(".agents/plugins/bkit/hooks.json")).toBe(false);
       expect(exists(".agents/plugins/bkit/hooks/bkit-gateguard.cjs")).toBe(true);
       expect(read(PLUGIN_SKILL)).toContain("`view_file`");
       // Workflow skills that delegate to subagents point at the plugin's agents/ dir.

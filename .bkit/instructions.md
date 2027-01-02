@@ -782,10 +782,11 @@ Clause section lines:
 - rule: Universal Rules › Agent Management
 
 ```text
-**Subagents:** Subagents are leaves: they do not invoke other subagents.
+**Subagents:** Subagents, except managed-run workers, are leaves: they do not invoke other subagents.
 ```
 
 ```retired
+**Subagents:** Subagents are leaves: they do not invoke other subagents.
 **Subagents:** Subagents are leaves ONLY; NEVER invoke other subagents.
 **Subagents:** Leaves ONLY; NEVER invoke other subagents.
 ```

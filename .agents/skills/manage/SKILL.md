@@ -119,7 +119,6 @@ description: "Manage — Run one parent issue or milestone to completion, only w
   - Pass `fork_turns: "none"` on every `spawn_agent` call, your own included.
   - Never end your turn while a background command of yours is running. Its completion notice will not wake you. Wait for it inside the turn with short bounded checks of its log, then carry on.
 - **CLI agent limit:** Workers and their helpers share `agents.max_concurrent_threads_per_session`. Three workers with three helpers each need 13, counting you. **If** the limit is lower → run fewer workers and tell the owner.
-- **CLI helpers `(probe)`:** Check that a worker can start its own helpers. **If** it cannot → start no `/bkit-*` workflow there, and tell the owner.
 
 ## Set up the run
 
@@ -655,6 +654,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - Tell the session to push and stop, and check that it is idle before a local worker starts, so that the branch has one writer.
    - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false` and the Step 12 line from § Route and start workers, step 10. Then follow § Review and land, and have the landing reviewer cover the `dev` merge too.
    - At § Review and land, step 10, leave `--branch` out of the command, because it also deletes the branch on GitHub, the only copy outside this computer until `dev` is pushed. Once `origin/dev` contains the landing, run the command again with `--branch`.
+   - Once the build lands or is dropped, archive its session. **If** no tool can → list its link under `Cleanup` for the owner.
 8. At § Stand down, tell each session to push and stop, and record its ID, SHA and resume step.
 
 ## Reports and finish

@@ -29,6 +29,31 @@ export function useGateRunner(marker?: string): void {
   });
 }
 
+/**
+ * Write a stand-in `direnv` into `dir` and return `dir`, for the front of `PATH`. It answers
+ * `direnv exec . <command>` like the real one: it sources `.envrc`, and refuses with exit 1 while
+ * the folder holds a `.envrc-untrusted` file.
+ */
+export function stubDirenv(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "direnv"),
+    [
+      "#!/bin/sh",
+      "if [ -e .envrc-untrusted ]; then",
+      '  echo "direnv: error $PWD/.envrc is blocked. Run \\`direnv allow\\` to approve its content" >&2',
+      "  exit 1",
+      "fi",
+      "shift 2",
+      ". ./.envrc",
+      'exec "$@"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return dir;
+}
+
 /** A minimal consumer still declares gates and verifies it is inside its checkout. */
 export const gatePackage = {
   scripts: {

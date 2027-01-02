@@ -850,8 +850,8 @@ Module flags (composable; symmetric install ↔ uninstall):
   --antigravity   Google Antigravity IDE host. BARE flag — takes no value: Antigravity runs
                   on one gateway (google). Installs as a workspace PLUGIN at
                   .agents/plugins/bkit/ — plugin.json + skills/bkit-*/SKILL.md (workflow
-                  skills) + agents/bkit-*.md (subagent prompts) + hooks.json + hooks/*.cjs,
-                  keeping .agents/ root Codex's. Plus root GEMINI.md. Workflow skills
+                  skills) + agents/bkit-*.md (subagent prompts) + hooks/*.cjs, registered
+                  in .agents/hooks.json. Plus root GEMINI.md. Workflow skills
                   delegate over .agents/plugins/bkit/agents/bkit-*.md via native
                   invoke_subagent (TypeName: "self", Workspace: "inherit") and swarm.
 
@@ -905,7 +905,7 @@ Examples:
   bkit install --claude                       .claude/** + CLAUDE.md + core.
   bkit install --claude --cursor              Both hosts + core.
   bkit install --codex                        Codex CLI host (agents + workflow skills + hooks).
-  bkit install --antigravity                  Google Antigravity host (workspace plugin under .agents/plugins/bkit/ + GEMINI.md).
+  bkit install --antigravity                  Google Antigravity host (workspace plugin under .agents/plugins/bkit/ + .agents/hooks.json + GEMINI.md).
   bkit install --opencode=opencode-zen          opencode host (Zen built-in gateway, additive).
   bkit install --opencode=opencode-go           opencode host (Go built-in gateway, additive).
   bkit install --opencode=openrouter            add openrouter alongside an opencode gateway.

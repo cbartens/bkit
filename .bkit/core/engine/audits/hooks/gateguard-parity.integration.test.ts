@@ -1491,6 +1491,7 @@ describe("gateguard parity — rendered shell advice", () => {
 const EDIT_TIER_FILES = [
   ".claude/settings.json",
   ".claude/hooks/bkit-guardrails.cjs",
+  ".agents/hooks.json",
   ".agents/plugins/bkit/hooks.json",
   ".codex/rules/local.rules",
   ".bkit/shared/.claude/settings.json",
@@ -1571,7 +1572,11 @@ it("edit tiers › a live hook or permission file edit is a hard deny on all fiv
 it("edit tiers › an edit to the Antigravity hooks.json or a Codex rules file is a hard deny", async () => {
   await inEditTierRepo(async () => {
     for (const host of HOSTS) {
-      for (const file of [".agents/plugins/bkit/hooks.json", ".codex/rules/local.rules"]) {
+      for (const file of [
+        ".agents/hooks.json",
+        ".agents/plugins/bkit/hooks.json",
+        ".codex/rules/local.rules",
+      ]) {
         // a hard deny holds on the retry; a checklist alone would let the second call through
         const outcomes = await editCalls(host, file, 2);
         expect(
