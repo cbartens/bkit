@@ -346,3 +346,13 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:51:24Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:51:25Z","noun":"status","verb":"resume","flags":["workflow","file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:54:55Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:15Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:15Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:20Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:24Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:42Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:43Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:55:44Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:58:06Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/3/comment","hash":"111208893a7c57b69accff3d456f0b64fac85d7d7855652ab9e202bdf293a438","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8299312306","at":"2027-01-02T04:58:07Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-02T04:58:07Z","parentSha":"a03815055a14621b70bad22e18f7cb87f578bfc7","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-verify-holistic-1-3.md"],"verdict":"PASS","attempt":3,"failures":0}
