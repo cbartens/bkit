@@ -19,6 +19,7 @@ A run in a new checkout can fail before any code is written, because something i
 - A gate that bkit starts loads the same env files as the pre-push hook.
 - The code prompt checks direnv before it reports a secret as missing.
 - Design, plan and build without worktrees start on `dev` by switching to the feature branch when the checkout is clean.
+- The files that bkit's own Step 1 writes do not make a clean `dev` unclean, also in a project whose ignore file does not cover `tmp/`.
 
 ## Edge Cases
 
@@ -28,6 +29,8 @@ A run in a new checkout can fail before any code is written, because something i
 | The project declares no setup script | Setup behaves as today |
 | `.envrc` exists and direnv is missing or has not been allowed | The gate stops and names the command to run |
 | The checkout on `dev` has uncommitted changes | The run still refuses, and names the changed files |
+| The checkout on `dev` holds only an untracked `tmp/bkit-comment-*.md` or `.bkit/friction.jsonl` | The run switches to the feature branch |
+| The checkout on `dev` also holds another untracked file in `tmp/`, or a tracked `.bkit/friction.jsonl` with changes | The run refuses, and names only the files that caused it |
 
 ## Derived Test Matrix
 
@@ -39,6 +42,8 @@ A run in a new checkout can fail before any code is written, because something i
 | The push gate starts through `direnv exec` when `.envrc` exists | unit | `.bkit/core/engine/commands/ci/push-gate.test.ts` | 2 |
 | A run without worktrees switches from a clean `dev` to the feature branch | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 4 |
 | A run without worktrees on a `dev` with uncommitted changes refuses and names the changed files | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 4 |
+| After the real `issues comment` step, a run without worktrees switches to the feature branch in a project that does not ignore `tmp/` | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 5 |
+| One more untracked file in `tmp/` is refused, and only that file is named | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 5 |
 
 ## Out of Scope
 
@@ -66,6 +71,13 @@ A run in a new checkout can fail before any code is written, because something i
 - `.bkit/prompts.md`: Task 3, the re-rendered installed copy of that sentence.
 - `.bkit/version`: Tasks 1, 3 and 4, the `canonicalHashes` entries of `.bkit/workflows.md`, `.bkit/prompts.md` and the `.claude`, `.cursor`, `.opencode` and `.codex` copies of `bkit-build-plan-tasks` take the new hashes.
 - `scripts/gate/bkit-text-ceiling.json`: Task 3, `prompts.ceiling` rises from 90062 to 90110 (48 words, the added bullet), with its `reason` naming #1403 and the approval. Under a manager's approval, `managerRaises` also gains `"1403": 48`.
+- `.bkit/core/engine/commands/workflow/worktrees.ts`: Task 5, the check for a clean `dev` leaves out exactly `tmp/bkit-comment-*.md` and `.bkit/friction.jsonl`, and only when they are untracked; a refusal names only the files that caused it. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `dist/commands/workflow/worktrees.js`: Task 5, the compiled copy of that change, written by `pnpm build`. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `.bkit/core/.bkit/workflows.md`: Task 5, one sentence where a clean `dev` is described names the two files that do not count. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `.bkit/workflows.md`: Task 5, the re-rendered installed copy of that sentence. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `.bkit/core/.bkit/README.md`: Task 5, the list of what setup does gains one line on `bkit:worktree:setup` after the install line. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `.bkit/README.md`: Task 5, the re-rendered installed copy of that line. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `.bkit/version`: Task 5, the hashes of those two copies. Approved by the manager on 2 January 2027 for this task, beyond the list above.
 
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
@@ -110,7 +122,7 @@ A run in a new checkout can fail before any code is written, because something i
 
 ## Architecture & Component Changes
 
-**Ledger rows:** None
+**Ledger rows:** `1403-adopt-linked-worktree-switches-main-checkout`, `1403-adopted-cloud-clone-skips-setup-script`
 
 ### Engine
 
@@ -130,6 +142,8 @@ A run in a new checkout can fail before any code is written, because something i
 | Doc | Change required |
 | --- | --- |
 | `.bkit/core/.bkit/workflows.md` | The setup script (task 1) and the switch from `dev` (task 4) |
+| `.bkit/core/.bkit/workflows.md` | One sentence on the files that do not count against a clean `dev` (task 5) |
+| `.bkit/core/.bkit/README.md` | One line on the setup script in the list of what setup does (task 5) |
 | `.bkit/core/.bkit/prompts.md` | One sentence on the code prompt's secret check (task 3) |
 | `docs/testing.md` | The `worktrees` test row names the two behaviours (tasks 1 and 4) |
 
@@ -211,3 +225,25 @@ A run in a new checkout can fail before any code is written, because something i
 
 <!-- bkit:task 4 end -->
 <!-- bkit:group 1 end -->
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: bkit's own files on a clean `dev`
+
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** Do not count bkit's own Step 1 files against a clean `dev`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: the `leavesDev` check of `worktreesCommand` asks git for every untracked file (`--untracked-files=all`, read with `-z`) and leaves out exactly `tmp/bkit-comment-*.md` and `.bkit/friction.jsonl`, only when they are untracked. Everything else stays refused, and the message names only the files that caused the refusal. Ship's own check, `main`, a detached checkout and debug stay as they are
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: one sentence where a clean `dev` is described
+  - **UPDATE:** `.bkit/core/.bkit/README.md`: one line after the install line in the list of what setup does
+  - **UPDATE:** `.bkit/workflows.md`: re-rendered copy
+  - **UPDATE:** `.bkit/README.md`: re-rendered copy
+  - **UPDATE:** `.bkit/version`: the hashes of those copies
+  - **UPDATE:** `dist/commands/workflow/worktrees.js`: rebuilt by `pnpm build`
+  - **DEPENDS ON:** 4
+  - **DONE WHEN:** in a project whose ignore file does not cover `tmp/`, the real `issues comment` step followed by setup ends on `feat/{fid}`, also when the comment failed and wrote `.bkit/friction.jsonl`; one more untracked file in `tmp/` exits 7 and the message names only that file; a tracked `.bkit/friction.jsonl` with changes exits 7; no existing assertion changes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a run without worktrees leaves a dev that holds only the files of its own first step` fails on the refusal
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a run without worktrees refuses one more untracked file in tmp and names only that file` fails on the refusal naming the folder and not the file
+
+<!-- bkit:task 5 end -->
+<!-- bkit:group 2 end -->

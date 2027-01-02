@@ -13,6 +13,7 @@ Plan: `docs/plans/202701/1403-fresh-checkouts-fail-plan.md`. Caps: 5 tasks and 2
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | A checkout that is ready for its first check | 4 | 7 | 7.4 |
+| 2 | bkit's own files on a clean `dev` | 1 | 2 | 1.9 |
 
 ## Tasks
 
@@ -23,6 +24,7 @@ Plan: `docs/plans/202701/1403-fresh-checkouts-fail-plan.md`. Caps: 5 tasks and 2
 | 2 | 1 | 2 | 2 |
 | 3 | 1 | 0 | 0 |
 | 4 | 1 | 4 | 1 |
+| 5 | 2 | 2 | 1 |
 
 ## Problems
 
