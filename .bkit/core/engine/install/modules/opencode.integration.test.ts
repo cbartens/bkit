@@ -810,12 +810,20 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
   });
 
   it.each([
-    ["anthropic", "BKIT_ANTHROPIC_API_KEY"],
     ["openai", "BKIT_OPENAI_API_KEY"],
     ["google", "BKIT_GOOGLE_API_KEY"],
   ])("%s: direct built-in provider, apiKey only via {env:%s}", (provider, key) => {
     const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", provider));
     expect(parsed.provider).toEqual({ [provider]: { options: { apiKey: `{env:${key}}` } } });
+  });
+
+  it("anthropic: direct built-in provider with a one-hour prompt cache", () => {
+    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "anthropic"));
+    expect(parsed.provider).toEqual({
+      anthropic: {
+        options: { apiKey: "{env:BKIT_ANTHROPIC_API_KEY}", cache: { ttl: "1h" } },
+      },
+    });
   });
 
   it("opencode-zen / opencode-go: built-in providers (apiKey only — no npm/baseURL)", () => {

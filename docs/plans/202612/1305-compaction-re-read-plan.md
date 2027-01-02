@@ -121,7 +121,7 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2027-01-01)_
 
 ---
 
@@ -137,7 +137,7 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 - On Claude, Codex and OpenCode, the message after a compaction changes from the rules-only sentence to the wider fixed text in Q2 A. No setting brings the old line back.
 - No database, route, API or layout change.
 
-**Sensitive-file changes:** The owner approved the changes listed here on 27 December 2026.
+**Sensitive-file changes:** The owner approved the changes listed here on 27 December 2026 and again on 1 January 2027.
 
 - `.bkit/core/hooks/session-rules-advisory.js`: the text of `RULES_COMPACT_ADVISORY`. Nothing else in the file changes.
 - `.bkit/core/hooks/preflight-rules.sh`: the text of `BKIT_RULES_COMPACT_ADVISORY`. Nothing else in the file changes.
@@ -145,7 +145,7 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above. _(Confirmed by owner on 2027-01-01)_
 
 ---
 
@@ -171,7 +171,7 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2027-01-01)_
 
 ---
 

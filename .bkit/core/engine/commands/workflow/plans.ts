@@ -15,6 +15,7 @@ import {
   CommandError,
   EXIT,
   git,
+  mainCheckoutRoot,
   parseWorktreeHolding,
   repoRoot,
   runGit,
@@ -39,9 +40,11 @@ import {
   decisionHeader,
   hasOwnerPlanReview,
   isPlanReviewHeader,
+  questionHashField,
   readContainedText,
   type ReadText,
 } from "./open-decision.js";
+import { escapeDoubleQuoted, resolveBkitBinary } from "./repo.js";
 import { parseStatusLines } from "../../ledgers/status.js";
 import { readTextFile } from "../../shared/json.js";
 import {
@@ -415,7 +418,7 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-function formatReviewCommand(target: string): string {
+function formatReviewCommand(bkit: string, target: string): string {
   if (hasControlChar(target)) {
     throw new CommandError(
       EXIT.USAGE,
@@ -425,23 +428,13 @@ function formatReviewCommand(target: string): string {
   const quoted = SAFE_SHELL_PATH.test(target)
     ? `"${target}"`
     : `'${target.replace(/'/g, "'\\''")}'`;
-  return `bkit decisions apply --by=owner --file=${quoted} --answer=Q1=A`;
-}
-
-function markdownCodeSpan(code: string): string {
-  let maxRun = 0;
-  for (const m of code.matchAll(/`+/g)) {
-    if (m[0].length > maxRun) maxRun = m[0].length;
-  }
-  const fence = "`".repeat(maxRun + 1);
-  const pad = code.startsWith("`") || code.endsWith("`") ? " " : "";
-  return `${fence}${pad}${code}${pad}${fence}`;
+  return `"${escapeDoubleQuoted(bkit)}" decisions apply --by=owner --file=${quoted} --answer=Q1=A`;
 }
 
 /**
  * Extracts a concise (~15-line) plan summary comment from `planText`, scanning the full text
  * for up to two `[check this first]` points, filling missing sections with `"not in this plan"`,
- * and appending the one-line owner review command when unreviewed.
+ * and appending a one-line pointer to `bkit plans unreviewed` when unreviewed.
  */
 export function extractPlanSummary(
   planText: string,
@@ -478,9 +471,7 @@ export function extractPlanSummary(
       : ["- None marked (no risky assumptions tagged `[check this first]` in this plan)."]),
   ];
   if (!opts.reviewed && opts.decisionFile) {
-    lines.push(
-      `**Record your review:** ${markdownCodeSpan(formatReviewCommand(opts.decisionFile))}`,
-    );
+    lines.push("**Record your review:** run `bkit plans unreviewed` for the ready command");
   }
   return { comment: lines.join("\n"), checkFirst, sensitiveChanges, sensitiveConfirmed };
 }
@@ -540,10 +531,97 @@ function activeRoots(root: string): string[] {
 }
 
 /**
+ * Whether the owner has reviewed the plan `planText`: a `PLAN_REVIEW` file in `decisionFiles` has
+ * an owner `Accept`, and while `Breaking Changes confirmed` is unticked an approved pause covers
+ * every sensitive-file change the plan lists.
+ */
+function planReviewed(
+  read: ReadText,
+  statusRel: string,
+  decisionFiles: readonly string[],
+  planText: string,
+): boolean {
+  if (!hasOwnerPlanReview(read, statusRel, decisionFiles)) return false;
+  const sensitive = extractSensitiveChanges(planText);
+  if (sensitive === "" || isBreakingChangesConfirmed(planText.split(/\r?\n/))) return true;
+  const required = normalizeSensitiveLines(sensitive);
+  return decisionFiles.some((rel) => {
+    const approved = approvedPlanReviewSensitiveChanges(read, rel, statusRel);
+    if (approved === null) return false;
+    const approvedSet = new Set(normalizeSensitiveLines(approved));
+    return required.every((line) => approvedSet.has(line));
+  });
+}
+
+/** One checkout's plan-review pauses of a feature; `latestRel` is its newest counted one. */
+interface ReviewLog {
+  tree: string;
+  read: ReadText;
+  statusRel: string;
+  decisionRels: string[];
+  latestRel: string;
+}
+
+/** A pause that its own checkout counts as waiting for the owner. */
+interface WaitingPause {
+  key: string;
+  tree: string;
+  planText: string | null;
+  questionHash: string | undefined;
+  entry: PendingPlanReview;
+}
+
+/** The text of the plan on the `Plan:` line of `decisionRel`, `null` when it cannot be read. */
+function pausedPlanText(read: ReadText, decisionRel: string): string | null {
+  const planRel = decisionHeader(read(decisionRel) ?? "").Plan ?? "";
+  return planRel === "" ? null : read(planRel);
+}
+
+function questionHashOf(read: ReadText, rel: string): string | undefined {
+  return questionHashField(read(rel) ?? "", 1).questionHash;
+}
+
+/**
+ * Whether `other`, another checkout with an owner `Accept` for the feature, takes `pause` off the
+ * list of {@link pendingPlanReviews}. `decisionRels` are in age order.
+ */
+function takesOff(other: ReviewLog, pause: WaitingPause): boolean {
+  const { read, statusRel, decisionRels, latestRel } = other;
+  const accepted = (rel: string) => hasOwnerPlanReview(read, statusRel, [rel]);
+  const ownPlanReviewed = () => {
+    const text = pausedPlanText(read, latestRel);
+    return text !== null && planReviewed(read, statusRel, decisionRels, text);
+  };
+  const name = path.basename(pause.entry.decisionFile);
+  const held = decisionRels.find((rel) => path.basename(rel) === name);
+  if (
+    held !== undefined &&
+    pause.questionHash !== undefined &&
+    questionHashOf(read, held) === pause.questionHash &&
+    (accepted(held) || ownPlanReviewed())
+  ) {
+    return true;
+  }
+  const newest = [...decisionRels].reverse().find(accepted);
+  if (newest === undefined) return false;
+  const [acceptedRound, acceptedNumber] = decisionSortKey(path.basename(newest));
+  const [waitingRound, waitingNumber] = decisionSortKey(name);
+  const age = acceptedRound - waitingRound || acceptedNumber - waitingNumber;
+  if (age > 0) return ownPlanReviewed();
+  const { planText } = pause;
+  return age === 0 && planText !== null && planReviewed(read, statusRel, decisionRels, planText);
+}
+
+/**
  * Scans `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` across `root` and active git worktrees,
- * returning built plans that have a `From: plan` / `Question: PLAN_REVIEW` decision file without
- * a recorded owner `decision-answer` row. Deduplicates by `(month, fid)`, ignores hand-ticked
- * checkboxes and legacy pre-`#909` logs, and tolerates malformed `status.jsonl` lines.
+ * returning built plans whose newest counted `PLAN_REVIEW` decision file has no owner `Accept` and
+ * that {@link planReviewed} reports as not reviewed; an unreadable `Plan:` file is not reviewed.
+ * Another checkout with an owner `Accept` for the same feature and month takes a pause off:
+ * when it holds the same question (file name and text) and accepted it or counts its own plan as
+ * reviewed; otherwise by the age of the newest pause accepted there: the same age, when the
+ * `Accept` covers the waiting plan's protected files; newer, when it counts its own plan as
+ * reviewed; older, never. Deduplicates by `(month, fid)`, ignores legacy pre-`#909` logs, and
+ * tolerates malformed `status.jsonl` lines.
  */
 export function pendingPlanReviews(
   root: string,
@@ -559,8 +637,9 @@ export function pendingPlanReviews(
     }
   }
   const primary = roots[0]!;
-  const reviewedKeys = new Set<string>();
-  const pendingByKey = new Map<string, PendingPlanReview>();
+  const bkit = resolveBkitBinary(mainCheckoutRoot(primary) ?? primary);
+  const accepts = new Map<string, ReviewLog[]>();
+  const waiting: WaitingPause[] = [];
 
   for (const tree of roots) {
     const plansDir = path.join(tree, "docs", "plans");
@@ -638,34 +717,50 @@ export function pendingPlanReviews(
 
         const key = `${month}/${fid}`;
         const statusRel = path.relative(tree, statusAbs);
-        const decisionRels = countedDecisions.map((f) => path.relative(tree, path.join(logDir, f)));
+        const relOf = (f: string) => path.relative(tree, path.join(logDir, f));
+        const decisionRels = planDecisions.map(relOf);
+        const latestRel = relOf(countedDecisions.at(-1)!);
         if (hasOwnerPlanReview(read, statusRel, decisionRels)) {
-          reviewedKeys.add(key);
-          pendingByKey.delete(key);
-          continue;
+          const log = { tree, read, statusRel, decisionRels, latestRel };
+          accepts.set(key, [...(accepts.get(key) ?? []), log]);
         }
-        if (reviewedKeys.has(key)) continue;
 
-        const latestRel = decisionRels.at(-1)!;
-        const existing = pendingByKey.get(key);
-        if (existing !== undefined) {
-          const [er, ed] = decisionSortKey(path.basename(existing.decisionFile));
-          const [nr, nd] = decisionSortKey(path.basename(latestRel));
-          if (nr < er || (nr === er && nd <= ed)) continue;
-        }
+        if (hasOwnerPlanReview(read, statusRel, [latestRel])) continue;
+        const planText = pausedPlanText(read, latestRel);
+        if (planText !== null && planReviewed(read, statusRel, decisionRels, planText)) continue;
+
         const isWorktree = tree !== primary;
         const commandTarget = isWorktree ? path.join(tree, latestRel) : latestRel;
         if (hasControlChar(commandTarget)) continue;
-        pendingByKey.set(key, {
-          month,
-          fid,
-          statusFile: statusRel,
-          decisionFile: latestRel,
-          worktree: isWorktree ? tree : null,
-          command: formatReviewCommand(commandTarget),
+        waiting.push({
+          key,
+          tree,
+          planText,
+          questionHash: questionHashOf(read, latestRel),
+          entry: {
+            month,
+            fid,
+            statusFile: statusRel,
+            decisionFile: latestRel,
+            worktree: isWorktree ? tree : null,
+            command: formatReviewCommand(bkit, commandTarget),
+          },
         });
       }
     }
+  }
+
+  const pendingByKey = new Map<string, PendingPlanReview>();
+  for (const pause of waiting) {
+    const { key, tree, entry } = pause;
+    if (accepts.get(key)?.some((other) => other.tree !== tree && takesOff(other, pause))) continue;
+    const existing = pendingByKey.get(key);
+    if (existing !== undefined) {
+      const [er, ed] = decisionSortKey(path.basename(existing.decisionFile));
+      const [nr, nd] = decisionSortKey(path.basename(entry.decisionFile));
+      if (nr < er || (nr === er && nd <= ed)) continue;
+    }
+    pendingByKey.set(key, entry);
   }
 
   return [...pendingByKey.values()].sort((a, b) =>
@@ -1159,7 +1254,6 @@ export const plansCommand: CommandSpec = {
           ctx.flags.decisionFile !== undefined ? String(ctx.flags.decisionFile) : undefined;
         const logDir = path.dirname(statusAbs);
         const decisionSet = new Set<string>();
-        let decisionForSummary = decisionFlag;
         if (decisionFlag !== undefined) {
           const decisionAbs = path.resolve(ctx.cwd, decisionFlag);
           decisionSet.add(path.relative(checkoutRoot, decisionAbs));
@@ -1184,7 +1278,6 @@ export const plansCommand: CommandSpec = {
               "--decision-file must resolve inside the repository root",
             );
           }
-          decisionForSummary = rel;
         }
         if (fs.existsSync(logDir)) {
           for (const f of fs.readdirSync(logDir)) {
@@ -1195,22 +1288,11 @@ export const plansCommand: CommandSpec = {
         }
         const read: ReadText = (rel) => readContainedText(checkoutRoot, rel);
         const decisionFiles = [...decisionSet];
-        const planSensitive = extractSensitiveChanges(planText);
-        const planSensitiveConfirmed = isBreakingChangesConfirmed(planText.split(/\r?\n/));
-        let reviewed = hasOwnerPlanReview(read, statusRel, decisionFiles);
-        if (reviewed && planSensitive !== "" && !planSensitiveConfirmed) {
-          const requiredLines = normalizeSensitiveLines(planSensitive);
-          reviewed = decisionFiles.some((rel) => {
-            const approved = approvedPlanReviewSensitiveChanges(read, rel, statusRel);
-            if (approved === null) return false;
-            const approvedSet = new Set(normalizeSensitiveLines(approved));
-            return requiredLines.every((line) => approvedSet.has(line));
-          });
-        }
+        const reviewed = planReviewed(read, statusRel, decisionFiles, planText);
         const { comment, checkFirst, sensitiveChanges, sensitiveConfirmed } = extractPlanSummary(
           planText,
           {
-            decisionFile: decisionForSummary,
+            decisionFile: decisionFlag,
             reviewed,
           },
         );

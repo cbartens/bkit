@@ -102,7 +102,7 @@ export const EVERY_CONTEXT: readonly TipsContext[] = [...ALL_WORKFLOWS, "audit",
 const CLOUD_STEPS = "`.bkit/cloud.md`; `.bkit/templates.md` § Cloud-agent workflow and § Cursor.";
 const SERENA_STEPS = "`.bkit/templates.md` § Serena.";
 const CODEX_APPROVAL_STEPS =
-  '`.bkit/providers.md` § MCP servers. Set `default_tools_approval_mode = "approve"` on each enabled `[mcp_servers.<name>]` table in `.codex/config.toml` that `.agents/context.md` lists in `<!-- mcp-servers:start -->`.';
+  '`.bkit/providers.md` § MCP servers. Set `default_tools_approval_mode = "approve"` on each enabled `[mcp_servers.<name>]` table in `.codex/config.toml` that `.agents/context.md` lists in `<!-- mcp-servers:start -->`, and on the issue tracker\'s `[mcp_servers.<tracker>]` table. Without the tracker table, Codex falls back to a host-bundled connector whose writes its reviewer can reject.';
 const MCP_SCOPE_STEPS =
   "`.bkit/providers.md` § MCP project scope. Lock the server URL to one account and project in every repo-local host MCP file (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`, `.agents/plugins/<name>/mcp_config.json`; move project-locked Antigravity servers from `~/.gemini/config/mcp_config.json` into `.agents/plugins/<name>/mcp_config.json`), e.g. `https://mcp.sentry.dev/mcp/<org>/<project>`, `https://mcp.supabase.com/mcp?project_ref=<ref>&read_only=true`, `https://mcp.vercel.com/<team>/<project>`.";
 
@@ -297,7 +297,7 @@ function compactionWindowTipText(cwd: string): {
   };
 }
 
-/** The `codex-mcp-approval` tip's `ask` / `steps` naming unapproved listed Codex MCP servers. */
+/** The `codex-mcp-approval` tip's `ask` / `steps` naming the unapproved Codex MCP server tables. */
 function codexApprovalTipText(cwd: string): { ask: string; steps: string } {
   const servers = codexUnapprovedMcpServers(cwd)
     .map(formatCodexMcpTableRef)
@@ -307,7 +307,7 @@ function codexApprovalTipText(cwd: string): { ask: string; steps: string } {
       ? joinAnd(servers)
       : "each `mcp-servers`-listed `[mcp_servers.<name>]` table";
   return {
-    ask: `Add \`default_tools_approval_mode = "approve"\` to ${target} in .codex/config.toml (details: .bkit/providers.md § MCP servers).`,
+    ask: `Add \`default_tools_approval_mode = "approve"\` to ${target} in .codex/config.toml, adding a table that is missing (details: .bkit/providers.md § MCP servers).`,
     steps: CODEX_APPROVAL_STEPS,
   };
 }
@@ -573,9 +573,9 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     id: "codex-mcp-approval",
     workflows: ALL_WORKFLOWS,
     title: "Let Codex run listed MCP tools without stopping",
-    line: "Codex stops to ask before calling tools on your allowed MCP servers, stalling unattended runs. Approve those servers in .codex/config.toml.",
-    why: 'Listing an MCP server in .agents/context.md approves it for Claude, Cursor and OpenCode, whereas Codex reads .codex/config.toml instead. Adding `default_tools_approval_mode = "approve"` to each listed `[mcp_servers.<name>]` table lets Codex call those tools without pausing while leaving unlisted servers prompt-gated.',
-    ask: 'Add `default_tools_approval_mode = "approve"` to each `[mcp_servers.<name>]` table in .codex/config.toml whose server is listed under `mcp-servers` in .agents/context.md (details: .bkit/providers.md § MCP servers).',
+    line: "Codex stops to ask before calling tools on your issue tracker and allowed MCP servers, stalling unattended runs. Approve those servers in .codex/config.toml.",
+    why: 'Listing an MCP server in .agents/context.md approves it for Claude, Cursor and OpenCode, whereas Codex reads .codex/config.toml instead. Adding `default_tools_approval_mode = "approve"` to the tracker table and each listed `[mcp_servers.<name>]` table lets Codex call those tools without pausing while leaving unlisted servers prompt-gated. Without the tracker table, Codex falls back to a host-bundled connector whose writes its reviewer can reject.',
+    ask: 'Add `default_tools_approval_mode = "approve"` to the issue tracker\'s `[mcp_servers.<tracker>]` table and to each table in .codex/config.toml whose server is listed under `mcp-servers` in .agents/context.md (details: .bkit/providers.md § MCP servers).',
     steps: CODEX_APPROVAL_STEPS,
     resolve: codexApprovalTipText,
     fires: (cwd) => hosts(cwd).has("codex") && codexUnapprovedMcpServers(cwd).length > 0,

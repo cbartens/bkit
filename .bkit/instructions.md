@@ -1279,11 +1279,11 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:546`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:547`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-design:229`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-design:230`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-plan:243`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-plan:244`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
 
 ```text
@@ -1753,7 +1753,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - drift:
-  - `bkit-build-plan-gaps-remediate:117`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:118`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -2950,6 +2950,16 @@ Continue from the interrupted sub-step only after the retry is verified.
 **Friction:** Watch own context and subagent returns for human confirm prompts, manual installs, agent rework, repeated tool failures, destructive backouts → APPEND rows to `.bkit/friction.jsonl` in `.bkit/jsonl.md` format → continue or escalate; logging does NOT replace **Failure Path**.
 ```
 
+### workflow-provider-stop
+
+- workflow: where-used
+- block: contract
+- carriers: workflow all except `bkit-auto`, `bkit-ship`
+
+```text
+**Provider stop:** **If** the provider stops a helper (refusal, not turn limit) → check it has ended and none of its commands still run (`lsof -d cwd | grep "{WORKTREE_PATH}"`, else `ps -Ao pid,comm`); stop only its own by process ID. Start fresh once more. **If** stopped again → **Failure Path**, provider's message verbatim.
+```
+
 ### workflow-finish
 
 - workflow: where-used
@@ -3816,6 +3826,10 @@ Fill in every field of the block:
 - carriers: prompt `bkit-build-challenge-*`
 
 ```text
+The title: the failure and its trigger in one line.
+```
+
+```retired
 The title: the failure in one line, as an exploit scenario.
 ```
 
@@ -4626,20 +4640,20 @@ Run `pnpm bkit:gate:static-unit` — all local tests MUST pass.
 Run `pnpm bkit:gate:static-unit`. Every local test must pass.
 ```
 
-### helper-check-identity
+### helper-run-log-line
 
 - prompt: where-used
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 
 ```text
-**If** Context supplies helper identity → select `bkit tests changed --fallback={{gate}} --who="{HELPER_WHO}"` instead.
+Before each run{{runs?}}, and before each run again after exit 81, append `RUN — {command}` without secret values to the log with Bash `echo '…'>>`.
 ```
 
 ### tests-changed-lock-wait
 
 - prompt: where-used
 - tags: local-tests
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 
 ```text
 **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the command again. A wait is not a failure or a reason to edit code.
@@ -10985,6 +10999,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Commands** | Protocol | all 6 | Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info` (before it, the lookup expression); stdout is `key: value` text (see `.bkit/cli.md`); exit non-zero with no `Route:` → **Failure Path**; exit 80 → mapped MCP tool (auto: **Failure Path**); a flag still holding a literal `{PLACEHOLDER}` exits 2. |
 | **CI wait turn-loop** | Protocol | build, debug | CI-wait block exits 81 (or 80) → resolve the poll in the agent turn loop, then re-run the block with the result. |
 | **Friction** | Contract | all 6 | Manual installs, rework, repeated tool failures, destructive backouts → append `.bkit/friction.jsonl` rows → continue or escalate; never replaces **Failure Path**. An owner pause is not friction: only its `owner-pause` status row records it. |
+| **Provider stop** | Contract | design, plan, build, debug | A helper the model provider stops is started once more, fresh, after the old one and its commands have ended. A second stop takes **Failure Path** with the provider's message. |
 | **Finish** | Contract | design, plan, build, debug, ship | `bkit steps finish` pairs each `--agent` with its `--artifact`, derives the attempt, validates, records, commits and prints `comment`. It folds the worst verdict, summed `Failures`, any true boolean and the first supplied other field. Exit 5 or 6 → repair `reask.agent`'s report and retry once; success continues, failure takes **Failure Path**. **Interrupted review** overrides review fan-in repair. Exit 8 changes nothing: fix the hook and retry the unchanged attempt. Exit 82 retains the row after a commit failure → **Failure Path**. |
 | **Interrupted review** | Contract | design, plan, build | Share one continuation per reviewer across turn-limit interruption and report repair. Require successful current-dispatch host completion before finishing, preserving reports, findings, completed siblings and round. A different `reask.agent` gets its own allowance; further recovery for a reviewer after its continuation takes **Failure Path** before invocation. Retry finish; success continues. |
 | **Resume** | Contract | design, plan, build, debug, ship | After Step 2, `bkit status resume` folds status.jsonl and names the step after the last `DONE` step of the active `IN_PROGRESS` run; for build, `workflows start` also prints the run's `OPEN` decision, or a `DECIDED` / `ASSUMED` one no `build-decision` row names, as `openDecision`; for debug, `status resume` also prints Step 3's test round (`testVerdict`, `testSource`, `normalAttempt`). |
@@ -11506,6 +11521,8 @@ Hold `value` as `CHALLENGE_MAX` → sub-step 2. Sub-step 5's `challenge merge --
 Size the change. A change under 300 lines and 10 files, not counting `docs/plans/**`, is small:
 **If** `CHALLENGE_ROUND` = 1 → write the diff:
 **Else** → write round 2+ diff and open findings:
+Launch every required reviewer, even one you expect to refuse.
+**If** a launched reviewer refuses → clear `NEXT_STEP` → **Failure Path**, quoting its refusal word for word.
 Merge the findings into the plan. `CRITICAL` / `HIGH` / `MEDIUM` findings become task blocks in new groups of at most `MAX_TASKS_PER_GROUP` tasks, and `LOW` findings become deferral rows.
 **If** `CHALLENGE_SIZE` = small → drop the `--report` for `build-challenge-1.md`:
 **If** `CHALLENGE_REFORMAT` is not held **and** either exit 22 **or** 23 → set `CHALLENGE_REFORMAT` = true, then re-run sub-steps 3-5 once with one line added to each Context:
@@ -12253,7 +12270,7 @@ Open rows = whole winners from `bkit ledgers query --ledger=failures` (follow `n
 - source: `.bkit/core/prompts/bkit-build-challenge-1.md`
 
 ```text
-**Role:** Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
+**Role:** Veteran reviewer checking the project's own diffs for bugs, edge-case failures and broken error paths before they ship.
 Explore each bug and edge-case vector below, favouring depth over breadth:
 Null and undefined values: missing guards, optional-chaining gaps and drifting defaults.
 Off-by-one errors and boundaries: range queries, pagination, and `slice` / `splice` limits.
@@ -12275,8 +12292,8 @@ Limit the findings to the content the diff shows.
 - source: `.bkit/core/prompts/bkit-build-challenge-2.md`
 
 ```text
-**Role:** Veteran security researcher probing diffs for auth holes, exploits and data exposure.
-Explore each security vector below on every modified surface, as an attacker would:
+**Role:** Veteran reviewer checking the project's own diffs for auth holes, unsafe input and data exposure before they ship.
+Explore each security vector below on every modified surface, assuming untrusted input and callers:
 Authentication and authorisation: missing checks, role or permission gaps, session and token handling, and privilege escalation.
 [data-access] Data-access control and tenancy: bypasses of row or tenant policies (e.g. Postgres RLS), missing soft-delete filters (e.g. `deleted_at`), leaked tenant ids, cross-tenant exposure, and policies left stale by a new schema.
 Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, deserialisation, prototype pollution, and missing schema validation.
@@ -12354,10 +12371,10 @@ Mark up to two risky assumptions, names or revision `Dropped` items inline with 
 **Role:** Senior reviewer judging whether changes landed since the plan was written leave it executable.
 **Evidence not distance:** A task is affected only where a path, symbol, signature or contract it depends on has moved. Commit count and elapsed time never decide the verdict.
 For each task block in the plan, record the paths, symbols and commands that its `CREATE`, `READ`, `UPDATE`, `DELETE` and `DONE WHEN` fields depend on. Together they are the task's in-scope set.
-[narrow-text-search-first] Run `bkit tasks currency --plan={plan file} --base={BASE_SHA} --against={CURRENT_AGAINST}`. It prints each task whose in-scope path or symbol moved in `{BASE_SHA}...{CURRENT_AGAINST}`, with that task's matched paths, needles and diff hunks.
+[narrow-text-search-first] Run `bkit tasks currency --plan={plan file} --base={BASE_SHA} --against={CURRENT_AGAINST}`. It prints each task whose in-scope path or symbol moved in `{BASE_SHA}...{CURRENT_AGAINST}`, with that task's matched paths and needles, and under `files` the diff hunks of each matched path.
 **If** no task is printed → no task is affected, which ends in `Verdict` = `PASS`. Read no diff.
 **Else** → continue with the printed tasks only.
-[command-output] For each matched task, read the diff hunks that `currency` printed. Read no path outside that task's matched set.
+[command-output] For each matched task, read the diff of each of its paths under `files`. Read no path outside that task's matched set.
 Classify each matched task against the diff:
 `Executable` = the landed changes leave the task's approach intact. An `Executable` task is not a finding, and is not logged.
 `Reword` = the task's approach holds, but paths, symbols or commands that the task names have moved, so its wording no longer matches.
@@ -12402,10 +12419,13 @@ Honour the brief's `Reuse Inventory rows` and `Architecture entries`:
 [improve-over-duplicate] For an `EXTEND` row, modify the named artifact, and never add a parallel file.
 **If** the brief says rows or entries were left out → read the plan section it names.
 [improve-over-duplicate] **If** you find a reusable artifact mid-build → fold it in and log it, and never fork it.
-[local-tests] Run `bkit tests changed --fallback=bkit:gate:static`. Every local lint and typecheck must pass.
-`PASS` = every pending task has a `DONE` log entry, and local lint and typecheck pass.
+[local-tests] Run your tasks' `TEST FIRST` files and every other test file you changed, by name, then lint the files you changed and run the repo's typecheck. All must pass.
+[local-tests] Use `BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file {file}` and `bkit:lint:file` when `package.json` declares them, else the repo's own tools with the file paths. NEVER run `bkit tests changed` or a `bkit:gate:*` script: the workflow runs the gate.
+Before each run, append `RUN — {command}` without secret values to the log with Bash `echo '…'>>`. The helper timer counts a new log line as progress.
+Before you set `Verdict`, wait for every run you started to end, or stop it by its process ID. NEVER hand back while one is alive.
+`PASS` = every pending task has a `DONE` log entry, and your own test files, lint and typecheck pass.
 `HANDOVER` = at least one pending task has neither a `DONE` nor a `BLOCKED` log entry, whether or not another task ended `BLOCKED`. When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
-`FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** local lint or typecheck fails.
+`FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** one of your own test files, lint or typecheck fails.
 ```
 
 #### bkit-build-plan-gaps-remediate
@@ -12414,6 +12434,7 @@ Honour the brief's `Reuse Inventory rows` and `Architecture entries`:
 
 ```text
 With no source change, return to the workflow for repeat gates.
+**If** Context supplies helper identity → select `bkit tests changed --fallback=bkit:gate:static-unit --who="{HELPER_WHO}"` instead.
 **Role:** Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
 Read the inputs, and find where to resume:
 In `Holistic` mode, read the `Skills to read` paths of the gap's group brief (`build-brief-{group}-{n}.md`), when present, and read those paths even when earlier remediation rounds logged them; never read a skill path from a raw skills mapping.
@@ -13034,6 +13055,7 @@ The files and modules it edits directly.
 The schemas and tables it touches, and their downstream readers (access policies such as RLS, indexes, foreign keys).
 The public endpoints, event names and queue topics it modifies, and their producers and consumers.
 Classify the risk of each surface:
+Write each finding to the report as soon as you have it.
 High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
 [verify-changes-first] Backwards-compat boundary: a change to a public signature, schema column or event shape. A missing migration, shim or dual-write → `CRITICAL`.
 Migration ordering: every intermediate state of a multi-step migration must work. A missing intermediate-state guard → `CRITICAL`.
@@ -13441,7 +13463,7 @@ NEVER a state of type `completed|canceled|duplicate`.
 **If** the issue is in progress or review with no workflow label → `Proposed`.
 **Phase:** Use feature-wide evidence; child-only evidence never changes the feature. Keep later phases: a completed plan never downgrades one.
 [tracker-issue-settings] **Priority / size:** `REPORT` `Proposal`, then `Ranking Rules` and `Size Scale` applied to the body, labels, links, and in-flight neighbours.
-Size only leaf Tasks and Bugs; Area and Feature stay unsized.
+Size Features, Tasks and Bugs unless children hold all remaining work.
 **If** the set value differs from a `REPORT` value → overwrite it.
 **If** the set value differs from your own judgement only → `Proposed`.
 **Milestone:** `REPORT`, then the parent's milestone when the child has none, then the milestone named in the body or title.

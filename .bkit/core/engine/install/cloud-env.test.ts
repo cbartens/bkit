@@ -1943,6 +1943,36 @@ describe("writeCursorCliPermissionsArtifact — .cursor/cli.json writer", () => 
     expect(writeCursorCliPermissionsArtifact(tmpDir, true).wrote).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, rel))).toBe(false);
   });
+
+  it("cursor cli.json pre-approves the configured tracker once and skips tracker none", () => {
+    const permissions = (tracker: string) => {
+      write("package.json", JSON.stringify({ bkit: { tracker: { default: tracker } } }));
+      writeCursorCliPermissionsArtifact(tmpDir, false);
+      return JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8")).permissions as {
+        allow: string[];
+        deny: string[];
+      };
+    };
+
+    expect(permissions("github")).toEqual({
+      allow: ["Mcp(github:*)"],
+      deny: buildCursorShellDeny(),
+    });
+    expect(permissions("linear").allow).toEqual(["Mcp(linear:*)"]);
+    expect(permissions("none").allow).toEqual([]);
+
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nsentry\n<!-- mcp-servers:end -->\n",
+    );
+    expect([...permissions("github").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
+    expect([...permissions("jira").allow].sort()).toEqual([
+      "Mcp(github:*)",
+      "Mcp(jira:*)",
+      "Mcp(sentry:*)",
+    ]);
+    expect([...permissions("none").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
+  });
 });
 
 describe("egress registry — completeness, invariants and the anti-widening gate", () => {

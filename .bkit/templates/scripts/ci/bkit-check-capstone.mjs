@@ -33,7 +33,7 @@
  * Exit:   0 = every expectation met, 1 = at least one failure.
  */
 
-import path from "node:path";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const LANE_NAME = /^[a-z][a-z0-9-]*$/i;
@@ -169,6 +169,9 @@ function main() {
   console.log(`✅ ${summary}`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   main();
 }

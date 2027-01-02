@@ -2,7 +2,8 @@
 // Example. Copy into scripts/ci/ next to the test launcher and own it.
 // bkit install does not write this file and does not overwrite a copy.
 // Read the lock budget before Turbo filters the environment.
-import { pathToFileURL } from "node:url";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 
 function positiveInteger(value, name) {
   if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) {
@@ -19,7 +20,10 @@ export function allocateUnitBudget(packages, budget = process.env.BKIT_TEST_WORK
   return { concurrency, workers: Math.floor(total / concurrency) };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   try {
     const args = process.argv.slice(2);
     if (args.length !== 1 || !args[0].startsWith("--packages=")) {

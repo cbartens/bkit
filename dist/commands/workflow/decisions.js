@@ -42,7 +42,7 @@ import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import { approvedPlanReviewSensitiveChanges, bareName, checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, NETWORK_ALLOWLIST, OWNER_ONLY_PROTECTED_PATH, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, planReviewSensitiveChanges, planUntickedSensitiveChanges, questionHashField, readRunPlan, routeProblem, readContainedText, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
-import { resolveBkitBinary } from "./repo.js";
+import { escapeDoubleQuoted, resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
 import { nextChallengeState, resolveDecisionTarget, resumePoint, WORKFLOW_STEPS, recoveryTarget, } from "./step-table.js";
@@ -206,8 +206,6 @@ function debugLoopQuestion(ctx, loop) {
     });
     return EXIT.OK;
 }
-/** Hosts a run's `host` file may name; `codex` takes the `npx` owner command form, the other four the quoted bkit path. */
-const OWNER_FORM_HOSTS = ["claude", "codex", "cursor", "opencode", "antigravity"];
 const gitBlobSha = (buf) => createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
 const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
 /**
@@ -447,14 +445,12 @@ export function mustBlockProblem(top) {
 }
 /**
  * The `Who may answer:` lines of a pause in a managed run that lists the file's FID: per unanswered
- * question the options each side may answer, then the manager command and the owner command in the
- * form the run's `host` file names, or both forms labelled by host when it names none.
+ * question the options each side may answer, then the manager command and the owner command.
  */
 function whoMayAnswerParts(file) {
     const none = { questions: [], commands: [] };
     const dir = path.dirname(file);
-    const run = managedRunFor(dir, path.basename(dir));
-    if (run === null)
+    if (managedRunFor(dir, path.basename(dir)) === null)
         return none;
     const items = pauseOf(file).items.filter((i) => i.decision === null);
     if (items.length === 0)
@@ -504,27 +500,16 @@ function whoMayAnswerParts(file) {
         }
     }
     const questions = lines;
-    const bkit = resolveBkitBinary(mainCheckoutRoot(dir) ?? top);
-    let host = "";
-    try {
-        host = (fs.readFileSync(path.join(run, "host"), "utf-8").split(/\r?\n/)[0] ?? "").trim();
-    }
-    catch {
-        host = "";
-    }
-    const known = OWNER_FORM_HOSTS.includes(host);
-    const codexForm = `npx bkit decisions apply --by=owner --file="${file}" --answer=Q{n}={letter}`;
-    const otherForm = `"${bkit}" decisions apply --by=owner --file="${file}" --answer=Q{n}={letter}`;
+    const bkit = escapeDoubleQuoted(resolveBkitBinary(mainCheckoutRoot(dir) ?? top));
+    const target = escapeDoubleQuoted(file);
     const commands = [
         "",
         "Manager command:",
-        `"${bkit}" decisions apply --by=manager --file="${file}" --answer=Q{n}={letter} --step={1-${LAST_DECISION_STEP}} --reason="{why}" --runner-up="{option}: {why it lost}" --overturns={none, or the decision key or link}`,
+        `"${bkit}" decisions apply --by=manager --file="${target}" --answer=Q{n}={letter} --step={1-${LAST_DECISION_STEP}} --reason="{why}" --runner-up="{option}: {why it lost}" --overturns={none, or the decision key or link}`,
         `With step 1-${DECISION_STEP.facts}, answer one question and add --ruled-out={letter}={step} for every other option.`,
+        "Owner command:",
+        `"${bkit}" decisions apply --by=owner --file="${target}" --answer=Q{n}={letter}`,
     ];
-    if (known)
-        commands.push("Owner command:", host === "codex" ? codexForm : otherForm);
-    else
-        commands.push("Owner command, Codex:", codexForm, "Owner command, Claude, Cursor, OpenCode and Antigravity:", otherForm);
     return { questions, commands };
 }
 function pauseDisplay(file) {
@@ -759,7 +744,8 @@ function answerRerun(file, cwd) {
         throw new CommandError(EXIT.USAGE, `${name}: Q1 is not the loop question (no decision-counts loop), so a re-run cannot answer it; undecided: ${undecided.join(", ") || "none"}`);
     if (undecided.length > 0)
         throw new CommandError(EXIT.USAGE, `${name} has undecided questions besides the loop question: ${undecided.join(", ")}`);
-    answerRow(file, cwd, 1, `Try again — the owner resumed the run, so the gate runs again first (${today()})`, managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager", { why: "rerun" });
+    const by = managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager";
+    answerRow(file, cwd, 1, `Try again — the ${by} resumed the run, so the gate runs again first (${today()})`, by, { why: "rerun" });
 }
 /**
  * Each undecided item's recommendation as a `decision-answer` row; hard blockers left for the
@@ -1929,8 +1915,8 @@ export const decisionsCommand = {
                                 return (it !== undefined && it.by !== null && it.decision?.startsWith("Fix now") === true);
                             });
                         throw new CommandError(EXIT.USAGE, settled
-                            ? "--answer needs --by=owner. A Fix now is already recorded: pass --fix-task=Q{n}={N} alone, with no --by and no --answer, so the recorded answer keeps who gave it"
-                            : "--answer needs --by=owner");
+                            ? "--answer needs --by=owner: --by=owner goes first, right after decisions apply. A Fix now is already recorded: pass --fix-task=Q{n}={N} alone, with no --by and no --answer, so the recorded answer keeps who gave it"
+                            : "--answer needs --by=owner: --by=owner goes first, right after decisions apply");
                     }
                     if (!loneFixTask)
                         throw new CommandError(EXIT.USAGE, "--by must be owner, manager or worker; leave it off only for a lone --fix-task");
@@ -2205,7 +2191,7 @@ export const decisionsCommand = {
                 if (n === undefined ||
                     reasonFile === undefined ||
                     [ctx.flags.confirm === true, ctx.flags.reject === true].filter(Boolean).length !== 1)
-                    throw new CommandError(EXIT.USAGE, "--by=owner needs --answer=Q{n}={letter}, or --q, --reason-file and one of --confirm / --reject");
+                    throw new CommandError(EXIT.USAGE, "--by=owner needs --answer=Q{n}={letter}, or --q, --reason-file and one of --confirm / --reject. --by=owner goes first, right after decisions apply");
                 const reasonPath = path.resolve(ctx.cwd, reasonFile);
                 if (!fs.existsSync(reasonPath))
                     throw new CommandError(EXIT.USAGE, `--reason-file ${reasonFile} does not exist`);

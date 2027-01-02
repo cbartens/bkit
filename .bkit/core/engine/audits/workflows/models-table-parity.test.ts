@@ -106,6 +106,16 @@ describe("§ Models table parity with prompt frontmatter", () => {
     expect(rows).toEqual(files);
   });
 
+  it("registers bkit-plan-review-2 in § Models with 200 maxTurns", () => {
+    expect(frontmatterField("maxTurns").get("bkit-plan-review-2")).toBe("200");
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Max Turns").get("bkit-plan-review-2")).toBe(
+      "200",
+    );
+    expect(fs.readFileSync(path.join(PROMPTS_DIR, "bkit-plan-review-2.md"), "utf-8")).toContain(
+      "Write each finding to the report as soon as you have it.",
+    );
+  });
+
   it("registers bkit-build-test-proof in § Models with xhigh effort and 100 maxTurns", () => {
     const promptPath = path.join(PROMPTS_DIR, "bkit-build-test-proof.md");
     expect(fs.existsSync(promptPath)).toBe(true);
