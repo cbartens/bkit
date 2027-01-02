@@ -72,3 +72,14 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T09:16:14Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/1/1/comment","hash":"b8020ba67ac83d17ffd0e2a559aea96f454408c9db698f5ba25d731ca0e86874","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8303552305","at":"2027-01-02T09:17:43Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-02T09:17:43Z","parentSha":"6c5062079e8afa14505263637c7f6a00668f915f","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-tasks-1-log.md"],"verdict":"PASS","attempt":1,"group":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:17:49Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:17:49Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:17:49Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:19:26Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T09:19:30Z","startedAt":"2027-01-02T09:19:26.186Z","endedAt":"2027-01-02T09:19:30.636Z","testMs":4450,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T09:24:01Z","startedAt":"2027-01-02T09:19:30.644Z","endedAt":"2027-01-02T09:24:01.809Z","testMs":271165,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:24:02Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:24:11Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:30:25Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/1/comment","hash":"e1f0c5b279707f2b4c877a8041e3c131cc9e31e50f1e3aa756709c24108a80da","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8303765565","at":"2027-01-02T09:30:26Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T09:30:26Z","parentSha":"d4fed333ee8962b32dcb62c74d1952fda0761251","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-verify-1-1.md"],"verdict":"PASS","attempt":1,"group":1,"failures":0,"loosened":"none"}

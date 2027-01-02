@@ -102,7 +102,7 @@ No breaking change: no new command, flag, output key or exit code.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Fall back to Git in the design lookup
+- [x] **TASK 1:** Fall back to Git in the design lookup
   - **UPDATE:** `loggedOnDev` in `.bkit/core/engine/commands/workflow/fids.ts`: one helper picks the ref (`origin/dev`, else `dev`), and `loggedOnDev` uses it too
   - **UPDATE:** `designDoc` in `.bkit/core/engine/commands/workflow/fids.ts`: when no design is on disk, list `docs/plans` on that ref with `git ls-tree` and pick as on disk: promoted before draft, `--month` first, else the newest folder
   - **UPDATE:** `resolvePlanInputs` in `.bkit/core/engine/commands/workflow/fids.ts`: check each linked design and named audit path on disk first, then on that ref with `git cat-file -t` (`blob`), and exit `7` only when both miss
@@ -123,7 +123,7 @@ No breaking change: no new command, flag, output key or exit code.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Print one line when no design was found, and refresh the installed copies
+- [x] **TASK 2:** Print one line when no design was found, and refresh the installed copies
   - **UPDATE:** `startFromPrompt` in `.bkit/core/engine/commands/workflow/workflows.ts`: in the plan block, `advise` the line `[bkit-plan] no parent design found: this plan is written without one` when `inputs.parent` is null
   - **READ:** `.bkit/core/workflows/bkit-plan.md`: Step 1 already emits each `advisories` line, so the file is not edited
   - **READ:** `docs/architecture.md`: § Package boundaries: the routing fact stays in `commands/`
