@@ -8,7 +8,7 @@ import { git } from "../lib.js";
 import { classify } from "./runtime.js";
 /** Set by the pre-push hook on its inner run, which has already loaded `.envrc`. */
 const PRE_PUSH_LOGGED_ENV = "BKIT_PRE_PUSH_LOGGED";
-const PRINT_ENV = "process.stdout.write(JSON.stringify(process.env))";
+const PRINT_ENV = "JSON.stringify(process.env)";
 const MAX_ENV_BYTES = 16 * 1024 * 1024;
 /** The key names `.bkit/.env` sets, in direnv's dotenv grammar (`KEY=v`, `KEY: v`, `export`). */
 function toolingKeys(cwd) {
@@ -39,7 +39,7 @@ export function loadGateEnv(cwd, env) {
     const root = common ? path.dirname(common) : cwd;
     if (classify(env, root, () => undefined) !== "LOCAL")
         return { ok: true, env };
-    const result = spawnSync("direnv", ["exec", ".", process.execPath, "-e", PRINT_ENV], {
+    const result = spawnSync("direnv", ["exec", ".", process.execPath, "-p", PRINT_ENV], {
         cwd,
         env,
         encoding: "utf-8",
