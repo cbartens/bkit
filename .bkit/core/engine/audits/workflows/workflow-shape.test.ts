@@ -3745,7 +3745,7 @@ describe("build publish ending", () => {
     expect(at, "routes out of order, first match wins").toEqual([...at].sort((a, b) => a - b));
 
     const closed = text.slice(at[0], at[1]);
-    expect(closed).toMatch(/never[^\n]*workflows start/i);
+    expect(closed).toMatch(/never restart the run\b/i);
     expect(closed).toMatch(/never[^\n]*Failure Path/i);
     expect(text.slice(startAt + start[0]!.length)).toMatch(/[Ee]xit 6[^\n]*STOP/);
   });

@@ -629,18 +629,32 @@ describe("every workflow writes its own workflow-started row (#492)", () => {
   // IN_PROGRESS (a resume), live in `bkit workflows start`
   // (commands/workflow/workflows.test.ts). Each workflow must call it under
   // its own name.
-  for (const workflow of ["design", "plan", "build", "debug", "ship"]) {
+  const read = (workflow: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${workflow}.md`), "utf-8");
+  const startCalls = (text: string, workflow: string) => [
+    ...fences(text)
+      .join("\n")
+      .matchAll(new RegExp(`"\\{BKIT\\}" workflows start --workflow=${workflow}\\b`, "g")),
+  ];
+
+  for (const workflow of ["design", "plan", "debug", "ship"]) {
     it(`bkit-${workflow}.md opens its run with bkit workflows start --workflow=${workflow}`, () => {
-      const content = fs.readFileSync(
-        path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${workflow}.md`),
-        "utf-8",
-      );
-      const calls = fences(content).filter((f) =>
-        new RegExp(`"\\{BKIT\\}" workflows start --workflow=${workflow}\\b`).test(f),
-      );
-      expect(calls, `no bkit workflows start for "${workflow}"`).toHaveLength(1);
+      const calls = startCalls(read(workflow), workflow);
+      expect(calls, `bkit workflows start for "${workflow}"`).toHaveLength(1);
     });
   }
+
+  // A compacted build chat reads its open question back with a second call.
+  it("bkit-build.md opens its run with bkit workflows start --workflow=build", () => {
+    const content = read("build");
+    const from = content.indexOf("\n## After a compaction\n");
+    const to = content.indexOf("\n## ", from + 1);
+    expect(from, "no § After a compaction").toBeGreaterThanOrEqual(0);
+    expect(to, "§ After a compaction has no end").toBeGreaterThan(from);
+    const outside = content.slice(0, from) + content.slice(to);
+    expect(startCalls(outside, "build"), "outside § After a compaction").toHaveLength(1);
+    expect(startCalls(content.slice(from, to), "build"), "in § After a compaction").toHaveLength(1);
+  });
 });
 
 // ---------------------------------------------------------------------------
