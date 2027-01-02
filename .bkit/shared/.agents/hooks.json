@@ -1,9 +1,9 @@
 {
-  "hooks": {
+  "bkit": {
     "SessionStart": [
       {
         "type": "command",
-        "command": "f=hooks/bkit-rules.cjs; test -f \"$f\" || f=.agents/plugins/bkit/$f; test -f \"$f\" && node \"$f\" || true",
+        "command": "f=plugins/bkit/hooks/bkit-rules.cjs; test -f \"$f\" || f=.agents/$f; test -f \"$f\" && node \"$f\" || true",
         "statusMessage": "bkit rules"
       }
     ],
@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=hooks/bkit-gateguard.cjs; test -f \"$f\" || f=.agents/plugins/bkit/$f; test -f \"$f\" && node \"$f\" || true",
+            "command": "f=plugins/bkit/hooks/bkit-gateguard.cjs; test -f \"$f\" || f=.agents/$f; test -f \"$f\" && node \"$f\" || true",
             "statusMessage": "bkit GateGuard"
           }
         ]
@@ -23,7 +23,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=hooks/bkit-guardrails.cjs; test -f \"$f\" || f=.agents/plugins/bkit/$f; test -f \"$f\" && node \"$f\" || true",
+            "command": "f=plugins/bkit/hooks/bkit-guardrails.cjs; test -f \"$f\" || f=.agents/$f; test -f \"$f\" && node \"$f\" || true",
             "statusMessage": "bkit guardrails"
           }
         ]
@@ -33,7 +33,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=hooks/bkit-readguard.cjs; test -f \"$f\" || f=.agents/plugins/bkit/$f; test -f \"$f\" && node \"$f\" || true",
+            "command": "f=plugins/bkit/hooks/bkit-readguard.cjs; test -f \"$f\" || f=.agents/$f; test -f \"$f\" && node \"$f\" || true",
             "statusMessage": "bkit ReadGuard"
           }
         ]

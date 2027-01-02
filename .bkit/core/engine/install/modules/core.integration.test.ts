@@ -3655,6 +3655,7 @@ describe("shared hook behaviour footprint (fresh install and upgrade)", () => {
     const claudePath = path.join(tmpDir, ".claude", "settings.json");
     const cursorPath = path.join(tmpDir, ".cursor", "hooks.json");
     const agyPath = path.join(tmpDir, ".agents", "plugins", "bkit", "hooks.json");
+    const agyNewPath = path.join(tmpDir, ".agents", "hooks.json");
     for (const [p, rel] of [
       [claudePath, ".claude/settings.json"],
       [cursorPath, ".cursor/hooks.json"],
@@ -3703,13 +3704,13 @@ describe("shared hook behaviour footprint (fresh install and upgrade)", () => {
     const claudeAfter = JSON.parse(read(claudePath));
     expect(JSON.stringify(claudeAfter.hooks.PreToolUse)).toContain("NotebookEdit");
     expect(read(cursorPath)).toContain("Write|Delete");
-    expect(read(agyPath)).toContain("multi_replace_file_content");
+    expect(read(agyNewPath)).toContain("multi_replace_file_content");
 
     // Consumer-owned entries survive, byte-for-byte.
     expect(claudeAfter.hooks.PreToolUse).toContainEqual(claudeGroup);
     expect(claudeAfter.permissions.allow).toContain(ownAllow);
     expect(JSON.parse(read(cursorPath)).hooks.preToolUse).toContainEqual(cursorEntry);
-    expect(JSON.parse(read(agyPath)).hooks.PreToolUse).toContainEqual(agyGroup);
+    expect(JSON.parse(read(agyPath))).toEqual({ hooks: { PreToolUse: [agyGroup] } });
 
     // No duplicate bkit group: each bkit hook command is registered once per event.
     const gateguardCommand = /"command":"(?:[^"\\]|\\.)*bkit-gateguard\.cjs(?:[^"\\]|\\.)*"/g;
@@ -3717,12 +3718,12 @@ describe("shared hook behaviour footprint (fresh install and upgrade)", () => {
       Array.from(JSON.stringify(hooks).matchAll(gateguardCommand)).length;
     expect(countCommands(claudeAfter.hooks.PreToolUse)).toBe(1);
     expect(countCommands(JSON.parse(read(cursorPath)).hooks.preToolUse)).toBe(1);
-    expect(countCommands(JSON.parse(read(agyPath)).hooks.PreToolUse)).toBe(1);
+    expect(countCommands(JSON.parse(read(agyNewPath)).bkit.PreToolUse)).toBe(1);
 
     // A second install is a no-op.
-    const snapshot = [claudePath, cursorPath, agyPath].map(read);
+    const snapshot = [claudePath, cursorPath, agyPath, agyNewPath].map(read);
     dispatchModules(modules, ctx());
-    expect([claudePath, cursorPath, agyPath].map(read)).toEqual(snapshot);
+    expect([claudePath, cursorPath, agyPath, agyNewPath].map(read)).toEqual(snapshot);
   });
 
   it("upgrades a shipped Claude edit group without dropping a consumer hook inside it", () => {

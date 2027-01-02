@@ -107,7 +107,6 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Brief lines:**
   - Point to `.agents/plugins/bkit/skills/bkit-{WORKFLOW}/SKILL.md`.
   - Workers have no `invoke_subagent`: they add helpers with `swarm(action="add", …)` and remove them with `kill`.
-  - State every push and destructive-command limit, because bkit's hooks do not run in swarm workers.
 - **Brief lines that bind you too:**
   - End the turn when `run_command` goes to the background, because `swarm_wait` would park you until it times out.
   - Set `TimerCondition="never"` on every fallback timer.

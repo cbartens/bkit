@@ -423,26 +423,23 @@ describe("runDoctor — antigravity host diagnostics", () => {
 
     logSpy.mockClear();
     fs.mkdirSync(path.join(cwd, ".agents", "plugins", "bkit", "agents"), { recursive: true });
-    fs.writeFileSync(
-      path.join(cwd, ".agents", "plugins", "bkit", "hooks.json"),
-      '{"hooks":{}}',
-      "utf-8",
-    );
+    fs.writeFileSync(path.join(cwd, ".agents", "hooks.json"), '{"bkit":{}}', "utf-8");
     mockWhichAgy("/usr/local/bin/agy");
     await runDoctor(new Set(), null);
     const foundOut = out();
     expect(foundOut).toContain("--- antigravity host diagnostics ---");
     expect(foundOut).toContain("agy binary: FOUND (/usr/local/bin/agy)");
-    expect(foundOut).toMatch(/\.agents\/plugins\/bkit\/hooks\.json[^\n]*\bPRESENT\b/);
+    expect(foundOut).toMatch(/\.agents\/hooks\.json[^\n]*\bPRESENT\b/);
 
     logSpy.mockClear();
-    fs.unlinkSync(path.join(cwd, ".agents", "plugins", "bkit", "hooks.json"));
+    // A project's own hooks file without bkit's entry does not count as present.
+    fs.writeFileSync(path.join(cwd, ".agents", "hooks.json"), '{"mine":{}}', "utf-8");
     mockWhichAgy(null);
     await expect(runDoctor(new Set(), null)).resolves.toBeUndefined();
     const missingOut = out();
     expect(missingOut).toContain("--- antigravity host diagnostics ---");
     expect(missingOut).toContain("agy binary: NOT FOUND");
-    expect(missingOut).toMatch(/\.agents\/plugins\/bkit\/hooks\.json[^\n]*\bABSENT\b/);
+    expect(missingOut).toMatch(/\.agents\/hooks\.json[^\n]*\bABSENT\b/);
 
     logSpy.mockClear();
     fs.rmSync(path.join(cwd, ".agents"), { recursive: true, force: true });
@@ -450,7 +447,7 @@ describe("runDoctor — antigravity host diagnostics", () => {
     const flagOut = out();
     expect(flagOut).toContain("--- antigravity host diagnostics ---");
     expect(flagOut).toContain("agy binary: NOT FOUND");
-    expect(flagOut).toMatch(/\.agents\/plugins\/bkit\/hooks\.json[^\n]*\bABSENT\b/);
+    expect(flagOut).toMatch(/\.agents\/hooks\.json[^\n]*\bABSENT\b/);
   });
 
   const mockWhich = (found: Readonly<Record<string, string>>): void => {

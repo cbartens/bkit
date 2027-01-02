@@ -36,7 +36,7 @@ import { PACKAGE_RUNNER } from "../../shared/package-manager.js";
 import { getInstallManifest, getModuleManifest, } from "../../install/manifest.js";
 import { OPTIN_MODULES } from "../../install/manifest.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { detectInstalledHostModules } from "../../install/hosts.js";
+import { ANTIGRAVITY_HOOKS_FILE, detectInstalledHostModules } from "../../install/hosts.js";
 import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
@@ -46,6 +46,7 @@ import { writeCodexConfigToml } from "../../install/codex-config.js";
 import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
+import { migrateAntigravityHooks } from "../../install/modules/antigravity.js";
 import { migrateBkitLayout, migrateGithubProjectKey, migrateLinearTeamKey, } from "../../install/modules/core.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { listRenderedOutputs, renderManagedOutputs, } from "../../install/modules/index.js";
@@ -532,6 +533,9 @@ export async function runUpgradeCommand(upgradeFlags) {
                         continue;
                     }
                 }
+                // Without the Antigravity host, the workspace hooks file is the project's own.
+                if (relPath === ANTIGRAVITY_HOOKS_FILE && !installedModules.has("antigravity"))
+                    continue;
                 // Skip host-module files when that module is not installed — upgrade updates
                 // only what the consumer opted into, never force-creating a new module. opt-ins are
                 // handled by the check above; core + entry-less files always pass.
@@ -569,6 +573,9 @@ export async function runUpgradeCommand(upgradeFlags) {
         cwd: process.cwd(),
         tokens,
     });
+    if (installedModules.has("antigravity")) {
+        migrateAntigravityHooks(upgradeFlags.dryRun, { writes: [] }, LOG_PREFIX);
+    }
     // Refresh the consumer's `.bkit/templates/` copies and name what changed. The copies
     // carry no hash, so nothing here feeds `.bkit/version`.
     const templateChanges = syncTemplateCopies(process.cwd(), {

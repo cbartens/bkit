@@ -338,6 +338,51 @@ function pruneMovedBkitHooks(doc, template, moved) {
     }
     return docChanged ? { ...doc, hooks: nextHooksMap } : doc;
 }
+/**
+ * Take the hook commands that run one of `hookFiles` out of `hooks.<event>` in `filePath`.
+ * Every other hook and key stays, and a file left with nothing is deleted. Returns what
+ * happened, or null when the file holds no such command. A dry run changes nothing.
+ */
+export function removeHookRegistrations(filePath, hookFiles, dryRun) {
+    if (!fs.existsSync(filePath))
+        return null;
+    const read = parseJson(fs.readFileSync(filePath, "utf-8"));
+    if (!read.ok) {
+        throw new Error(`[bkit] ${filePath} is malformed JSON — fix manually before running bkit install`);
+    }
+    const doc = read.value;
+    if (!isPlainObject(doc) || !isPlainObject(doc.hooks))
+        return null;
+    const runsHookFile = (command) => {
+        const file = bkitHookFile(command);
+        return file !== undefined && hookFiles.includes(file);
+    };
+    let changed = false;
+    const events = {};
+    for (const [event, entries] of Object.entries(doc.hooks)) {
+        const stripped = Array.isArray(entries) ? stripHookCommands(entries, runsHookFile) : null;
+        if (!stripped?.changed) {
+            setOwnProperty(events, event, entries);
+            continue;
+        }
+        changed = true;
+        if (stripped.entries.length > 0)
+            setOwnProperty(events, event, stripped.entries);
+    }
+    if (!changed)
+        return null;
+    const next = { ...doc, hooks: events };
+    if (Object.keys(events).length === 0)
+        delete next.hooks;
+    const empty = Object.keys(next).length === 0;
+    if (!dryRun) {
+        if (empty)
+            fs.rmSync(filePath);
+        else
+            fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf-8");
+    }
+    return empty ? "deleted" : "updated";
+}
 export function mergeManagedJson(base, override) {
     if (Array.isArray(override)) {
         return Array.isArray(base) ? mergeManagedList(base, override) : override;

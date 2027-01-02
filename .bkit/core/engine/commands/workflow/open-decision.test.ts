@@ -1832,6 +1832,7 @@ describe("whoMayAnswer", () => {
       ".codex/hooks.json",
       ".codex/rules/bkit.rules",
       ".opencode/opencode.json",
+      ".agents/hooks.json",
       ".agents/plugins/bkit/hooks.json",
     ];
     expectOwnerOnly([...hostFiles.map((file) => `.bkit/shared/${file}`), ...hostFiles]);

@@ -1,9 +1,10 @@
-// install/modules/antigravity.ts — the Google Antigravity host module. The whole host
-// installs into a workspace PLUGIN at `.agents/plugins/bkit/`, so `.agents/` root stays
-// the dedicated Codex install.
+// install/modules/antigravity.ts — the Google Antigravity host module. The host installs as
+// a workspace PLUGIN at `.agents/plugins/bkit/`, with its hooks registered in the workspace
+// file `.agents/hooks.json`.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
+import { ensureDir, removeHookRegistrations, writeTier2, writeTier2JsonContained, } from "../write.js";
+import { ANTIGRAVITY_HOOKS_FILE } from "../hosts.js";
 import { stampManagedVersion } from "../version-file.js";
 import { ANTIGRAVITY_AGENTS_DIR, applyAntigravityPrompt, applyAntigravitySkill, rewritePromptFrontmatter, } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
@@ -22,12 +23,17 @@ import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite 
 //   .agents/plugins/bkit/plugin.json              — plugin manifest (required)
 //   .agents/plugins/bkit/skills/bkit-<wf>/SKILL.md — workflow entry points (skills)
 //   .agents/plugins/bkit/agents/<name>.md         — subagent prompt definitions
-//   .agents/plugins/bkit/hooks.json + hooks/      — SessionStart + PreToolUse hooks
+//   .agents/plugins/bkit/hooks/                   — SessionStart + PreToolUse hook scripts
+//   .agents/hooks.json                            — their registration, under the `bkit` key
 //   .agents/plugins/bkit/bkit-cloud.md            — generated cloud setup guide (gitignored)
 //   .agents/plugins/bkit/.env.bkit-cloud          — generated cloud keys (gitignored, 0600)
 //
-// `.agents/` ROOT stays the dedicated Codex install: Codex workflow skills live at
-// `.agents/skills/bkit-<wf>/SKILL.md` and this module never writes there.
+// The registration sits outside the plugin because `swarm` workers run the workspace file's
+// hooks and not a plugin's. Registering in both files breaks ReadGuard: it runs twice per
+// call and takes the first read for a repeat.
+//
+// Codex workflow skills live at `.agents/skills/bkit-<wf>/SKILL.md`, and this module never
+// writes there.
 //
 // Workflow skills resolve one effective model and effort per subagent (role default from
 // `.agents/plugins/bkit/agents/<name>.md`, with any explicit dispatch pin taking precedence):
@@ -46,8 +52,37 @@ export const ANTIGRAVITY_PLUGIN_DIR = ".agents/plugins/bkit";
 export const ANTIGRAVITY_SKILLS_DIR = ".agents/plugins/bkit/skills";
 /** Subagent prompt definitions. Sourced from the renderer's shared constant. */
 export { ANTIGRAVITY_AGENTS_DIR };
-/** Hook scripts referenced by the plugin's hooks.json. */
+/** Hook scripts referenced by the workspace hooks file (`ANTIGRAVITY_HOOKS_FILE`). */
 export const ANTIGRAVITY_HOOKS_DIR = ".agents/plugins/bkit/hooks";
+/** The plugin's own hooks file. bkit writes nothing to it and removes its own entries from it. */
+export const ANTIGRAVITY_OLD_HOOKS_FILE = ".agents/plugins/bkit/hooks.json";
+/** The hook scripts bkit registers. */
+const ANTIGRAVITY_HOOK_SCRIPTS = [
+    "bkit-gateguard.cjs",
+    "bkit-guardrails.cjs",
+    "bkit-readguard.cjs",
+    "bkit-rules.cjs",
+];
+/** Take bkit's entries out of the plugin's own hooks file (`removeHookRegistrations`). */
+export function removeOldAntigravityHooks(cwd, dryRun) {
+    return removeHookRegistrations(path.join(cwd, ANTIGRAVITY_OLD_HOOKS_FILE), ANTIGRAVITY_HOOK_SCRIPTS, dryRun);
+}
+/**
+ * Migration (`docs/migrations.md`): drop the registration an earlier release left in the
+ * plugin's own hooks file. Runs after the workspace hooks file is written, so a run that
+ * stops early leaves the guards registered.
+ */
+export function migrateAntigravityHooks(dryRun, ws, logPrefix) {
+    const outcome = removeOldAntigravityHooks("", dryRun);
+    if (outcome === null)
+        return;
+    const deleted = outcome === "deleted";
+    ws.writes.push({ path: ANTIGRAVITY_OLD_HOOKS_FILE, action: deleted ? "write" : "update" });
+    const verb = deleted
+        ? `${dryRun ? "would delete" : "deleted"} ${ANTIGRAVITY_OLD_HOOKS_FILE}`
+        : `${dryRun ? "would remove" : "removed"} bkit's entries from ${ANTIGRAVITY_OLD_HOOKS_FILE}`;
+    console.log(`${logPrefix} ${dryRun ? "[dry-run] " : ""}antigravity: ${verb}, because bkit's hooks are in ${ANTIGRAVITY_HOOKS_FILE}`);
+}
 /**
  * Convert a workflow orchestrator into an Antigravity SKILL.md. Tracker-conditional
  * blocks are resolved first, exactly as for the other hosts' command mirrors.
@@ -177,10 +212,10 @@ export function runAntigravityModule(ctx) {
                 console.log(`${logPrefix} ${tag}antigravity: ${dst}`);
         }
     }
-    // --- plugin hooks.json — Tier-2 deep-contained (consumers may add their own groups) ---
+    // --- workspace hooks.json — Tier-2 deep-contained (the project may add its own named hooks) ---
     {
-        const jsonSrc = path.join(pluginShared, "hooks.json");
-        const jsonDst = path.join(ANTIGRAVITY_PLUGIN_DIR, "hooks.json");
+        const jsonSrc = path.join(getSharedRoot(), ANTIGRAVITY_HOOKS_FILE);
+        const jsonDst = ANTIGRAVITY_HOOKS_FILE;
         if (fs.existsSync(jsonSrc)) {
             if (!dryRun)
                 ensureDir(path.dirname(jsonDst));
@@ -190,6 +225,7 @@ export function runAntigravityModule(ctx) {
                 console.log(`${logPrefix} ${tag}antigravity: ${jsonDst}`);
         }
     }
+    migrateAntigravityHooks(dryRun, ws, logPrefix);
     // --- bkit-gateguard.cjs / bkit-readguard.cjs / bkit-rules.cjs — Tier-2 markered-text,
     // twins of the Claude/Codex hooks ---
     for (const hook of ["bkit-gateguard.cjs", "bkit-readguard.cjs", "bkit-rules.cjs"]) {
@@ -228,11 +264,11 @@ export function runAntigravityModule(ctx) {
     advisories.push({
         id: "antigravity-setup",
         severity: "advisory",
-        detect: "antigravity host installed as a workspace plugin (.agents/plugins/bkit/: plugin.json + skills/bkit-* + agents/ + hooks.json).",
+        detect: "antigravity host installed as a workspace plugin (.agents/plugins/bkit/: plugin.json + skills/bkit-* + agents/ + hooks/), with its hooks registered in .agents/hooks.json.",
         action: "Three things that differ from the other hosts:\n" +
             "1. Workflows are SKILLS here, not slash commands: Antigravity discovers them under `.agents/plugins/bkit/skills/bkit-<wf>/SKILL.md` (the plugin activates per project — no toggle).\n" +
             '2. Workflow skills resolve one effective `model` and `effort` per subagent (reading `.agents/plugins/bkit/agents/<name>.md` and honoring any explicit dispatch pin) and spawn in fresh contexts: `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`) only when the session matches both model and effort, and `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`, repeating `<model>-<effort>` in the brief) whenever model or effort differs (leaving the role pending if `swarm` is unavailable, never silently falling back).\n' +
-            "3. Rules (`SessionStart`), GateGuard, ReadGuard and guardrails (`PreToolUse` on IDE + App 2.0 tool names: `write_to_file` / `replace_file_content` / `multi_replace_file_content` / `write_file` / `edit_file` / `view_file` / `read_file` / `run_command`) are wired from `.agents/plugins/bkit/hooks.json`. See .bkit/providers.md.",
+            "3. Rules (`SessionStart`), GateGuard, ReadGuard and guardrails (`PreToolUse` on IDE + App 2.0 tool names: `write_to_file` / `replace_file_content` / `multi_replace_file_content` / `write_file` / `edit_file` / `view_file` / `read_file` / `run_command`) are wired from the `bkit` entry of `.agents/hooks.json`; your own named hooks in that file stay. See .bkit/providers.md.",
     });
     // Both hosts installed: Antigravity's skill selector lists TWO sets of bkit-* skills.
     // Codex does not merge same-named skills; Antigravity lists both. Warn which to pick.

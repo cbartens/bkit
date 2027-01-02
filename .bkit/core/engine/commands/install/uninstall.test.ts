@@ -1473,6 +1473,69 @@ describe.each([
 });
 
 // ---------------------------------------------------------------------------
+// runUninstall — the Antigravity hook registration in `.agents/hooks.json`
+// ---------------------------------------------------------------------------
+
+describe("runUninstall — Antigravity hooks.json", () => {
+  const HOOKS = ".agents/hooks.json";
+  const OLD_HOOKS = ".agents/plugins/bkit/hooks.json";
+  const shipped = (): { bkit: { PreToolUse: unknown[] } } =>
+    JSON.parse(fs.readFileSync(path.join(getSharedRoot(), HOOKS), "utf-8")) as {
+      bkit: { PreToolUse: unknown[] };
+    };
+  const mine = { Stop: [{ type: "command", command: "node scripts/own.cjs" }] };
+  const oldBkitGroup = {
+    matcher: "run_command",
+    hooks: [{ type: "command", command: "node .agents/plugins/bkit/hooks/bkit-guardrails.cjs" }],
+  };
+
+  it("removes only the bkit key, a changed one included, and keeps the project's hooks", async () => {
+    const doc = shipped();
+    doc.bkit.PreToolUse.push({ matcher: "view_file", hooks: [] });
+    writeFile(HOOKS, JSON.stringify({ mine, ...doc }, null, 2));
+    const result = await runUninstall(["antigravity"], makeCtx());
+    expect(JSON.parse(readFile(HOOKS))).toEqual({ mine });
+    expect(result.stripped).toContain(HOOKS);
+  });
+
+  it("deletes the file when only the bkit key was in it", async () => {
+    writeFile(HOOKS, JSON.stringify(shipped(), null, 2));
+    const result = await runUninstall(["antigravity"], makeCtx());
+    expect(fileExists(HOOKS)).toBe(false);
+    expect(result.deleted).toContain(HOOKS);
+  });
+
+  it.each([false, true])("leaves a file without a bkit key as it is (--nuke: %s)", async (nuke) => {
+    const own = JSON.stringify({ mine });
+    writeFile(HOOKS, own);
+    await runUninstall(["antigravity"], makeCtx({ nuke, yes: true }));
+    expect(readFile(HOOKS)).toBe(own);
+  });
+
+  it("does not touch the file when another host is uninstalled", async () => {
+    const content = JSON.stringify(shipped());
+    writeFile(HOOKS, content);
+    await runUninstall(["codex"], makeCtx());
+    expect(readFile(HOOKS)).toBe(content);
+  });
+
+  it("removes an earlier release's entries from the plugin hooks.json", async () => {
+    writeFile(OLD_HOOKS, JSON.stringify({ hooks: { PreToolUse: [oldBkitGroup] } }));
+    const dry = await runUninstall(["antigravity"], makeCtx({ dryRun: true }));
+    expect(dry.deleted).toContain(OLD_HOOKS);
+    expect(fileExists(OLD_HOOKS)).toBe(true);
+    const result = await runUninstall(["antigravity"], makeCtx());
+    expect(result.deleted).toContain(OLD_HOOKS);
+    expect(fileExists(OLD_HOOKS)).toBe(false);
+
+    writeFile(OLD_HOOKS, JSON.stringify({ hooks: { PreToolUse: [oldBkitGroup], ...mine } }));
+    const kept = await runUninstall(["antigravity"], makeCtx());
+    expect(kept.stripped).toContain(OLD_HOOKS);
+    expect(JSON.parse(readFile(OLD_HOOKS))).toEqual({ hooks: mine });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // runUninstall — bkit's own repository keeps `.bkit/templates/` and the payload
 // links. The package root is a scratch git checkout; the engine's package-root
 // lookup answers with it.

@@ -29,11 +29,26 @@ describe("detectInstalledHostModules — installed host detection", () => {
     expect([...detectInstalledHostModules(cwd)]).toEqual(["antigravity"]);
   });
 
-  it("detects antigravity from hooks.json when the plugin manifest is gone", () => {
+  it("detects antigravity from bkit's entry in .agents/hooks.json when the plugin is gone", () => {
+    fs.mkdirSync(path.join(cwd, ".agents"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents", "hooks.json"), '{"bkit":{},"mine":{}}');
+    expect([...detectInstalledHostModules(cwd)]).toEqual(["antigravity"]);
+  });
+
+  it.each(['{"mine":{"Stop":[]}}', "{}", "[]", "null", "{ not json"])(
+    "does not detect antigravity from a project's own .agents/hooks.json: %s",
+    (content) => {
+      fs.mkdirSync(path.join(cwd, ".agents"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, ".agents", "hooks.json"), content);
+      expect(detectInstalledHostModules(cwd).size).toBe(0);
+    },
+  );
+
+  it("does not detect antigravity from a project's own hooks left in the plugin folder", () => {
     const abs = path.join(cwd, ".agents", "plugins", "bkit", "hooks.json");
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, "{}");
-    expect([...detectInstalledHostModules(cwd)]).toEqual(["antigravity"]);
+    fs.writeFileSync(abs, '{"hooks":{"Stop":[]}}');
+    expect(detectInstalledHostModules(cwd).size).toBe(0);
   });
 
   it.each(["agents", "skills", "hooks"])(

@@ -49,6 +49,16 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+/** bkit's Antigravity events as a `{ hooks: { <event>: [...] } }` template, the shape most hosts ship. */
+function eventHooksTemplate(): string {
+  const shipped = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../../shared/.agents/hooks.json"), "utf-8"),
+  ) as { bkit: JsonValue };
+  const src = path.join(tmpDir, "event-hooks-template.json");
+  fs.writeFileSync(src, JSON.stringify({ hooks: shipped.bkit }, null, 2), "utf-8");
+  return src;
+}
+
 const TOKENS = {
   DEFAULT_BRANCH: "main",
   PROJECT_NAME: "test-project",
@@ -1454,7 +1464,7 @@ describe("writeTier2JsonContained", () => {
   });
 
   it("prunes leftover PreToolUse bkit-rules.cjs in writeTier2JsonContained even when template is already contained", () => {
-    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const src = eventHooksTemplate();
     const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
       hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
     };
@@ -1509,7 +1519,7 @@ describe("writeTier2JsonContained", () => {
   });
 
   it("does not let hooks.__proto__ wipe security hooks in writeTier2JsonContained", () => {
-    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const src = eventHooksTemplate();
     const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
       hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
     };
@@ -2956,7 +2966,7 @@ describe("mergeManagedJson", () => {
   });
 
   it("prunes bkit-rules.cjs from PreToolUse when template moves it to SessionStart", () => {
-    const templatePath = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const templatePath = eventHooksTemplate();
     const template = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
       hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
     };
@@ -3060,7 +3070,7 @@ describe("mergeManagedJson", () => {
   });
 
   it("does not promote dormant hooks.__proto__.PreToolUse or retain prototype event names in mergeManagedJson", () => {
-    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const src = eventHooksTemplate();
     const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
       hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
     };
@@ -3125,7 +3135,7 @@ describe("mergeManagedJson", () => {
   });
 
   it("preserves consumer hooks whose filenames contain a hyphenated or suffixed bkit hook name", () => {
-    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const src = eventHooksTemplate();
     const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
       hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
     };
@@ -3196,7 +3206,7 @@ describe("mergeManagedJson", () => {
   });
 
   it("keeps consumer security hooks whose names embed a bkit hook filename when pruning moved hooks", () => {
-    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const src = eventHooksTemplate();
     const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
       hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
     };

@@ -283,21 +283,22 @@ describe("bkit check — antigravity detected from any plugin file", () => {
       expect(status.stdout).toMatch(/antigravity: INSTALLED/);
 
       type HookGroup = { hooks: { command: string }[] };
-      const hooksDoc = JSON.parse(fs.readFileSync(plugin("hooks.json"), "utf-8")) as {
-        hooks: { PreToolUse: HookGroup[] };
+      const hooksFile = path.join(tmpDir, ".agents", "hooks.json");
+      const hooksDoc = JSON.parse(fs.readFileSync(hooksFile, "utf-8")) as {
+        bkit: { PreToolUse: HookGroup[] };
       };
-      const rail = hooksDoc.hooks.PreToolUse.flatMap((g) => g.hooks).find((h) =>
+      const rail = hooksDoc.bkit.PreToolUse.flatMap((g) => g.hooks).find((h) =>
         h.command.includes("bkit-guardrails.cjs"),
       );
       expect(rail).toBeDefined();
       rail!.command = "true";
-      fs.writeFileSync(plugin("hooks.json"), JSON.stringify(hooksDoc, null, 2) + "\n");
+      fs.writeFileSync(hooksFile, JSON.stringify(hooksDoc, null, 2) + "\n");
       fs.rmSync(plugin("hooks/bkit-guardrails.cjs"));
       const check = runBkit(["check"]);
       const out = `${check.stdout}${check.stderr}`;
       expect(check.status).toBe(1);
       expect(out).toContain(".agents/plugins/bkit/plugin.json");
-      expect(out).toContain(".agents/plugins/bkit/hooks.json");
+      expect(out).toContain(".agents/hooks.json");
       expect(out).toContain("check: .agents/plugins/bkit/hooks/bkit-guardrails.cjs is missing");
     },
     localLimit(180_000),
@@ -394,10 +395,10 @@ describe("#1041 — host-neutral MCP and drift checks", () => {
     () => {
       expect(runBkit(["install", "--antigravity"]).status).toBe(0);
       expect(runBkit(["check"]).status).toBe(0);
-      const doc = readJson(".agents/plugins/bkit/hooks.json") as { hooks: Record<string, unknown> };
-      const firstEvent = Object.keys(doc.hooks)[0]!;
-      delete doc.hooks[firstEvent];
-      writeJson(".agents/plugins/bkit/hooks.json", doc);
+      const doc = readJson(".agents/hooks.json") as { bkit: Record<string, unknown> };
+      const firstEvent = Object.keys(doc.bkit)[0]!;
+      delete doc.bkit[firstEvent];
+      writeJson(".agents/hooks.json", doc);
       const gemini = path.join(tmpDir, "GEMINI.md");
       fs.writeFileSync(
         gemini,
@@ -410,7 +411,7 @@ describe("#1041 — host-neutral MCP and drift checks", () => {
       const check = runBkit(["check"]);
       expect(check.status).toBe(1);
       const out = combinedOutput(check);
-      expect(out).toContain(".agents/plugins/bkit/hooks.json is missing bkit-owned content");
+      expect(out).toContain(".agents/hooks.json is missing bkit-owned content");
       expect(out).toContain("GEMINI.md has a bkit-managed block missing");
     },
     localLimit(180_000),

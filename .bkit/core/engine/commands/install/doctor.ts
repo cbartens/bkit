@@ -20,11 +20,12 @@ import {
 import type { SuppressionNote } from "../../checks/after/suppression.js";
 import { collectTips } from "../../checks/tips/index.js";
 import { parseDotenv } from "../../install/cloud-env.js";
-import { detectInstalledHostModules } from "../../install/hosts.js";
 import {
-  ANTIGRAVITY_AGENTS_DIR,
-  ANTIGRAVITY_PLUGIN_DIR,
-} from "../../install/modules/antigravity.js";
+  ANTIGRAVITY_HOOKS_FILE,
+  detectInstalledHostModules,
+  holdsAntigravityHooks,
+} from "../../install/hosts.js";
+import { ANTIGRAVITY_AGENTS_DIR } from "../../install/modules/antigravity.js";
 import { parseFrontmatter } from "../../render/hosts.js";
 
 /** One distinct agent model pin and how many agent files carry it. */
@@ -317,7 +318,7 @@ export async function runDoctor(
     }
   }
 
-  // antigravity host diagnostics: report agy CLI binary and plugin hooks.json presence.
+  // antigravity host diagnostics: report agy CLI binary and bkit's entry in hooks.json.
   if (antigravityPresent || modules.has("antigravity")) {
     console.log(`${LOG_PREFIX} --- antigravity host diagnostics ---`);
     const { spawnSync: spawnSyncLocal } = await import("node:child_process");
@@ -329,12 +330,9 @@ export async function runDoctor(
     console.log(
       `${LOG_PREFIX} agy binary: ${agyInstalled ? "FOUND (" + whichResult.stdout.trim() + ")" : "NOT FOUND (install Antigravity CLI or add agy to PATH)"}`,
     );
-    const hooksJsonRel = `${ANTIGRAVITY_PLUGIN_DIR}/hooks.json`;
-    const hooksJsonPresent = fs.existsSync(
-      path.join(process.cwd(), ANTIGRAVITY_PLUGIN_DIR, "hooks.json"),
-    );
+    const hooksPresent = holdsAntigravityHooks(process.cwd()) === true;
     console.log(
-      `${LOG_PREFIX} ${hooksJsonRel}: ${hooksJsonPresent ? "PRESENT" : "ABSENT (run: bkit install --antigravity)"}`,
+      `${LOG_PREFIX} ${ANTIGRAVITY_HOOKS_FILE}: ${hooksPresent ? "PRESENT" : "ABSENT (run: bkit install --antigravity)"}`,
     );
   }
 

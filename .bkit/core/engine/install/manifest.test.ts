@@ -500,7 +500,8 @@ describe("install/manifest: single dispatch on entry.format", () => {
     const entries = getModuleManifest("antigravity");
     const byPath = new Map(entries.map((e) => [e.path, e]));
     expect(byPath.get(".agents/plugins/bkit/plugin.json")?.format).toBe("json");
-    expect(byPath.get(".agents/plugins/bkit/hooks.json")?.format).toBe("json");
+    expect(byPath.get(".agents/hooks.json")?.format).toBe("json");
+    expect(byPath.has(".agents/plugins/bkit/hooks.json")).toBe(false);
     expect(byPath.get(".agents/plugins/bkit/hooks/bkit-gateguard.cjs")?.format).toBe(
       "markered-text",
     );
@@ -510,7 +511,7 @@ describe("install/manifest: single dispatch on entry.format", () => {
     expect(byPath.get("GEMINI.md")?.format).toBe("markered-text");
     // Opt-in: never present in another host's manifest.
     expect(
-      getInstallManifest(["claude"]).some((e) => e.path === ".agents/plugins/bkit/hooks.json"),
+      getInstallManifest(["claude", "codex"]).some((e) => e.path === ".agents/hooks.json"),
     ).toBe(false);
   });
 });

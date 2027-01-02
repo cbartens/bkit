@@ -464,17 +464,17 @@ export const CODEX_MANIFEST = [
     // managed dynamically — the set follows the bkit-prefix prompt/workflow files at install.
 ];
 // --antigravity: Google Antigravity IDE host. Installs as a workspace PLUGIN at
-// `.agents/plugins/bkit/` (Antigravity's own packaging surface), so `.agents/` root stays
-// the dedicated Codex install. Root `GEMINI.md` is the redirect mirror of `CLAUDE.md`
+// `.agents/plugins/bkit/` (Antigravity's own packaging surface), with its hooks registered in
+// the workspace file `.agents/hooks.json`. Root `GEMINI.md` is the redirect mirror of `CLAUDE.md`
 // (Antigravity loads `GEMINI.md` as a workspace rule file).
 export const ANTIGRAVITY_MANIFEST = [
     // plugin.json — the required plugin manifest. Tier-2 json (deep-contained): bkit owns
     // the schema/name/description keys (the schema is `additionalProperties: false`).
     { path: ".agents/plugins/bkit/plugin.json", format: "json", module: "antigravity" },
-    // hooks.json — Tier-2 json (deep-contained): bkit owns the SessionStart rules entry and
-    // the PreToolUse GateGuard, guardrails, and ReadGuard entries; consumers may add their
-    // own event groups alongside them.
-    { path: ".agents/plugins/bkit/hooks.json", format: "json", module: "antigravity" },
+    // hooks.json — Tier-2 json (deep-contained): bkit owns the `bkit` key, which holds the
+    // SessionStart rules entry and the PreToolUse GateGuard, guardrails, and ReadGuard entries;
+    // consumers may add their own named hooks alongside it.
+    { path: ".agents/hooks.json", format: "json", module: "antigravity" },
     // bkit-gateguard.cjs — Tier-2 markered-text, twin of the Claude/Codex hook (same
     // stdin/stdout contract); registered on PreToolUse IDE + App 2.0 matcher
     // `write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file`.

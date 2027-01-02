@@ -124,13 +124,19 @@ describe("runPreflight — host-neutral drift paths", () => {
     );
   });
 
-  it("runPreflight reports tier2-json-drift for the Antigravity plugin hooks.json", () => {
-    writeDrifted(".agents/plugins/bkit/hooks.json");
+  it("runPreflight reports tier2-json-drift for the Antigravity hooks.json", () => {
+    writeDrifted(".agents/plugins/bkit/plugin.json");
+    writeDrifted(".agents/hooks.json");
     expect(driftDetects("tier2-json-drift")).toEqual(
       expect.arrayContaining([
-        expect.stringContaining(".agents/plugins/bkit/hooks.json is missing bkit-owned content"),
+        expect.stringContaining(".agents/hooks.json is missing bkit-owned content"),
       ]),
     );
+  });
+
+  it("runPreflight leaves a project's own .agents/hooks.json alone without the Antigravity host", () => {
+    writeDrifted(".agents/hooks.json");
+    expect(driftDetects("tier2-json-drift")).toEqual([]);
   });
 
   it("runPreflight reports tier2-json-drift for the Antigravity plugin.json", () => {

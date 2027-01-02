@@ -195,7 +195,7 @@ const EVIDENCE_LIMITS = {
  * the directories that locate the network allowlist, most authoritative first: the workspace
  * roots (Cursor `workspace_roots`; Antigravity `workspacePaths`, carried over by its payload
  * adapter), the payload `cwd` (Claude, Codex, Cursor), then the hook process's own cwd —
- * which on Antigravity is the plugin dir, not the repo.
+ * which on Antigravity is `.agents/`, not the repo.
  */
 function hookContext(payload) {
   const p = payload && typeof payload === "object" ? payload : {};

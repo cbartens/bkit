@@ -81,7 +81,7 @@ The installer reads the payload relative to the installed package. It exposes co
 | Claude Code | `.claude/` and `CLAUDE.md` |
 | Cursor | `.cursor/` |
 | Codex | `.codex/` and workflow skills in `.agents/skills/` |
-| Antigravity | `.agents/plugins/bkit/` and `GEMINI.md` |
+| Antigravity | `.agents/plugins/bkit/`, `.agents/hooks.json` and `GEMINI.md` |
 | OpenCode | `.opencode/` |
 
 ### Install Lifecycle (Three Phases)
