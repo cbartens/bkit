@@ -692,7 +692,8 @@ describe("#489 — managed-version marker on every file bkit writes", () => {
   // JSON (an object or array document) has no comment syntax, so it carries no marker.
   const isJson = (text: string): boolean => /^\s*[{[]/.test(text);
 
-  // Every non-JSON, non-template file the install left for git to track.
+  // Every non-JSON, non-template file the install left for git to track, without the co-owned
+  // `.codex/config.toml`, which carries no marker.
   function writtenFiles(): string[] {
     const r = spawnSync("git", ["ls-files", "--others", "--exclude-standard"], {
       cwd: tmpDir,
@@ -704,6 +705,7 @@ describe("#489 — managed-version marker on every file bkit writes", () => {
       .map((rel) => path.normalize(rel))
       .filter((rel) => !rel.startsWith(path.join(".bkit", "templates") + path.sep))
       .filter((rel) => rel !== path.join("docs", "areas.md"))
+      .filter((rel) => rel !== path.join(".codex", "config.toml"))
       .filter((rel) => !isJson(fs.readFileSync(path.join(tmpDir, rel), "utf-8")))
       .sort();
   }
@@ -895,6 +897,66 @@ describe("generated cloud setup docs through install, upgrade, check and uninsta
     expectWritten();
     expect(combinedOutput(install) + combinedOutput(upgrade)).not.toContain("known-secret");
   });
+
+  it(
+    "upgrade merges bkit keys into existing .codex/config.toml without dropping consumer mcp_servers",
+    () => {
+      expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--codex"]).status).toBe(0);
+      const servers = [
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        'bearer_token_env_var = "BKIT_GH_TOKEN"',
+        "",
+      ].join("\n");
+      const config = path.join(tmpDir, ".codex", "config.toml");
+      fs.writeFileSync(config, servers, "utf-8");
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const merged = fs.readFileSync(config, "utf-8");
+      expect(merged).toContain(servers);
+      const root = merged.slice(0, merged.indexOf("\n["));
+      expect(root).toContain('default_permissions = "bkit"');
+      expect(root).toContain('approval_policy = "on-request"');
+      expect(merged).toContain("[permissions.bkit]");
+      expect(merged).toContain('extends = ":workspace"');
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "upgrade leaves a Codex config alone when .codex/agents holds only the project's own agents",
+    () => {
+      expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--claude"]).status).toBe(0);
+      const agents = path.join(tmpDir, ".codex", "agents");
+      fs.mkdirSync(agents, { recursive: true });
+      fs.writeFileSync(path.join(agents, "reviewer.toml"), 'name = "reviewer"\n', "utf-8");
+      const config = path.join(tmpDir, ".codex", "config.toml");
+      const own = 'approval_policy = "on-request"\ndefault_permissions = ":workspace"\n';
+      fs.writeFileSync(config, own, "utf-8");
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      expect(fs.readFileSync(config, "utf-8")).toBe(own);
+      runCli(["check"]);
+      expect(fs.readFileSync(config, "utf-8")).toBe(own);
+    },
+    localLimit(180_000),
+  );
 
   it("a repo without the Antigravity host gets no Antigravity doc from install or upgrade", () => {
     expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);

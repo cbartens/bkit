@@ -42,6 +42,7 @@ import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
 import { CLOUD_GUIDE_RELPATHS, cloudGuideLogNote, writeClaudeCloudDoc, writeAntigravityCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
 import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
+import { writeCodexConfigToml } from "../../install/codex-config.js";
 import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
@@ -813,6 +814,11 @@ export async function runUpgradeCommand(upgradeFlags) {
             if (art.wrote) {
                 artifactWrites.push(art.path);
                 console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
+            }
+            // Co-owned with the consumer, so it gets no canonical hash.
+            const config = writeCodexConfigToml(cwd, upgradeFlags.dryRun);
+            if (config.wrote) {
+                console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${config.path}`);
             }
         }
         if (renderModules.has("claude") && fs.existsSync(path.join(cwd, ".claude", "settings.json"))) {

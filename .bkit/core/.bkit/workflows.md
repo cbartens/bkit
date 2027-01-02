@@ -1524,7 +1524,7 @@ When `issues labels --write` or `workflows fail --post` cannot read current labe
 | Failure | `next:debug` only when `--next-step` targets `/bkit-debug`, in place of other `next:*`. A failure of a run that took its lock otherwise clears `next:*`; a failure before the lock (`workflows fail` without `--token`, `issues labels --failed=on`) keeps the waiting `next:*`. Clears `bkit:question`. |
 | Wait | Question handover (`workflows handover --post --question` / `issues labels --question=on`) keeps the phase label, adds `bkit:question`, clears `bkit:failed` and `next:*`, and moves Linear/Jira to `review`. |
 
-Build Steps 7-14 post-code failures (code, test, gate, challenge, verify or CI) pass `/bkit-debug {FID}` as `--next-step`. Steps 1-6 and open-blocker, missing-plan, lock, auth and argument failures omit it. Ship passes its existing debug target on debuggable failures; design, plan, debug and auto failures require human triage and carry no queue label.
+Build Steps 7-14 post-code failures (code, test, gate, challenge, verify or CI) pass `/bkit-debug {FID}` as `--next-step`. Steps 1-6, a challenge reviewer's refusal, and open-blocker, missing-plan, lock, auth and argument failures omit it. Ship passes its existing debug target on debuggable failures; design, plan, debug and auto failures require human triage and carry no queue label.
 
 ### Additive labels (do not drop phase)
 
