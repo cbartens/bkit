@@ -113,6 +113,105 @@ describe("buildDecisionTable — json format", () => {
 });
 
 // ---------------------------------------------------------------------------
+// buildDecisionTable — the co-owned Codex config
+// ---------------------------------------------------------------------------
+
+describe("buildDecisionTable — codex config without the Codex module", () => {
+  it("a bare uninstall preserves a Codex config when the Codex module was never installed", async () => {
+    const config = ".codex/config.toml";
+    const bare: Parameters<typeof runUninstall>[0] = [
+      "core",
+      "claude",
+      "cursor",
+      "opencode",
+      "codex",
+      "antigravity",
+      "cloud",
+    ];
+    const decisionFor = (overrides: Partial<UninstallContext> = {}) =>
+      buildDecisionTable(bare, makeCtx(overrides)).find((r) => r.file === config)?.decision;
+
+    // One file bkit's strip would delete whole, one it would only cut lines from.
+    for (const body of [
+      'approval_policy = "on-request"\n',
+      'model = "x"\napproval_policy = "on-request"\n',
+    ]) {
+      writeFile(config, body);
+
+      expect(decisionFor(), body).toBe("preserve");
+      await runUninstall(bare, makeCtx());
+      expect(fileExists(config), body).toBe(true);
+      expect(readFile(config), body).toBe(body);
+    }
+
+    // --nuke still deletes the file.
+    expect(decisionFor({ nuke: true })).toBe("delete");
+
+    // With the Codex module installed, bkit's entries still leave.
+    fs.mkdirSync(path.join(tmpDir, ".codex", "agents"), { recursive: true });
+    expect(decisionFor()).toBe("strip-block");
+    writeFile(config, 'approval_policy = "on-request"\n');
+    expect(decisionFor()).toBe("delete");
+  });
+
+  it("a bare uninstall preserves a Codex config beside the project's own Codex agents", async () => {
+    const config = ".codex/config.toml";
+    const body = 'approval_policy = "on-request"\n';
+    const bare: Parameters<typeof runUninstall>[0] = [
+      "core",
+      "claude",
+      "cursor",
+      "opencode",
+      "codex",
+      "antigravity",
+      "cloud",
+    ];
+    const decision = () =>
+      buildDecisionTable(bare, makeCtx()).find((r) => r.file === config)?.decision;
+    writeFile(config, body);
+    writeFile(".codex/agents/reviewer.toml", 'name = "reviewer"\n');
+
+    expect(decision()).toBe("preserve");
+    await runUninstall(bare, makeCtx());
+    expect(fileExists(config)).toBe(true);
+    expect(readFile(config)).toBe(body);
+
+    // One agent of bkit's own beside them marks the Codex module as installed.
+    writeFile(".codex/agents/bkit-reviewer.toml", 'name = "bkit-reviewer"\n');
+    expect(decision()).toBe("delete");
+  });
+
+  it("a bare uninstall preserves a Codex config when .codex/agents is not a folder", async () => {
+    const config = ".codex/config.toml";
+    const body = 'approval_policy = "on-request"\n';
+    const bare: Parameters<typeof runUninstall>[0] = [
+      "core",
+      "claude",
+      "cursor",
+      "opencode",
+      "codex",
+      "antigravity",
+      "cloud",
+    ];
+    const agents = path.join(tmpDir, ".codex", "agents");
+    writeFile(config, body);
+
+    for (const [layout, place] of [
+      ["a file", () => fs.writeFileSync(agents, "")],
+      ["a link to a file", () => fs.symlinkSync("config.toml", agents)],
+    ] as const) {
+      fs.rmSync(agents, { force: true });
+      place();
+
+      const entry = buildDecisionTable(bare, makeCtx()).find((r) => r.file === config);
+      expect(entry?.decision, layout).toBe("preserve");
+      await runUninstall(bare, makeCtx());
+      expect(readFile(config), layout).toBe(body);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // buildDecisionTable — markered-text files
 // ---------------------------------------------------------------------------
 

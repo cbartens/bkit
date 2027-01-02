@@ -48,6 +48,10 @@ export function behindDev(cwd) {
     const ago = mb ? git(cwd, ["show", "-s", "--format=%ar", mb]) : null;
     return { behindDev: Number(behind), divergedAgo: ago || null };
 }
+/** `value` with each `\`, `"`, `$` and backtick escaped, for use inside a double-quoted shell word. */
+export function escapeDoubleQuoted(value) {
+    return value.replace(/[\\"$`]/g, "\\$&");
+}
 /**
  * The bkit binary every later block calls: the repo-pinned one first — it matches
  * the version this repo installed — else `bkit` on PATH (a checkout whose
@@ -61,7 +65,7 @@ export function resolveBkitBinary(root) {
     for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
         if (dir === "")
             continue;
-        const candidate = path.join(dir, "bkit");
+        const candidate = path.resolve(dir, "bkit");
         try {
             fs.accessSync(candidate, fs.constants.X_OK);
             return candidate;

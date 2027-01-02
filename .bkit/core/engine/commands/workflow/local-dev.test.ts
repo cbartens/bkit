@@ -539,7 +539,7 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
       `  "fetch "*" . "*":refs/heads/dev")`,
       `    if [ ! -e "${marker}" ]; then`,
       `      : > "${marker}"`,
-      `      "${REAL_GIT}" -C "${origin}" update-ref refs/heads/dev refs/heads/next`,
+      `      "${REAL_GIT}" --git-dir="${origin}" update-ref refs/heads/dev refs/heads/next`,
       `      "${process.execPath}" --import "${loader}" "${script}" "${clone}" > "${out}"`,
       `    fi ;;`,
       `esac`,

@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
-import { gitEnv } from "../../ledgers/telemetry.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
 import { CommandError, EXIT, git, OUTPUT_LIMIT, resolveActiveRun, runGit, wholeNumber, } from "../lib.js";
 import { readPackageJson } from "../../shared/package-json.js";
@@ -234,7 +234,7 @@ export function runGitGrep(cwd, args) {
     const res = spawnSync("git", args, {
         cwd,
         encoding: "utf-8",
-        env: gitEnv(),
+        env: gitReadEnv(),
         maxBuffer: OUTPUT_LIMIT,
     });
     const stderr = (res.stderr ?? "").trim();

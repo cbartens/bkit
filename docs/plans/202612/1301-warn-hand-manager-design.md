@@ -10,6 +10,14 @@ Verdict: PASS
 
 # Design: Warn and stop a manager whose chat was compacted too often
 
+## What to Build First
+
+**Build only the prompt part first**, by the owner's decision of 1 January 2027 (#1441 — Scope audit — https://github.com/cbartens/bkit/issues/1441). The manager numbers each compaction in its notes. At 10 it tells the owner, in the chat and in the parent's status comment, to start a fresh manager. At 15 it stands down as § 4 describes. That is WS-4 without the command.
+
+**What it gives up:** the chat that loses detail also keeps the count, so it can miss one.
+
+**Build WS-1, WS-2, WS-3 and the matching parts of WS-5 only when** a run shows that the count in the notes was wrong or that the manager did not act on it.
+
 ## Related Issues
 
 **Built first (blockers):**

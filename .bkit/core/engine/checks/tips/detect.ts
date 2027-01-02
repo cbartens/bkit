@@ -13,6 +13,7 @@ import { defaultStatus, fold, parse } from "../../ledgers/telemetry.js";
 import { BKIT_PACKAGE, cachedBkitOutdated } from "../../shared/bkit-latest.js";
 import { readDirNames, readJsonFile, readTextFile, statPath } from "../../shared/json.js";
 import { readDependencyNames, readPackageJson } from "../../shared/package-json.js";
+import { readBkitConfig } from "../../shared/settings.js";
 
 /** True when `rel` exists under `cwd`. */
 export const exists = (cwd: string, rel: string): boolean => fs.existsSync(path.join(cwd, rel));
@@ -195,29 +196,51 @@ function scanTomlLine(line: string, prev: TomlScanState): { text: string; state:
   return { text: out, state: { multiline, arrayDepth, braceDepth } };
 }
 
-function splitTomlStatements(toml: string): string[] {
-  const statements: string[] = [];
+/** One TOML statement: its comment-free text and the first and last line it spans. */
+export interface TomlStatement {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Split `lines` into statements, joining multi-line strings, arrays and inline tables. `open` is
+ * true when a string or bracket never closes.
+ */
+export function scanTomlStatements(lines: readonly string[]): {
+  statements: TomlStatement[];
+  open: boolean;
+} {
+  const statements: TomlStatement[] = [];
   let state: TomlScanState = { multiline: null, arrayDepth: 0, braceDepth: 0 };
   let buffer = "";
-  for (const rawLine of toml.split(/\r?\n/)) {
+  let start = 0;
+  let pending = false;
+  for (const [index, rawLine] of lines.entries()) {
     const wasOpen = state.multiline !== null || state.arrayDepth > 0 || state.braceDepth > 0;
     const scanned = scanTomlLine(rawLine, state);
     state = scanned.state;
     if (!wasOpen && scanned.text.trim() === "" && state.multiline === null) continue;
     buffer = wasOpen ? `${buffer}\n${scanned.text}` : scanned.text;
+    if (!wasOpen) start = index;
     if (!wasOpen && buffer.trimStart().startsWith("[") && state.multiline === null) {
       state = { multiline: null, arrayDepth: 0, braceDepth: 0 };
     }
-    if (state.multiline === null && state.arrayDepth === 0 && state.braceDepth === 0) {
+    pending = state.multiline !== null || state.arrayDepth > 0 || state.braceDepth > 0;
+    if (!pending) {
       const trimmed = buffer.trim();
-      if (trimmed) statements.push(trimmed);
+      if (trimmed) statements.push({ text: trimmed, start, end: index });
       buffer = "";
     }
   }
-  return statements;
+  return { statements, open: pending };
 }
 
-function parseTomlStringLiteral(input: string): { value: string; rest: string } | null {
+function splitTomlStatements(toml: string): string[] {
+  return scanTomlStatements(toml.split(/\r?\n/)).statements.map((s) => s.text);
+}
+
+export function parseTomlStringLiteral(input: string): { value: string; rest: string } | null {
   const s = input.trimStart();
   if (s.startsWith('"""')) {
     let i = 3;
@@ -286,7 +309,7 @@ function parseTomlSimpleKey(input: string): { key: string; rest: string } | null
   return bare ? { key: bare[1]!, rest: bare[2]! } : null;
 }
 
-function parseTomlDottedKey(input: string): { keys: string[]; rest: string } | null {
+export function parseTomlDottedKey(input: string): { keys: string[]; rest: string } | null {
   const first = parseTomlSimpleKey(input);
   if (!first) return null;
   const keys = [first.key];
@@ -679,19 +702,20 @@ export function missingMcpHosts(cwd: string, name: string): ModuleFlag[] {
 /**
  * Enabled `[mcp_servers.<name>]` names in `.codex/config.toml` that appear in
  * `.agents/context.md`'s `mcp-servers` allowlist and lack
- * `default_tools_approval_mode = "approve"`.
+ * `default_tools_approval_mode = "approve"`, plus the configured tracker when the file has no
+ * enabled table for it that sets that mode.
  */
 export function codexUnapprovedMcpServers(cwd: string): string[] {
   const toml = readText(cwd, ".codex/config.toml");
-  if (!toml || !readText(cwd, ".agents/context.md")) return [];
-  const allowed = new Set(extractMcpServers(cwd));
-  if (allowed.size === 0) return [];
+  const allowed = new Set(readText(cwd, ".agents/context.md") ? extractMcpServers(cwd) : []);
   const tables = parseCodexMcpTables(toml);
-  return [
-    ...new Set(
-      tables.filter((t) => allowed.has(t.name) && t.approvalMode !== "approve").map((t) => t.name),
-    ),
-  ];
+  const unapproved = tables
+    .filter((t) => allowed.has(t.name) && t.approvalMode !== "approve")
+    .map((t) => t.name);
+  const tracker = readBkitConfig(cwd).issueTracker;
+  if (tracker !== "none" && !tables.some((t) => t.name === tracker && t.approvalMode === "approve"))
+    unapproved.push(tracker);
+  return [...new Set(unapproved)];
 }
 
 /**

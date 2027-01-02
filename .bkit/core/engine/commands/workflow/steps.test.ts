@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { appendFrictionRow, frictionRow } from "../../ledgers/journal";
 import { DEFERRAL_WRITERS, KIND_WRITERS } from "../../ledgers/telemetry";
@@ -2248,6 +2248,39 @@ describe("placeholderLines", () => {
 
 describe("bkit steps finish", () => {
   const FINISH = ["steps", "finish", "--file=logs/status.jsonl", "--workflow=build"];
+
+  it("a commit hook does not see the settings of bkit's own Git calls", async () => {
+    // Only the environment of the call may give the hook a `safe.bareRepository`.
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const cwd = repo();
+    const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-hook-saw-")));
+    dirs.push(scratch);
+    const saw = path.join(scratch, "saw");
+    fs.mkdirSync(path.join(cwd, ".git/hooks"), { recursive: true });
+    write(
+      cwd,
+      ".git/hooks/pre-commit",
+      `#!/bin/sh\necho "bare=$(git config --get safe.bareRepository)" > "${saw}"\necho "count=$GIT_CONFIG_COUNT" >> "${saw}"\n`,
+    );
+    fs.chmodSync(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+    const artifact = "logs/build-install-skills.md";
+    write(
+      cwd,
+      artifact,
+      "## Already Installed\n\nNone.\n\n## Newly Installed\n\nNone.\n\n## Skills by Group\n\n- Group 1: None.\n",
+    );
+    const r = await run(cwd, [
+      ...FINISH,
+      "--step=build-install-skills",
+      "--attempt=1",
+      `--artifact=${artifact}`,
+      "--message=chore(1-x): install-skills",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect(fs.readFileSync(saw, "utf-8")).toBe("bare=\ncount=\n");
+  });
 
   it("build-install-skills finish keeps the pinned Newly Installed bullets an earlier run committed", async () => {
     const cwd = repo();

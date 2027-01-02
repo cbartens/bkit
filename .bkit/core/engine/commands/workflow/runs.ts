@@ -68,6 +68,7 @@ import { FID_PATTERNS, fromBranch, fromMarker, issueIdOf, readIssueTracker } fro
 import type { IssueTracker } from "../../install/manifest.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { fetchRemoteRef, pushBranch } from "./branches.js";
+import { shipMergeRoute } from "./counters.js";
 import { syncLocalDev, type LocalDevSync } from "./local-dev.js";
 import {
   activeRecord,
@@ -2404,8 +2405,55 @@ function logResolvedPrRepo(
   }
 }
 
+/** What ship does after a gate result; the `ship.merge` limit bounds the retried refusals. */
+function gateRoute(o: {
+  cwd: string;
+  file: string;
+  code: number;
+  regenerable: boolean;
+  fid: string | undefined;
+  log: (m: string) => void;
+}): Record<string, unknown> {
+  const fixed = (next: "merge" | "failure" | null, nextStep: string | null = null) => ({
+    next,
+    nextStep,
+    limitNext: null,
+  });
+  const debug = o.fid === undefined ? null : `/bkit-debug ${o.fid}`;
+  const bounded = (
+    within: "step-3" | "step-9" | "regenerate",
+    limitNext: "step-3" | "step-9" | "sub-step-1",
+  ) => shipMergeRoute({ cwd: o.cwd, file: o.file, within, limitNext, log: o.log });
+  switch (o.code) {
+    case EXIT.OK:
+      return fixed("merge");
+    case EXIT.USE_MCP:
+      return fixed(null);
+    case GATE.NO_RUN:
+    case GATE.IN_PROGRESS:
+    case GATE.SUPERSEDED:
+      return {
+        ...bounded("step-9", "step-9"),
+        nextStep: null,
+        revalidateReason: "gate-refusal",
+      };
+    case GATE.FAILED: {
+      if (!o.regenerable) return fixed("failure", debug);
+      const route = bounded("regenerate", "sub-step-1");
+      return { ...route, nextStep: route.next === "ask" ? debug : null };
+    }
+    case GATE.NOT_BOOKKEEPING:
+      return { ...bounded("step-3", "step-3"), nextStep: null, reconcileRequired: true };
+    case GATE.STALE_BASE:
+      return { ...bounded("step-3", "step-3"), nextStep: null };
+    default:
+      return fixed("failure");
+  }
+}
+
 async function runGate(ctx: RunContext): Promise<number> {
   const f = ctx.flags;
+  const routed = (f.record !== undefined || f.file !== undefined) && f.capstoneOnly !== true;
   const month = str(f.month);
   const fid = str(f.fid);
   if (month !== undefined && !/^[0-9]{6}$/.test(month))
@@ -2549,6 +2597,7 @@ async function runGate(ctx: RunContext): Promise<number> {
         : probePr(ctx.cwd, { number: prNumber, state: "open", repo: str(f.repo) });
     if (pr.kind === "unavailable") {
       ctx.log(pr.message);
+      if (routed) ctx.emit({ next: null });
       return EXIT.USE_MCP;
     }
     const info = pr.kind === "ok" ? pr.pr : undefined;
@@ -2564,6 +2613,7 @@ async function runGate(ctx: RunContext): Promise<number> {
         head: null,
         mergeHead: null,
         reason: "PR unreadable",
+        ...(routed ? { next: "failure", nextStep: null, limitNext: null } : {}),
       });
       return GATE.API_ERROR;
     }
@@ -2825,6 +2875,16 @@ async function runGate(ctx: RunContext): Promise<number> {
           verifyingRunUrl: verifyingRun?.html_url ?? null,
         }
       : {}),
+    ...(routed
+      ? gateRoute({
+          cwd: ctx.cwd,
+          file: recordFile ?? String(f.file),
+          code: r.code,
+          regenerable: r.regenerable,
+          fid: str(f.fid),
+          log: ctx.log,
+        })
+      : {}),
   });
   return r.code;
 }
@@ -2850,6 +2910,7 @@ async function runRevalidate(ctx: RunContext): Promise<number> {
   const pr = probePr(ctx.cwd, { number: String(f.pr), state: "open", repo: repoFlag });
   if (pr.kind === "unavailable") {
     ctx.log(pr.message);
+    ctx.emit({ next: null });
     return EXIT.USE_MCP;
   }
   logResolvedPrRepo(str(f.repo), String(f.pr), pr.kind === "ok" ? pr.pr : undefined, ctx.log);
@@ -2890,6 +2951,14 @@ async function runRevalidate(ctx: RunContext): Promise<number> {
       probe: null,
       dispatched: false,
       wait: null,
+      nextStep: null,
+      ...shipMergeRoute({
+        cwd: ctx.cwd,
+        file: status,
+        within: "step-3",
+        limitNext: "step-3",
+        log: ctx.log,
+      }),
     });
     return 21;
   }
@@ -2908,6 +2977,7 @@ async function runRevalidate(ctx: RunContext): Promise<number> {
     dispatched: false,
     wait: null,
   };
+  const mcpRoute = (code: number) => (code === EXIT.USE_MCP ? { next: null } : {});
   if (validated !== entry || reason === "gate-refusal") {
     out.revalidated = true;
     // Probe first: a run may already exist at this head; dispatch only on none.
@@ -2917,7 +2987,7 @@ async function runRevalidate(ctx: RunContext): Promise<number> {
       d,
     );
     if (probe.code !== EXIT.OK) {
-      ctx.emit({ ...out, probe: probe.out });
+      ctx.emit({ ...out, probe: probe.out, ...mcpRoute(probe.code) });
       return probe.code;
     }
     if (probe.out.dispatched === true) {
@@ -2948,7 +3018,7 @@ async function runRevalidate(ctx: RunContext): Promise<number> {
       wait: wait.out,
     });
     if (wait.code !== EXIT.OK) {
-      ctx.emit(out);
+      ctx.emit({ ...out, ...mcpRoute(wait.code) });
       return wait.code;
     }
   }
@@ -3397,7 +3467,7 @@ export const runsCommand: CommandSpec = {
     },
     gate: {
       summary:
-        "Ship merge gate: the capstone job present and green at the head (exit 0), or why not.",
+        "Ship merge gate: the capstone job present and green at the head (exit 0), or why not; with --record or --file it prints next, nextStep and limitNext.",
       use: "workflow",
       flags: [
         {
@@ -3499,6 +3569,14 @@ export const runsCommand: CommandSpec = {
         skippedLanes: "lanes that concluded skipped (reported, refuse only when required)",
         nonBookkeepingPaths: "paths past --validated outside the allow-list (code 17)",
         reason: "why — the refusal or pass line",
+        next: "with --record or --file and no --capstone-only: merge | step-3 | step-9 | regenerate | ask | failure; null on exit 80; absent when the merge count cannot be read",
+        nextStep: "/bkit-debug {--fid} for red CI that ship cannot regenerate, else null",
+        limitNext: "next = ask: the route a further allowance takes (step-3 | step-9 | sub-step-1)",
+        reconcileRequired: "true on exit 17",
+        revalidateReason: "gate-refusal on exit 10, 11 and 14",
+        mergeRounds: "arrivals counted against ship.merge (bounded refusals)",
+        mergeMax: "the ship.merge limit, allowances included (bounded refusals)",
+        mergeAsk: "the ship.merge ask setting, false when headless (bounded refusals)",
       },
       exitCodes: {
         [GATE.NO_RUN]: "no run of the CI workflow at the head",
@@ -3521,7 +3599,7 @@ export const runsCommand: CommandSpec = {
     },
     revalidate: {
       summary:
-        "Ship: pick the head CI must pass at, probe for a run there, dispatch only when none, wait for it to complete.",
+        "Ship: pick the head CI must pass at, probe for a run there, dispatch only when none, wait for it to complete; on exit 21 it prints next, nextStep and limitNext.",
       use: "workflow",
       flags: [
         {
@@ -3572,6 +3650,12 @@ export const runsCommand: CommandSpec = {
         probe: "the presence probe's wait result, or null",
         dispatched: "the probe found no run and dispatched one",
         wait: "the completion wait's result, or null",
+        next: "exit 21: step-3 | ask (absent when the merge count cannot be read); null on exit 80",
+        nextStep: "exit 21: null",
+        limitNext: "exit 21 with next = ask: step-3, else null",
+        mergeRounds: "exit 21: arrivals counted against ship.merge",
+        mergeMax: "exit 21: the ship.merge limit, allowances included",
+        mergeAsk: "exit 21: the ship.merge ask setting, false when headless",
       },
       exitCodes: {
         [EXIT_TRIGGER_FAILED]: "no run and gh workflow run failed",

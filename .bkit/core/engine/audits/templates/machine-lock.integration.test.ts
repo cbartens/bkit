@@ -18,7 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { stopGroup } from "../../../../../vitest.process-group";
-import { tierTimeouts } from "../../../../../vitest.timeout-budget";
+import { localLimit, tierTimeouts } from "../../../../../vitest.timeout-budget";
 
 const OLD_SCRIPT = path.resolve("tests/fixtures/machine-lock/stack-lock-6.0.0.sh");
 const OLD_LOCK_SCRIPT = path.resolve("tests/fixtures/machine-lock/machine-lock-6.1.1.sh");
@@ -436,7 +436,8 @@ describe("machine lock slots, order and wait budgets", () => {
   });
 
   it("a killed tests-lock holder frees its slot within a second and the waiter starts", async () => {
-    const env = envFor({ LOCAL_STACK_LOCK_WAIT_S: "5" });
+    // Longer than the handoff limit below, so a slot freed late fails on that limit.
+    const env = envFor({ LOCAL_STACK_LOCK_WAIT_S: "60" });
     const holder = slotHolder("doomed holder", env);
     await waitForOutput(holder, "acquired");
     const waiter = running(
@@ -448,7 +449,7 @@ describe("machine lock slots, order and wait budgets", () => {
     holder.child.kill("SIGKILL");
     await waitForOutput(waiter, "entered");
     // Holder detection and waiter acquisition must both fit within the handoff budget.
-    expect(Date.now() - killedAt).toBeLessThan(2000);
+    expect(Date.now() - killedAt).toBeLessThan(localLimit(2000));
     expect((await waiter.done).status).toBe(0);
   });
 
@@ -461,7 +462,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("tests");
     expect(result.stderr).toContain("stack");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("taking the tests lock while holding another named lock is refused, naming the lock order", () => {
@@ -473,7 +474,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("tests");
     expect(result.stderr).toContain("database");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("taking a named lock while holding the stack lock is refused, naming the lock order", () => {
@@ -485,7 +486,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("database");
     expect(result.stderr).toContain("stack");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("a child of a stack-lock holder asking for the tests lock is refused, naming the lock order", () => {
@@ -498,7 +499,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(result.stderr).toMatch(/order/i);
     expect(result.stderr).toContain("tests");
     expect(result.stderr).toContain("stack");
-    expect(result.ms).toBeLessThan(2000);
+    expect(result.ms).toBeLessThan(localLimit(2000));
   });
 
   it("a run with no TTY caps the lock wait at 60 s unless LOCAL_STACK_LOCK_WAIT_S is set", async () => {
@@ -520,7 +521,7 @@ describe("machine lock slots, order and wait budgets", () => {
     expect(explicit.stderr).toContain("after 2s");
     expect(explicit.stdout).not.toContain("entered");
     expect(explicit.ms).toBeGreaterThanOrEqual(1000);
-    expect(explicit.ms).toBeLessThan(4000);
+    expect(explicit.ms).toBeLessThan(localLimit(4000));
   });
 
   it("the tests lock records its held time by checkout on release and the next waiting note names the holder's last run", async () => {

@@ -33,7 +33,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { gitEnv } from "../../ledgers/telemetry.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { CommandError, commitMessage, EXIT, OUTPUT_LIMIT, git, parseJson, runGit, SKIP_CI_TOKEN, } from "../lib.js";
 import { bookPathspecs, changedOutside, checkOnlyBookkeeping, gitRaw, globPathspecs, } from "../workflow/ledgers.js";
@@ -432,7 +432,7 @@ export function proseFiles(cwd, globs) {
         const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
             cwd,
             encoding: "utf-8",
-            env: gitEnv(),
+            env: gitReadEnv(),
             maxBuffer: OUTPUT_LIMIT,
         });
         if (listed.error || listed.status !== 0) {

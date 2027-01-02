@@ -131,6 +131,26 @@ function section(content: string, start: RegExp, end: RegExp): string {
   return lines.slice(startIdx, endIdx + 1).join("\n");
 }
 
+/** Each `**If**` arm routing on the printed `next` = `value`, with its nested lines. */
+function nextArms(block: string, value: string): string[] {
+  const lead = new RegExp(
+    `^(\\s*)- \\*\\*If\\*\\*.*\`(?:next|MERGE_NEXT)\`.*(?<![\\w-])${value}(?![\\w-])`,
+  );
+  return bulletArms(block, lead);
+}
+
+/** Each bullet matching `lead`, whose first group is its indent, with its nested lines. */
+function bulletArms(block: string, lead: RegExp): string[] {
+  const lines = block.split("\n");
+  return lines.flatMap((line, i) => {
+    const indent = lead.exec(line)?.[1]?.length;
+    if (indent === undefined) return [];
+    const after = lines.slice(i + 1);
+    const end = after.findIndex((l) => l !== "" && l.search(/\S/) <= indent);
+    return [[line, ...after.slice(0, end < 0 ? undefined : end)].join("\n")];
+  });
+}
+
 function failurePathBlock(ship: string): string {
   return section(ship, /^## .*Failure Path/, /^---$/);
 }
@@ -252,18 +272,18 @@ describe("ship reconciliation and retry contracts", () => {
     expect(merge).toMatch(/runs gate[^\n]*--fresh-base/);
     expect(merge).toMatch(/prs merge[^\n]*--ship-retry/);
     expect(merge).toMatch(/(?:exit|code)[^\n]*19[^\n]*(?:stale|base)|(?:stale|base)[^\n]*19/i);
-    for (const destination of ["step-3", "step-9"]) {
-      const routes = fencedLinesByStep(merge)
-        .filter(({ line }) => line.includes("counters route"))
-        .filter(({ line }) => line.includes(`--continue=${destination}`));
-      expect(routes.length, destination).toBeGreaterThan(0);
-      for (const { line } of routes) {
-        expect(line).toContain("--name=MERGE_ATTEMPT");
-        expect(line).toContain("--of=ship-merge-pr:count");
-        expect(line).toContain("--rows=ship-gate-refusal:count");
-        expect(line).toContain("--exceeded=failure-path");
+    for (const [next, destination] of [
+      ["step-3", "Step 3"],
+      ["step-9", "Step 9"],
+    ] as const) {
+      const arms = nextArms(merge, next);
+      expect(arms.length, next).toBeGreaterThan(0);
+      for (const arm of arms) {
+        expect(arm).toContain(destination);
+        expect(arm).not.toContain("Failure Path");
       }
     }
+    expect(merge).not.toContain("counters route");
     expect(merge).toMatch(/(?:exit[^\n]*9|revalidate)[^\n]*(?:Step 9|step-9)/i);
     expect(merge).toMatch(/(?:exit[^\n]*10|integrate)[^\n]*(?:Step 3|step-3)/i);
     expect(merge).not.toContain("--continue=step-11");
@@ -276,22 +296,18 @@ describe("ship reconciliation and retry contracts", () => {
     expect(revalidate).toMatch(/runs revalidate[^\n]*--require-reconciled/);
     expect(revalidate).toMatch(/`reconcileRequired`[^\n]*RECONCILE_REQUIRED/);
     const lateCode = section(revalidate, /^   - \*\*If\*\* exit 21\b/, /^   - \*\*(?:If|Else)\*\*/);
-    const gateMovement = section(
-      step(ship, 10),
-      /^   - \*\*If\*\* exit 17\b/,
-      /^   - \*\*(?:If|Else)\*\*/,
-    );
+    const gate = step(ship, 10);
+    expect(gate).toMatch(/`reconcileRequired`[^\n]*RECONCILE_REQUIRED/);
+    const gateMovement = nextArms(gate, "step-3").join("\n");
     expect(lateCode.length).toBeGreaterThan(0);
-    expect(gateMovement.length).toBeGreaterThan(0);
+    expect(gateMovement).toMatch(/\b17\b/);
+    expect(lateCode).toMatch(/RECONCILE_REQUIRED[^\n]*true/);
+    expect(lateCode).toMatch(/`next`/);
+    expect(lateCode).toContain("Merge Question");
     for (const block of [lateCode, gateMovement]) {
-      expect(block).toMatch(/RECONCILE_REQUIRED[^\n]*true/);
-      expect(block).toMatch(
-        /counters route[^\n]*--name=MERGE_ATTEMPT[^\n]*--of=ship-merge-pr:count[^\n]*--rows=ship-gate-refusal:count/,
-      );
-      expect(block).toContain("--continue=step-3");
-      expect(block).toContain("--exceeded=failure-path");
       expect(block).toContain("Step 3");
-      expect(block).not.toContain("--continue=step-9");
+      expect(block).not.toContain("counters route");
+      expect(block).not.toMatch(/Step 9|step-9/);
       expect(block).not.toContain("Failure Diagnose");
     }
     expect(revalidate.indexOf("exit 21")).toBeLessThan(revalidate.indexOf("Hold `validatedHead`"));
@@ -831,10 +847,80 @@ describe("bkit-ship.md — build-challenge remediation regressions", () => {
     expect(idx, "code 11 must have a routing lead-in").toBeGreaterThan(-1);
     expect(lines[idx]).toMatch(/\b14\b/);
     expect(lines[idx]).toMatch(/\b10\b/);
-    const block = lines.slice(idx, idx + 12).join("\n");
-    expect(block, "codes 10/11/14 must route to Step 9, not Failure Path").toMatch(
-      /"\{BKIT\}" counters route --name=MERGE_ATTEMPT .*--continue=step-9 /,
-    );
+    expect(lines[idx], "codes 10/11/14 route on the printed next").toMatch(/`next`.*step-9/);
+    const arm = nextArms(lines.slice(idx).join("\n"), "step-9").slice(0, 1).join("");
+    expect(arm, "codes 10/11/14 must route to Step 9").toContain("Step 9");
+    expect(arm, "codes 10/11/14 must not route to Failure Path").not.toContain("Failure Path");
+    expect(readShip()).not.toMatch(/counters route --name=MERGE_ATTEMPT/);
+  });
+
+  it("Step 10 routes via runs gate and prs merge next output with zero counters route MERGE_ATTEMPT blocks and fewer than 34 condition lines", () => {
+    const ship = readShip();
+    const revalidate = section(ship, /^## .*Step 9 —/, /^## /);
+    const merge = section(ship, /^## .*Step 10 —/, /^## /);
+    expect(ship).not.toMatch(/counters route --name=MERGE_ATTEMPT/);
+    expect(
+      merge.split("\n").filter((line) => /\*\*(?:If|Else)\*\*/.test(line)).length,
+    ).toBeLessThan(34);
+
+    const calls = (command: RegExp) => fences(merge).filter((block) => command.test(block));
+    const gates = calls(/"\{BKIT\}" runs gate\b/);
+    const merges = calls(/"\{BKIT\}" prs merge\b/);
+    expect(gates).toHaveLength(2);
+    expect(merges).toHaveLength(2);
+    for (const call of gates) expect(call).toContain('--record="{STATUS}"');
+    for (const call of merges) {
+      expect(call).toContain("--ship-retry");
+      expect(call).toContain('--file="{STATUS}"');
+    }
+
+    for (const [next, destination] of [
+      ["merge", "GATE_HEAD"],
+      ["step-3", "Step 3"],
+      ["step-9", "Step 9"],
+      ["regenerate", "branches regenerate"],
+      ["ask", "Merge Question"],
+      ["failure", "Failure Path"],
+    ] as const) {
+      expect(nextArms(merge, next).join("\n"), next).toContain(destination);
+    }
+    expect(merge).toMatch(/`limitNext`[^\n]*LIMIT_NEXT/);
+    for (const [name, held] of [
+      ["mergeRounds", "MERGE_ROUNDS"],
+      ["mergeMax", "MERGE_MAX"],
+      ["mergeAsk", "MERGE_ASK"],
+    ] as const) {
+      expect(merge).toMatch(new RegExp(`\`${name}\`.*${held}`));
+    }
+    // A count the engine could not read prints no `next`: that run must not go on to merge.
+    const unrouted = /(?:\bno\b|missing|without)[^\n]*`next`|`next`[^\n]*(?:missing|absent|empty)/i;
+    for (const block of [revalidate, merge]) {
+      const lines = block.split("\n").filter((line) => unrouted.test(line));
+      expect(lines.join("\n")).toContain("Failure Path");
+    }
+  });
+
+  it("Step 10 fails a prs merge result only on its always-printed fields, and holds the limit fields only when printed", () => {
+    const step10 = section(readShip(), /^## .*Step 10 —/, /^## /);
+    const sub2 = section(step10, /^2\. /, /^3\. /);
+    const arm = bulletArms(sub2, /^(\s*)- \*\*If\*\* exit 0, 5\b/).join("\n");
+    expect(arm, "no gh-backed result arm in sub-step 2").not.toBe("");
+    const sentences = arm.split(/\n|(?<=[.;])\s+/);
+
+    // `mergePr` and `mergeRoute` (prs.ts) print these three on a merged, revalidate, integrate
+    // and stop result. The limit fields are left out of a merged PR's result.
+    const failing = sentences
+      .filter((s) => /\b(?:missing|absent|without|no|not printed)\b/i.test(s))
+      .filter((s) => s.includes("Failure Path"));
+    expect(failing, "no rule for a result that lacks a field").not.toEqual([]);
+    for (const sentence of failing) {
+      for (const field of ["`next`", "`verdict`", "`failures`"]) expect(sentence).toContain(field);
+      expect(sentence).not.toMatch(/sub-step 1|`(?:merge(?:Rounds|Max|Ask)|limitNext)`/);
+    }
+
+    const held = sentences.filter((s) => s.includes("sub-step 1")).join(" ");
+    expect(held, "the arm no longer holds the sub-step 1 fields").toMatch(/\bprinted\b/);
+    expect(held).toMatch(/\b(?:not null|non-null)\b/);
   });
 });
 
@@ -1056,25 +1142,26 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
   it("Step 10 holds /bkit-debug {FID} as NEXT_STEP on every red-run route to the Failure Path or the Merge Question, and on no other", () => {
     const step10 = section(readShip(), /^## .*Step 10 — /, /^## /);
     const sub1 = section(step10, /^1\. Assert the gate/, /^2\. /);
-    const arms = routeArms(sub1);
-    const red = arms.filter((a) => /^ {3}- \*\*If\*\* exit 12\b/.test(a));
-    expect(
-      red.length,
-      "need a regenerable and a non-regenerable exit 12 arm",
-    ).toBeGreaterThanOrEqual(2);
-    for (const arm of red) {
-      expect(arm, "exit 12 arm holds no NEXT_STEP").toMatch(/NEXT_STEP/);
-      expect(arm).toMatch(HOLDS_DEBUG);
-      const redRoutes = redRouteBullets(arm);
-      for (const b of redRoutes) {
-        expect(b, `no NEXT_STEP held on: ${b.split("\n")[0]}`).toMatch(/NEXT_STEP/);
-      }
-    }
-    const regenerable = red.find((a) => /regenerable.*= true/.test(a))!;
+    // The engine prints `nextStep` on red-run routes only (runs.test.ts), so one hold covers them.
+    const hold = /^.*`nextStep`.*`NEXT_STEP`.*$/m;
+    expect(sub1, "sub-step 1 holds the printed nextStep").toMatch(hold);
+    const regenerable = nextArms(sub1, "regenerate").join("\n");
+    const red = [
+      regenerable,
+      nextArms(sub1, "failure").join("\n"),
+      nextArms(sub1, "ask").join("\n"),
+    ];
+    expect(red[1]).toContain("Failure Path");
+    expect(red[2]).toContain("Merge Question");
+    expect(regenerable).toMatch(HOLDS_DEBUG);
     expect(regenerable).toMatch(/unchanged[^\n]*NEXT_STEP|NEXT_STEP[^\n]*unchanged/);
-    expect(regenerable).toMatch(/exit 1[^\n]*NEXT_STEP[^\n]*Merge Question/);
-    for (const arm of arms.filter((a) => !red.includes(a))) {
-      expect(arm, "a non-red arm holds NEXT_STEP").not.toMatch(/NEXT_STEP/);
+    for (const b of redRouteBullets(regenerable)) {
+      expect(b, `no NEXT_STEP held on: ${b.split("\n")[0]}`).toMatch(/NEXT_STEP/);
+    }
+    for (const next of ["merge", "step-3", "step-9"]) {
+      const arm = nextArms(sub1, next).join("\n");
+      expect(arm, `no arm for next = ${next}`).not.toBe("");
+      expect(arm, "a non-red arm holds NEXT_STEP").not.toMatch(/NEXT_STEP|\/bkit-debug/);
     }
   });
 

@@ -461,13 +461,18 @@ describe("helper fallback accounting", () => {
     const stillWaiting = await account(initial, 1600, waiting);
     expect(stillWaiting).toMatchObject({ creditedWaitMs: 600, chargedMs: 0, remainingMs: 1200 });
     const running = await account(stillWaiting, 1800, { state: "running" });
-    expect(running).toMatchObject({ creditedWaitMs: 600, chargedMs: 200, remainingMs: 1000 });
+    expect(running).toMatchObject({
+      creditedWaitMs: 600,
+      chargedMs: 0,
+      remainingMs: 1200,
+      extendedMs: 200,
+    });
     const finished = await account(running, 2100, { state: "unknown" });
-    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 500, remainingMs: 700 });
+    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 300, remainingMs: 900 });
   });
 
-  it("helper budget charges held places running work and unknown observations", async () => {
-    for (const state of ["held", "running", "unknown", "ambiguous"]) {
+  it("helper budget charges held places and unknown observations", async () => {
+    for (const state of ["held", "unknown", "ambiguous"]) {
       const initial = await account(null, 1000, { state });
       const elapsed = await account(initial, 1700, { state });
       expect(elapsed, state).toMatchObject({ creditedWaitMs: 0, chargedMs: 700, remainingMs: 500 });
@@ -534,6 +539,228 @@ describe("helper fallback accounting", () => {
       creditedWaitMs: 0,
       remainingMs: 0,
     });
+  });
+});
+
+describe("helper timer follows activity", () => {
+  const who = "activity helper";
+  const restores: Array<() => void> = [];
+  afterEach(() => {
+    for (const restore of restores.splice(0)) restore();
+  });
+
+  function git(repo: string, ...args: string[]) {
+    const result = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd: repo, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+  }
+
+  function put(root: string, rel: string, text: string) {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, text);
+  }
+
+  function gitCheckout(files: Record<string, string>) {
+    const checkout = tmp("bkit-activity-");
+    git(checkout, "init", "-q");
+    for (const [rel, text] of Object.entries(files)) put(checkout, rel, text);
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-qm", "base");
+    return checkout;
+  }
+
+  /** `tests progress` on `checkout`, with a controlled clock and tests queue. */
+  function helper(checkout: string, budgetMs = 1000, startIn = checkout) {
+    let nowMs = 0;
+    let running = false;
+    const clock = vi
+      .spyOn(process.hrtime, "bigint")
+      .mockImplementation(() => BigInt(nowMs) * BigInt(1_000_000));
+    const queue = vi.spyOn(testsJump, "lockScript").mockImplementation(() => ({
+      status: 0,
+      stdout: JSON.stringify({
+        entries: [],
+        holders: running ? [{ who, checkout, state: "running", identity: null }] : [],
+      }),
+      stderr: "",
+    }));
+    restores.push(() => {
+      clock.mockRestore();
+      queue.mockRestore();
+    });
+    const snapshot = path.join(tmp("bkit-activity-snapshot-"), "progress.json");
+    const progress = async (at: number) => {
+      nowMs = at;
+      const result = await run(
+        [
+          `--who=${who}`,
+          `--checkout=${checkout}`,
+          "--invocation=activity-invocation",
+          `--budget-ms=${budgetMs}`,
+          `--snapshot=${snapshot}`,
+        ],
+        startIn,
+        "progress",
+      );
+      expect(result.code, result.err).toBe(0);
+      return result.json;
+    };
+    return {
+      progress,
+      snapshot,
+      running: () => {
+        running = true;
+      },
+    };
+  }
+
+  it("progress extends the timer while the helper is active", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    const { progress } = helper(checkout);
+    expect(await progress(1000)).toMatchObject({ remainingMs: 1000 });
+    put(checkout, "src/a.ts", "two\n");
+    expect(await progress(1600)).toMatchObject({ remainingMs: 1000, extendedMs: 600 });
+    put(checkout, "src/new.ts", "three\n");
+    expect(await progress(2200)).toMatchObject({ remainingMs: 1000, extendedMs: 1200 });
+    // A commit leaves no changed file behind, and is progress too.
+    git(checkout, "add", "-A");
+    git(checkout, "commit", "-qm", "work");
+    expect(await progress(2900)).toMatchObject({ remainingMs: 1000, extendedMs: 1900 });
+    // Idle: the same files as the check before.
+    expect(await progress(3400)).toMatchObject({ chargedMs: 500, remainingMs: 500 });
+    expect(await progress(4000)).toMatchObject({ remainingMs: 0 });
+    // An expired budget stays expired.
+    put(checkout, "src/a.ts", "late\n");
+    expect(await progress(4500)).toMatchObject({ remainingMs: 0, extendedMs: 1900 });
+  });
+
+  it("progress counts a tracked folder replaced with a file", async () => {
+    const checkout = gitCheckout({ "src/foo/a.ts": "one\n" });
+    const { progress } = helper(checkout);
+    expect(await progress(1000)).toMatchObject({ remainingMs: 1000 });
+    fs.rmSync(path.join(checkout, "src/foo"), { recursive: true });
+    put(checkout, "src/foo", "two\n");
+    expect(await progress(1600)).toMatchObject({ remainingMs: 1000, extendedMs: 600 });
+    expect(await progress(2000)).toMatchObject({ chargedMs: 400, remainingMs: 600 });
+  });
+
+  it("progress counts new report lines but not the run journal", async () => {
+    const logs = "docs/plans/202612/logs/1-x";
+    const checkout = gitCheckout({
+      [`${logs}/status.jsonl`]: "{}\n",
+      ".bkit/friction.jsonl": "{}\n",
+    });
+    // The helper's report is still untracked while it works.
+    put(checkout, `${logs}/report.md`, "Verdict: PENDING\n");
+    const { progress } = helper(checkout);
+    expect(await progress(1000)).toMatchObject({ remainingMs: 1000 });
+    put(checkout, `${logs}/status.jsonl`, "{}\n");
+    put(checkout, ".bkit/friction.jsonl", "{}\n");
+    put(checkout, `${logs}/.lock`, "lock\n");
+    expect(await progress(1400)).toMatchObject({
+      chargedMs: 400,
+      remainingMs: 600,
+      extendedMs: 0,
+    });
+    put(checkout, `${logs}/report.md`, "RUN — pnpm test\n");
+    expect(await progress(1800)).toMatchObject({
+      chargedMs: 0,
+      remainingMs: 1000,
+      extendedMs: 800,
+    });
+
+    const plain = tmp("bkit-activity-plain-");
+    // Only the observed folder lacks Git: the command keeps its writer lock in a Git folder.
+    const outside = helper(plain, 1000, checkout);
+    expect(await outside.progress(1000)).toMatchObject({ remainingMs: 1000 });
+    put(plain, "report.md", "RUN — pnpm test\n");
+    expect(await outside.progress(1400)).toMatchObject({
+      chargedMs: 400,
+      remainingMs: 600,
+      extendedMs: 0,
+    });
+  });
+
+  it("a running test restores the helper budget", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    const h = helper(checkout);
+    await h.progress(1000);
+    expect(await h.progress(1700)).toMatchObject({ chargedMs: 700, remainingMs: 300 });
+    h.running();
+    expect(await h.progress(1900)).toMatchObject({
+      state: "running",
+      chargedMs: 0,
+      remainingMs: 1000,
+      extendedMs: 900,
+    });
+    // Longer than the whole budget, and no file changes.
+    expect(await h.progress(5000)).toMatchObject({ chargedMs: 0, remainingMs: 1000 });
+  });
+
+  it("a helper snapshot of schema 1 expires", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    const h = helper(checkout);
+    await h.progress(1000);
+    const old = JSON.parse(fs.readFileSync(h.snapshot, "utf8"));
+    delete old.activity;
+    delete old.extendedMs;
+    fs.writeFileSync(h.snapshot, JSON.stringify({ ...old, schema: 1 }));
+    expect(await h.progress(1400)).toMatchObject({ state: "unknown", remainingMs: 0 });
+    expect(JSON.parse(fs.readFileSync(h.snapshot, "utf8"))).toMatchObject({ schema: 2 });
+  });
+
+  it("progress ignores the snapshot of another helper", async () => {
+    const checkout = gitCheckout({ "src/a.ts": "one\n" });
+    let nowMs = 0;
+    const clock = vi
+      .spyOn(process.hrtime, "bigint")
+      .mockImplementation(() => BigInt(nowMs) * BigInt(1_000_000));
+    const queue = vi.spyOn(testsJump, "lockScript").mockImplementation(() => ({
+      status: 0,
+      stdout: JSON.stringify({ entries: [], holders: [] }),
+      stderr: "",
+    }));
+    restores.push(() => {
+      clock.mockRestore();
+      queue.mockRestore();
+    });
+    /** One of two idle helpers whose snapshots share the checkout. */
+    const idle = (name: string, file: string) => async (at: number) => {
+      nowMs = at;
+      const result = await run(
+        [
+          `--who=${name}`,
+          `--checkout=${checkout}`,
+          `--invocation=${name}-invocation`,
+          "--budget-ms=1000",
+          `--snapshot=${path.join(checkout, "timers", file)}`,
+        ],
+        checkout,
+        "progress",
+      );
+      expect(result.code, result.err).toBe(0);
+      return result.json;
+    };
+    // One snapshot has no `.json` name: its marker, not its name, says what it is.
+    const both = [idle("helper-a", "a.json"), idle("helper-b", "b.snapshot")] as const;
+    const check = async (at: number, expected: Record<string, number>) => {
+      for (const progress of both) expect(await progress(at), `at ${at}`).toMatchObject(expected);
+    };
+    // The second round sees both snapshot files.
+    await check(1000, { remainingMs: 1000 });
+    await check(1000, { remainingMs: 1000 });
+    await check(1400, { chargedMs: 400, remainingMs: 600, extendedMs: 0 });
+    await check(1800, { chargedMs: 800, remainingMs: 200, extendedMs: 0 });
+    // An ordinary JSON file is work.
+    put(checkout, "src/data.json", '{"kind":"fixture"}\n');
+    await check(1900, { chargedMs: 0, remainingMs: 1000, extendedMs: 900 });
+    await check(2500, { remainingMs: 400, extendedMs: 900 });
+    await check(3100, { remainingMs: 0, extendedMs: 900 });
+    await check(3700, { remainingMs: 0, extendedMs: 900 });
   });
 });
 

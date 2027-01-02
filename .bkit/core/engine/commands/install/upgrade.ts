@@ -75,6 +75,7 @@ import {
   resolveClaudeDerivedAllows,
 } from "../../install/cloud-env.js";
 import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
+import { writeCodexConfigToml } from "../../install/codex-config.js";
 import {
   formatTrackerAdoptionOffer,
   syncTemplateCopies,
@@ -1084,6 +1085,13 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
       if (art.wrote) {
         artifactWrites.push(art.path);
         console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
+      }
+      // Co-owned with the consumer, so it gets no canonical hash.
+      const config = writeCodexConfigToml(cwd, upgradeFlags.dryRun);
+      if (config.wrote) {
+        console.log(
+          `${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${config.path}`,
+        );
       }
     }
     if (renderModules.has("claude") && fs.existsSync(path.join(cwd, ".claude", "settings.json"))) {

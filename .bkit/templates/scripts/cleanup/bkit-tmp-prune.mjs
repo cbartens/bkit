@@ -110,6 +110,9 @@ export function main(argv, { cwd = process.cwd(), log = console.log, err = conso
   return failed.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) {
   process.exit(main(process.argv.slice(2)));
 }

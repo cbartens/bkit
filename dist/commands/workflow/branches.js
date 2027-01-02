@@ -1384,9 +1384,9 @@ function testAt(body, line, at) {
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 /**
  * The text of the regular file `rel` names under `root`, or null when it is missing, a
- * symlink, or resolves outside `root` — so a diff path never opens a file the repo does not hold.
+ * symlink, or resolves outside `root`, so a path never opens a file the repo does not hold.
  */
-function inRepoFile(root, rel) {
+export function inRepoFile(root, rel) {
     const abs = path.resolve(root, rel);
     const inside = (base, p) => {
         const r = path.relative(base, p);

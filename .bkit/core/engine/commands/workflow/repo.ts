@@ -60,6 +60,11 @@ export function behindDev(cwd: string): { behindDev: number | null; divergedAgo:
   return { behindDev: Number(behind), divergedAgo: ago || null };
 }
 
+/** `value` with each `\`, `"`, `$` and backtick escaped, for use inside a double-quoted shell word. */
+export function escapeDoubleQuoted(value: string): string {
+  return value.replace(/[\\"$`]/g, "\\$&");
+}
+
 /**
  * The bkit binary every later block calls: the repo-pinned one first — it matches
  * the version this repo installed — else `bkit` on PATH (a checkout whose
@@ -71,7 +76,7 @@ export function resolveBkitBinary(root: string): string {
   if (fs.existsSync(pinned)) return pinned;
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
     if (dir === "") continue;
-    const candidate = path.join(dir, "bkit");
+    const candidate = path.resolve(dir, "bkit");
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
       return candidate;

@@ -277,6 +277,8 @@ Step 1's `bkit workflows start` logs each of these to stderr with the `[bkit-wor
 | 20 | API error / rate limit / auth, or missing/mismatched fresh-base evidence | refuse |
 | 80 | `gh` not on PATH | do it via the MCP fallback |
 
+With `--record` or `--file` and no `--capstone-only`, stdout also names what ship does next: `next` (`merge`, `step-3`, `step-9`, `regenerate`, `ask` or `failure`; `null` on exit 80), with `nextStep`, `limitNext`, `mergeRounds`, `mergeMax` and `mergeAsk`. `runs revalidate` prints the route on exit 21 and `prs merge --ship-retry --file` on every outcome except an unreadable PR title (exit 5). An unreadable `status.jsonl` leaves `next` out and logs `[bkit-runs] cannot count merge attempts in …` (`[bkit-prs]` from the merge).
+
 The refusal itself is signalled by the process exit code; every refusal ends with the `required head:` block. Canonical grep patterns:
 
 Ship's `runs revalidate --require-reconciled` returns 21 when newly observed feature code needs reconciliation. It emits `reconcileRequired: true` with no validated head and records one `ship-gate-refusal` row before any CI probe or dispatch. The bounded retry returns to Step 3, including inherited-dev checks and sweep/docs coverage. Bookkeeping-only descendants retain the covered head.

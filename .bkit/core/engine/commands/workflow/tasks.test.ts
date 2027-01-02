@@ -923,7 +923,7 @@ describe("bkit tasks currency", () => {
     expect(r.json.tasks.map((t: { task: number }) => t.task)).toEqual([4]);
     expect(r.json.tasks[0].paths).toEqual(["src/money.ts"]);
     expect(r.json.tasks[0].needles).toEqual(["total"]);
-    expect(r.json.tasks[0].hunks.join("\n")).toContain("total");
+    expect((r.json.files as FileDiff[]).flatMap((f) => f.hunks).join("\n")).toContain("total");
   });
 
   it("currency leaves run logs out: a symbol named only in another plan's log matches no task", async () => {
@@ -952,7 +952,7 @@ describe("bkit tasks currency", () => {
     const plan = write("currency-hunks.md", refPlan("`alpha` in `src/matched.ts`: value changed"));
     const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
     expect(r.code).toBe(0);
-    const hunks = r.json.tasks[0].hunks.join("\n");
+    const hunks = (r.json.files as FileDiff[]).flatMap((f) => f.hunks).join("\n");
     expect(hunks).toContain("src/matched.ts");
     expect(hunks).not.toContain("src/other.ts");
   });
@@ -977,6 +977,7 @@ describe("bkit tasks currency", () => {
     const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
     expect(r.code).toBe(0);
     expect(r.json.tasks).toEqual([]);
+    expect(r.json.files).toEqual([]);
   });
 
   it("currency judges base...against (origin/dev), not base...HEAD", async () => {
@@ -1002,7 +1003,78 @@ describe("bkit tasks currency", () => {
     const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=dev"]);
     expect(r.code).toBe(0);
     expect(r.json.tasks[0].paths).toEqual(["src/dev-moved.ts"]);
-    expect(r.json.tasks[0].hunks.join("\n")).not.toContain("branch-moved");
+    expect((r.json.files as FileDiff[]).flatMap((f) => f.hunks).join("\n")).not.toContain(
+      "branch-moved",
+    );
+  });
+
+  /** One `files` entry of the `currency` output. */
+  type FileDiff = { path: string; hunks: string[] };
+
+  it("currency prints a shared file's diff once", async () => {
+    cwd = repo({ "src/shared.ts": "export const alpha = 1;\n" });
+    const base = git(cwd, "rev-parse", "HEAD");
+    writeIn(cwd, "src/shared.ts", "export const alpha = 2;\n");
+    commit(cwd, "shared changes");
+    const sharedTask = (n: number) => [
+      `<!-- bkit:task ${n} start -->`,
+      `- [ ] **TASK ${n}:** Currency task.`,
+      "  - **UPDATE:** `alpha` in `src/shared.ts`: value changed",
+      "  - **DONE WHEN:** done",
+      "  - **TEST FIRST:** n/a — docs only",
+      `<!-- bkit:task ${n} end -->`,
+    ];
+    const plan = write(
+      "currency-shared.md",
+      planText(group(1, sharedTask(4), sharedTask(5), sharedTask(6))),
+    );
+    const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
+    expect(r.code).toBe(0);
+    expect(r.json.tasks.map((t: { task: number }) => t.task)).toEqual([4, 5, 6]);
+    expect(JSON.stringify(r.json).split("+export const alpha = 2;")).toHaveLength(2);
+  });
+
+  it("currency lists the diff of a matched task under its file", async () => {
+    cwd = repo({
+      "src/one.ts": "export const alpha = 1;\n",
+      "src/two.ts": "export const beta = 1;\n",
+    });
+    const base = git(cwd, "rev-parse", "HEAD");
+    writeIn(cwd, "src/one.ts", "export const alpha = 2;\n");
+    writeIn(cwd, "src/two.ts", "export const beta = 2;\n");
+    commit(cwd, "both change");
+    const plan = write(
+      "currency-files.md",
+      refPlan("`alpha` in `src/one.ts`: value changed", "`beta` in `src/two.ts`: value changed"),
+    );
+    const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
+    expect(r.code).toBe(0);
+    expect(r.json.tasks[0].paths).toEqual(["src/one.ts", "src/two.ts"]);
+    expect(r.json.tasks[0]).not.toHaveProperty("hunks");
+    const diffs = new Map(
+      (r.json.files as FileDiff[]).map((f) => [f.path, f.hunks.join("\n")] as const),
+    );
+    expect(diffs.get("src/one.ts")).toContain("+export const alpha = 2;");
+    expect(diffs.get("src/one.ts")).not.toContain("src/two.ts");
+    expect(diffs.get("src/two.ts")).toContain("+export const beta = 2;");
+    expect(diffs.get("src/two.ts")).not.toContain("src/one.ts");
+  });
+
+  it("currency lists no file outside the matched set", async () => {
+    cwd = repo({
+      "src/matched.ts": "export const alpha = 1;\n",
+      "src/other.ts": "export const beta = 1;\n",
+    });
+    const base = git(cwd, "rev-parse", "HEAD");
+    writeIn(cwd, "src/matched.ts", "export const alpha = 2;\n");
+    writeIn(cwd, "src/other.ts", "export const beta = 2;\n");
+    commit(cwd, "both change");
+    const plan = write("currency-set.md", refPlan("`alpha` in `src/matched.ts`: value changed"));
+    const r = await run(["currency", `--plan=${plan}`, `--base=${base}`, "--against=HEAD"]);
+    expect(r.code).toBe(0);
+    expect((r.json.files as FileDiff[] | undefined)?.map((f) => f.path)).toEqual([
+      "src/matched.ts",
+    ]);
   });
 });
 

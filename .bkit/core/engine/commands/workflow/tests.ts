@@ -46,6 +46,7 @@ import {
   EXIT,
   classifyLockOutcome,
   git,
+  lstatIfThere,
   outboxRel,
   outboxRoot,
   runGit,
@@ -1398,6 +1399,16 @@ const REPLACEMENT_LINK =
   /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?:by|in)\s*:?\s*)?(?:\[[^\]]*\]\()?https?:\/\/[^\s)]+[).]*$/i;
 
 /**
+ * A build input with the lines of its handover sections empty, so that each other line keeps its
+ * number. The sections run up to the plan section or the end: a handover has `## ` headings of its
+ * own, and `workflows input` gives a quoted handover or plan heading a second space.
+ */
+const withoutHandovers = (input: string): string =>
+  input.replace(/^## Handover — [\s\S]*?(?=^## Plan — |(?![\s\S]))/gm, (sections) =>
+    sections.replace(/[^\r\n]/g, ""),
+  );
+
+/**
  * One plan-check problem for each accepted condition of the input that no whole plan item holds,
  * or only one for an input the reader misses a line of. An item under `Dropped` may add a link to
  * the replacing comment.
@@ -2524,10 +2535,13 @@ interface HelperProgressInput {
   nowMs: number;
   observation: unknown;
   previous: unknown;
+  /** Fingerprint of the helper's checkout; null or absent when none could be read. */
+  activity?: string | null;
 }
 
 interface HelperProgressSnapshot extends HelperObservation {
-  schema: 1;
+  schema: 2;
+  activity: string | null;
   who: string;
   checkout: string;
   invocation: string;
@@ -2538,6 +2552,8 @@ interface HelperProgressSnapshot extends HelperObservation {
   nowMs: number;
   creditedWaitMs: number;
   chargedMs: number;
+  /** Charged time given back because the helper showed progress. */
+  extendedMs: number;
   remainingMs: number;
 }
 
@@ -2567,7 +2583,9 @@ function helperObservation(value: unknown): HelperObservation {
 }
 
 function progressSnapshot(value: unknown): value is HelperProgressSnapshot {
-  if (!progressRecord(value) || value.schema !== 1) return false;
+  if (!progressRecord(value) || value.schema !== 2) return false;
+  if (value.activity !== null && (typeof value.activity !== "string" || !value.activity))
+    return false;
   for (const key of ["who", "checkout", "invocation", "host", "clock"]) {
     if (typeof value[key] !== "string" || value[key].length === 0) return false;
   }
@@ -2577,44 +2595,52 @@ function progressSnapshot(value: unknown): value is HelperProgressSnapshot {
     "nowMs",
     "creditedWaitMs",
     "chargedMs",
+    "extendedMs",
     "remainingMs",
   ]) {
     if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0)
       return false;
   }
-  const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, remainingMs } = value;
+  const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, extendedMs, remainingMs } = value;
   if (
     typeof budgetMs !== "number" ||
     typeof startedMs !== "number" ||
     typeof nowMs !== "number" ||
     typeof creditedWaitMs !== "number" ||
     typeof chargedMs !== "number" ||
+    typeof extendedMs !== "number" ||
     typeof remainingMs !== "number"
   )
     return false;
   return (
     budgetMs > 0 &&
     nowMs >= startedMs &&
-    Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs) < 0.01 &&
+    Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs - extendedMs) < 0.01 &&
     remainingMs === Math.max(0, budgetMs - chargedMs) &&
     helperObservation(value).state === value.state &&
     (value.state !== "waiting" || waitIdentity(value.identity))
   );
 }
 
-/** Charge every interval except two observations of the same verified waiting instance. */
+/**
+ * Charge every interval except two observations of the same verified waiting instance.
+ * A changed fingerprint or a running test gives all charged time back, unless the budget
+ * had already run out.
+ */
 export function helperProgressBudget(input: HelperProgressInput): HelperProgressSnapshot {
-  const { previous, observation, nowMs, ...scope } = input;
+  const { previous, observation, nowMs, activity = null, ...scope } = input;
   const current = helperObservation(observation);
   const validClock = Number.isFinite(nowMs) && nowMs >= 0 && scope.clock.length > 0;
   const base: HelperProgressSnapshot = {
-    schema: 1,
+    schema: 2,
+    activity,
     ...scope,
     ...current,
     startedMs: validClock ? nowMs : 0,
     nowMs: validClock ? nowMs : 0,
     creditedWaitMs: 0,
     chargedMs: 0,
+    extendedMs: 0,
     remainingMs: scope.budgetMs,
   };
   if (validClock && previous === null) return base;
@@ -2648,12 +2674,17 @@ export function helperProgressBudget(input: HelperProgressInput): HelperProgress
     current.identity.ticket === previous.identity.ticket;
   const interval = nowMs - previous.nowMs;
   const creditedWaitMs = previous.creditedWaitMs + (continuous ? interval : 0);
-  const chargedMs = previous.chargedMs + (continuous ? 0 : interval);
+  const charged = previous.chargedMs + (continuous ? 0 : interval);
+  const changed = activity !== null && previous.activity !== null && activity !== previous.activity;
+  const restored = previous.remainingMs > 0 && (changed || current.state === "running");
+  const chargedMs = restored ? 0 : charged;
   return {
     ...base,
+    activity: activity ?? previous.activity,
     startedMs: previous.startedMs,
     creditedWaitMs,
     chargedMs,
+    extendedMs: previous.extendedMs + (restored ? charged : 0),
     remainingMs: Math.max(0, scope.budgetMs - chargedMs),
   };
 }
@@ -2689,6 +2720,62 @@ function observeHelper(
     .filter((entry) => entry.who === who && entry.checkout === checkout);
   if (matches.length > 1) return { state: "ambiguous", identity: null };
   return helperObservation(matches[0]);
+}
+
+/** Records the engine writes on its own, which show no progress of a helper. */
+const ENGINE_RECORDS = [
+  /^docs\/plans\/(?:.*\/)?(?:status\.jsonl|\.lock)$/,
+  /^\.bkit\/[^/]+\.jsonl$/,
+];
+
+/** The bytes a helper progress snapshot starts with. */
+const SNAPSHOT_MARKER = Buffer.from('{"kind":"bkit-helper-progress",');
+
+/** Whether the regular file at `file` starts with the marker; no further byte is read. */
+function isHelperSnapshot(file: string, log: (message: string) => void): boolean {
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(file, "r");
+    const head = Buffer.alloc(SNAPSHOT_MARKER.length);
+    const length = fs.readSync(descriptor, head, 0, head.length, 0);
+    return length === head.length && head.equals(SNAPSHOT_MARKER);
+  } catch (error) {
+    log(
+      `counting ${file} as helper activity: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+/**
+ * `HEAD` plus the path, size and modification time of every changed or untracked file
+ * that git does not ignore in `checkout`, hashed, without any helper progress snapshot;
+ * null when git cannot read them.
+ */
+function helperActivity(
+  checkout: string,
+  snapshot: string,
+  log: (message: string) => void,
+): string | null {
+  const top = git(checkout, ["rev-parse", "--show-toplevel"]);
+  const head = top && git(top, ["rev-parse", "-q", "--verify", "HEAD"]);
+  const edited = top && git(top, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]);
+  const untracked = top && git(top, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!top || head === null || edited === null || untracked === null) {
+    log(`no helper activity readable: git cannot read ${checkout}`);
+    return null;
+  }
+  const own = path.relative(top, snapshot);
+  const hash = createHash("sha256").update(head);
+  for (const file of [...new Set(`${edited}\0${untracked}`.split("\0"))].sort()) {
+    if (!file || file === own || ENGINE_RECORDS.some((record) => record.test(file))) continue;
+    const stat = lstatIfThere(path.join(top, file));
+    if (stat?.isFile() && isHelperSnapshot(path.join(top, file), log)) continue;
+    hash.update(`\0${file}\0${stat ? `${stat.size} ${stat.mtimeMs}` : "gone"}`);
+  }
+  return hash.digest("hex");
 }
 
 function helperClock(log: (message: string) => void): string {
@@ -2760,7 +2847,7 @@ export const testsCommand: CommandSpec = {
     jump: testsJumpVerb,
     progress: {
       summary:
-        "Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits.",
+        "Observe one helper and charge its fallback budget, excluding continuously verified tests-lock waits; a changed checkout or a running test restores an unspent budget.",
       use: "by-hand",
       flags: [
         { name: "who", type: "string", required: true, help: "exact gate run name" },
@@ -2790,6 +2877,7 @@ export const testsCommand: CommandSpec = {
         creditedWaitMs:
           "continuously verified waiting milliseconds excluded from the fallback budget",
         chargedMs: "elapsed milliseconds charged to the fallback budget",
+        extendedMs: "charged milliseconds given back for changed files or a running test",
         remainingMs: "remaining charged fallback budget in milliseconds",
       },
       run: async (ctx) => {
@@ -2837,6 +2925,7 @@ export const testsCommand: CommandSpec = {
             invocation,
             budgetMs,
             observation,
+            activity: helperActivity(checkout, file, ctx.log),
             host: os.hostname(),
             clock: helperClock(ctx.log),
             nowMs: Number(process.hrtime.bigint()) / 1e6,
@@ -4432,7 +4521,7 @@ export const testsCommand: CommandSpec = {
         {
           name: "input",
           type: "string",
-          help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. An input is refused as unreadable, with the line number, when a `Success Criteria` line with a `#` or a `Decided (owner` line is not read as such",
+          help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. The input's handover sections are left out. An input is refused as unreadable, with the line number, when a `Success Criteria` line with a `#` or a `Decided (owner` line is not read as such",
         },
         {
           name: "no-packing",
@@ -4480,7 +4569,8 @@ export const testsCommand: CommandSpec = {
           const inputAbs = path.resolve(ctx.cwd, input);
           if (!fs.statSync(inputAbs, { throwIfNoEntry: false })?.isFile())
             throw new CommandError(EXIT.USAGE, `--input ${input} does not exist`);
-          problems.push(...acceptedProblems(fs.readFileSync(inputAbs, "utf-8"), text));
+          const inputText = withoutHandovers(fs.readFileSync(inputAbs, "utf-8"));
+          problems.push(...acceptedProblems(inputText, text));
         }
         const existence = planExistence(text, toplevel(ctx.cwd));
         const existing = existingTestNames(text, toplevel(ctx.cwd));

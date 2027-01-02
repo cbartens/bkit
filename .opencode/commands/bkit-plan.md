@@ -48,6 +48,7 @@ $ARGUMENTS
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Friction:** Watch own context and subagent returns for manual installs, agent rework, repeated tool failures, destructive backouts → append rows to `.bkit/friction.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) → continue or escalate; an owner pause is not friction, so do not log one; logging does not replace **Failure Path**.
+- **Provider stop:** **If** the provider stops a helper (refusal, not turn limit) → check it has ended and none of its commands still run (`lsof -d cwd | grep "{WORKTREE_PATH}"`, else `ps -Ao pid,comm`); stop only its own by process ID. Start fresh once more. **If** stopped again → **Failure Path**, provider's message verbatim.
 - **Finish:** `bkit steps finish` checks artifacts and row, writes the row, commits, prints `comment`. **Interrupted review** overrides review repair. Exit 5 **or** 6 → invoke `reask.agent` again: `"Your prior output '<reask.artifact>' was refused: <problem>."` → wait, retry once; if unsuccessful → **Failure Path**, otherwise continue. Exit 8 changes nothing: fix hook, retry. Hold `verdict`, `fields`.
 - **Interrupted review:** Share one continuation per reviewer across turn-limit interruption and report repair. Resume: `"Complete the existing report from collected evidence, preserving findings and disclosing gaps."` Require successful current-dispatch host completion before finishing. Preserve completed siblings and the round. Another `reask.agent` gets its own allowance. If that reviewer needs recovery after exhausting its allowance → **Failure Path** before invocation. Retry `steps finish`; exit 0 → continue.
 - **Resume:** Step 1's `workflows start` prints `resume`, where the active `IN_PROGRESS` run picks up — after its last `DONE` step; Steps 1-2 run again on every resume, and rows of steps this workflow no longer has are ignored → after Step 2, continue at Step `resume.number`.
@@ -176,7 +177,7 @@ $ARGUMENTS
 
 ## 🤖 Step 2 — Prepare Input
 
-1. Write the input file — session prompt, issue text, parent design, audit reports:
+1. Write the input file — session prompt, issue text, parent design, audit reports, any failed run's handover:
    - **If** `PARENT_FID` empty → drop `--design`.
    - **If** `AUDIT_PATHS` empty → drop `--audit`. **Else** → pass one `--audit` per path, in order.
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.

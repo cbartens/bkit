@@ -863,6 +863,7 @@ const SHIPPED_AWAKE_HASHES = [
     "0842c2e2789a1c77935655130de5b8cf253bfe0655407834f23a6abaaf1b0bb1",
     "0dce1b50638cd609183a871ed8d0d9e3d20c545073f0a32f18526d6f38b5b748",
     "4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202",
+    "4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8",
 ];
 // The machine-lock script runs a command holding its own tests lock under
 // scripts/ci/bkit-test-awake.mjs --hold-s: write the template there when the file is missing,
@@ -1876,7 +1877,7 @@ export function detectGateAdvisories(cwd) {
         findings.push({
             id: changedId,
             severity: "advisory",
-            detect: `package.json does not declare \`${BKIT_GATE_CHANGED_SCRIPT}\`, so \`/bkit-build\` and \`/bkit-debug\` agents run a whole gate (\`bkit:gate:static\` or \`bkit:gate:static-unit\`) after every change instead of checking only what changed.`,
+            detect: `package.json does not declare \`${BKIT_GATE_CHANGED_SCRIPT}\`, so the fixing helpers of \`/bkit-build\` and \`/bkit-debug\` run the whole \`bkit:gate:static-unit\` after every change instead of checking only what changed.`,
             action: `Add \`${BKIT_GATE_CHANGED_SCRIPT}\` to package.json. \`bkit tests changed\` calls it with the changed files as its arguments (repo-relative paths: uncommitted, untracked and committed since the step began; deleted files left out) and never with none. It runs the tests that import those files, the tests that name their paths, and the static checks (lint, format, typecheck) on those files, exiting 0 when clean. Vitest + ESLint example, with \`scripts/gate-changed.sh\` holding \`vitest related --run "$@" && eslint --max-warnings=0 --no-error-on-unmatched-pattern "$@" && prettier --check --ignore-unknown "$@"\`:\n\n    "${BKIT_GATE_CHANGED_SCRIPT}": "sh scripts/gate-changed.sh"\n\n\`vitest related\` finds only importers; also run the tests that read a changed file by its path (a text search of the test files for each path). For a copy-and-own reference with commented monorepo, multi-runner batching, runner-config widening and scoped integration examples, see \`.bkit/templates/scripts/ci/bkit-gate-changed.mjs\`. The orchestrator's group gate, pre-push and CI still run the whole gates. To keep the whole gate on every change, add \`${changedId}\` to \`bkit.advisories.ignore\` in package.json.\n\n${GATE_CONTENTS_NOTE}`,
         });
     }

@@ -959,6 +959,29 @@ describe("cloud docs — the parts every host shares", () => {
     fs.closeSync(reader);
   });
 
+  it("the keys file is not written in a folder that is its own Git folder and does not ignore it", () => {
+    const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+    const inTmp = { cwd: tmpDir, env };
+    expect(spawnSync("git", ["init", "-q"], inTmp).status).toBe(0);
+    const gitDir = path.join(tmpDir, ".git");
+    for (const entry of fs.readdirSync(gitDir)) {
+      fs.renameSync(path.join(gitDir, entry), path.join(tmpDir, entry));
+    }
+    fs.rmdirSync(gitDir);
+    const config = ["config", "-f", "config", "core.worktree", "."];
+    expect(spawnSync("git", config, inTmp).status).toBe(0);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=ghp_known_secret");
+
+    rendered(CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc);
+
+    expect(fs.existsSync(path.join(tmpDir, cloudKeysRelpath("claude")))).toBe(false);
+    expect(warn.mock.calls.flat().join("\n")).toContain(cloudKeysRelpath("claude"));
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("ghp_known_secret");
+    warn.mockRestore();
+  });
+
   it.each(docs)("%s: no keys file where git would pick it up", (host, rel, render) => {
     const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
     expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir, env }).status).toBe(0);
@@ -1919,6 +1942,36 @@ describe("writeCursorCliPermissionsArtifact — .cursor/cli.json writer", () => 
   it("dry-run reports the pending write without touching disk", () => {
     expect(writeCursorCliPermissionsArtifact(tmpDir, true).wrote).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, rel))).toBe(false);
+  });
+
+  it("cursor cli.json pre-approves the configured tracker once and skips tracker none", () => {
+    const permissions = (tracker: string) => {
+      write("package.json", JSON.stringify({ bkit: { tracker: { default: tracker } } }));
+      writeCursorCliPermissionsArtifact(tmpDir, false);
+      return JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8")).permissions as {
+        allow: string[];
+        deny: string[];
+      };
+    };
+
+    expect(permissions("github")).toEqual({
+      allow: ["Mcp(github:*)"],
+      deny: buildCursorShellDeny(),
+    });
+    expect(permissions("linear").allow).toEqual(["Mcp(linear:*)"]);
+    expect(permissions("none").allow).toEqual([]);
+
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nsentry\n<!-- mcp-servers:end -->\n",
+    );
+    expect([...permissions("github").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
+    expect([...permissions("jira").allow].sort()).toEqual([
+      "Mcp(github:*)",
+      "Mcp(jira:*)",
+      "Mcp(sentry:*)",
+    ]);
+    expect([...permissions("none").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
   });
 });
 
