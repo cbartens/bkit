@@ -2713,4 +2713,38 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(again.code, again.err).toBe(17);
     expect(causeOf(again.err)).toContain(`feat/${FID}`);
   });
+
+  it("a --pr run with nothing to push does not push the PR branch", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "push", "-q", "origin", `feat/${FID}`);
+    const pushes = path.join(tmp("pushes"), "calls");
+    // git runs this hook on every push, also on one that updates nothing.
+    fs.writeFileSync(
+      path.join(repo, ".git", "hooks", "pre-push"),
+      `#!/bin/sh\necho push >> "${pushes}"\n`,
+      { mode: 0o755 },
+    );
+    const bin = stubBin({
+      gh: [
+        `case "$1 $2" in`,
+        `  "pr merge") echo "not mergeable" >&2; exit 1 ;;`,
+        `  "pr view") echo '{"number":5,"state":"OPEN","baseRefName":"dev"}' ;;`,
+        `esac`,
+      ].join("\n"),
+    });
+    const before = sha(remote, `feat/${FID}`);
+
+    const r = await land(
+      repo,
+      { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(bin) },
+      "--pr=5",
+      `--branch=feat/${FID}`,
+    );
+
+    // Every merge is refused, and dev holds nothing the PR branch lacks.
+    expect(r.code, r.err).toBe(17);
+    expect(r.err).toContain("still not merged after 3 tries");
+    expect(fs.existsSync(pushes), r.err).toBe(false);
+    expect(sha(remote, `feat/${FID}`)).toBe(before);
+  });
 });

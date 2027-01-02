@@ -302,3 +302,8 @@
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/3/1/comment","hash":"c980a4b91876cf9439ea40d30053543501138c4a243dca6ec9b75568aa02456a","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8304556242","at":"2027-01-02T10:16:12Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-02T10:16:12Z","parentSha":"56a10d40440c6b33e9a2f6aa0f7f9733fd1afdb3","artifacts":["docs/plans/202612/logs/981-design-stop-between/build-plan-tasks-3-log.md"],"verdict":"PASS","attempt":1,"group":3,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T10:16:21Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T10:18:24Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:46:35Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:46:48Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:47:13Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:47:13Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
