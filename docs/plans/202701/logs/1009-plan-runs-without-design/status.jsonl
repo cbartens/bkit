@@ -203,3 +203,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T19:44:34Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/3/1/comment","hash":"c980a4b91876cf9439ea40d30053543501138c4a243dca6ec9b75568aa02456a","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8315223802","at":"2027-01-02T19:46:13Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-02T19:46:13Z","parentSha":"b3654c5ad8ec3990d56990a1332c081fb7ae7901","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-tasks-3-log.md"],"verdict":"PASS","attempt":1,"group":3,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:46:18Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:46:23Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:46:23Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:46:23Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T19:51:30Z","startedAt":"2027-01-02T19:46:23.941Z","endedAt":"2027-01-02T19:51:30.536Z","testMs":306595,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:51:30Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:51:30Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T19:58:09Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T19:58:20Z","parentSha":"2ca110f028d667e198b9f4238b3978c65b1e14f8","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-verify-3-1.md"],"verdict":"PASS","attempt":1,"group":3,"failures":0,"loosened":"none"}

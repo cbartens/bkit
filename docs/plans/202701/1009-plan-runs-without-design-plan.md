@@ -181,7 +181,7 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** In a clone whose fetch refspec omits `dev`, a plan `workflows start` still misses a design that is on `dev` at `origin`, and writes the plan to another month folder
+- [x] **TASK 4:** In a clone whose fetch refspec omits `dev`, a plan `workflows start` still misses a design that is on `dev` at `origin`, and writes the plan to another month folder
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1205` · **Round:** 1
   - **DONE WHEN:** `workflows start` refreshes `origin/dev` whatever the clone's fetch refspec covers (`fetchDev` from `../land.js`, which `workflows.ts` already imports), before the FID, month and design lookups. A plan start in such a clone prints the design's `parentPath` and month folder and no `no parent design found` line. `dist/` is rebuilt.
   - **TEST FIRST:**
