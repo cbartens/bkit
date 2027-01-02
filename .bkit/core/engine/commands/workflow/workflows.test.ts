@@ -11382,3 +11382,61 @@ describe("bkit workflows start — the checkout's feature branch without an issu
     expect(r.json.question).toContain(`B) Use branch ${own}`);
   });
 });
+
+describe("bkit workflows start — a second issue read through MCP", () => {
+  /** Leaves the files of an MCP read of Linear issue `id` in the session folder. */
+  const mcpRead = (
+    s: ReturnType<ReturnType<typeof startRepo>["session"]>,
+    id: string,
+    title: string,
+  ) => {
+    s.write("issue-description.md", `${title}.\n`);
+    s.write("issue-comments.json", "[]");
+    s.write(
+      "issue-facts.json",
+      JSON.stringify({
+        title,
+        url: `https://linear.app/o/issue/${id}/title`,
+        state: "Todo",
+        labels: [],
+        terminal: false,
+      }),
+    );
+  };
+
+  it("workflows start reads the files of the newly picked issue after an exit 80 when an earlier issue was read", async () => {
+    const t = startRepo({
+      tracker: "linear",
+      files: {
+        "docs/plans/202607/logs/eng-101-export/note.md": "one\n",
+        // The feature row lets `feat/eng-102-b` carry the issue ENG-102.
+        ".bkit/issues.jsonl": jsonl([{ kind: "feature", key: "eng-102-b" }]),
+      },
+    });
+    for (const name of ["feat/eng-101-export", "fix/ENG-101", "feat/eng-102-b"]) t.branch(name);
+    // The feature's worktree is on another branch, so the setup refuses `fix/ENG-101`.
+    const wt = path.join(t.cwd, ".worktrees", "eng-101-export");
+    git(t.cwd, "worktree", "add", "-q", wt, "feat/eng-101-export");
+    const s = t.session("ship", "/bkit-ship fix/ENG-101 feat/eng-102-b");
+    expect((await s.start()).json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect((await s.answer("A")).code).toBe(80);
+    mcpRead(s, "ENG-101", "Export report");
+    const refused = await s.answer("A");
+    expect(refused.code, refused.err).toBe(3);
+    expect(refused.json.reason).toContain("fix/ENG-101");
+
+    const unread = await s.answer("B");
+    expect(unread.code, unread.err).toBe(80);
+    expect(unread.json.mcpStep).toBe("issue-fetch");
+    mcpRead(s, "ENG-102", "Import report");
+    const go = await s.answer("B");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      shipBranch: "feat/eng-102-b",
+      issueId: "ENG-102",
+      title: "Import report",
+    });
+  });
+});

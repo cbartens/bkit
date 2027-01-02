@@ -998,3 +998,11 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T06:06:55Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T06:10:55Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T06:12:32Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T06:29:15Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T06:29:16Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T06:29:16Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-02T06:29:16Z","parentSha":"98a4e2ed1c549593df37ba365ce3fc26ab08b89f","artifacts":[],"group":5,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T06:29:16Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T06:44:10Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","trend","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/5/1/comment","hash":"160988644da34294c05ebca24cd2998fc013eb7cadc99b51d49c3ec9e9c5fdb8","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8301082383","at":"2027-01-02T06:44:42Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-02T06:44:42Z","parentSha":"98a4e2ed1c549593df37ba365ce3fc26ab08b89f","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tests-5-log.md"],"verdict":"PASS","attempt":1,"group":5,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
