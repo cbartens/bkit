@@ -76,6 +76,7 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "test-replay-receipt",
   "test-proof",
   "test-proof-apply",
+  "failure-handover",
 ]);
 
 function msOf(iso: unknown): number {

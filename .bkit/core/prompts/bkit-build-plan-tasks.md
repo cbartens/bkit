@@ -126,15 +126,16 @@ maxTurns: 100
      - **If** you find a reusable artifact mid-build → fold it in and log it, and never fork it.
 9. **If** `package.json` declares `bkit:generate` → run `pnpm bkit:generate` once after your last code edit. With a supplied helper identity, use `LOCAL_STACK_LOCK_WHO="{HELPER_WHO}" pnpm bkit:generate`. The caller commits the outputs.
    - **If** it exits non-zero → append `BLOCKED — bkit:generate: {first error line}` with Bash `echo >>`. The verdict is then `FAIL`, whatever the tasks and tests show.
-10. Run `bkit tests changed --fallback=bkit:gate:static`. Every local lint and typecheck must pass.
-    - **If** Context supplies helper identity → select `bkit tests changed --fallback=bkit:gate:static --who="{HELPER_WHO}"` instead.
-    - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the command again. A wait is not a failure or a reason to edit code.
+10. Run your tasks' `TEST FIRST` files and every other test file you changed, by name, then lint the files you changed and run the repo's typecheck. All must pass.
+    - Use `BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file {file}` and `bkit:lint:file` when `package.json` declares them, else the repo's own tools with the file paths. NEVER run `bkit tests changed` or a `bkit:gate:*` script: the workflow runs the gate.
+    - Before each run, append `RUN — {command}` without secret values to the log with Bash `echo '…'>>`. The helper timer counts a new log line as progress.
+    - Before you set `Verdict`, wait for every run you started to end, or stop it by its process ID. NEVER hand back while one is alive.
 11. **If** the tasks are verified (their tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
 12. Set `Verdict` in **Create** with `Edit`:
     - Write no attempt number, timestamp, invocation id or model name into the log or the header. The workflow records them.
-    - `PASS` = every pending task has a `DONE` log entry, and local lint and typecheck pass.
+    - `PASS` = every pending task has a `DONE` log entry, and your own test files, lint and typecheck pass.
     - `HANDOVER` = at least one pending task has neither a `DONE` nor a `BLOCKED` log entry, whether or not another task ended `BLOCKED`. When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
-    - `FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** local lint or typecheck fails.
+    - `FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** one of your own test files, lint or typecheck fails.
 
 **Output format:**
 
@@ -153,6 +154,7 @@ DONE — TASK {N}: {title} — {outcome} ({path or commit ref})
 BLOCKED — TASK {N}: {title} — {reason}
 BLOCKED — TASK {N}: test `{file}` `{name}` — {why}
 BLOCKED — bkit:generate: {first error line}
+RUN — {command}
 SKILL — read: `{path}`
 ```
 

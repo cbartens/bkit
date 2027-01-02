@@ -317,7 +317,7 @@ export function runPostInstallCheck(preflightAdvisories, cwd = process.cwd(), su
         phase3.push(f);
     for (const f of detectHostPermissionAsks(cwd))
         phase3.push(f);
-    for (const f of detectUserHostSettings())
+    for (const f of detectUserHostSettings(cwd))
         phase3.push(f);
     // bkit-cloud.yml also needs repo Actions write permissions + PR-creation
     // allowance, else `actions/checkout` and `gh pr create` 403. Detectable at the

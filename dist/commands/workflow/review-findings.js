@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { CommandError, git } from "../lib.js";
 import { nextFence, parsePlanBlocks, TASK_HEAD } from "./plan-blocks.js";
 /** Exit code: a report is not in task-block form or carries an invalid field value. */
@@ -806,6 +807,7 @@ export function checkStaleEvidence(checks, cwd, warn) {
     for (const sha of shas) {
         const res = spawnSync("git", ["-c", "core.quotepath=false", "diff", "--name-only", "--end-of-options", sha, "--"], {
             cwd: root,
+            env: gitReadEnv(process.env),
             encoding: "utf-8",
         });
         if (res.status !== 0 || res.error) {

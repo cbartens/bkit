@@ -31,6 +31,7 @@ export const MARK_ROWS = new Set([
     "test-replay-receipt",
     "test-proof",
     "test-proof-apply",
+    "failure-handover",
 ]);
 function msOf(iso) {
     return typeof iso === "string" ? Date.parse(iso) : NaN;

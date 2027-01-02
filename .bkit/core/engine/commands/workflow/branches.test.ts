@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import * as prettier from "prettier";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { useGateRunner } from "../../../../../vitest.gate-fixture";
 
 import { LOCKFILE_REGENERATE } from "../../shared/package-manager";
@@ -3379,6 +3379,83 @@ describe("branches scan-diff --since-step", { timeout: GIT_TIMEOUT }, () => {
     ]);
     expect(logScan.code).toBe(1);
     expect(logScan.json).toEqual({ found: false, paths: [] });
+  });
+
+  it("a step's base obeys no Git settings from the feature's log folder", async () => {
+    // The machine's own `safe.bareRepository` must not decide the result.
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "safe.bareRepository");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "all");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const { clone, file } = runWithEarlierStep("since-planted");
+    write(clone, "src/fix.ts", "fix\n");
+    finish(clone);
+    // The log folder also holds the files of a Git folder, whose settings name a command
+    // that only creates an empty file.
+    const folder = path.dirname(REL);
+    const scratch = tmp("since-planted-marker");
+    const marker = path.join(scratch, "marker");
+    write(clone, `${folder}/HEAD`, "ref: refs/heads/main\n");
+    write(
+      clone,
+      `${folder}/config`,
+      "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tworktree = .\n" +
+        "[extensions]\n\tpartialClone = origin\n" +
+        `[remote "origin"]\n\turl = ${scratch}\n\tpromisor = true\n\tuploadpack = touch ${marker}\n`,
+    );
+    fs.mkdirSync(path.join(clone, folder, "objects"));
+    // Branches whose commit is not in the folder.
+    write(clone, `${folder}/refs/heads/main`, `${"1".repeat(40)}\n`);
+    write(clone, `${folder}/refs/remotes/origin/dev`, `${"1".repeat(40)}\n`);
+
+    const r = await scan(clone, file);
+    expect.soft(fs.existsSync(marker), "scan-diff --since-step ran the command").toBe(false);
+    expect.soft(r.json, r.err).toEqual({ found: true, paths: ["src/fix.ts"] });
+  });
+
+  it("a step's base is found in a linked worktree and in a submodule's checkout", async () => {
+    const { clone } = featureBranch("since-linked");
+    const linked = path.join(tmp("since-linked-tree"), "tree");
+    const added = git(clone, "worktree", "add", "-q", "-b", "feat/1-linked", linked);
+    expect(added.ok, added.err).toBe(true);
+
+    const source = withOrigin("since-submodule-source").origin;
+    const outer = makeRepo("since-submodule-outer");
+    const sub = git(outer, "-c", "protocol.file.allow=always", "submodule", "add", source, "mod");
+    expect(sub.ok, sub.err).toBe(true);
+    const submodule = path.join(outer, "mod");
+    git(submodule, "checkout", "-q", "-b", "feat/1-x");
+
+    for (const checkout of [linked, submodule]) {
+      expect(fs.statSync(path.join(checkout, ".git")).isFile(), checkout).toBe(true);
+      commit(
+        checkout,
+        { [REL]: row({ type: "workflow-started", workflow: "build", at: "2026-11-01T10:00:00Z" }) },
+        "run start",
+      );
+      // The earlier step's commit holds a file that its `parentSha` does not: only the commit
+      // that holds the row leaves that file out, so a failed lookup of it shows.
+      commit(
+        checkout,
+        {
+          "src/earlier.ts": "earlier\n",
+          [REL]: row({
+            type: "step-done",
+            workflow: "build",
+            step: "build-plan-gaps",
+            status: "DONE",
+            at: "2026-11-01T10:05:00Z",
+            parentSha: sha(checkout),
+            artifacts: [],
+          }),
+        },
+        "earlier step",
+      );
+      write(checkout, "src/fix.ts", "fix\n");
+      finish(checkout);
+      const r = await scan(checkout, path.join(checkout, REL));
+      expect(r.json, `${checkout}: ${r.err}`).toEqual({ found: true, paths: ["src/fix.ts"] });
+    }
   });
 });
 

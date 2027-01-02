@@ -8,7 +8,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import type { Step } from "../../ledgers/status";
-import { continuedByOwner, formatEscalateOwnerQuestion, loopProgress, loopTrend } from "./counters";
+import {
+  continuedByOwner,
+  formatEscalateOwnerQuestion,
+  loopProgress,
+  loopTrend,
+  routeShipMergeAttempt,
+} from "./counters";
 import { ASK_POINTS } from "../../shared/settings";
 import { sourceChangedSinceVerify } from "./open-decision";
 
@@ -4420,5 +4426,121 @@ describe("bkit counters escalate and escalate grant", () => {
     );
     expect(rPause.code).toBe(1);
     expect(rPause.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+});
+
+describe("routeShipMergeAttempt", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const start = (extra: Record<string, unknown> = {}) => ({
+    ...started("ship", "2026-10-02T00:00:00Z"),
+    ...extra,
+  });
+  const merged = (at: string) => done("ship", "ship-merge-pr", at);
+  const refused = (at: string) => ({ type: "ship-gate-refusal", workflow: "ship", at });
+  const granted = (at: string) => ({
+    type: "allowance-granted",
+    workflow: "ship",
+    at,
+    point: "ship.merge",
+  });
+  /** Runs `counters route` for the `ship.merge` limit over `file`. */
+  const routed = (file: string, cwd: string) =>
+    run(
+      [
+        "counters",
+        "route",
+        "--name=MERGE_ATTEMPT",
+        "--of=ship-merge-pr:count",
+        "--rows=ship-gate-refusal:count",
+        `--file=${file}`,
+        "--workflow=ship",
+        "--point=ship.merge",
+      ],
+      cwd,
+    );
+
+  it("routeShipMergeAttempt matches ship.merge frozen limits, grants, extraAttempts, and headless ask suppression", async () => {
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    const cwd = pkgDir({ workflows: { ship: { merge: { ask: true, maxAttempts: 5 } } } });
+    const frozen = { limits: { "ship.merge": { ask: true, max: 2 } } };
+    // Rows of an earlier run are not this run's arrivals.
+    const earlier = [
+      started("ship", "2026-10-01T00:00:00Z"),
+      merged("2026-10-01T00:10:00Z"),
+      refused("2026-10-01T00:20:00Z"),
+      granted("2026-10-01T00:30:00Z"),
+    ];
+    const rows = [
+      ...earlier,
+      start(frozen),
+      merged("2026-10-02T00:10:00Z"),
+      refused("2026-10-02T00:20:00Z"),
+    ];
+    const within = log(rows);
+    expect(routeShipMergeAttempt({ cwd, file: within })).toEqual({
+      value: 2,
+      max: 2,
+      ask: true,
+      exceeded: false,
+    });
+    expect((await routed(within, cwd)).json).toMatchObject({
+      value: 2,
+      max: 2,
+      ask: true,
+      exceeded: false,
+    });
+    expect(routeShipMergeAttempt({ cwd, file: within, extraAttempts: 1 })).toEqual({
+      value: 3,
+      max: 2,
+      ask: true,
+      exceeded: true,
+    });
+
+    const used = log([...rows, refused("2026-10-02T00:30:00Z")]);
+    expect(routeShipMergeAttempt({ cwd, file: used })).toEqual({
+      value: 3,
+      max: 2,
+      ask: true,
+      exceeded: true,
+    });
+    expect((await routed(used, cwd)).json).toMatchObject({ value: 3, max: 2, exceeded: true });
+
+    const allowed = log([
+      ...rows,
+      refused("2026-10-02T00:30:00Z"),
+      granted("2026-10-02T00:40:00Z"),
+    ]);
+    expect(routeShipMergeAttempt({ cwd, file: allowed })).toEqual({
+      value: 3,
+      max: 4,
+      ask: true,
+      exceeded: false,
+    });
+    expect((await routed(allowed, cwd)).json).toMatchObject({ value: 3, max: 4, exceeded: false });
+
+    // No frozen limit: package.json is read live.
+    const live = log([start(), merged("2026-10-02T00:10:00Z")]);
+    expect(routeShipMergeAttempt({ cwd, file: live })).toEqual({
+      value: 1,
+      max: 5,
+      ask: true,
+      exceeded: false,
+    });
+    const off = log([start({ limits: { "ship.merge": { ask: false, max: 2 } } })]);
+    expect(routeShipMergeAttempt({ cwd, file: off, extraAttempts: 1 })).toEqual({
+      value: 1,
+      max: 2,
+      ask: false,
+      exceeded: false,
+    });
+
+    vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
+    expect(routeShipMergeAttempt({ cwd, file: used })).toEqual({
+      value: 3,
+      max: 2,
+      ask: false,
+      exceeded: true,
+    });
   });
 });

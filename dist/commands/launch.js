@@ -89,7 +89,10 @@ function findTracked(root, files, forShell = false) {
     // One pattern per depth: git lists every entry as deep as each file, and the disk compares them.
     const globs = files.map((file) => `:(glob)${file.split(path.sep).fill("*").join("/")}`);
     const result = forShell
-        ? spawnGit(root, ["ls-files", "-z", "--", ":(icase).bkit"])
+        ? spawnGit(root, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", ":(icase).bkit"], "", {
+            ...process.env,
+            GIT_NO_LAZY_FETCH: "1",
+        })
         : runGit(root, ["ls-files", "-z", "--", ...globs]);
     const error = result.error;
     if (error?.code === "ENOENT")

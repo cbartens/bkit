@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getCoreRoot, getSharedRoot } from "../../shared/package-roots.js";
 import { getInstallManifest } from "../manifest.js";
+import { CODEX_CONFIG_RELPATH } from "../codex-config.js";
 import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-allowlist.js";
 import { BKIT_CANONICAL_DOCS, BKIT_PREFIX, bkitDocWriteMode, listCoreTemplateFiles, listSharedTemplateFiles, runBkitDocs, runCoreModule, seedCorePackageJsonScripts, } from "./core.js";
 import { renderClaudeAgentsCommands, runClaudeModule } from "./claude.js";
@@ -114,8 +115,8 @@ export function listRenderedOutputs(cwd) {
  * Every file bkit writes into `cwd` that carries the managed-version marker: the core
  * payload (listCoreTemplateFiles), the non-JSON manifest entries of every module, and the
  * rendered mirrors present on disk (agents, commands, the codex workflow skills). JSON
- * files, including the generated `.json` entries, carry none. Paths only; whether each
- * exists is the caller's to check.
+ * files, including the generated `.json` entries, and the co-owned `.codex/config.toml`
+ * carry none. Paths only; whether each exists is the caller's to check.
  */
 export function listStampedFiles(cwd) {
     const byPath = new Map();
@@ -132,6 +133,8 @@ export function listStampedFiles(cwd) {
         if (entry.format === "json" || (entry.generated && entry.path.endsWith(".json")))
             continue;
         if (entry.path === path.join(".bkit", "version"))
+            continue;
+        if (path.normalize(entry.path) === CODEX_CONFIG_RELPATH)
             continue;
         add(entry.path, entry.format === "markered-text" ? "block" : "whole");
     }

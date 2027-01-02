@@ -1,0 +1,17 @@
+Question: CHALLENGE
+From: challenge
+Pause step: 11
+Plan: docs/plans/202612/1401-helpers-stall-recover-plan.md
+
+**Q1 — Task 11 — .bkit/core/workflows/bkit-build.md — Sensitive files:** May the workflows list only the processes that run in the helper's own folder when they look for leftover commands? The list that Task 10 added shows a number and a program name for every process on the computer. A workflow cannot tell from it whose test run it sees, so it could stop another build's run or start a new helper beside the old one. `lsof -d cwd` adds the working folder and prints no arguments, and the filter keeps the list short. The change adds a safeguard and loosens no check. Protected files and the exact change in each:
+- `.bkit/core/workflows/bkit-build.md`, `.bkit/core/workflows/bkit-debug.md`, `.bkit/core/workflows/bkit-design.md` and `.bkit/core/workflows/bkit-plan.md`: the **Provider stop** bullet becomes "**Provider stop:** **If** the provider stops a helper (refusal, not turn limit) → check it has ended and none of its commands still run (`lsof -d cwd | grep "{WORKTREE_PATH}"`, else `ps -Ao pid,comm`); stop only its own by process ID. Start fresh once more. **If** stopped again → **Failure Path**, provider's message verbatim." No rule is dropped.
+- `.bkit/core/workflows/bkit-build.md` and `.bkit/core/.bkit/workflows.md`: in § Helper fallback accounting, the text about the check and about stopping becomes "Before the restart, confirm that the old helper has ended and that no command it started still runs: `lsof -d cwd | grep "{WORKTREE_PATH}"` lists the processes that run in its checkout. Stop only one that the helper started, by its process ID, and leave any other alone. Without `lsof`, `ps -Ao pid,comm` lists names only, so stop none that you cannot tie to the helper." In `.bkit/core/.bkit/workflows.md` the first words stay "Before a restart".
+- `.bkit/instructions.md`: the same words as the bullet in the clause `workflow-provider-stop`.
+- `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: one new test, `the check for leftover commands ties a process to the helper's checkout`, which expects the `lsof` command in all six places.
+- `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: two assertions change in the test `every workflow routes a helper the provider stopped`, which this build wrote. The pattern `before the restart[^.]*old helper has ended[^.]*no command it started still runs` becomes `check it has ended and none of its commands still run[^.]*\.[^.]*Start fresh once more`, so the order stays checked. The pattern `process ID` becomes `stop only its own by process ID`. Both are at least as strict as before. The other assertions of that test and the test of Task 10 do not change.
+- `scripts/gate/bkit-text-ceiling.json`: the workflows count rises from 59145 to about 59176, to the exact number that `pnpm bkit:text:ceiling update` prints, within the 400 words of "Q45 A" (297 used). The prompts count stays. The orchestrator makes this edit.
+- The render snapshots, the installed copies on the five hosts, `.bkit/workflows.md` and `.bkit/version`: generated, never edited by hand.
+A) Accept — the item is recorded as accepted and the build moves on
+B) Fix now — the listed changes are approved, and one more fix round runs before the build moves on
+Recommended: none — only you can approve a sensitive-file change
+Default if unanswered: the run waits for you; the run stops when nobody can be asked

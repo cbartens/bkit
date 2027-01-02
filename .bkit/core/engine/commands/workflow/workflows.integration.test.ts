@@ -647,7 +647,7 @@ function planReviewPauseMarkdown(): string {
 }
 
 describe("plan review reminders real-CLI integration", () => {
-  it("bkit plans summary on a converted plan with missing sections emits not in this plan and review command", () => {
+  it("the posted plan summary comment holds no owner-answer command and no decision file path", () => {
     const { cwd, home } = gitRepo("bkit-plans-summary-");
     const fid = "909-converted";
     const month = "202612";
@@ -694,7 +694,12 @@ describe("plan review reminders real-CLI integration", () => {
     expect(res.json?.reviewed).toBe(false);
     expect(res.json?.checkFirst).toEqual(["Assumes converted plans omit review sections."]);
     expect(res.json?.comment).toContain("not in this plan");
-    expect(res.json?.comment).toContain(`bkit decisions apply --by=owner --file="${decisionFile}"`);
+    expect(res.json?.comment).toContain(
+      "**Record your review:** run `bkit plans unreviewed` for the ready command",
+    );
+    expect(res.json?.comment).not.toContain("decisions apply");
+    expect(res.json?.comment).not.toContain(decisionFile);
+    expect(res.json?.comment).not.toContain(cwd);
   });
 
   it("headless PLAN_REVIEW pause appears in decisions pending and tips and clears after owner apply", () => {
@@ -961,7 +966,8 @@ describe("plan review reminders real-CLI integration", () => {
     });
     expect(parsed.status).toBe(0);
     const argv = parsed.stdout.trimEnd().split("\n");
-    expect(argv[0]).toBe("bkit");
+    expect(path.isAbsolute(argv[0]!), argv[0]).toBe(true);
+    expect(path.basename(argv[0]!)).toBe("bkit");
 
     const confirmed = runCliJson(cwd, home, argv.slice(1));
     expect(confirmed.code, confirmed.stderr).toBe(0);

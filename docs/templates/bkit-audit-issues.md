@@ -129,7 +129,7 @@ Size the work, not the issue body. A long evidence write-up can describe a one-f
 | `L` | Several packages, more than one client, or roughly a week |
 | `XL` | Milestone, full-product inventory, or subsystem not yet built |
 
-Only Tasks and Bugs, the leaf roles, take a size. Leave Area, Feature, Audit and Management issues unsized (no estimate), and size a milestone for its contents. Never size a multi-client change as one.
+Size Features, Tasks and Bugs for the work left in the issue itself. Leave a parent unsized (no estimate) when its remaining work is all in sub-issues, because they carry the sizes. Leave Area, Audit and Management issues and the tracker guide unsized, and size a milestone for its contents. Never size a multi-client change as one.
 
 ### Readiness and Phase
 

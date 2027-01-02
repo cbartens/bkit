@@ -11,7 +11,7 @@ tools:
   - Write
   - Edit
 permissionMode: acceptEdits
-maxTurns: 100
+maxTurns: 200
 autoCompactWindow: 400000
 ---
 <!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
@@ -63,6 +63,7 @@ autoCompactWindow: 400000
    - The schemas and tables it touches, and their downstream readers (access policies such as RLS, indexes, foreign keys).
    - The public endpoints, event names and queue topics it modifies, and their producers and consumers.
 6. Classify the risk of each surface:
+   - Write each finding to the report as soon as you have it.
    - High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
    - Backwards-compat boundary: a change to a public signature, schema column or event shape. A missing migration, shim or dual-write → `CRITICAL`.
    - Migration ordering: every intermediate state of a multi-step migration must work. A missing intermediate-state guard → `CRITICAL`.

@@ -25,7 +25,7 @@ import {
   shouldRecordFriction,
 } from "../ledgers/journal.js";
 import { fold, isInvocationEvent, privateDir, type StatusEvent } from "../ledgers/status.js";
-import { gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
+import { gitCallEnv, gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
 import { DEV, MAIN } from "../shared/branches.js";
 import { parseJson } from "../shared/json.js";
 import { renderText } from "../shared/text.js";
@@ -573,11 +573,19 @@ function subdirs(dir: string): string[] {
     .map((e) => e.name);
 }
 
+/** `fs.lstatSync`, or undefined when nothing is at `file`; a path through a file counts as missing. */
+export function lstatIfThere(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false });
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ENOTDIR") return undefined;
+    throw err;
+  }
+}
+
 /** `inProgressWorkflow` of a run in a real folder; undefined when the folder is a symbolic link. */
 const unlinkedWorkflow = (file: string): string | undefined =>
-  fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isSymbolicLink()
-    ? undefined
-    : inProgressWorkflow(file);
+  lstatIfThere(path.dirname(file))?.isSymbolicLink() ? undefined : inProgressWorkflow(file);
 
 /** The IN_PROGRESS runs among `files`, each a `status.jsonl` under the checkout `top`. */
 function inProgressRuns(top: string, files: Iterable<string>): ActiveRun[] {
@@ -720,7 +728,7 @@ export function resolveActiveRun(opts: {
         fid: opts.fid,
         month: opts.month ?? utcMonth(),
       });
-      const workflow = inProgressWorkflow(loc.path);
+      const workflow = unlinkedWorkflow(loc.path);
       if (workflow !== undefined) return { workflow, file: loc.path, bookRoot: loc.bookRoot };
     } catch (err) {
       if (!(err instanceof CommandError)) throw err;
@@ -828,7 +836,7 @@ function resolvesInside(top: string, file: string): boolean {
     const real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
     if (real !== realTop && !real.startsWith(realTop + path.sep)) return false;
     const owner = git(path.dirname(real), ["rev-parse", "--show-toplevel"]);
-    return owner === null || fs.realpathSync(owner) === realTop;
+    return owner !== null && fs.realpathSync(owner) === realTop;
   } catch {
     return false;
   }
@@ -1163,7 +1171,7 @@ export function runGit(
   const res = spawnSync("git", args, {
     cwd,
     encoding: "utf-8",
-    env: { ...gitEnv(), ...env },
+    env: gitCallEnv(args, { ...gitEnv(), ...env }),
     maxBuffer: OUTPUT_LIMIT,
   });
   const stderr = (res.stderr ?? "").trim();
@@ -1219,10 +1227,11 @@ export function runTool(
   cwd: string,
   opts: { input?: string; env?: Record<string, string>; timeoutMs?: number } = {},
 ): ToolResult {
+  const env = { ...gitEnv(), ...opts.env };
   const res = spawnSync(cmd, args, {
     cwd,
     encoding: "utf-8",
-    env: { ...gitEnv(), ...opts.env },
+    env: cmd === "git" ? gitCallEnv(args, env) : env,
     input: opts.input,
     maxBuffer: OUTPUT_LIMIT,
     ...(opts.timeoutMs === undefined

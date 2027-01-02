@@ -318,7 +318,9 @@ export function renderCloudKeysFile(host, res) {
 function writeCloudKeysFile(cwd, host, res) {
     const rel = cloudKeysRelpath(host);
     // 0 = ignored, 1 = not ignored or tracked; anything else = no git repo here.
-    if (spawnSync("git", ["check-ignore", "-q", rel], { cwd }).status === 1) {
+    const env = { ...process.env, GIT_NO_LAZY_FETCH: "1" };
+    const args = ["-c", "core.fsmonitor=false", "check-ignore", "-q", rel];
+    if (spawnSync("git", args, { cwd, env }).status === 1) {
         console.warn(`[bkit] ${rel} not written, because git does not ignore it. Repair the bkit block in .gitignore (one bkit:start and one bkit:end line), run \`git rm --cached ${rel}\` if git tracks the file, then run \`bkit upgrade\`.`);
         return;
     }
@@ -731,13 +733,16 @@ export function resolveClaudeDerivedAllows(cwd) {
 export const CURSOR_CLI_PERMISSIONS_RELPATH = path.join(".cursor", "cli.json");
 /**
  * Write `.cursor/cli.json` — the project-level Cursor CLI / cloud-agent permissions —
- * with one `Mcp(<server>:*)` allow per {@link extractMcpServers} entry and the `Shell(...)`
- * deny list from {@link buildCursorShellDeny}. bkit-owned and regenerated whole, like
- * `.bkit/allowlist.json`: hand edits do not survive, the `mcp-servers` block and the
- * hard-deny table are the sources. Call only when the cursor module is installed.
+ * with one `Mcp(<server>:*)` allow per {@link extractMcpServers} entry and for the configured
+ * issue tracker (unless `none`), and the `Shell(...)` deny list from
+ * {@link buildCursorShellDeny}. bkit-owned and regenerated whole, like `.bkit/allowlist.json`:
+ * hand edits do not survive; the `mcp-servers` block, `bkit.tracker` and the hard-deny table are
+ * the sources. Call only when the cursor module is installed.
  */
 export function writeCursorCliPermissionsArtifact(cwd, dryRun) {
-    const allow = extractMcpServers(cwd).map((s) => `Mcp(${s}:*)`);
+    const tracker = readBkitConfig(cwd).issueTracker;
+    const servers = new Set([...extractMcpServers(cwd), ...(tracker === "none" ? [] : [tracker])]);
+    const allow = [...servers].map((s) => `Mcp(${s}:*)`);
     const rel = CURSOR_CLI_PERMISSIONS_RELPATH;
     const doc = { permissions: { allow, deny: buildCursorShellDeny() } };
     return { path: rel, wrote: writeGeneratedJson(cwd, rel, doc, dryRun) };

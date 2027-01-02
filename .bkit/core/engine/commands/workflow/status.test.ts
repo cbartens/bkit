@@ -2731,6 +2731,53 @@ describe("bkit status invocation", () => {
     expect(fs.readFileSync(statusFile, "utf-8")).toBe(after);
   });
 
+  /** Issues a build invocation for the run's status log, in the log folder as it is. */
+  const issueBuild = async (root: string) => {
+    const r = await run(
+      ["status", "invocation", "--workflow=build", "--step=build-branch-sync", `--file=${REL}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    return { id: String(r.json.invocation), receipt: String(r.json.receipt) };
+  };
+
+  /** Adds a Git folder's files to the log folder, with that folder as its own work tree. */
+  const addGitFolder = (root: string) => {
+    const folder = path.dirname(path.join(root, REL));
+    fs.writeFileSync(path.join(folder, "HEAD"), "ref: refs/heads/main\n");
+    // Git reads `worktree` only next to the format version.
+    fs.writeFileSync(
+      path.join(folder, "config"),
+      "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n",
+    );
+    fs.mkdirSync(path.join(folder, "objects"));
+    fs.mkdirSync(path.join(folder, "refs"));
+  };
+
+  it("refuses an invocation whose log folder is a Git folder with its own work tree", async () => {
+    const root = runRepo();
+    const { id } = await issueBuild(root);
+    // The normal log folder passes the same check.
+    expect(resolveInvocation(root, id, {})).toMatchObject({ id });
+    addGitFolder(root);
+
+    expect(() => resolveInvocation(root, id, {})).toThrow("resolves outside this checkout");
+  });
+
+  it("rebuilds no receipt from a log folder that is a Git folder with its own work tree", async () => {
+    const root = runRepo();
+    const { id, receipt } = await issueBuild(root);
+    // The normal log folder passes the same check: the receipt is rebuilt.
+    fs.rmSync(receipt);
+    expect(resolveInvocation(root, id, {})).toMatchObject({ id });
+    expect(fs.existsSync(receipt)).toBe(true);
+    fs.rmSync(receipt);
+    addGitFolder(root);
+
+    expect(() => resolveInvocation(root, id, {})).toThrow("not issued in this repository");
+    expect(fs.existsSync(receipt)).toBe(false);
+  });
+
   it("binds group and attempt and registers setup, remediation and ship steps", async () => {
     const root = runRepo([
       started("build", "2026-11-09T10:00:00Z"),

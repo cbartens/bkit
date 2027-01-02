@@ -37,6 +37,12 @@ import {
 } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
+import {
+  CODEX_CONFIG_RELPATH,
+  isLinkedCodexConfig,
+  stripCodexConfigToml,
+} from "../../install/codex-config.js";
+import { detectInstalledHostModules } from "../../install/hosts.js";
 import { parseJson } from "../../shared/json.js";
 import {
   hashFile,
@@ -427,6 +433,17 @@ export function buildDecisionTable(
     if (seen.has(key)) continue; // deduplicate (a path listed by more than one module)
     seen.add(key);
 
+    // A link leads to a file that is not this project's, so --nuke leaves it too.
+    if (entry.path === CODEX_CONFIG_RELPATH && isLinkedCodexConfig(ctx.cwd)) {
+      table.push({
+        file: entry.path,
+        decision: "preserve",
+        reason: "codex config — symbolic link, left unchanged",
+        format: entry.format,
+      });
+      continue;
+    }
+
     if (!fs.existsSync(absPath)) {
       table.push({
         file: entry.path,
@@ -443,6 +460,34 @@ export function buildDecisionTable(
         file: entry.path,
         decision: "delete",
         reason: "--nuke: forcibly remove",
+        format: entry.format,
+      });
+      continue;
+    }
+
+    // Co-owned with the consumer: only bkit's entries leave, whatever the file's hash says.
+    if (entry.path === CODEX_CONFIG_RELPATH) {
+      // Without the Codex module, bkit never merged into the file: every line is the consumer's.
+      if (!detectInstalledHostModules(ctx.cwd).has("codex")) {
+        table.push({
+          file: entry.path,
+          decision: "preserve",
+          reason: "codex config — the Codex module is not installed",
+          format: entry.format,
+        });
+        continue;
+      }
+      const content = fs.readFileSync(absPath, "utf-8");
+      const stripped = stripCodexConfigToml(content);
+      table.push({
+        file: entry.path,
+        decision: stripped === null ? "delete" : stripped === content ? "preserve" : "strip-block",
+        reason:
+          stripped === null
+            ? "codex config — nothing left after removing bkit's entries and profile"
+            : stripped === content
+              ? "codex config — no bkit entry to strip"
+              : "codex config — strip bkit's entries and profile, preserve other consumer lines",
         format: entry.format,
       });
       continue;
@@ -736,7 +781,12 @@ export async function runUninstall(
       case "strip-block": {
         if (!ctx.dryRun) {
           try {
-            if (summary.format === "json") {
+            if (summary.file === CODEX_CONFIG_RELPATH) {
+              const stripped = stripCodexConfigToml(fs.readFileSync(absPath, "utf-8"));
+              if (stripped !== null) fs.writeFileSync(absPath, stripped, "utf-8");
+              result.stripped.push(summary.file);
+              console.log(`${ctx.logPrefix} strip-codex-entries: ${summary.file}`);
+            } else if (summary.format === "json") {
               // JSON deep-containment: strip bkit-owned scope, preserve consumer keys
               const templatePath = findTemplateSource(summary.file);
               if (templatePath === null || !fs.existsSync(templatePath)) {

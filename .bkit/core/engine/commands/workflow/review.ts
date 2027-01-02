@@ -11,6 +11,7 @@ import {
   statusTimestamp,
   type StatusRow,
 } from "../../ledgers/status.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { CommandError, EXIT, git, type CommandSpec } from "../lib.js";
 import { oneLine } from "../../shared/text.js";
 import {
@@ -180,6 +181,7 @@ function commitResolves(cwd: string, sha: string): boolean {
     ["rev-parse", "--verify", "--quiet", "--end-of-options", `${sha}^{commit}`],
     {
       cwd,
+      env: gitReadEnv(process.env),
       encoding: "utf-8",
     },
   );
@@ -194,6 +196,7 @@ function refResolves(cwd: string, ref: string): boolean {
     ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
     {
       cwd,
+      env: gitReadEnv(process.env),
       encoding: "utf-8",
     },
   );
@@ -259,6 +262,7 @@ function stripReviewPrefix(msg: string): string {
 function gitDiffFile(cwd: string, diffSpec: string, file: string): string {
   const res = spawnSync("git", ["-c", "core.quotepath=false", "diff", diffSpec, "--", file], {
     cwd: checkoutRoot(cwd),
+    env: gitReadEnv(process.env),
     encoding: "utf-8",
     maxBuffer: 1 << 29,
   });

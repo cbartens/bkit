@@ -850,6 +850,51 @@ export function limitOf(o) {
         },
     };
 }
+/**
+ * The active ship run's merge arrivals (`ship-merge-pr` DONE rows plus `ship-gate-refusal`
+ * rows, plus `extraAttempts` for arrivals not yet recorded) against its `ship.merge` limit.
+ */
+export function routeShipMergeAttempt(o) {
+    const file = path.resolve(o.cwd, o.file);
+    const value = activeDoneSteps(readRuns(file), "ship", { step: "ship-merge-pr" }).length +
+        typedRowCount(file, "ship", "ship-gate-refusal") +
+        (o.extraAttempts ?? 0);
+    const limit = limitOf({
+        cwd: o.cwd,
+        point: "ship.merge",
+        run: { file, workflow: "ship" },
+        group: undefined,
+        allRuns: false,
+    });
+    return { value, max: limit.max, ask: limit.ask, exceeded: value > limit.max };
+}
+function readShipMergeAttempt(o) {
+    try {
+        return { ok: true, attempt: routeShipMergeAttempt(o) };
+    }
+    catch (error) {
+        return { ok: false, error };
+    }
+}
+/**
+ * The printed route of a merge arrival the `ship.merge` limit bounds: `within` while the
+ * limit holds, else `ask` with `limitNext`. No fields when the count cannot be read.
+ */
+export function shipMergeRoute(o) {
+    const read = readShipMergeAttempt(o);
+    if (!read.ok) {
+        o.log(`cannot count merge attempts in ${o.file}: ${String(read.error)}`);
+        return {};
+    }
+    const { value, max, ask, exceeded } = read.attempt;
+    return {
+        next: exceeded ? "ask" : o.within,
+        limitNext: exceeded ? o.limitNext : null,
+        mergeRounds: value,
+        mergeMax: max,
+        mergeAsk: ask,
+    };
+}
 /** The ask-only plan point's ask and where it came from: the run's frozen setting, else package.json. */
 function planAskOf(ctx) {
     const inRun = ctx.flags.file !== undefined && ctx.flags.workflow !== undefined;

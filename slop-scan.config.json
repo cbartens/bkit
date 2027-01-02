@@ -9,7 +9,8 @@
     "**/*.generated.ts",
     "**/.agents/skills/**",
     "**/.claude/skills/**",
-    "**/.cursor/skills/**"
+    "**/.cursor/skills/**",
+    "docs/plans/**/spike/**"
   ],
   "plugins": {
     "boundary": "./scripts/slop/bkit-slop-type-suppression.mjs"
