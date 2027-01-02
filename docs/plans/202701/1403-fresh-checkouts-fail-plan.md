@@ -141,7 +141,7 @@ A run in a new checkout can fail before any code is written, because something i
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Run a declared setup script in a new worktree
+- [x] **TASK 1:** Run a declared setup script in a new worktree
   - **UPDATE:** `worktreesCommand` in `.bkit/core/engine/commands/workflow/worktrees.ts`: where setup's install step applies, after an install that did not fail, run `scriptCommand("bkit:worktree:setup")` in the worktree when `readPackageJson` shows that script with a non-empty value
   - **UPDATE:** `install` in `.bkit/core/engine/commands/workflow/worktrees.ts`: lift its inner runner so the script reuses it and a failure logs the last output lines; `install` keeps its signature and does not run the script
   - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: a failing script exits 5, or 6 when it could not run, with a message naming `bkit:worktree:setup`; the exit-code help for 5 names the script
@@ -171,7 +171,7 @@ A run in a new checkout can fail before any code is written, because something i
 <!-- bkit:task 2 end -->
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Check direnv before reporting a missing secret
+- [x] **TASK 3:** Check direnv before reporting a missing secret
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: carry the `Check secrets first` clause word for word, in the `**Rules:**` block between `Slop gate` and `Shared local stack`
   - **READ:** `.bkit/core/prompts/bkit-design-spike.md`: it already carries the clause
   - **UPDATE:** `.bkit/instructions.md`: add the prompt to `### check-secrets-first`, then run the instructions report and `pnpm instructions:sync` as `.agents/rules.md` § Repo Authoring says
@@ -190,7 +190,7 @@ A run in a new checkout can fail before any code is written, because something i
 <!-- bkit:task 3 end -->
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Switch from `dev` to the feature branch when there are no worktrees
+- [x] **TASK 4:** Switch from `dev` to the feature branch when there are no worktrees
   - **UPDATE:** `worktreesCommand` in `.bkit/core/engine/commands/workflow/worktrees.ts`: give design, plan and build the switch that ship has, in the same adopt-mode block, when the adopted checkout is on `dev`. Any `git status --porcelain` entry, or a failed status, exits 7 naming the files before any switch. The branch is the local `feat/{fid}`, else `origin`'s after a fetch, else a new one off `worktreeBase` after a fresh fetch of `dev`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: the exit-code help for 7 says that only a `dev` with uncommitted changes is refused for design, plan and build
   - **READ:** `addWorktree` in `.bkit/core/engine/commands/workflow/worktrees.ts`: the order that picks a branch source

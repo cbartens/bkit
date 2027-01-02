@@ -72,3 +72,15 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:17:32Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-tasks/1/1/comment","hash":"b8020ba67ac83d17ffd0e2a559aea96f454408c9db698f5ba25d731ca0e86874","ref":"https://github.com/cbartens/bkit/issues/1403#issuecomment-8307752585","at":"2027-01-02T13:19:03Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-tasks","status":"DONE","at":"2027-01-02T13:19:03Z","parentSha":"0f2271531d5b89713f3f5a6f1613b55eb754acde","artifacts":["docs/plans/202701/logs/1403-fresh-checkouts-fail/build-plan-tasks-1-log.md"],"verdict":"PASS","attempt":1,"group":1}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:19:11Z","noun":"tasks","verb":"open","flags":["plan","group","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:19:12Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:19:12Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:19:17Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T13:20:06Z","startedAt":"2027-01-02T13:19:17.321Z","endedAt":"2027-01-02T13:20:06.698Z","testMs":49377,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T13:20:28Z","startedAt":"2027-01-02T13:20:06.707Z","endedAt":"2027-01-02T13:20:28.391Z","testMs":21684,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:20:41Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:20:41Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:20:58Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:24:33Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/1/comment","hash":"443a8e4c31a5668bac6e74bdaff6e3d0eabc433974381a81db22ab54d26e30b9","ref":"https://github.com/cbartens/bkit/issues/1403#issuecomment-8307850205","at":"2027-01-02T13:24:34Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T13:24:34Z","parentSha":"df3d32d7163bf95975ae536e408087ec174ecec0","artifacts":["docs/plans/202701/logs/1403-fresh-checkouts-fail/build-plan-verify-1-1.md"],"verdict":"PASS","attempt":1,"group":1,"failures":0,"loosened":"none"}
