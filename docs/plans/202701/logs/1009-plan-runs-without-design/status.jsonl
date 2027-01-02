@@ -8,3 +8,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:29:22Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-prepare-input/-/-/comment","hash":"f2f64c759ee1f735052282bdee311b5a698937685da49afb0660d8894c717fd2","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8302760918","at":"2027-01-02T08:29:23Z"}
 {"type":"step-done","workflow":"build","step":"build-prepare-input","status":"DONE","at":"2027-01-02T08:29:23Z","parentSha":"6421f58fb28090333805d6f6be6114b70d791d31","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:29:31Z","noun":"branches","verb":"sync","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:29:40Z","noun":"branches","verb":"sync","flags":["merge-docs"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:29:40Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"1f19fefc6db0267bf5d6481ad074b1856b1b1ee1d8a61fde8e1910296c9c7e68","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8302765492","at":"2027-01-02T08:29:41Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-02T08:29:41Z","parentSha":"247fa9a66cbfa46444e9b446885af277f2b90348","artifacts":[]}
