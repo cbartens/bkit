@@ -101,8 +101,23 @@ describe("detectManagedStale", () => {
     expect(f?.detect).not.toContain("non-blocking");
   });
 
-  it("downgrades to a non-blocking advisory on a feature branch", () => {
+  it("does not count a file of a host that is not installed, and counts it once the host is", () => {
+    writeBlock("AGENTS.md", "4.1.0");
+    writeBlock("GEMINI.md", "4.0.0");
     writeRendered(".cursor/commands/bkit-b.md", "4.0.0");
+    writeRendered(".agents/skills/bkit-build/SKILL.md", "4.0.0");
+    expect(detectManagedStale(tmpDir, "4.1.0", true)).toBeNull();
+
+    for (const dir of [".agents/plugins/bkit/agents", ".cursor/agents", ".codex/agents"]) {
+      fs.mkdirSync(path.join(tmpDir, dir), { recursive: true });
+    }
+    const f = detectManagedStale(tmpDir, "4.1.0", true);
+    expect(f?.severity).toBe("blocker");
+    expect(f?.detect).toContain("3 of 4");
+  });
+
+  it("downgrades to a non-blocking advisory on a feature branch", () => {
+    writeRendered(".cursor/agents/bkit-b.md", "4.0.0");
     const f = detectManagedStale(tmpDir, "4.1.0", false);
     expect(f?.id).toBe("bkit-managed-stale");
     expect(f?.severity).toBe("advisory");
@@ -110,6 +125,9 @@ describe("detectManagedStale", () => {
   });
 
   it("reads the hash, slash and TOML forms back", () => {
+    for (const host of [".claude", ".cursor"]) {
+      fs.mkdirSync(path.join(tmpDir, host, "agents"), { recursive: true });
+    }
     write(
       ".claude/hooks/bkit-preflight.sh",
       `#!/usr/bin/env bash\n# <!-- bkit:start -->\n\n${managedVersionMarker("3.0.0", "hash")}\n\nexit 0\n\n# <!-- bkit:end -->\n`,
@@ -143,6 +161,7 @@ describe("detectManagedStale", () => {
     write("docs/testing.md", "# our testing doc\n");
     write(".gitignore", "node_modules/\n");
     write(".claude/hooks/bkit-gateguard.cjs", "// our own hook\n");
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
     expect(detectManagedStale(tmpDir, "4.0.0", true)).toBeNull();
   });
 
@@ -259,6 +278,13 @@ describe("detectManagedDuplicate", () => {
   it("flags an old copy below the block at its own line", () => {
     write(".agents/rules.md", `${block}\n# Agent Rules\n\n${rows}\n`);
     expect(detectManagedDuplicate(tmpDir)?.detect).toContain("at line 20");
+  });
+
+  it("flags an old copy in GEMINI.md only while the Antigravity host is installed", () => {
+    write("GEMINI.md", `# Agent Rules\n\n${rows}\n\n${block}`);
+    expect(detectManagedDuplicate(tmpDir)).toBeNull();
+    fs.mkdirSync(path.join(tmpDir, ".agents/plugins/bkit/agents"), { recursive: true });
+    expect(detectManagedDuplicate(tmpDir)?.detect).toContain("GEMINI.md");
   });
 
   it("returns null for consumer content outside the block that only echoes it", () => {

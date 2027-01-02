@@ -268,7 +268,7 @@ import { requireTsx } from "../../../../../vitest.tsx-bin";
 
 describe("bkit doctor — BAR-167 Phase 1 advisory surface", () => {
   it("tier2-json-drift surfaces through runPreflight", () => {
-    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "x" }), "utf-8");
     // .cursor/hooks.json missing bkit content (tier2-json-drift)
     fs.writeFileSync(
@@ -289,8 +289,8 @@ describe("bkit doctor — BAR-167 Phase 1 advisory surface", () => {
     const templateSettings = path.join(pkgRoot, ".bkit", "shared", ".claude", "settings.json");
     const templateHooks = path.join(pkgRoot, ".bkit", "shared", ".cursor", "hooks.json");
 
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
-    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "x" }), "utf-8");
     // Rendered settings (with the generated Bash rows) and raw hooks → fully contained
     fs.writeFileSync(

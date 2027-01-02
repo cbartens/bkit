@@ -24,6 +24,7 @@ import {
   writeBkitVersion,
   readBkitVersion,
   readManagedVersion,
+  managedVersionMarker,
   type BkitVersion,
 } from "../../install/version-file";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
@@ -54,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   process.chdir(originalCwd);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
@@ -1194,6 +1196,101 @@ describe("#255 — upgrade does not force-create uninstalled host/tooling module
     expect(check.status, combinedOutput(check)).toBe(0);
     expect(combinedOutput(check)).not.toContain(".agents/hooks.json");
   });
+
+  const OWN_OPENCODE = { $schema: "https://opencode.ai/config.json", theme: "mine" };
+  it.each([
+    ["GEMINI.md", "# Our own Gemini notes\n"],
+    [".agents/hooks.json", '{"mine":{"Stop":[{"type":"command","command":"node own.cjs"}]}}\n'],
+    [".codex/hooks.json", '{"hooks":{"Stop":[]}}\n'],
+    [".opencode/opencode.json", `${JSON.stringify(OWN_OPENCODE)}\n`],
+    [
+      ".opencode/opencode.json",
+      `${JSON.stringify({ ...OWN_OPENCODE, provider: { openrouter: { options: {} } } })}\n`,
+    ],
+  ])(
+    "upgrade leaves a project's own %s alone while its host is not installed: %s",
+    (rel, own) => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--claude", "--tracker=github"]).status).toBe(0);
+      const file = path.join(tmpDir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, own, "utf-8");
+
+      const dryRun = runCli(["upgrade", "--dry-run"]);
+      expect(dryRun.status, combinedOutput(dryRun)).toBe(0);
+      expect(combinedOutput(dryRun)).not.toContain(rel);
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      expect(fs.readFileSync(file, "utf-8")).toBe(own);
+
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+      expect(check.stdout).toContain("0 write(s) would occur");
+      expect(combinedOutput(check)).not.toContain(`${rel} is missing bkit-owned content`);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "upgrade merges bkit's hooks into a project's .codex/hooks.json while Codex is installed",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--codex", "--tracker=github"]).status).toBe(0);
+      const file = path.join(tmpDir, ".codex/hooks.json");
+      fs.writeFileSync(file, '{"hooks":{},"mine":true}\n', "utf-8");
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const merged = fs.readFileSync(file, "utf-8");
+      expect(JSON.parse(merged)).toMatchObject({ mine: true });
+      expect(merged).toContain("bkit-gateguard.cjs");
+      expect(runCli(["check"]).status).toBe(0);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "an old bkit block in GEMINI.md without the Antigravity host survives upgrade and passes check on main",
+    () => {
+      vi.stubEnv("GITHUB_BASE_REF", "main");
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--claude", "--tracker=github"]).status).toBe(0);
+      const affected =
+        "# Our own Gemini notes\n\n<!-- bkit:start -->\n\n" +
+        `${managedVersionMarker("5.0.0")}\n\n- An older bkit line.\n\n<!-- bkit:end -->\n`;
+      fs.writeFileSync(path.join(tmpDir, "GEMINI.md"), affected, "utf-8");
+      const versionFile = path.join(tmpDir, ".bkit", "version");
+      const recorded = readBkitVersion(versionFile)!;
+      recorded.canonicalHashes["GEMINI.md"] = sha256(affected);
+      writeBkitVersion(versionFile, recorded);
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      expect(fs.readFileSync(path.join(tmpDir, "GEMINI.md"), "utf-8")).toBe(affected);
+
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+      expect(combinedOutput(check)).not.toContain("GEMINI.md");
+      expect(combinedOutput(check)).not.toContain("bkit-managed-stale");
+    },
+    localLimit(180_000),
+  );
 
   it("upgrade seeds missing bkit:gate:* names, so check stays clean (#489)", () => {
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });

@@ -130,7 +130,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>390 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>3205 symbols · 70 files"]
-    n_bkit_core_engine_install["install<br/>599 symbols · 23 files"]
+    n_bkit_core_engine_install["install<br/>600 symbols · 23 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>309 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>332 symbols · 15 files<br/>1 open finding"]
@@ -143,10 +143,10 @@ flowchart LR
   end
   n_bkit_core_engine_commands -->|715| n_bkit_core_engine_ledgers
   n_bkit_core_engine_commands -->|619| n_bkit_core_engine_shared
-  n_bkit_core_engine_commands -->|287| n_bkit_core_engine_install
+  n_bkit_core_engine_commands -->|284| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|217| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|175| n_bkit_core_engine_shared
-  n_bkit_core_engine_checks -->|114| n_bkit_core_engine_install
+  n_bkit_core_engine_checks -->|118| n_bkit_core_engine_install
   n_bkit_core_engine_commands -->|109| n_bkit_core_engine_checks
   n_bkit_core_engine_commands -->|78| n_bkit_core_engine_render
   n_bkit_core_engine_install -->|78| n_bkit_core_engine_render
@@ -341,7 +341,7 @@ flowchart LR
     end
     subgraph gn_bkit_core_engine_install[".bkit/core/engine/install"]
       n_bkit_core_engine_install_codex_config["codex-config<br/>40 symbols · 1 files"]
-      n_bkit_core_engine_install_hosts["hosts<br/>6 symbols · 1 files"]
+      n_bkit_core_engine_install_hosts["hosts<br/>7 symbols · 1 files"]
       n_bkit_core_engine_install_managed_block["managed-block<br/>24 symbols · 1 files"]
       subgraph gn_bkit_core_engine_install_modules[".bkit/core/engine/install/modules"]
         n_bkit_core_engine_install_modules_antigravity["antigravity<br/>11 symbols · 1 files"]
@@ -539,7 +539,6 @@ flowchart LR
   n_bkit_core_engine_install_modules_opencode -->|11| n_bkit_core_engine_shared_package_roots
   n_bkit_core_engine_render_models -->|11| n_bkit_core_engine_render_hosts
   n_bkit_core_engine_shared_settings -->|11| n_bkit_core_engine_install_manifest
-  n_bkit_core_engine_commands_install_upgrade -->|10| n_bkit_core_engine_install_manifest
   n_bkit_core_engine_commands_workflow_branches -->|10| n_bkit_core_engine_shared_branches
   n_bkit_core_engine_commands_workflow_decisions -->|10| n_bkit_core_engine_commands_workflow_counters
   n_bkit_core_engine_commands_workflow_guard -->|10| n_bkit_core_engine_commands_lib
@@ -597,6 +596,7 @@ flowchart LR
   n_bkit_core_engine_install_modules_cursor -->|9| n_bkit_core_engine_render_hosts
   n_bkit_core_engine_ledgers_journal -->|9| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_loops -->|9| n_bkit_core_engine_commands_workflow_loop_defs
+  n_bkit_core_engine_checks_before_files -->|8| n_bkit_core_engine_install_hosts
   n_bkit_core_engine_checks_tips_detect -->|8| n_bkit_core_engine_shared_package_json
   n_bkit_core_engine_commands_install_upgrade -->|8| n_bkit_core_engine_shared_package_roots
   n_bkit_core_engine_commands_workflow_ledgers -->|8| n_bkit_core_engine_shared_json
@@ -663,6 +663,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_completeness -->|7| n_bkit_core_engine_checks_status_holes
   n_bkit_core_engine_commands_workflow_decisions -->|7| n_bkit_core_engine_commands_workflow_step_table
   n_bkit_core_engine_commands_workflow_decisions -->|7| n_bkit_core_engine_shared_settings
+  n_bkit_core_engine_commands_install_upgrade -->|6| n_bkit_core_engine_install_manifest
   n_bkit_core_engine_checks_before_files -->|6| n_bkit_core_engine_shared_json
   n_bkit_core_engine_checks_before_files -->|6| n_bkit_core_engine_shared_package_roots
   n_bkit_core_engine_checks_before_repo -->|6| n_bkit_core_engine_shared_json
@@ -702,6 +703,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_workflows -->|6| n_bkit_core_engine_commands_ci_ci
   n_bkit_core_engine_install_modules_antigravity -->|6| n_bkit_core_engine_install_cloud_env
   n_bkit_core_engine_install_modules_codex -->|6| n_bkit_core_engine_install_cloud_env
+  n_bkit_core_engine_install_modules_index -->|6| n_bkit_core_engine_install_hosts
   n_bkit_core_engine_install_modules_opencode -->|6| n_bkit_core_engine_shared_json
   n_bkit_core_engine_tools_instructions_sources -->|6| n_bkit_core_engine_install_shell_permissions
   n_bkit_core_engine_checks_tips_catalogue -->|6| n_bkit_core_engine_checks_before_env
@@ -1167,6 +1169,8 @@ flowchart LR
   linkStyle 325 stroke:#59636e80,stroke-width:2px
   linkStyle 326 stroke:#59636e80,stroke-width:2px
   linkStyle 327 stroke:#59636e80,stroke-width:2px
+  linkStyle 328 stroke:#59636e80,stroke-width:2px
+  linkStyle 329 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graphify:end -->
