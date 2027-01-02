@@ -73,7 +73,7 @@ These parts stay in this issue and wait. They are not part of the build above, a
 
 - **Names:** None.
 - **Behaviour change:** Claude's settings alone no longer refuse `git push origin feat/x +dev`, `git push upstream +dev` or `git push origin dev -f --tags`. bkit's guard hook still refuses them.
-- **Still open in Claude's settings:** `git push --tags -f origin dev`, `git push upstream -f dev`, `git push origin -fu dev`, and these forms and the three that Q150 B closes when a Git option stands before `push`. bkit's guard hook still refuses them.
+- **Still open in Claude's settings:** `git push --tags -f origin dev`, `git push upstream -f dev`, `git push origin -fu dev`, and these forms and the three that Q150 B closes when a Git option stands before `push`. When Claude Code matches the command as one piece, `git push origin dev -f &> x.log` and `git push origin dev -f && git log 2>&1 | tail -3` are open too, and the owner was not told of these two with Q150 B. bkit's guard hook still refuses all of them.
 - **Behaviour change:** Cursor's list also refuses two kinds of ordinary command, such as `git -C ../x push origin feat/x; rm -f a.txt` and `git -C ../x commit -m "fix push + pull"`.
 - **Unchanged:** the rows for OpenCode and Codex, and bkit's guard hook.
 - **Limit of the approval:** "Q27 A", confirmed by "Q109 A", and "Q149 B, Q150 B" cover the rows below and nothing else. Any other row that would change, or an existing must-block test that would have to change, stops the build with a question to the manager.
