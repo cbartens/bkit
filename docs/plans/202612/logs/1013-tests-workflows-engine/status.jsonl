@@ -262,3 +262,14 @@
 {"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T09:29:02Z","startedAt":"2027-01-01T09:29:01.046Z","endedAt":"2027-01-01T09:29:02.885Z","testMs":1839,"lockWaitMs":0,"outcome":"acquired","slots":null}
 {"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-01T09:29:56Z","startedAt":"2027-01-01T09:29:02.896Z","endedAt":"2027-01-01T09:29:56.060Z","testMs":53164,"lockWaitMs":0,"outcome":"acquired","slots":null}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T09:29:56Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:12:59Z","noun":"repo","verb":"info","flags":["fetch"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:28Z","noun":"fids","verb":"parse","flags":["prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:32Z","noun":"fids","verb":"parse","flags":["prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:32Z","noun":"issues","verb":"fetch","flags":["issue","session-dir"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:33Z","noun":"issues","verb":"blocked-by","flags":["issue"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:36Z","noun":"fids","verb":"resolve","flags":["prompt-file","issue","title-file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:40Z","noun":"locks","verb":"acquire","flags":["kind","workflow","fid"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:40Z","noun":"issues","verb":"labels","flags":["write","phase","board","issue","owner-repo","label"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:41Z","noun":"issues","verb":"comment","flags":["post","issue","workflow","workflow-heading","step-number","step-title","owner-repo","tree","session-dir"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:45Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:13:45Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
