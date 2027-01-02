@@ -303,3 +303,6 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T07:22:32Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/1/2/comment","hash":"e17d5e7c4746507149da6da4bc55a02d4b681dc10452abe80185999f227dd51c","ref":"https://github.com/cbartens/bkit/issues/1013#issuecomment-8301686448","at":"2027-01-02T07:22:33Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T07:22:33Z","parentSha":"8ad80fa636b85d82fd115024a93ad3a2876aebb9","artifacts":["docs/plans/202612/logs/1013-tests-workflows-engine/build-plan-verify-1-2.md"],"verdict":"PASS","attempt":2,"group":1,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:22:35Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:22:39Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:22:40Z","noun":"context","verb":"brief","flags":["plan","next","dir","file"]}
