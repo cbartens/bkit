@@ -5,7 +5,7 @@
 // Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`:
 // bkit generates the same shell detection and deny / ask tiers into all three, and the same
 // read tiers into this hook and Cursor's, at install (bkit's `core/hooks/`). Wired from
-// `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command` —
+// `.agents/hooks.json` (`bkit` entry), matcher `view_file|read_file|run_command` —
 // Antigravity's IDE/CLI and App 2.0 tool names for file reads and shell execution.
 //
 // WHAT DIFFERS FROM THE CODEX TWIN — Antigravity's hook contract, live-verified on the agy
@@ -20,7 +20,7 @@
 //      reason reaches the model — the agent's retry goes through and a refuse-once retry is
 //      logged.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command`.
+// REGISTRATION: `.agents/hooks.json` (`bkit` entry), matcher `view_file|read_file|run_command`.
 // See .bkit/providers.md § Permissions / auto-approve.
 //
 // CONTRACT — do not regress:
@@ -576,7 +576,7 @@ const EDIT_LIVE_PATTERNS = [
   /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
   /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
   /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
-  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.agents\/(?:hooks\.json|plugins\/[^/]+\/(?:hooks\.json|hooks\/.+))$/,
 ];
 // Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
 const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;
@@ -1588,7 +1588,7 @@ const EVIDENCE_LIMITS = {
  * the directories that locate the network allowlist, most authoritative first: the workspace
  * roots (Cursor `workspace_roots`; Antigravity `workspacePaths`, carried over by its payload
  * adapter), the payload `cwd` (Claude, Codex, Cursor), then the hook process's own cwd —
- * which on Antigravity is the plugin dir, not the repo.
+ * which on Antigravity is `.agents/`, not the repo.
  */
 function hookContext(payload) {
   const p = payload && typeof payload === "object" ? payload : {};
@@ -4062,7 +4062,7 @@ const LIVE_FILE_PATTERNS = [
   /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
   /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
   /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
-  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.agents\/(?:hooks\.json|plugins\/[^/]+\/(?:hooks\.json|hooks\/.+))$/,
 ];
 
 /** The folders that hold a live file (`LIVE_FILE_PATTERNS`): deleting one deletes the files in it. */

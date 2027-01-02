@@ -7,21 +7,23 @@
 // `core/hooks/antigravity-hook.js`):
 //
 //   1. ENVELOPE. stdin is `{ conversationId, toolCall: { name, args }, workspacePaths }`.
-//      File edits are `write_to_file` / `replace_file_content`, target in `args.TargetFile`.
+//      IDE edits are `write_to_file` / `replace_file_content` / `multi_replace_file_content`
+//      (`args.TargetFile`); App 2.0 edits are `write_file` / `edit_file` (`args.Path`).
 //   2. OUTPUT. stdout is `{ decision, reason }`, and only a `deny`'s reason reaches the
 //      model. So the checklist is delivered by denying the first edit of a file once,
 //      with the checklist as the reason; the agent's retry goes through.
 //
 // bkit's gateguard parity test runs the shared behaviour table against this host.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `write_to_file|replace_file_content`.
+// REGISTRATION: `.agents/hooks.json` (`bkit` entry), matcher
+// `write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file`.
 // See .bkit/providers.md § GateGuard.
 //
 // CONTRACT — do not regress:
 //   - ADVISORY, DELIVERED BY ONE BLOCK: the first edit of a file per conversation is denied
 //     with the checklist; the retry is allowed. BKIT_GATEGUARD=deny behaves the same here.
 //   - FAIL OPEN: one top-level catch emits a bare allow on any error.
-//   - SUBAGENTS: Antigravity has no native subagents; an `agy` run is its own conversation.
+//   - SUBAGENTS: each `invoke_subagent` run gets its own `conversationId`.
 //   - DEDUP: warns once per (conversation, file), state in the OS temp dir, GC'd after 24h.
 //
 // MODES (BKIT_GATEGUARD): unset / "deny" → block the first touch per file once | "off" →
@@ -596,7 +598,7 @@ const EDIT_LIVE_PATTERNS = [
   /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
   /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
   /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
-  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.agents\/(?:hooks\.json|plugins\/[^/]+\/(?:hooks\.json|hooks\/.+))$/,
 ];
 // Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
 const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;

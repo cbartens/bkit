@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useGateRunner } from "../../../../../vitest.gate-fixture";
+import { stubDirenv, useGateRunner } from "../../../../../vitest.gate-fixture";
 import { runCommand } from "../lib";
 import { ciCommand } from "./ci";
 import { runPushGate, runWithReceipt } from "./push-gate";
@@ -88,6 +88,29 @@ async function waitForFile(file: string) {
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("a push gate in a repo with an .envrc", () => {
+  const report =
+    "node -e \"require('fs').writeFileSync('.gate-env',String(process.env.FROM_ENVRC))\"";
+  function envrcGate(hook: string | undefined) {
+    const { cwd } = fixture(report);
+    write(cwd, ".envrc", "export FROM_ENVRC=yes\n");
+    const bin = stubDirenv(path.join(cwd, ".gate-bin"));
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOAD_CHECKED", "1");
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_PRE_PUSH_LOGGED", hook);
+    expect(runPushGate(cwd, UNIT, () => undefined)).toBe(0);
+    return fs.readFileSync(path.join(cwd, ".gate-env"), "utf8");
+  }
+  it("the push gate starts through direnv when .envrc exists", () => {
+    expect(envrcGate(undefined)).toBe("yes");
+  });
+  it("leaves the environment the pre-push hook prepared as it is", () => {
+    expect(envrcGate("1")).toBe("undefined");
+  });
 });
 
 describe("verified incremental push gates", () => {

@@ -2957,7 +2957,7 @@ export const testsCommand = {
                     if (couldNotRun) {
                         ctx.log(lock.run?.status?.outcome === "held-too-long"
                             ? `${scope} could not finish (exit ${exitCode}: stopped at the tests-lock hold limit) — its tests have no result; this is not a FAIL verdict`
-                            : `${scope} could not run (exit ${exitCode}: ${lockExit === "could-not-run" ? "tests lock refused" : exitCode === 126 ? "not executable" : "command not found"}) — no tests executed; this is not a FAIL verdict`);
+                            : `${scope} could not run (exit ${exitCode}: ${lockExit === "could-not-run" ? "tests lock refused" : exitCode === 126 ? "not executable, or .envrc did not load" : "command not found"}) — no tests executed; this is not a FAIL verdict`);
                         return EXIT_COULD_NOT_RUN;
                     }
                     ctx.log(`verdict ${verdict} (exit ${exitCode})`);

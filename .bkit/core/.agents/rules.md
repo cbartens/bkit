@@ -64,7 +64,7 @@
 
 #### Agent Management
 
-- **Subagents:** Subagents are leaves: they do not invoke other subagents.
+- **Subagents:** Subagents, except managed-run workers, are leaves: they do not invoke other subagents.
 
 #### Tools & Search
 

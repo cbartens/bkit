@@ -4,6 +4,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { deepContains, type JsonValue } from "../../install/write.js";
+import {
+  ANTIGRAVITY_HOOKS_FILE,
+  detectInstalledHostModules,
+  isFileOfAbsentHost,
+} from "../../install/hosts.js";
 import { CURSOR_HOOK_EVENTS } from "../../install/manifest.js";
 import { extractManagedBlock, stripManagedBlock } from "../../install/managed-block.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
@@ -152,12 +157,14 @@ const CLAUDE_SETTINGS_REL = path.join(".claude", "settings.json");
  * Advisory: detect when a JSON file is missing content the template owns.
  * Runs deepContains(template, consumerFile) — fires when ok=false. The `.claude/settings.json`
  * template is compared as install renders it, with the hook-generated `Bash(...)` rows.
+ * Null for a file of a host that is not installed.
  * Severity: advisory.
  */
 export function detectTier2JsonDrift(cwd: string, relPath: string): PreflightFinding | null {
   const absPath = path.join(cwd, relPath);
   const templatePath = findTemplateSource(relPath);
   if (!fs.existsSync(absPath) || templatePath === null || !fs.existsSync(templatePath)) return null;
+  if (isFileOfAbsentHost(relPath, detectInstalledHostModules(cwd))) return null;
   // Malformed JSON on either side is handled elsewhere; a parse failure is not drift.
   const consumerParsed = parseJson(fs.readFileSync(absPath, "utf-8"));
   const templateRaw = fs.readFileSync(templatePath, "utf-8");
@@ -232,12 +239,14 @@ export function detectCursorHooksUnknownEvent(cwd: string): PreflightFinding | n
  *
  * Fires when the consumer file and the template both carry a bkit-managed block and the
  * consumer block lacks a required template line. A consumer file without markers is
- * consumer-owned and never flagged. Content outside the markers is never compared.
+ * consumer-owned and never flagged, and so is a file of a host that is not installed.
+ * Content outside the markers is never compared.
  */
 export function detectTier2TextDrift(cwd: string, relPath: string): PreflightFinding | null {
   const absPath = path.join(cwd, relPath);
   const templatePath = findTemplateSource(relPath);
   if (!fs.existsSync(absPath) || templatePath === null || !fs.existsSync(templatePath)) return null;
+  if (isFileOfAbsentHost(relPath, detectInstalledHostModules(cwd))) return null;
 
   const templateBlock = extractManagedBlock(readTemplate(templatePath));
   if (templateBlock === null) return null;
@@ -300,6 +309,6 @@ export const JSON_DRIFT_PATHS: readonly string[] = [
   ".claude/settings.json",
   ".cursor/hooks.json",
   ".codex/hooks.json",
-  ".agents/plugins/bkit/hooks.json",
+  ANTIGRAVITY_HOOKS_FILE,
   ".agents/plugins/bkit/plugin.json",
 ];

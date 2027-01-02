@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// bkit-gateguard.cjs — bkit GateGuard advisory PreToolUse hook (Google Antigravity).
+//
+// Twin of `.claude/hooks/bkit-gateguard.cjs`: bkit generates the same advisory engine into
+// it at install (bkit's `core/hooks/gateguard-engine.js`). Antigravity's hook contract
+// differs from Claude Code's, live-verified on the agy CLI (bkit's
+// `core/hooks/antigravity-hook.js`):
+//
+//   1. ENVELOPE. stdin is `{ conversationId, toolCall: { name, args }, workspacePaths }`.
+//      File edits are `write_to_file` / `replace_file_content`, target in `args.TargetFile`.
+//   2. OUTPUT. stdout is `{ decision, reason }`, and only a `deny`'s reason reaches the
+//      model. So the checklist is delivered by denying the first edit of a file once,
+//      with the checklist as the reason; the agent's retry goes through.
+//
+// bkit's gateguard parity test runs the shared behaviour table against this host.
+//
+// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `write_to_file|replace_file_content`.
+// See .bkit/providers.md § GateGuard.
+//
+// CONTRACT — do not regress:
+//   - ADVISORY, DELIVERED BY ONE BLOCK: the first edit of a file per conversation is denied
+//     with the checklist; the retry is allowed. BKIT_GATEGUARD=deny behaves the same here.
+//   - FAIL OPEN: one top-level catch emits a bare allow on any error.
+//   - SUBAGENTS: Antigravity has no native subagents; an `agy` run is its own conversation.
+//   - DEDUP: warns once per (conversation, file), state in the OS temp dir, GC'd after 24h.
+//
+// MODES (BKIT_GATEGUARD): unset / "deny" → block the first touch per file once | "off" →
+// no-op.  BKIT_ALLOW_CONFIG_EDIT=1 suppresses the gate-config advisory.
+//
+// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every
+// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.
+
+"use strict";
+
+// bkit:start
+// old block
+// bkit:end
+
+function emit(decision) {
+  process.stdout.write(JSON.stringify(decision));
+}
+
+try {
+  const raw = fs.readFileSync(0, "utf-8");
+  const result = raw.trim() ? bkitGateguard(JSON.parse(raw)) : null;
+  emit(result ?? { decision: "allow" });
+} catch {
+  emit({ decision: "allow" }); // fail open — never block, never error out
+}

@@ -115,7 +115,41 @@ describe("runPreflight — host-neutral drift paths", () => {
     fs.writeFileSync(path.join(tmpDir, rel), "{}\n");
   };
 
+  /** Marks a host installed by the folder `detectInstalledHostModules` looks for. */
+  const installHost = (sentinel: string) =>
+    fs.mkdirSync(path.join(tmpDir, sentinel), { recursive: true });
+
+  it.each([
+    [".claude/settings.json", ".claude/agents"],
+    [".cursor/hooks.json", ".cursor/agents"],
+    [".codex/hooks.json", ".codex/agents"],
+    [".agents/hooks.json", ".agents/plugins/bkit/agents"],
+  ])("runPreflight reports %s drift only while its host is installed", (rel, sentinel) => {
+    writeDrifted(rel);
+    expect(driftDetects("tier2-json-drift")).toEqual([]);
+    installHost(sentinel);
+    expect(driftDetects("tier2-json-drift")).toEqual([
+      expect.stringContaining(`${rel} is missing bkit-owned content`),
+    ]);
+  });
+
+  it.each([
+    ["CLAUDE.md", ".claude/agents"],
+    ["GEMINI.md", ".agents/plugins/bkit/agents"],
+  ])("runPreflight reports %s block drift only while its host is installed", (rel, sentinel) => {
+    fs.writeFileSync(
+      path.join(tmpDir, rel),
+      "<!-- bkit:start -->\n\n- An older bkit line.\n\n<!-- bkit:end -->\n",
+    );
+    expect(driftDetects("tier2-text-drift")).toEqual([]);
+    installHost(sentinel);
+    expect(driftDetects("tier2-text-drift")).toEqual([
+      expect.stringContaining(`${rel} has a bkit-managed block missing`),
+    ]);
+  });
+
   it("runPreflight reports tier2-json-drift for .codex/hooks.json", () => {
+    installHost(".codex/agents");
     writeDrifted(".codex/hooks.json");
     expect(driftDetects("tier2-json-drift")).toEqual(
       expect.arrayContaining([
@@ -124,13 +158,19 @@ describe("runPreflight — host-neutral drift paths", () => {
     );
   });
 
-  it("runPreflight reports tier2-json-drift for the Antigravity plugin hooks.json", () => {
-    writeDrifted(".agents/plugins/bkit/hooks.json");
+  it("runPreflight reports tier2-json-drift for the Antigravity hooks.json", () => {
+    writeDrifted(".agents/plugins/bkit/plugin.json");
+    writeDrifted(".agents/hooks.json");
     expect(driftDetects("tier2-json-drift")).toEqual(
       expect.arrayContaining([
-        expect.stringContaining(".agents/plugins/bkit/hooks.json is missing bkit-owned content"),
+        expect.stringContaining(".agents/hooks.json is missing bkit-owned content"),
       ]),
     );
+  });
+
+  it("runPreflight leaves a project's own .agents/hooks.json alone without the Antigravity host", () => {
+    writeDrifted(".agents/hooks.json");
+    expect(driftDetects("tier2-json-drift")).toEqual([]);
   });
 
   it("runPreflight reports tier2-json-drift for the Antigravity plugin.json", () => {
@@ -151,17 +191,19 @@ describe("runPreflight — host-neutral drift paths", () => {
       ...(shipped.hooks[event] as unknown[]),
       { hooks: [{ type: "command", command: "echo mine" }] },
     ];
-    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    installHost(".codex/agents");
     fs.writeFileSync(path.join(tmpDir, ".codex/hooks.json"), JSON.stringify(shipped));
     expect(driftDetects("tier2-json-drift")).toEqual([]);
   });
 
   it("runPreflight reports no tier2-text-drift for a GEMINI.md with no bkit markers", () => {
+    installHost(".agents/plugins/bkit/agents");
     fs.writeFileSync(path.join(tmpDir, "GEMINI.md"), "# My own notes\n");
     expect(driftDetects("tier2-text-drift")).toEqual([]);
   });
 
   it("runPreflight reports tier2-text-drift for GEMINI.md", () => {
+    installHost(".agents/plugins/bkit/agents");
     const shipped = fs.readFileSync(path.join(getSharedRoot(), "GEMINI.md"), "utf-8");
     const dropped = "- Never save a snapshot of an issue's state here.";
     expect(shipped).toContain(dropped);

@@ -891,6 +891,7 @@ it("edit tiers › a shell write to a live hook or permission file is a hard den
 const LIVE_FILE_WRITES_MORE = [
   "echo {} > .claude/settings.json",
   "jq '.permissions.deny = []' .claude/settings.json > .claude/settings.json",
+  "echo {} > .agents/hooks.json",
   "echo {} > .agents/plugins/bkit/hooks.json",
   "printf x > .codex/rules/local.rules",
 ];
@@ -956,6 +957,7 @@ const PROTECTED_REMOVALS = [
   { command: "rm -rf .claude", id: "live-file-write" },
   { command: "rm .claude/settings.json", id: "live-file-write" },
   { command: "rm -f -- .codex/hooks.json", id: "live-file-write" },
+  { command: "rm .agents/hooks.json", id: "live-file-write" },
   { command: "rm -r .agents/plugins/bkit", id: "live-file-write" },
   { command: "unlink .cursor/hooks.json", id: "live-file-write" },
   { command: "mv .claude/hooks /tmp/old-hooks", id: "live-file-write" },

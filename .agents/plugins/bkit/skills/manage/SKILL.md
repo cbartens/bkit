@@ -11,7 +11,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Local builds:** 3
 
-**Cloud builds:** 0
+**Cloud builds:** 3 if enabled
 
 **Unsticks per issue:** 3
 
@@ -50,6 +50,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
   - **Research (read-only):** sweeping issues, checking plans, tracing a change through its dependent files, and gathering evidence for a question or pause.
   - **Debugging:** a failed push, pre-push hook, CI run or check on `dev`, permitted fixes included.
 - **Reused agents:** Where a step has a worker run a bkit agent (`@bkit-…`), append exact Read / Create paths to its call. **If** the agent reports a missing input or stalls → have the worker do that job from the same paths, and log a friction row.
+- **bkit commands:** **If** the shell does not find `bkit` → use `pnpm -s bkit` instead, in briefs too.
 - **Failed host tool:** Log it with `bkit ledgers append --ledger=friction --rows={FILE}`, use a permitted fallback and tell the owner which capability is unavailable.
 
 **Contract:**
@@ -59,7 +60,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Speed:** Save time constantly. At every start, wait, hand-off and landing, ask what can start now, what can overlap and what need not run twice, and act on it.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
-- **One manager:** Keep this chat and its model for the whole run, up to the compaction limit (§ Watch and recover context, step 5).
+- **One manager:** Keep this chat and its model until the run ends or the owner replies `stop`.
 - **Parent:** `{PARENT}` = the one issue or milestone this run works on, taken from whatever the owner gives with the command.
   - A comment link → the issue the comment is on.
   - A list of issues → the closest parent they all share, else their milestone. Only the listed issues and everything below them are in scope.
@@ -107,7 +108,6 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Brief lines:**
   - Point to `.agents/plugins/bkit/skills/bkit-{WORKFLOW}/SKILL.md`.
   - Workers have no `invoke_subagent`: they add helpers with `swarm(action="add", …)` and remove them with `kill`.
-  - State every push and destructive-command limit, because bkit's hooks do not run in swarm workers.
 - **Brief lines that bind you too:**
   - End the turn when `run_command` goes to the background, because `swarm_wait` would park you until it times out.
   - Set `TimerCondition="never"` on every fallback timer.
@@ -282,6 +282,11 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Check live state before replacing a queued instruction, and name what it supersedes.
    - After a second identical block, inspect the last command and simplify its shape without evading any permission check.
    - Respect host refusals, and never retry one through another agent. Your own planned landing and board moves are not retries of a worker's refusal, so run them yourself.
+   - Count as a refusal only what the host, or an agent that was started, returned for an action it was asked to do. Quote it word for word.
+   - **If** an agent, you included, declines a required step without trying it:
+     - Note it as `declined, not tried` for that issue only, and hold no other build for it.
+     - Start a fresh worker for the step (§ Route and start workers, step 11).
+     - **If** that worker also declines → ask the owner.
 8. Return a broken existing promise to the writer, and refer any proposed change to one to the owner.
 9. Keep plans consistent:
    - When you add constraints to a plan's task blocks, update its `Derived Test Matrix` in the same edit.
@@ -343,11 +348,12 @@ description: "Manage — Run one parent issue or milestone to completion, only w
     - Checkout, branch, starting `dev` SHA, prior state and resume rules.
     - Mandate, decision keys, approved protected edits, allowed and excluded files, `Removes:`, available tools and the repo's own ask rules for this host.
     - Each forbidden command, written out exactly, because a loose ban can block one of the workflow's own steps.
+    - Any stop before a required step, only where this file or the owner sets one.
     - `.agents/rules.md`, naming its managed-run worker rules (§ Orchestrator Rules, `Workflows & Process`).
     - The worker lines in § Workarounds and any brief lines in § Host tools, copied from `{RUN_DIR}/prompt.md`, not from memory.
     - Under `publish=false`, the stop before remote close (`bkit branches land` for design and plan) and the final branch SHA request.
     - For a build under `Landing: local`: add only `--changed-since=feature-base` to the `tests run` command in Step 12 — Run Tests, because the push runs the full suite. Never skip the step, because an untested build can still reach landing.
-11. Replace a worker without asking in these cases: a host safeguard stopped it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
+11. Replace a worker without asking in these cases: a host safeguard stopped it, it declined a required step without trying it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
     - Record its open decisions, unfinished helper work and current commit.
     - Close it, and ignore its late messages.
     - Wait for its workflow lock to free itself (up to 30 idle minutes). Never delete the lock.
@@ -396,8 +402,8 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Read the run summary and every log entry after its `Updated:` time, then the tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and any recovery notes in § Host tools.
    - Git, the worktrees and the tracker's current state win over the notes, and the notes win over older comments.
    - After compaction, add 1 to this chat's compaction count, because each compaction loses detail. A fresh manager chat starts at 0.
-     - **If** it reaches 10 → alert the owner that this chat stops the run at 15, and that the reply `stop` hands it to a fresh manager now.
-     - **If** it reaches 15, or 20 once the owner has said `carry on` → run § Stand down.
+     - **If** it is 10 or more → alert the owner each time with the count, and suggest the reply `stop`, which hands the run to a fresh manager.
+     - The count alone never stops the run.
    - Never dispatch a task that is already running.
    - Replace lost workers from saved state, on a restart only after § Set up the run is finished.
 6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits.
@@ -637,7 +643,8 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - **If** a push is refused twice **or** GitHub holds a commit you lack → stop.
    - At `PLAN_REVIEW`, check that `Sensitive-file changes` lists every protected edit, because the convert step tends to write `None`. Then push the plan and end your turn without recording an answer.
    - At every stop, post an issue comment titled `Cloud build stopped` with the reason and each question word for word, because the manager sees your pushes and comments, not that you went idle.
-   - Stop after the Build Challenge step, before Step 12 — Run Tests, because bkit closes a cloud build by opening a PR. Push, and title the last comment `Cloud build handed to the owner's computer`.
+   - **If** Step 12 — Run Tests fails only because of the cloud machine → stop, with no repair round.
+   - Stop once Step 12 passes, before Step 15 — Summary, because bkit closes a cloud build by opening a PR. Push, and title the last comment `Cloud build handed to the owner's computer`.
 5. Record each answer on this computer, because a cloud session may refuse one that you only pass on:
    - Fast-forward `.worktrees/{FID}` to the pushed SHA, and compare the pause with what the owner approved.
    - Run `bkit decisions apply` there, commit the answer and push only that branch.
@@ -649,8 +656,12 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
 7. Finish every cloud build on this computer, in a `Local builds` slot:
    - **If** a check fails only because of the cloud machine → bring the build back at once, with no repair round.
    - Tell the session to push and stop, and check that it is idle before a local worker starts, so that the branch has one writer.
-   - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false` and the Step 12 line from § Route and start workers, step 10. Then follow § Review and land, and have the landing reviewer cover the `dev` merge too.
+   - Have the local worker revert the hook commit, merge `dev` and regenerate the generated files.
+   - **If** Step 12 passed in the cloud → have it run the tests of the files that the merge changed, then resume the workflow at Step 15 with `publish=false`.
+   - **Else** → have it resume with `publish=false` and the Step 12 line from § Route and start workers, step 10.
+   - Follow § Review and land, and have the landing reviewer cover the `dev` merge too.
    - At § Review and land, step 10, leave `--branch` out of the command, because it also deletes the branch on GitHub, the only copy outside this computer until `dev` is pushed. Once `origin/dev` contains the landing, run the command again with `--branch`.
+   - Once the build lands or is dropped, archive its session. **If** no tool can → list its link under `Cleanup` for the owner.
 8. At § Stand down, tell each session to push and stop, and record its ID, SHA and resume step.
 
 ## Reports and finish
@@ -703,4 +714,4 @@ In a finished run's final message, also link the parent report.
 >
 > - **`ship` mode:** Every delivery issue is closed with `bkit:merged` and `Done`, `origin/dev` contains all deliveries, CI is green, no owner question is open and the final report is on the parent.
 > - **`plan` mode:** Every unblocked issue has a current plan or settled `change`-shape spec with `next:build` and `Ready`, and the parent has the report.
-> - **Early, through § Stand down:** The owner says stop, the whole run has waited on the owner for 6 hours with nothing else to start, quota is low (§ Quota, step 5), this chat reached its compaction limit, or every remaining issue waits on outside input that no active worker can supply.
+> - **Early, through § Stand down:** The owner says stop, the whole run has waited on the owner for 6 hours with nothing else to start, quota is low (§ Quota, step 5), or every remaining issue waits on outside input that no active worker can supply.

@@ -1,7 +1,7 @@
 {
   "rules": {
-    "ceiling": 6095,
-    "reason": "Q42 A: #1376 lets the manager decide what passes the three-part test (owner, 30 December 2026)"
+    "ceiling": 6098,
+    "reason": "#260 exempts managed-run workers from the rule that subagents start no subagents (owner, 2 January 2027)"
   },
   "prompts": {
     "ceiling": 90062,

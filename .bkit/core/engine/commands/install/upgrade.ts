@@ -52,15 +52,9 @@ import { detectNotInstalled } from "../../checks/before/repo.js";
 import { setLogPrefix } from "../../shared/log-prefix.js";
 import { BKIT_PACKAGE, lookupLatestPublished } from "../../shared/bkit-latest.js";
 import { PACKAGE_RUNNER } from "../../shared/package-manager.js";
-import {
-  getInstallManifest,
-  getModuleManifest,
-  type ModuleName,
-  type IssueTracker,
-} from "../../install/manifest.js";
-import { OPTIN_MODULES } from "../../install/manifest.js";
+import { getInstallManifest, type IssueTracker } from "../../install/manifest.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { detectInstalledHostModules } from "../../install/hosts.js";
+import { detectInstalledHostModules, isFileOfAbsentHost } from "../../install/hosts.js";
 import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
@@ -84,6 +78,7 @@ import {
 } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
+import { migrateAntigravityHooks } from "../../install/modules/antigravity.js";
 import {
   migrateBkitLayout,
   migrateGithubProjectKey,
@@ -710,18 +705,8 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     entryByPath.set(entry.path, entry);
   }
 
-  // Opt-in module files (cloud, opencode, codex) must NEVER be force-created by
-  // upgrade — they ship only via an explicit install flag. Update them when the
-  // consumer has opted in (dest present).
-  const optInPaths = new Set<string>();
-  for (const mod of OPTIN_MODULES) {
-    for (const entry of getModuleManifest(mod as ModuleName)) optInPaths.add(entry.path);
-  }
-
-  // Host modules (claude, cursor, codex, opencode) are never force-created by upgrade: they
-  // are gated on sentinel-detected installation, exactly like `bkit check` scopes its
-  // drift gate. core + unmanaged files (docs/*.md, no manifest entry) always upgrade; the
-  // opt-in modules keep their dest-presence gating just below.
+  // Upgrade writes a host's files only while that host is installed, scoped exactly like the
+  // `bkit check` drift gate. Core files and files without a manifest entry always upgrade.
   const installedModules = detectInstalledModules(process.cwd());
 
   // The package.json key moves run before anything below reads `bkit` settings, as in
@@ -742,11 +727,13 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   // `@@OPENCODE_*@@` sentinels). Upgrade renders it the same way, with the installed
   // provider, so no raw sentinel key reaches the consumer's config.
   const OPENCODE_JSON_RELPATH = path.join(".opencode", "opencode.json");
-  // Demanded only when the consumer actually has an opencode.json to re-render — a repo
-  // without the host must not be failed for a provider it was never asked to choose.
-  const upgradeOpencodeProvider = fs.existsSync(path.join(process.cwd(), OPENCODE_JSON_RELPATH))
-    ? requireOpencodeProvider(process.cwd(), "upgrade")
-    : null;
+  // Null without the host or without an opencode.json to re-render: a repo without the host
+  // must not be failed for a provider it was never asked to choose.
+  const upgradeOpencodeProvider =
+    installedModules.has("opencode") &&
+    fs.existsSync(path.join(process.cwd(), OPENCODE_JSON_RELPATH))
+      ? requireOpencodeProvider(process.cwd(), "upgrade")
+      : null;
 
   // .mcp.json / .cursor/mcp.json: bkit owns only its tracker entry, which the walk's json
   // deep-merge cannot express. reconcileMcpJson handles them after runUpgrade, like install.
@@ -772,30 +759,9 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // them. Regenerated explicitly in the runUpgrade block below (host-gated, non-dry-run).
         if (Object.values(CLOUD_GUIDE_RELPATHS).includes(relPath)) continue;
         if (relPath === MCP_ROOT_RELPATH || relPath === CURSOR_MCP_RELPATH) continue;
-        const entry = entryByPath.get(relPath);
-        const ownerModule = entry?.module;
-        // Skip opt-in-module files the consumer hasn't opted into: dest absent and the owning
-        // module not detected as installed. A detected opt-in host (opencode / codex /
-        // antigravity) gets the files a newer release adds; `cloud` has no install sentinel,
-        // so its files upgrade only when present. opencode.json is created only when its
-        // provider resolves — never written with raw `@@OPENCODE_*@@` sentinels.
-        if (optInPaths.has(relPath) && !fs.existsSync(path.join(process.cwd(), relPath))) {
-          const hostInstalled = ownerModule !== undefined && installedModules.has(ownerModule);
-          if (!hostInstalled || (relPath === OPENCODE_JSON_RELPATH && !upgradeOpencodeProvider)) {
-            continue;
-          }
-        }
-        // Skip host-module files when that module is not installed — upgrade updates
-        // only what the consumer opted into, never force-creating a new module. opt-ins are
-        // handled by the check above; core + entry-less files always pass.
-        if (
-          ownerModule &&
-          ownerModule !== "core" &&
-          !optInPaths.has(relPath) &&
-          !installedModules.has(ownerModule)
-        ) {
-          continue;
-        }
+        if (isFileOfAbsentHost(relPath, installedModules)) continue;
+        // Never written with raw `@@OPENCODE_*@@` sentinels.
+        if (relPath === OPENCODE_JSON_RELPATH && !upgradeOpencodeProvider) continue;
         const contentOverride =
           relPath === OPENCODE_JSON_RELPATH && upgradeOpencodeProvider
             ? renderOpencodeJson(entAbs, upgradeTracker, upgradeOpencodeProvider, process.cwd())
@@ -805,7 +771,7 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         candidates.push({
           relPath,
           templatePath: entAbs,
-          format: entry?.format,
+          format: entryByPath.get(relPath)?.format,
           contentOverride,
         });
       }
@@ -825,6 +791,10 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     cwd: process.cwd(),
     tokens,
   });
+
+  if (installedModules.has("antigravity")) {
+    migrateAntigravityHooks(upgradeFlags.dryRun, { writes: [] }, LOG_PREFIX);
+  }
 
   // Refresh the consumer's `.bkit/templates/` copies and name what changed. The copies
   // carry no hash, so nothing here feeds `.bkit/version`.
@@ -846,8 +816,7 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   // The candidates walk above handles the ACTIVE provider's block via renderOpencodeJson.
   // For each ADDITIONAL installed provider, reconcile their template block into opencode.json
   // so template changes (new keys, updated placeholders) propagate to all providers' blocks.
-  const OPENCODE_JSON_DST = path.join(".opencode", "opencode.json");
-  if (fs.existsSync(path.join(process.cwd(), OPENCODE_JSON_DST))) {
+  if (upgradeOpencodeProvider) {
     const allProviders = detectOpencodeProviders(process.cwd());
     const otherProviders = allProviders.filter((p) => p !== upgradeOpencodeProvider);
     if (otherProviders.length > 0) {
@@ -856,7 +825,7 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         const upgradeWs: WriteSet = { writes: [] };
         for (const provider of otherProviders) {
           const rendered = renderOpencodeJson(jsonSrc, upgradeTracker, provider, process.cwd());
-          reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs, {
+          reconcileOpencodeJson(rendered, OPENCODE_JSON_RELPATH, upgradeFlags.dryRun, upgradeWs, {
             reportRetired: false,
           });
         }

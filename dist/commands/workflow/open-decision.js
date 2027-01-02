@@ -1289,7 +1289,7 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
     String.raw `(?<![A-Za-z0-9$])\.cursor[/\\]+(?:\.[/\\]+)*(?:hooks|cli)\.json\b`,
     String.raw `(?<![A-Za-z0-9$])\.codex[/\\]+(?:\.[/\\]+)*(?:hooks\.json\b|config\.toml\b|rules[/\\]+(?:\.[/\\]+)*[\w*-]+\.rules\b)`,
     String.raw `(?<![A-Za-z0-9$])\.opencode[/\\]+(?:\.[/\\]+)*opencode\.jsonc?\b`,
-    String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*[\w*-]+[/\\]+(?:\.[/\\]+)*hooks\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*(?:plugins[/\\]+(?:\.[/\\]+)*[\w*-]+[/\\]+(?:\.[/\\]+)*)?hooks\.json\b`,
     ...NETWORK_ALLOWLIST_SOURCES,
     // CI files of other providers.
     String.raw `(?:\.travis|\.drone)\.ya?ml\b`,

@@ -338,6 +338,51 @@ function pruneMovedBkitHooks(doc, template, moved) {
     }
     return docChanged ? { ...doc, hooks: nextHooksMap } : doc;
 }
+/**
+ * Take the hook commands that run one of `hookFiles` out of `hooks.<event>` in `filePath`.
+ * Every other hook and key stays, and a file left with nothing is deleted. Returns what
+ * happened, or null when the file holds no such command. A dry run changes nothing.
+ */
+export function removeHookRegistrations(filePath, hookFiles, dryRun) {
+    if (!fs.existsSync(filePath))
+        return null;
+    const read = parseJson(fs.readFileSync(filePath, "utf-8"));
+    if (!read.ok) {
+        throw new Error(`[bkit] ${filePath} is malformed JSON — fix manually, then run the command again`);
+    }
+    const doc = read.value;
+    if (!isPlainObject(doc) || !isPlainObject(doc.hooks))
+        return null;
+    const runsHookFile = (command) => {
+        const file = bkitHookFile(command);
+        return file !== undefined && hookFiles.includes(file);
+    };
+    let changed = false;
+    const events = {};
+    for (const [event, entries] of Object.entries(doc.hooks)) {
+        const stripped = Array.isArray(entries) ? stripHookCommands(entries, runsHookFile) : null;
+        if (!stripped?.changed) {
+            setOwnProperty(events, event, entries);
+            continue;
+        }
+        changed = true;
+        if (stripped.entries.length > 0)
+            setOwnProperty(events, event, stripped.entries);
+    }
+    if (!changed)
+        return null;
+    const next = { ...doc, hooks: events };
+    if (Object.keys(events).length === 0)
+        delete next.hooks;
+    const empty = Object.keys(next).length === 0;
+    if (!dryRun) {
+        if (empty)
+            fs.rmSync(filePath);
+        else
+            fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf-8");
+    }
+    return empty ? "deleted" : "updated";
+}
 export function mergeManagedJson(base, override) {
     if (Array.isArray(override)) {
         return Array.isArray(base) ? mergeManagedList(base, override) : override;
@@ -988,24 +1033,35 @@ export function writeTier1(srcPath, dstPath, tokens, dryRun, ws) {
 // ---------------------------------------------------------------------------
 /**
  * sha256 of the driver (everything outside the managed block) of hook files a bkit
- * release shipped with an output the current managed block cannot work through, keyed by
- * consumer path. Register: docs/migrations.md.
+ * release shipped and install / upgrade replaces whole, keyed by consumer path. Either the
+ * current managed block cannot work through the driver's output, or the driver works and its
+ * header names a registration file other than the one bkit writes. Uninstall deletes a hook
+ * file only when its driver matches the template. Register: docs/migrations.md.
  */
 export const RETIRED_DRIVER_HASHES = {
+    // The three lists below hold 5.1.0, 5.2.0-6.2.0 and 6.3.0-6.4.0, in that order.
     // 5.1.0: Claude-shaped `hookSpecificOutput`; Antigravity reads `{ decision, reason }`.
+    // The other two: working drivers that name `.agents/plugins/bkit/hooks.json` as the registration.
     ".agents/plugins/bkit/hooks/bkit-gateguard.cjs": [
         "544dbcc2bab81875789563a2925bb5dc7b5dbbcf185f216fb3281cfa01ec030d",
+        "42c687c7f91e47b110dd657abed89a45d987f4b8e31edea27bb5c849e0db3776",
+        "3391b71399b017caa16d8a8179c96b4c9255f89d1ef5174b999bc2c1afddf4df",
     ],
     ".agents/plugins/bkit/hooks/bkit-guardrails.cjs": [
         "8e5d75f7e1a4527889dafa6a250ae370e2acf1b5fc7d58929dfc759489746e14",
+        "bf9f8210bf039236c6ed010488ff96acb2b5956a4b1a702e448af81305cca524",
+        "4e9c8c24be1284a317a176baa29347f70f865933a69821e452c616b843524edc",
     ],
-    // 5.1.0: Claude-shaped `hookSpecificOutput` (5.2.0-6.2.0 `a8923b16…` already emits `{ decision, reason }`).
     ".agents/plugins/bkit/hooks/bkit-readguard.cjs": [
         "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9",
+        "a8923b16f703bbdf103024a572a64b2ed086e1aa3421d4af46c4e1a6eab8bcad",
+        "eb11daf690187467b48a070948b4b5515a3296febb37d0f800d4c1c6c3dc7a57",
     ],
     // 6.1.0-6.2.0: `PreToolUse` deny-once driver; `SessionStart` expects `bkitAntigravityRules` `{ injectSteps }`.
+    // 6.3.0-6.4.0: a working driver that names `.agents/plugins/bkit/hooks.json` as the registration.
     ".agents/plugins/bkit/hooks/bkit-rules.cjs": [
         "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+        "81c77856ec0fcdf8ea2c51a362fb633f78fa29e748e61cc38c012ef1d35adec2",
     ],
     // 5.0.0-6.1.1: emits `additionalContext` only, so `{ verdict: "deny" }` is dropped.
     // 6.2.0: emits `permissionDecision` only for `"deny"`, so `{ verdict: "ask" }` is dropped.

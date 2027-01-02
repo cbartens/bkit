@@ -11,6 +11,7 @@ import { appendLine, statusTimestamp } from "../../ledgers/status.js";
 import { scriptCommand, testCommand } from "../../shared/package-manager.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { classifyLockOutcome, git, LOCK_STATUS_FILE_ENV, lockStatusFile, readLockStatus, resolveActiveRun, writeLockStatus, } from "../lib.js";
+import { loadGateEnv } from "./gate-env.js";
 import { classify } from "./runtime.js";
 /** The env var naming the JUnit report path `bkit:test:file` must write. */
 export const REPORT_ENV = "BKIT_TEST_REPORT";
@@ -359,21 +360,31 @@ export function appendTestSpan(cwd, input) {
 /**
  * Run a gate under the tests lock with its output in `log` (see `runToLog`): the gate's exit
  * code, the lock's status file, and the lock outcome the two give. Waits for the machine's
- * 1-minute load to fall below the configured limit before starting the command.
+ * 1-minute load to fall below the configured limit before starting the command. The command gets
+ * the repo's `.envrc` variables (`loadGateEnv`); when they cannot be loaded it never starts, and
+ * the run exits 126 with the reason in `log`.
  */
 export function runGateUnderLock(argv, cwd, log, env = {}, opts = {}) {
+    const notStarted = (reason) => {
+        const line = `${reason} — not started\n`;
+        if (typeof log === "string") {
+            fs.mkdirSync(path.dirname(log), { recursive: true });
+            fs.writeFileSync(log, line, "utf-8");
+        }
+        else {
+            fs.writeSync(log, line);
+        }
+    };
     return underTestsLock((lockEnv) => {
-        const effective = { ...(opts.base ?? process.env), ...env };
+        const loaded = loadGateEnv(cwd, opts.base ?? process.env);
+        if (!loaded.ok) {
+            notStarted(loaded.message);
+            return 126;
+        }
+        const effective = { ...loaded.env, ...env };
         const room = waitForRoom({ cwd, env: effective, note: opts.note });
         if (!room.ok) {
-            const line = `${room.message} — not started\n`;
-            if (typeof log === "string") {
-                fs.mkdirSync(path.dirname(log), { recursive: true });
-                fs.writeFileSync(log, line, "utf-8");
-            }
-            else {
-                fs.writeSync(log, line);
-            }
+            notStarted(room.message);
             writeLockStatus(lockEnv[LOCK_STATUS_FILE_ENV], {
                 lock: "tests",
                 outcome: "load-high",
@@ -390,7 +401,7 @@ export function runGateUnderLock(argv, cwd, log, env = {}, opts = {}) {
             const budgetS = resolveLoadBudgetS(effective);
             nextEnv.LOCAL_STACK_LOCK_WAIT_S = String(Math.max(0, budgetS - room.waitedS));
         }
-        return runToLog(argv, cwd, log, nextEnv, opts.base);
+        return runToLog(argv, cwd, log, nextEnv, loaded.env);
     }, opts.forwardStatusTo);
 }
 /**

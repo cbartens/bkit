@@ -12,11 +12,11 @@ Verdict: PASS
 
 ## What to Build First
 
-**Build only the prompt part first**, by the owner's decision of 1 January 2027 (#1441 — Scope audit — https://github.com/cbartens/bkit/issues/1441). The manager numbers each compaction in its notes. At 10 it tells the owner, in the chat and in the parent's status comment, to start a fresh manager. At 15 it stands down as § 4 describes. That is WS-4 without the command.
+**Not planned:** the owner closed #1301 on 2 January 2027. The `manage` prompts are the whole solution, and nothing else in this design gets built, every automatic stop included.
+
+**What the prompts do:** the manager counts its compactions in its notes. From the 10th on, it alerts the owner after each one and suggests the reply `stop`, which hands the run to a fresh manager. Until then the run carries on.
 
 **What it gives up:** the chat that loses detail also keeps the count, so it can miss one.
-
-**Build WS-1, WS-2, WS-3 and the matching parts of WS-5 only when** a run shows that the count in the notes was wrong or that the manager did not act on it.
 
 ## Related Issues
 

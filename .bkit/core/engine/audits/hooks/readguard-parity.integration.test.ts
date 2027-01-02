@@ -724,7 +724,7 @@ describe("readguard parity — documented deviations", () => {
     expect(JSON.stringify(cursor.preToolUse)).toContain('"matcher":"Read|Shell"');
     const codex = JSON.parse(shared(".codex/hooks.json")).hooks;
     expect(JSON.stringify(codex.PreCompact)).toContain("bkit-readguard.cjs");
-    const antigravity = JSON.parse(shared(".agents/plugins/bkit/hooks.json")).hooks;
+    const antigravity = JSON.parse(shared(".agents/hooks.json")).bkit;
     expect(Object.keys(antigravity).sort()).toEqual(["PreToolUse", "SessionStart"]);
     expect(JSON.stringify(antigravity.PreToolUse)).toContain(
       '"matcher":"view_file|read_file|run_command"',

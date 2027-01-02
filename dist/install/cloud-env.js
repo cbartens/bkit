@@ -898,7 +898,7 @@ const GUARD_MISSING_NOTE = {
     claude: "",
     cursor: " Cursor also refuses a command when it cannot run bkit's hook, so a refusal in other words is a failure too.",
     codex: " Codex Cloud does not run a repo's hooks, so expect the value `.husky/_`, or nothing in a repo without git hooks.",
-    antigravity: " Google's docs do not say that a repo's plugin hooks run in the cloud, so expect this answer.",
+    antigravity: " Google's docs do not say that a repo's agent hooks run in the cloud, so expect this answer.",
 };
 /**
  * Render the `@@CLOUD_FINAL_CHECK@@` region: one message to paste into a new session, and

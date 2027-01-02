@@ -24,6 +24,7 @@ import {
   writeBkitVersion,
   readBkitVersion,
   readManagedVersion,
+  managedVersionMarker,
   type BkitVersion,
 } from "../../install/version-file";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
@@ -54,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   process.chdir(originalCwd);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
@@ -1132,7 +1134,7 @@ describe("#255 — upgrade does not force-create uninstalled host/tooling module
     expect(check.stdout).toContain("0 write(s) would occur");
   });
 
-  it("upgrade moves a 5.1.0 Antigravity hooks.json onto the current matchers (guardrails gates view_file)", () => {
+  it("upgrade moves a 5.1.0 Antigravity registration into .agents/hooks.json with the current matchers", () => {
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
@@ -1140,26 +1142,155 @@ describe("#255 — upgrade does not force-create uninstalled host/tooling module
       "utf-8",
     );
     expect(runCli(["install", "--antigravity", "--tracker=github"]).status).toBe(0);
-    const hooksJson = path.join(tmpDir, ".agents/plugins/bkit/hooks.json");
+    const hooksJson = path.join(tmpDir, ".agents/hooks.json");
+    const oldHooksJson = path.join(tmpDir, ".agents/plugins/bkit/hooks.json");
+    fs.rmSync(hooksJson);
     fs.copyFileSync(
       path.resolve(
         path.dirname(new URL(import.meta.url).pathname),
         "../../../../../tests/fixtures/antigravity-5.1.0/hooks.json",
       ),
-      hooksJson,
+      oldHooksJson,
     );
+
+    // The dry run and the check name both files and change neither.
+    const dryRun = runCli(["upgrade", "--dry-run"]);
+    expect(dryRun.status, combinedOutput(dryRun)).toBe(0);
+    expect(combinedOutput(dryRun)).toContain(
+      "would delete .agents/plugins/bkit/hooks.json, because bkit's hooks are in .agents/hooks.json",
+    );
+    expect(runCli(["check"]).status).toBe(1);
+    expect(fs.existsSync(hooksJson)).toBe(false);
+    expect(fs.existsSync(oldHooksJson)).toBe(true);
 
     expect(runCli(["upgrade", "--auto-apply"]).status).toBe(0);
 
     const groups = (
       JSON.parse(fs.readFileSync(hooksJson, "utf-8")) as {
-        hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+        bkit: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
       }
-    ).hooks.PreToolUse;
+    ).bkit.PreToolUse;
+    expect(fs.existsSync(oldHooksJson)).toBe(false);
     const guardrails = groups.filter((g) => g.hooks.some((h) => h.command.includes("guardrails")));
     expect(guardrails.map((g) => g.matcher)).toEqual(["view_file|read_file|run_command"]);
     expect(runCli(["check"]).status).toBe(0);
   });
+
+  it("upgrade of a codex-only install leaves a project's own .agents/hooks.json alone", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const hooksJson = path.join(tmpDir, ".agents/hooks.json");
+    expect(runCli(["install", "--codex", "--tracker=github"]).status).toBe(0);
+    expect(fs.existsSync(hooksJson)).toBe(false);
+
+    const own = '{"mine":{"Stop":[{"type":"command","command":"node scripts/own.cjs"}]}}\n';
+    fs.writeFileSync(hooksJson, own, "utf-8");
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(fs.readFileSync(hooksJson, "utf-8")).toBe(own);
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+    expect(combinedOutput(check)).not.toContain(".agents/hooks.json");
+  });
+
+  const OWN_OPENCODE = { $schema: "https://opencode.ai/config.json", theme: "mine" };
+  it.each([
+    ["GEMINI.md", "# Our own Gemini notes\n"],
+    [".agents/hooks.json", '{"mine":{"Stop":[{"type":"command","command":"node own.cjs"}]}}\n'],
+    [".codex/hooks.json", '{"hooks":{"Stop":[]}}\n'],
+    [".opencode/opencode.json", `${JSON.stringify(OWN_OPENCODE)}\n`],
+    [
+      ".opencode/opencode.json",
+      `${JSON.stringify({ ...OWN_OPENCODE, provider: { openrouter: { options: {} } } })}\n`,
+    ],
+  ])(
+    "upgrade leaves a project's own %s alone while its host is not installed: %s",
+    (rel, own) => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--claude", "--tracker=github"]).status).toBe(0);
+      const file = path.join(tmpDir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, own, "utf-8");
+
+      const dryRun = runCli(["upgrade", "--dry-run"]);
+      expect(dryRun.status, combinedOutput(dryRun)).toBe(0);
+      expect(combinedOutput(dryRun)).not.toContain(rel);
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      expect(fs.readFileSync(file, "utf-8")).toBe(own);
+
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+      expect(check.stdout).toContain("0 write(s) would occur");
+      expect(combinedOutput(check)).not.toContain(`${rel} is missing bkit-owned content`);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "upgrade merges bkit's hooks into a project's .codex/hooks.json while Codex is installed",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--codex", "--tracker=github"]).status).toBe(0);
+      const file = path.join(tmpDir, ".codex/hooks.json");
+      fs.writeFileSync(file, '{"hooks":{},"mine":true}\n', "utf-8");
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const merged = fs.readFileSync(file, "utf-8");
+      expect(JSON.parse(merged)).toMatchObject({ mine: true });
+      expect(merged).toContain("bkit-gateguard.cjs");
+      expect(runCli(["check"]).status).toBe(0);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "an old bkit block in GEMINI.md without the Antigravity host survives upgrade and passes check on main",
+    () => {
+      vi.stubEnv("GITHUB_BASE_REF", "main");
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      expect(runCli(["install", "--claude", "--tracker=github"]).status).toBe(0);
+      const affected =
+        "# Our own Gemini notes\n\n<!-- bkit:start -->\n\n" +
+        `${managedVersionMarker("5.0.0")}\n\n- An older bkit line.\n\n<!-- bkit:end -->\n`;
+      fs.writeFileSync(path.join(tmpDir, "GEMINI.md"), affected, "utf-8");
+      const versionFile = path.join(tmpDir, ".bkit", "version");
+      const recorded = readBkitVersion(versionFile)!;
+      recorded.canonicalHashes["GEMINI.md"] = sha256(affected);
+      writeBkitVersion(versionFile, recorded);
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      expect(fs.readFileSync(path.join(tmpDir, "GEMINI.md"), "utf-8")).toBe(affected);
+
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+      expect(combinedOutput(check)).not.toContain("GEMINI.md");
+      expect(combinedOutput(check)).not.toContain("bkit-managed-stale");
+    },
+    localLimit(180_000),
+  );
 
   it("upgrade seeds missing bkit:gate:* names, so check stays clean (#489)", () => {
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
@@ -3325,10 +3456,11 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
   describe("five installed hosts", () => {
     const OWN_HOOK = "node scripts/consumer-audit.cjs";
     const MOVED_RULES = `f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true`;
+    const OLD_ANTIGRAVITY_HOOKS = ".agents/plugins/bkit/hooks.json";
     const HOOKS = {
       claude: path.join(".claude", "settings.json"),
       opencode: path.join(".opencode", "opencode.json"),
-      antigravity: path.join(".agents", "plugins", "bkit", "hooks.json"),
+      antigravity: path.join(".agents", "hooks.json"),
       cursor: path.join(".cursor", "hooks.json"),
       codex: path.join(".codex", "hooks.json"),
     };
@@ -3368,12 +3500,16 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
       opencode.permission.bash["my-custom-tool *"] = "ask";
       writeJson(HOOKS.opencode, opencode);
 
-      const antigravity = readJson(HOOKS.antigravity);
-      antigravity.hooks.PreToolUse.push({
-        matcher: "write_to_file|replace_file_content|view_file|run_command",
-        hooks: [{ type: "command", command: MOVED_RULES, statusMessage: "bkit rules" }],
+      writeJson(OLD_ANTIGRAVITY_HOOKS, {
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "write_to_file|replace_file_content|view_file|run_command",
+              hooks: [{ type: "command", command: MOVED_RULES, statusMessage: "bkit rules" }],
+            },
+          ],
+        },
       });
-      writeJson(HOOKS.antigravity, antigravity);
 
       const cursor = readJson(HOOKS.cursor);
       const cursorEvent = Object.keys(cursor.hooks)[0]!;
@@ -3401,7 +3537,8 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
       const detect = retired[0]!;
       expect(detect).toContain(".claude/settings.json");
       expect(detect).toContain(".opencode/opencode.json");
-      expect(detect).toContain(".agents/plugins/bkit/hooks.json");
+      expect(detect).not.toContain(".agents/");
+      expect(combinedOutput(check)).toContain(`would delete ${OLD_ANTIGRAVITY_HOOKS}`);
       expect(detect).not.toContain(".cursor/hooks.json");
       expect(detect).not.toContain(".codex/hooks.json");
     });
@@ -3418,12 +3555,8 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
           .filter((l) => l.includes("curl *"))
           .filter((l) => l.includes("removed")),
       ).toHaveLength(1);
-      const movedLines = out
-        .split("\n")
-        .filter((l) => l.includes("bkit-rules.cjs"))
-        .filter((l) => l.includes("removed"));
-      expect(movedLines).toHaveLength(1);
-      expect(movedLines[0]).toContain("hooks.PreToolUse");
+      expect(out).toContain(`deleted ${OLD_ANTIGRAVITY_HOOKS}`);
+      expect(fs.existsSync(path.join(tmpDir, OLD_ANTIGRAVITY_HOOKS))).toBe(false);
 
       expect(readJson(HOOKS.claude).permissions.allow).not.toContain(RETIRED);
       expect(readJson(HOOKS.claude).permissions.allow).toContain("mcp__person__*");
@@ -3431,8 +3564,8 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
       expect(bash["curl *"]).toBeUndefined();
       expect(bash["my-custom-tool *"]).toBe("ask");
       const ag = readJson(HOOKS.antigravity);
-      expect(JSON.stringify(ag.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
-      expect(JSON.stringify(ag.hooks.SessionStart)).toContain("bkit-rules.cjs");
+      expect(JSON.stringify(ag.bkit.PreToolUse)).not.toContain("bkit-rules.cjs");
+      expect(JSON.stringify(ag.bkit.SessionStart)).toContain("bkit-rules.cjs");
       expect(JSON.stringify(readJson(HOOKS.cursor))).toContain(OWN_HOOK);
       expect(JSON.stringify(readJson(HOOKS.codex))).toContain(OWN_HOOK);
 
@@ -3719,23 +3852,113 @@ describe("#1117 — upgrade retires stale Antigravity hook drivers and PreToolUs
     expect(rulesOuterAfter).toContain("bkitAntigravityRules(parsed)");
     expect(rulesOuterAfter).not.toContain('adviseOnce("rules"');
 
-    const hooksAfter = JSON.parse(fs.readFileSync(hooksJsonPath, "utf-8")) as {
-      hooks: { SessionStart: unknown[]; PreToolUse: unknown[] };
-    };
-    expect(hooksAfter.hooks.SessionStart).toHaveLength(1);
-    expect(JSON.stringify(hooksAfter.hooks.SessionStart)).toContain("bkit-rules.cjs");
-    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
-    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-gateguard.cjs");
-    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-guardrails.cjs");
-    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-readguard.cjs");
-    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain(
-      "node scripts/consumer-audit.cjs",
-    );
+    expect(JSON.parse(fs.readFileSync(hooksJsonPath, "utf-8"))).toEqual({
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "run_command",
+            hooks: [{ type: "command", command: "node scripts/consumer-audit.cjs" }],
+          },
+        ],
+      },
+    });
+    const hooksAfter = JSON.parse(
+      fs.readFileSync(path.join(tmpDir, ".agents/hooks.json"), "utf-8"),
+    ) as { bkit: { SessionStart: unknown[]; PreToolUse: unknown[] } };
+    expect(hooksAfter.bkit.SessionStart).toHaveLength(1);
+    expect(JSON.stringify(hooksAfter.bkit.SessionStart)).toContain("bkit-rules.cjs");
+    expect(JSON.stringify(hooksAfter.bkit.PreToolUse)).not.toContain("bkit-rules.cjs");
+    expect(JSON.stringify(hooksAfter.bkit.PreToolUse)).toContain("bkit-gateguard.cjs");
+    expect(JSON.stringify(hooksAfter.bkit.PreToolUse)).toContain("bkit-guardrails.cjs");
+    expect(JSON.stringify(hooksAfter.bkit.PreToolUse)).toContain("bkit-readguard.cjs");
 
     const check = runCli(["check"]);
     expect(check.status, combinedOutput(check)).toBe(0);
     expect(check.stdout).toContain("0 write(s) would occur");
   });
+
+  const HOOKS_DIR = ".agents/plugins/bkit/hooks";
+  const withOldBlock = (driver: string): string =>
+    driver.replace("\n// bkit:end\n", "\n// bkit:start\n// old block\n// bkit:end\n");
+  const v620Fixture = (hook: string): string =>
+    fs.readFileSync(
+      path.resolve(
+        path.dirname(new URL(import.meta.url).pathname),
+        `../../../../../tests/fixtures/antigravity-6.2.0/${hook}.txt`,
+      ),
+      "utf-8",
+    );
+  /** The 6.4.0 drivers are today's, naming the plugin's own hooks file. */
+  const v640Script = (_hook: string, installed: string): string =>
+    withOldBlock(outerDriver(installed)).replaceAll(
+      "`.agents/hooks.json` (`bkit` entry)",
+      "`.agents/plugins/bkit/hooks.json`",
+    );
+  const v620Script = (hook: string): string =>
+    hook === "bkit-rules.cjs" ? withOldBlock(PRE_1114_RULES_DRIVER) : v620Fixture(hook);
+
+  it.each([
+    [
+      "6.4.0",
+      v640Script,
+      {
+        "bkit-gateguard.cjs": "3391b71399b017caa16d8a8179c96b4c9255f89d1ef5174b999bc2c1afddf4df",
+        "bkit-guardrails.cjs": "4e9c8c24be1284a317a176baa29347f70f865933a69821e452c616b843524edc",
+        "bkit-readguard.cjs": "eb11daf690187467b48a070948b4b5515a3296febb37d0f800d4c1c6c3dc7a57",
+        "bkit-rules.cjs": "81c77856ec0fcdf8ea2c51a362fb633f78fa29e748e61cc38c012ef1d35adec2",
+      },
+    ],
+    [
+      "6.2.0",
+      v620Script,
+      {
+        "bkit-gateguard.cjs": "42c687c7f91e47b110dd657abed89a45d987f4b8e31edea27bb5c849e0db3776",
+        "bkit-guardrails.cjs": "bf9f8210bf039236c6ed010488ff96acb2b5956a4b1a702e448af81305cca524",
+        "bkit-readguard.cjs": "a8923b16f703bbdf103024a572a64b2ed086e1aa3421d4af46c4e1a6eab8bcad",
+        "bkit-rules.cjs": "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+      },
+    ],
+  ] as const)(
+    "a %s Antigravity install, upgraded and then uninstalled, leaves no bkit script behind",
+    (_release, oldScript, driverHashes) => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      const install = runCli(["install", "--antigravity", "--tracker=github"]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const hooksJson = path.join(tmpDir, ".agents/hooks.json");
+      const { bkit } = JSON.parse(fs.readFileSync(hooksJson, "utf-8")) as { bkit: unknown };
+      fs.writeFileSync(
+        path.join(tmpDir, ".agents/plugins/bkit/hooks.json"),
+        JSON.stringify({ hooks: bkit }, null, 2) + "\n",
+        "utf-8",
+      );
+      fs.rmSync(hooksJson);
+      for (const [hook, hash] of Object.entries(driverHashes)) {
+        const file = path.join(tmpDir, HOOKS_DIR, hook);
+        fs.writeFileSync(file, oldScript(hook, fs.readFileSync(file, "utf-8")), "utf-8");
+        expect(sha256(outerDriver(fs.readFileSync(file, "utf-8"))), hook).toBe(hash);
+      }
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const uninstall = runCli(["uninstall", "--antigravity"]);
+      expect(uninstall.status, combinedOutput(uninstall)).toBe(0);
+
+      const left = Object.keys(driverHashes).filter((hook) =>
+        fs.existsSync(path.join(tmpDir, HOOKS_DIR, hook)),
+      );
+      expect(left, combinedOutput(uninstall)).toEqual([]);
+      expect(fs.existsSync(path.join(tmpDir, HOOKS_DIR))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, ".agents/plugins/bkit/hooks.json"))).toBe(false);
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+    },
+  );
 
   it("upgrades legacy codex and opencode bkit-rules drivers idempotently and preserves customised drivers", () => {
     const LEGACY_CODEX_RULES =

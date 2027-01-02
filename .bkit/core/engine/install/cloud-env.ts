@@ -1010,7 +1010,7 @@ const GUARD_MISSING_NOTE: Record<CloudHost, string> = {
   codex:
     " Codex Cloud does not run a repo's hooks, so expect the value `.husky/_`, or nothing in a repo without git hooks.",
   antigravity:
-    " Google's docs do not say that a repo's plugin hooks run in the cloud, so expect this answer.",
+    " Google's docs do not say that a repo's agent hooks run in the cloud, so expect this answer.",
 };
 
 /**

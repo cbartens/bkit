@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2027-01-01T23:07:29Z)_
+_(refreshed 2027-01-02T11:17:41Z)_
 
 ### Design
 
@@ -31,7 +31,6 @@ _(refreshed 2027-01-01T23:07:29Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 1005-workflows-close-pull | Feature 1005-workflows-close-pull reached DESIGNED after design close. | 1797464522304 |
-| 1301-warn-hand-manager | Feature 1301-warn-hand-manager reached DESIGNED after design close. | 1798348473743 |
 | 254-add-pi-dev | 254-add-pi-dev | 1794046179322 |
 | 260-milestone-orchestrator-autonomous | 260-milestone-orchestrator-autonomous | 1795084825933 |
 | 764-map-each-five | 764-map-each-five | 1793669052601 |

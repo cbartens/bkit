@@ -31,7 +31,8 @@ import { getInstallManifest, ISSUE_TRACKERS, } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { CODEX_CONFIG_RELPATH, isLinkedCodexConfig, stripCodexConfigToml, } from "../../install/codex-config.js";
-import { detectInstalledHostModules } from "../../install/hosts.js";
+import { ANTIGRAVITY_HOOKS_FILE, ANTIGRAVITY_HOOKS_KEY, detectInstalledHostModules, holdsAntigravityHooks, } from "../../install/hosts.js";
+import { ANTIGRAVITY_OLD_HOOKS_FILE, removeOldAntigravityHooks, } from "../../install/modules/antigravity.js";
 import { parseJson } from "../../shared/json.js";
 import { hashFile, isConsumerModified, mergeCanonicalHashes, readBkitVersion, writeBkitVersion, } from "../../install/version-file.js";
 import { getBkitDocsRoot, isBkitOwnRepo, findTemplateSource, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
@@ -314,6 +315,16 @@ export function buildDecisionTable(modules, ctx) {
             });
             continue;
         }
+        // Without bkit's entry the file is the project's own, so --nuke leaves it too.
+        if (entry.path === ANTIGRAVITY_HOOKS_FILE && holdsAntigravityHooks(ctx.cwd) === false) {
+            table.push({
+                file: entry.path,
+                decision: "preserve",
+                reason: "json — no bkit entry to strip",
+                format: entry.format,
+            });
+            continue;
+        }
         if (ctx.nuke) {
             // Nuke: delete everything regardless of format
             table.push({
@@ -560,6 +571,12 @@ export async function runUninstall(modules, ctx) {
         console.log(`${ctx.logPrefix} [dry-run] Decision table:`);
         console.log(formatDecisionTable(table));
     }
+    // bkit's entries in the Antigravity plugin's own hooks file, from an install that was never
+    // upgraded. The file is not in the manifest, so the loop below never sees it. Malformed JSON
+    // throws here, before anything is deleted.
+    const oldHooksOutcome = moduleList.includes("antigravity")
+        ? removeOldAntigravityHooks(ctx.cwd, ctx.dryRun)
+        : null;
     const seen = new Set();
     for (const summary of table) {
         if (seen.has(summary.file))
@@ -656,7 +673,9 @@ export async function runUninstall(modules, ctx) {
                                 ? stripMcpTrackerEntries(consumerDoc, templateDoc)
                                 : isOpencodeJson
                                     ? stripOpencodeJsonScope(consumerDoc, templatePath, ctx.cwd)
-                                    : stripTier2JsonScope(consumerDoc, templateDoc);
+                                    : summary.file === ANTIGRAVITY_HOOKS_FILE
+                                        ? Object.fromEntries(Object.entries(consumerDoc).filter(([key]) => key !== ANTIGRAVITY_HOOKS_KEY))
+                                        : stripTier2JsonScope(consumerDoc, templateDoc);
                             if (summary.file === path.join(".claude", "settings.json")) {
                                 const remaining = stripped.permissions?.allow;
                                 if (Array.isArray(remaining)) {
@@ -845,6 +864,14 @@ export async function runUninstall(modules, ctx) {
                 const msg = err.message;
                 console.error(`${ctx.logPrefix} error cleaning up ${skillsDir}: ${msg}`);
             }
+        }
+    }
+    if (oldHooksOutcome !== null) {
+        const deleted = oldHooksOutcome === "deleted";
+        (deleted ? result.deleted : result.stripped).push(ANTIGRAVITY_OLD_HOOKS_FILE);
+        if (!ctx.dryRun) {
+            const verb = deleted ? "delete" : "strip-json-scope";
+            console.log(`${ctx.logPrefix} ${verb}: ${ANTIGRAVITY_OLD_HOOKS_FILE}`);
         }
     }
     // Remove each uninstalled host's generated guide and keys file (untracked, gitignored).
