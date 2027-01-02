@@ -4794,6 +4794,110 @@ describe("loopProgress compares the failing tests of the previous comparable rou
     });
   });
 
+  it("loopProgress takes the cases of new failing tests off the latest count", () => {
+    // The new "B" holds two cases itself, so "A" fell from 3 to 1 under the same total.
+    for (const item of [testsLoop, verifyLoop]) {
+      const f = tierFixture(item);
+      f.check(3, ["A"]);
+      f.check(3, ["A", "B"]);
+      expect(progressOf(f, item), item.loop).toMatchObject({
+        counts: "3 → 3",
+        codeChanged: true,
+        trend: "closing",
+        recommend: "try-again",
+      });
+    }
+  });
+
+  /** A gated verify loop with one fixed round per list of failing names. */
+  const gatedRounds = (...names: string[][]) => {
+    const f = tierFixture(verifyLoop);
+    for (const [i, failing] of names.entries()) {
+      if (i > 0) f.fixed("normal");
+      f.check(failing.length, failing);
+    }
+    return f;
+  };
+
+  it("loopProgress reads a static check that still fails in the same file as unchanged when only its scope label differs or a rule is added", async () => {
+    // A static stage's case name holds the file's scope label and its rules, or the exit code.
+    const imported = "src/caller.ts > types [in scope by import]: TS2322";
+    const edited = "src/caller.ts > types [directly changed]: TS2322";
+    for (const [before, after] of [
+      [imported, edited],
+      [imported, "src/caller.ts > types [directly changed]: TS2322, TS2345"],
+      ["types > types [stage]: exit 1", "types > types [stage]: exit 2"],
+    ] as const) {
+      const f = gatedRounds([before], [after]);
+      expect(progressOf(f, verifyLoop), after).toMatchObject({
+        counts: "1 → 1",
+        codeChanged: true,
+        trend: "stuck",
+        recommend: "stop",
+      });
+      const raised = await f.progress();
+      expect(raised.code, raised.err).toBe(0);
+      expect(raised.json, after).toMatchObject({
+        rowTrend: "stuck",
+        tier: "raised",
+        agent: `${verifyLoop.agent}-raised`,
+      });
+    }
+
+    // A file that fails the stage for the first time is a new failure.
+    const spread = progressOf(
+      gatedRounds([imported], [edited, "src/other.ts > types [in scope by import]: TS2322"]),
+      verifyLoop,
+    );
+    expect(spread).toMatchObject({ counts: "1 → 2", trend: "worse", recommend: "stop" });
+    expect(spread.trendLine).toMatch(/\b1 new test failed\b/);
+
+    // A real test's title may hold brackets and a colon: it is compared whole.
+    const retitled = progressOf(
+      gatedRounds(
+        ["src/parser.test.ts > parses a row [draft]: keeps its label"],
+        ["src/parser.test.ts > parses a row [final]: keeps its label"],
+      ),
+      verifyLoop,
+    );
+    expect(retitled).toMatchObject({ trend: "closing", recommend: "try-again" });
+    expect(retitled.trendLine).toMatch(/\b1 of 1 failing test\b.*\b1 new test failed\b/);
+  });
+
+  it("loopProgress counts a static check's rule that is gone from the same file as an earlier failure gone", () => {
+    const both = "src/caller.ts > types [in scope by import]: TS2322, TS2345";
+    const one = "src/caller.ts > types [directly changed]: TS2322";
+    const cleared = progressOf(gatedRounds([both], [one]), verifyLoop);
+    expect(cleared).toMatchObject({
+      counts: "1 → 1",
+      codeChanged: true,
+      trend: "closing",
+      recommend: "try-again",
+    });
+    expect(cleared.trendLine).toMatch(/\b1 of 1 failing test\b.*\b0 new tests failed\b/);
+
+    // A file that no longer fails the stage is fixed, beside one that still does.
+    const left = progressOf(
+      gatedRounds(
+        [
+          "src/caller.ts > types [in scope by import]: TS2322",
+          "src/other.ts > types [in scope by import]: TS2322",
+        ],
+        [one],
+      ),
+      verifyLoop,
+    );
+    expect(left).toMatchObject({ counts: "2 → 1", trend: "closing", recommend: "try-again" });
+    expect(left.trendLine).toMatch(/\b1 of 2 failing tests\b.*\b0 new tests failed\b/);
+
+    // Another stage failing in the same file is not the same check.
+    const other = progressOf(
+      gatedRounds([one], ["src/caller.ts > lint [directly changed]: no-console"]),
+      verifyLoop,
+    );
+    expect(other.trendLine).toMatch(/\b1 of 1 failing test\b.*\b1 new test failed\b/);
+  });
+
   it("loopProgress reads an unnamed failure followed by named failures without a source change as unknown", () => {
     const failing = tierFixture(testsLoop);
     unnamed(failing);
