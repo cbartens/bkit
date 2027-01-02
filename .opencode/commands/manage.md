@@ -93,7 +93,7 @@ $ARGUMENTS
 
 | Action | Desktop and CLI |
 | --- | --- |
-| Start worker | `subagent`. The default depth of 2 is exactly enough for manager, worker and helper. Never create a separate session, because its prompts wait unseen. |
+| Start worker | `subagent` with the worker model's ID plus `#medium` (e.g. `anthropic/claude-opus-5-6#medium`), else it inherits your effort. The default depth of 2 is exactly enough for manager, worker and helper. Never create a separate session, because its prompts wait unseen. |
 | Message / return | `subagent` with the worker's `sessionID`. Its report wakes you. |
 | Wait | End the turn with one background `shell` sleep as the timer (`background: true`, no `timeout`), because nothing detects a hung worker. Its end wakes you. |
 | Approval prompt | Desktop: auto-accept can answer for every session. CLI: shown for the open chat and its own workers. |
@@ -112,7 +112,7 @@ $ARGUMENTS
    - Confirm that the main checkout is on `dev` (`git branch --show-current`, `git worktree list`). **If** you are in a host-made copy, a shared or branch workspace, or on another branch → stop and report it.
    - Check this chat against **Start**, because the owner may have opened it with no options. Fix what you can from here, and ask for the rest in the preflight summary. **If** a required item is missing → stop, and give the owner the step that adds it.
    - Check your own live permissions: write a file in `{RUN_DIR}` (step 4), run `git commit --dry-run`, and find the tracker write tools and the start-worker tool. Never test a push. Treat a failure as § Route and start workers, step 7 does.
-2. Run `bkit check`, plus `bkit tips --workflow=manage` when available.
+2. Run `bkit check`.
 3. Keep feature worktrees at `.worktrees/{FID}` in the main checkout. **If** the host blocks that path:
    - Name both paths and each queued workflow that needs a new worktree, ask the owner once and keep that layout for the run. bkit adopts the host's checkout.
    - Let workers in existing `.worktrees/{FID}` continue after you verify their branch.
@@ -145,7 +145,7 @@ $ARGUMENTS
 
 ## Opening round
 
-1. Send one preflight summary: your surface (the owner can correct it), keep-awake, mains power, logins, watcher health, competing locks, missing setup, `bkit check` and tips results, the quota reading, and where owner alerts arrive. Say plainly when no alert can reach the owner.
+1. Send one preflight summary: your surface (the owner can correct it), keep-awake, mains power, logins, watcher health, competing locks, missing setup, `bkit check` results, the quota reading, and where owner alerts arrive. Say plainly when no alert can reach the owner.
 2. **If** another manager, a competing lock holder or foreign `dev` edits conflict with delivery → recommend `Until: plan`.
 3. Propose related scope additions or postponements with one plain line each, and change scope ONLY on the owner's yes.
 4. Sweep the description and all comments of unblocked issues and of issues blocked only by active work, with one cheap helper per 10 issues. The newest text wins. For the rest, read only priority, size and blockers. Report both counts.
@@ -235,6 +235,7 @@ $ARGUMENTS
    - In each question, give the background, why only the owner can decide, what each answer unblocks and what happens meanwhile. When you return to a topic, show what changed and what new decision is needed.
    - **If** a rule forces a second owner approval for mechanical work → name that rule in the ask, and propose a narrow upstream change.
    - Shape each question per `.bkit/authoring.md` § Workflows Only, **Human questions**. Number `Q{n}` across the whole run, and keep a pause's option wording and letters exact.
+   - Word each approval of a plan or protected edits by files and limits, never by task count, so that it covers fix tasks that the build's own checks add within them.
    - **If** an option has choices of its own → number them under its letter (`B.1`, `B.2`), and use the full pick in the recommendation (`I recommend B.1`) and in the reply line (`Q7 B.1`).
    - Sort each round in chat into two groups, and show **Routine sign-off** first. First match wins:
      - **Needs your decision:** no option is recommended, `Decision order` leaves it open, or the recommendation departs from a recorded decision or an owner's answer, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
@@ -336,6 +337,7 @@ $ARGUMENTS
     - Record its open decisions, unfinished helper work and current commit.
     - Close it, and ignore its late messages.
     - Wait for its workflow lock to free itself (up to 30 idle minutes). Never delete the lock.
+    - **If** no fresh worker follows at once → clean its worktree (§ Watch and recover context, step 8).
     - Start a fresh worker from its branch through the workflow's own resume route, skipping no step.
     - Report the replacement under `Workers`, or that the host has no route for it.
 
@@ -354,8 +356,8 @@ $ARGUMENTS
 
 ## Watch and recover context
 
-1. Prefer worker events, and keep one live wait or watchdog while workers run.
-   - Persist each worker's last step, SHA, pause, failure and landing. Wake only on a new actionable transition (step completed, pause, failure, landing or newly overdue worker), and send nothing on quiet polls.
+1. Prefer worker events, and keep one live wait or watchdog while workers run or the whole run waits on the owner, because nothing else wakes you for the reminders or the stand-down.
+   - Persist each worker's last step, SHA, pause, failure and landing. Wake only on a new actionable transition (step completed, pause, failure, landing or newly overdue worker), and send nothing on quiet polls except the hourly worker list (§ Reports and finish, step 5).
    - Handle each event once: recover a missed wake-up from recorded state, and ignore a late duplicate.
    - Set the watchdog to 25 minutes.
    - **If** the whole run has waited on the owner for 6 hours **and** nothing else can start → run § Stand down.
@@ -392,6 +394,11 @@ $ARGUMENTS
    - Before a new worktree, require at least `bkit.workflows.worktrees.minFreeGb` GB free (`package.json`, 20 by default).
    - Finish, review and land a build that is nearly done before you start new local work, because its worktree can go only once it has landed. Cloud builds can start meanwhile.
    - After each landing, after each finished review and at every watchdog, delete what this run made and no longer needs: review copies, test installs, extra checkouts, finished helpers and timers (`Own cleanup only`).
+   - To clean the worktree of an unfinished build whose worker you closed:
+     - Delete only Git-ignored dependencies and caches that a command recreates (`node_modules` at every level, build, type-check and test caches). Keep env files, run files, locks, logs and test evidence, ignored or not.
+     - Never follow a link out of the worktree.
+     - Check that `git status --short` prints the same before and after.
+     - Leave the reinstall to `bkit worktrees setup` when the build resumes.
    - Before you delete something, look at what it holds, and check that nothing uses it and that it has no commit or edit that exists nowhere else. Keep the scripts, results and logs that a later review needs.
    - Tell every review helper to delete nothing, because a bulk removal can leave it waiting at an approval prompt. Clean up after it yourself.
    - **If** space still runs short → land first, then clean up, and only then hold new worktrees.
@@ -402,7 +409,7 @@ $ARGUMENTS
 
 1. Start no new worker, landing, push or question round. Let a landing or push that is already running finish.
 2. Tell each worker to let its running command or helper finish, commit, start nothing new, and report its branch SHA, resume step and open item. Say which earlier instruction this replaces.
-3. Check each report against Git, save any question that exists only in chat to `{RUN_DIR}`, then close the worker.
+3. Check each report against Git, save any question that exists only in chat to `{RUN_DIR}`, close the worker, then clean its worktree (§ Watch and recover context, step 8).
    - **If** a worker does not report within 30 minutes → check its live state, record its uncommitted files and running commands, and close it.
    - **If** you stopped a worker's check or test run yourself → log that, so that nobody reads it as a real failure.
 4. Rewrite the run summary, then the status comment with the reason for the stop.
@@ -458,12 +465,13 @@ Use on `bkit workflows fail` exit 8 (`handoff: "manager"`), from § Convergence 
 
 ## Proportionality and simplicity check
 
-Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state over diff-size`, `Local tests`, `Truth over agreement`) and `Project Goals` at four points:
+Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state over diff-size`, `Local tests`, `Truth over agreement`) and `Project Goals` at five points:
 
 1. **Before custom verification tooling:** a launcher, sandbox, wrapper or multi-round proof harness, or a condition that turns verification into its own project.
 2. **At repeated fix or review rounds:** an issue enters a second fix round, grows markedly in files or complexity, or loops on non-product issues.
 3. **Before dispatching a monitoring bug:** compare last-seen date and event count with planned effort.
-4. **Before handing off or landing each design, plan and build**, after its last revision: reread the owner's goal and success criteria, walk one ordinary case that should succeed and one that must be protected, and name the simplest way to get both and what dropping the extra machinery would lose. Record the result as one line in the existing review or brief.
+4. **Before building a plan this run did not write, or the remaining task groups of a partly built one:** compare it with the success criteria in the original issue, not those in the design or plan. **If** scope was added without the owner's yes → ask the owner, and hold only that issue.
+5. **Before handing off or landing each design, plan and build**, after its last revision: reread the owner's goal and success criteria, walk one ordinary case that should succeed and one that must be protected, and name the simplest way to get both and what dropping the extra machinery would lose. Record the result as one line in the existing review or brief.
    - Design → challenge assumptions that add tracking, storage, services or permanent blockers, check whether existing records and jobs suffice, and check that a genuinely eligible case reaches the outcome.
    - Plan → trace each task, dependency and verification step to a required outcome or safeguard, and flag work that serves only a discarded assumption.
    - Build → compare the actual changes and test effort with the goal, check that fix or review rounds added no unneeded scope and weakened no safeguard, and compare a changed screen whole with its existing equivalent.
@@ -608,6 +616,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - Run `git fetch origin feat/{FID}:refs/remotes/origin/feat/{FID} dev:refs/remotes/origin/dev`. **If** the branch is not at `{SHA}` → stop.
    - Run `git switch -c feat/{FID} --track origin/feat/{FID}`, and repeat it once if the guard refuses it.
    - Install dependencies, then read `.agents/rules.md` from the branch.
+   - Before the first bkit command, and again after any change of machine, write `{FID}` as the only line of `<git-common>/bkit-outbox/manage/{PARENT}/active`. Never commit it.
    - Work in this clone on this branch. It is ahead of `origin/dev` on purpose, so never rebase it or reset it to `origin/dev`.
    - Push with `git push origin feat/{FID}`, alone in its command, after the plan, after each passed task group and before you end a turn. NEVER push another branch, force a push, skip the push checks or open a PR.
    - **If** a push is refused twice **or** GitHub holds a commit you lack → stop.
@@ -632,7 +641,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
 ## Reports and finish
 
 1. In every owner message, add one plain line on what each mentioned issue covers, even when mentioned earlier.
-2. Update the live parent status comment at every start, stop and landing: landed and unpushed SHAs, active workers with their `Progress:` lines, open question links, manager decisions with deciding step and goal, open assumed acceptances (unreviewed plans included), out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings. Routine progress goes only here.
+2. Update the live parent status comment at every start, stop and landing: landed and unpushed SHAs, active workers with their `Progress:` lines, open question links, manager decisions with deciding step and goal, open assumed acceptances (unreviewed plans included), out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings. Routine progress goes only here and in the hourly worker list.
 3. At wave end:
    - Run `bkit-utility-update-documentation` on the docs in `.agents/docs.md` that the wave's landed commits affect.
    - Run `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`.
@@ -640,7 +649,12 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - In `ship` mode, push and check CI.
    - Post the wave report on the parent, with how long the run waited on the owner, what moved meanwhile and which owner actions were not really needed.
 4. Report at wave end, when the owner is needed or on request.
-5. Alert the owner in this chat, the status comment and the `Alerts` route in § Host tools:
+5. About once an hour while workers run, post a worker list in this chat at a watchdog check, with no alert, unless a report in that hour had one:
+   - Read it from the live workers and their last commits, not from the manager notes.
+   - List local and cloud builds apart, each with its count against its cap. Say why a side is empty or over its cap.
+   - Give each worker one line: its name, the issue in plain words, the current step, its running helpers and what it waits for.
+   - Close with what waits on the owner, the number of worktrees and the free disk space.
+6. Alert the owner in this chat, the status comment and the `Alerts` route in § Host tools:
    - Alert once when a new owner action appears, when the required action changes or when a resolved blocker returns. Combine reasons that arrive together.
    - **If** the whole run waits on the owner → alert at once, then at most three more times, an hour apart.
    - **If** other work still moves → send no repeat, and keep the open action in the status comment.
