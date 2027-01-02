@@ -11463,3 +11463,103 @@ describe("bkit workflows start — the word branch before a merge target", () =>
     ]);
   });
 });
+
+describe("bkit workflows start — ship from the checkout of another issue", () => {
+  /** A repository whose checkout is on `checkout`, with the branches `others` beside it. */
+  const onCheckout = (
+    checkout: string,
+    others: string[],
+    o: Parameters<typeof startRepo>[0] = {},
+  ) => {
+    const t = startRepo(o);
+    for (const name of [checkout, ...others]) t.branch(name);
+    git(t.cwd, "checkout", "-q", checkout);
+    return t;
+  };
+  const offeredIn = (question: string) => question.match(/Use branch \S+/g);
+
+  it("workflows start asks for the ship branch when the checkout belongs to another issue", async () => {
+    const t = onCheckout(`feat/${CSV_FID}`, ["feat/102-import"]);
+    const s = t.session("ship", "/bkit-ship #102");
+    const ask = await s.start("--post");
+    expect(ask.code, ask.err).toBe(0);
+    expect(ask.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(offeredIn(ask.json.question)).toEqual(["Use branch feat/102-import"]);
+    expect(t.locks()).toEqual([]);
+
+    const go = await s.answer("A", "--post");
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: "102-import",
+      issueId: "102",
+      shipBranch: "feat/102-import",
+      branchWarning: null,
+    });
+    expect(commentsOn(t, "101")).toEqual([]);
+  });
+
+  it("workflows start offers no ship branch when the run's issue has none", async () => {
+    const t = onCheckout(`feat/${CSV_FID}`, []);
+    const r = await t.session("ship", "/bkit-ship #102").start("--post");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(offeredIn(r.json.question)).toBeNull();
+    expect(r.json.question).toContain("A) Name another branch");
+    expect(t.locks()).toEqual([]);
+  });
+
+  it("workflows start ships without a question from any other checkout", async () => {
+    const ship = async (checkout: string, others: string[]) => {
+      const t = onCheckout(checkout, others);
+      const { route, shipBranch, branchWarning } = (
+        await t.session("ship", "/bkit-ship #102").start()
+      ).json;
+      return { route, shipBranch, branchWarning };
+    };
+    const own = "feat/102-import-csv-report";
+    expect([
+      await ship(`feat/${CSV_FID}`, [own]),
+      await ship("claude/x", ["feat/102-import"]),
+      await ship("feat/102-import", []),
+    ]).toEqual([
+      { route: "go", shipBranch: own, branchWarning: null },
+      {
+        route: "go",
+        shipBranch: "claude/x",
+        branchWarning: expect.stringContaining("branch claude/x not named for"),
+      },
+      { route: "go", shipBranch: "feat/102-import", branchWarning: null },
+    ]);
+  });
+
+  it("workflows start takes a hand-made ship branch for no issue of a keyed tracker", async () => {
+    const ship = async (checkout: string) => {
+      const t = onCheckout(checkout, [], { tracker: "linear" });
+      const s = t.session("ship", "/bkit-ship ENG-102");
+      expect((await s.start()).code).toBe(80);
+      s.write("issue-description.md", "Import report.\n");
+      s.write("issue-comments.json", "[]");
+      s.write(
+        "issue-facts.json",
+        JSON.stringify({
+          title: "Import report",
+          url: "https://linear.app/o/issue/ENG-102/title",
+          state: "Todo",
+          labels: [],
+          terminal: false,
+        }),
+      );
+      return (await s.start()).json;
+    };
+    expect(await ship("feat/fix-2-things")).toMatchObject({
+      route: "go",
+      shipBranch: "feat/fix-2-things",
+    });
+    expect(await ship("feat/eng-101-export")).toMatchObject({
+      route: "ask",
+      askKind: "branch-select",
+    });
+  });
+});

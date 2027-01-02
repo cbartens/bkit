@@ -129,7 +129,7 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>390 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>3266 symbols · 69 files"]
+    n_bkit_core_engine_commands["commands<br/>3269 symbols · 69 files"]
     n_bkit_core_engine_install["install<br/>590 symbols · 23 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>309 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
@@ -335,8 +335,8 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_tests_jump["tests-jump<br/>7 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_time_split["time-split<br/>23 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tracker["tracker<br/>93 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_workflows["workflows<br/>202 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_worktrees["worktrees<br/>99 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_workflows["workflows<br/>204 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_worktrees["worktrees<br/>100 symbols · 1 files"]
       end
     end
     subgraph gn_bkit_core_engine_install[".bkit/core/engine/install"]
@@ -416,9 +416,9 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_context -->|31| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_plans -->|31| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_runs -->|30| n_bkit_core_engine_ledgers_status
+  n_bkit_core_engine_commands_workflow_workflows -->|30| n_bkit_core_engine_commands_workflow_fids
   n_bkit_core_engine_commands_workflow_steps -->|29| n_bkit_core_engine_commands_workflow_status
   n_bkit_core_engine_commands_workflow_tests -->|29| n_bkit_core_engine_commands_workflow_junit
-  n_bkit_core_engine_commands_workflow_workflows -->|29| n_bkit_core_engine_commands_workflow_fids
   n_bkit_core_engine_commands_workflow_status -->|28| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_open_decision -->|27| n_bkit_core_engine_commands_workflow_plan_blocks
   n_bkit_core_engine_commands_workflow_summary -->|27| n_bkit_core_engine_commands_workflow_open_decision
@@ -482,6 +482,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_roadmap -->|15| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_workflow_runs -->|15| n_bkit_core_engine_commands_workflow_status
   n_bkit_core_engine_commands_workflow_tests_changed -->|15| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_workflows -->|15| n_bkit_core_engine_commands_workflow_worktrees
   n_bkit_core_engine_install_modules_core -->|15| n_bkit_core_engine_shared_settings
   n_bkit_core_engine_ledgers_journal -->|15| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_checks_after_managed -->|14| n_bkit_core_engine_install_managed_block
@@ -510,7 +511,6 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_summary -->|13| n_bkit_core_engine_commands_workflow_summary_findings
   n_bkit_core_engine_commands_workflow_tests -->|13| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_tracker -->|13| n_bkit_core_engine_shared_json
-  n_bkit_core_engine_commands_workflow_workflows -->|13| n_bkit_core_engine_commands_workflow_worktrees
   n_bkit_core_engine_commands_workflow_workflows -->|13| n_bkit_core_engine_commands_workflow_repo
   n_bkit_core_engine_install_modules_core -->|13| n_bkit_core_engine_shared_json
   n_bkit_core_engine_install_modules_core -->|13| n_bkit_core_engine_shared_package_roots
@@ -961,7 +961,7 @@ flowchart LR
   linkStyle 114 stroke:#59636e,stroke-width:6px
   linkStyle 115 stroke:#59636e,stroke-width:6px
   linkStyle 116 stroke:#59636e,stroke-width:6px
-  linkStyle 117 stroke:#59636eb3,stroke-width:3px
+  linkStyle 117 stroke:#59636e,stroke-width:6px
   linkStyle 118 stroke:#59636eb3,stroke-width:3px
   linkStyle 119 stroke:#59636eb3,stroke-width:3px
   linkStyle 120 stroke:#59636eb3,stroke-width:3px

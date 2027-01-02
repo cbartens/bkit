@@ -61,7 +61,7 @@ import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, attempt, classifyFailur
 import { tipsText } from "../tips.js";
 import { EXIT_NO_RECORD, requireRecordOnShared, writeStepRow } from "./steps.js";
 import { checkEscalateCap, EXIT_MISSING_ESCALATE_SETTING as EXIT_COUNTERS_MISSING_ESCALATE, } from "./counters.js";
-import { addAllButCopied, EXIT_REBASE_CONFLICT, EXIT_REFUSED as EXIT_SETUP_REFUSED, removeWorktree, resolveFeatureWorktree, serenaWorktreeCheck, setupWorktreeForWorkflow, } from "./worktrees.js";
+import { addAllButCopied, branchExists, EXIT_REBASE_CONFLICT, EXIT_REFUSED as EXIT_SETUP_REFUSED, removeWorktree, resolveFeatureWorktree, serenaWorktreeCheck, setupWorktreeForWorkflow, } from "./worktrees.js";
 /** Sentinels a workflow leaves in its logs folder; either one existing means a handover is due. */
 export const SENTINELS = [".rebase-failed", ".deferred-blocked"];
 /** Exit code (start): anything else failed: the repo, branch, FID, issue files, PR probe, worktree, run or runtime. */
@@ -516,6 +516,17 @@ function branchNames(cwd) {
         .map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
     return [...new Set(names)].filter((name) => name !== "" && name !== "HEAD");
 }
+/**
+ * Whether the name of a `feat/` branch starts with the id of an issue other than `issue`.
+ * An id with another project key is part of a hand-made name (`feat/fix-2-things`).
+ */
+function belongsToAnotherIssue(branch, issue, tracker) {
+    if (issue === "" || !branch.startsWith("feat/"))
+        return false;
+    const id = issueIdOf(branch.slice("feat/".length), tracker);
+    const key = (ref) => ref.replace(/[0-9]+$/, "");
+    return id !== null && id !== issue && key(id) === key(issue);
+}
 function releaseStartLock(run) {
     if (run.lock === undefined || run.opened)
         return;
@@ -808,6 +819,23 @@ async function startFromPrompt(run) {
         throw new CommandError(EXIT_START_SETUP, found.problem);
     }
     const { fid } = found;
+    if (workflow === "ship" &&
+        namedBranch === null &&
+        belongsToAnotherIssue(branch, issue, tracker) &&
+        !branchExists(root, `feat/${fid}`)) {
+        const own = branches.filter((name) => name.startsWith(`feat/${issue.toLowerCase()}-`));
+        const none = own.length === 0 ? `, and ${issueRef(issue, tracker)} has no feature branch` : "";
+        // A question holds no issue.
+        Object.assign(out, {
+            issueId: null,
+            ref: null,
+            title: null,
+            url: null,
+            state: null,
+            labels: [],
+        });
+        return askBranch(`the checkout is on ${branch}, the branch of another issue${none}`, own);
+    }
     const month = resolveMonth(root, fid, undefined);
     const noIssueWarning = tracker !== "none" && issue === ""
         ? `Warning: no issue named — running issue-less as ${fid}; no tracker reads, labels or comments. Name ${fid} in the next prompt to continue this run.`
