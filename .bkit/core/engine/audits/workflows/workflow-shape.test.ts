@@ -3794,6 +3794,52 @@ describe("build publish ending", () => {
     }
   });
 
+  it("a compacted build chat takes the publish value of an ended run from its workflow-done row", () => {
+    const text = compacted();
+    const routeAt = text.indexOf('"{BKIT}" status route');
+    expect(routeAt).toBeGreaterThanOrEqual(0);
+    const before = text.slice(0, routeAt);
+    expect(before, "no `workflow-done` row ahead of `status route`").toContain("`workflow-done`");
+    expect(before).toContain("`ending`");
+    // `closeWorkflow` writes `ending` as `done` or `held` on the row.
+    expect(before).toMatch(/`done`[^\n`]{0,20}?(?<!not )\b(?:published|true)\b/);
+    expect(before).toMatch(/`held`[^\n`]{0,20}?\b(?:not published|false)\b/);
+    // Only this build run's last row counts: design, plan and earlier runs write the same type.
+    expect(before).toMatch(/\bended\b/i);
+    expect(before).toMatch(/\blast\b[^\n]*`workflow-done`/);
+    expect(before).toMatch(/\bbuild\b/);
+    expect(before).toMatch(/\b(?:own|this run)\b/i);
+  });
+
+  it("bkit-build.md: a Failure Path after a compaction reads publish back before workflows fail deletes the saved prompt", () => {
+    const failure = section(build, /Failure Path/).replace(/\\\n\s*/g, " ");
+    const fail = commandLines(failure, "workflows fail");
+    expect(fail).toHaveLength(1);
+    expect(fail[0]).toContain('--session-dir="{SESSION_DIR}"');
+    const failAt = failure.indexOf(fail[0]!);
+    const route = commandLines(failure, "status route");
+    expect(route, "no `status route` in the Failure Path").toHaveLength(1);
+    expect(route[0]).toContain("--workflow=build");
+    expect(route[0]).toContain('--file="{STATUS}"');
+    expect(route[0]).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
+    // A failed read goes on with the Failure Path, so the command never exits the shell.
+    expect(route[0]).not.toMatch(/\|\|\s*exit/);
+    const routeAt = failure.indexOf(route[0]!);
+    expect(routeAt, "the saved prompt is deleted by then").toBeLessThan(failAt);
+    const notHeldAt = failure.search(/`PUBLISH`[^\n]{0,20}not held|not hold(?:ing)? `PUBLISH`/);
+    expect(notHeldAt, "no not-held condition").toBeGreaterThanOrEqual(0);
+    expect(notHeldAt).toBeLessThan(routeAt);
+
+    const after = failure.slice(routeAt + route[0]!.length, failAt);
+    expect(after).toContain("`publish` as `PUBLISH`");
+    expect(after).toMatch(/\bfail(?:s|ed)?\b[^\n]*(?:not held|unknown)/i);
+    // `runtime assert` is ruled out here, and the no-push line stays as it was.
+    expect(commandLines(failure, "runtime assert")).toEqual([]);
+    expect(failure).toContain(
+      "- **If** `PUBLISH` = false **or** `PUBLISH` is not held yet → keep the record in the worktree, linked by branch, and NEVER pass `--push`, because a held run pushes nothing and neither does a failure before `status route` resolves `publish`:",
+    );
+  });
+
   it("warns when a non-LOCAL run resolves publish false", () => {
     const text = step2();
     expect(text).toContain("`PUBLISH_SOURCE` = coerced");
