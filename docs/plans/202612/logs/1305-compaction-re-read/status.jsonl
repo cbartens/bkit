@@ -380,3 +380,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:13:45Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/2/1/comment","hash":"cfcbf2de923b5bd019d8242aed9b52ae20de2cbcf20d773d91c1b776ffe04e8b","ref":"https://github.com/cbartens/bkit/issues/1305#issuecomment-8292003549","at":"2027-01-02T00:13:47Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T00:13:47Z","parentSha":"0a444ac977bb209d727f7c2411cd3e262e770cd3","artifacts":["docs/plans/202612/logs/1305-compaction-re-read/build-plan-verify-2-1.md"],"verdict":"PASS","attempt":1,"group":2,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:00Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:00Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:01Z","noun":"context","verb":"brief","flags":["plan","next","dir","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:01Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:02Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
