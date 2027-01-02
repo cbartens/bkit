@@ -200,6 +200,8 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "tests-base.ts"),
   // The JUnit reader and one-file test runner, read by `tests` and the base-commit check.
   path.join("commands", "workflow", "junit.ts"),
+  // The environment a local gate starts with, loaded from `.envrc`, read by `junit.ts`.
+  path.join("commands", "workflow", "gate-env.ts"),
   // Per-host compaction state lookup and once-per-chat advice helper, read by `steps` and `run-facts`.
   path.join("commands", "workflow", "compaction-advice.ts"),
   // The credential, URL-password and local-path scrubber, read by `workflows`, `review` and `steps`.

@@ -12,7 +12,7 @@ import { classify } from "./runtime.js";
 /** Set by the pre-push hook on its inner run, which has already loaded `.envrc`. */
 const PRE_PUSH_LOGGED_ENV = "BKIT_PRE_PUSH_LOGGED";
 
-const PRINT_ENV = "process.stdout.write(JSON.stringify(process.env))";
+const PRINT_ENV = "JSON.stringify(process.env)";
 const MAX_ENV_BYTES = 16 * 1024 * 1024;
 
 export type GateEnv = { ok: true; env: NodeJS.ProcessEnv } | { ok: false; message: string };
@@ -45,7 +45,7 @@ export function loadGateEnv(cwd: string, env: NodeJS.ProcessEnv): GateEnv {
   const root = common ? path.dirname(common) : cwd;
   if (classify(env, root, () => undefined) !== "LOCAL") return { ok: true, env };
 
-  const result = spawnSync("direnv", ["exec", ".", process.execPath, "-e", PRINT_ENV], {
+  const result = spawnSync("direnv", ["exec", ".", process.execPath, "-p", PRINT_ENV], {
     cwd,
     env,
     encoding: "utf-8",
