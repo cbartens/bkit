@@ -980,3 +980,6 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T05:44:57Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/4/4/comment","hash":"43a72efa2331aae1614b7ba94127fa97ddaf09bc1b9815944b8c9af49fe4bd9f","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8300086507","at":"2027-01-02T05:44:58Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T05:44:58Z","parentSha":"71848cfd87112bbff2b78f95531269befc20f785","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-verify-4-4.md"],"verdict":"PASS","attempt":4,"group":4,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T05:45:01Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T05:45:06Z","noun":"ledgers","verb":"query","flags":["ledger","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T05:45:16Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
