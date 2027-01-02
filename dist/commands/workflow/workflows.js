@@ -421,33 +421,17 @@ function withoutBareBranches(cwd, promptText, bare, tracker) {
 const cleaned = (word) => unwrapped(word).replace(/^origin\//, "");
 /** What precedes a name that is the merge target. */
 const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
-/** Punctuation, a line break, `and`, `then` or `but` with words after it starts a new clause. */
-const CLAUSE_BREAK = /[.,;:!?…—–](?=\s+\S)|\n(?=\s*\S)|(?<!\S)(?:and|then|but)(?!\S)/i;
-/**
- * `switch`, `change` or `set` up to its `to`. Only `it`, `this`, `that`, `over`, `back`,
- * `branch` or `branches` with or without a determiner or `ship`, and `from {name}` may stand
- * between them.
- */
-const SWITCH_TO = /(?<!\S)[("'`*[]*(?:switch|change|set)(?:\s+(?:it|this|that|over|back|from\s+\S+|(?:(?:the|this|that|a|an|my|our|your)\s+)?(?:ship\s+)?branch(?:es)?))*\s+to\b\S*(?:\s+\W*the\b\S*)?\s*$/i;
-/** A determiner or an action verb: after one, `switch`, `change` or `set` is a noun. */
-const NOUN_MARK = /^(?:the|this|that|these|those|a|an|my|our|your|his|her|its|their|all|any|each|every|some|no|one|another|new|previous|last|latest|ship|merge|land|push|deploy|release|send|move|promote)$/i;
-/** True when `text` ends in the verb and its `to`, which then names no merge target. */
-function endsInSwitchTo(text) {
-    const clause = text.split(CLAUSE_BREAK).at(-1) ?? "";
-    const verb = SWITCH_TO.exec(clause);
-    if (verb === null)
-        return false;
-    const before = clause.slice(0, verb.index).split(/\s+/);
-    return !before.some((word) => NOUN_MARK.test(unwrapped(word)));
-}
+/** Before a `to`, these words can name the branch to ship as well as the merge target. */
+const SWITCH_WORD = /^(?:switch|change|set)$/i;
 /** A prompt word that adds no meaning to a branch name: the command, `branch` or `key=value`. */
 const PLAIN_PROMPT_WORD = /^(?:[/$]?bkit-[a-z]+|branch|[\w-]+=.*)?$/i;
 /**
  * The words of a ship prompt, read against the existing `branches`. `dev`, `main` and an
  * existing name are a `target` after `to`, `into` or `onto`, else a `branch` to ship.
  * `aside` marks a target and the words that lead to it. `doubtful` marks a name after `not`,
- * or joined to a target by `and`, `or`, `plus`, `&`, `/`, `+` or a comma. A name that exists
- * as written keeps its end characters.
+ * one joined to a target by `and`, `or`, `plus`, `&`, `/`, `+` or a comma, and one after `to`,
+ * `into` or `onto` in a prompt that has `switch`, `change` or `set` before it, except `dev` and
+ * `main`. A name that exists as written keeps its end characters.
  */
 function promptWords(promptText, branches) {
     const words = [...promptText.matchAll(/\S+/g)].map((m) => ({
@@ -463,15 +447,15 @@ function promptWords(promptText, branches) {
         if (!branches.includes(word.text) && !isSharedBranch(word.text))
             return;
         const before = words.slice(0, i);
-        word.target =
-            MERGE_TARGET.test(before.map((w) => w.text).join(" ")) &&
-                !endsInSwitchTo(promptText.slice(0, word.at));
+        const led = MERGE_TARGET.test(before.map((w) => w.text).join(" "));
+        const switched = led && !isSharedBranch(word.text) && before.some((w) => SWITCH_WORD.test(w.text));
+        word.target = led && !switched;
         word.branch = !word.target && !words.some((w) => w.text === `branch=${word.text}`);
         const last = before.at(-1);
         const joined = /^(?:and|or|plus|[&/+])$/i.test(last?.text ?? "")
             ? before.at(-2)?.target
             : last?.target && last.raw.endsWith(",");
-        word.doubtful = joined === true || last?.text.toLowerCase() === "not";
+        word.doubtful = switched || joined === true || last?.text.toLowerCase() === "not";
         if (!word.target)
             return;
         const lead = before.at(-1)?.text.toLowerCase() === "the" ? 2 : 1;

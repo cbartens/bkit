@@ -9807,14 +9807,22 @@ describe("bkit workflows start — the words around a merge target", () => {
     "#101 set auto-merge and ship to dev",
     "#101 set auto-merge\nand ship to dev",
     "#101 the login change is approved and goes to dev",
-    "#101 merge the last change to staging",
-    "#101 ship the CSV change to release/2.0",
     "#101 ship the change-set to release/2.0",
-    "#101 ship the feature switch to release/2.0",
-    "#101 set auto-merge and ship to release/2.0",
   ])("workflows start reads a merge target after `to` in `%s`", async (words) => {
     const r = await ship(words, ["staging", "release/2.0"]);
     expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: own });
+  });
+
+  it.each([
+    ["#101 merge the last change to staging", "staging"],
+    ["#101 ship the CSV change to release/2.0", "release/2.0"],
+    ["#101 ship the feature switch to release/2.0", "release/2.0"],
+    ["#101 set auto-merge and ship to release/2.0", "release/2.0"],
+  ])("workflows start asks about the name after `to` in `%s`", async (words, named) => {
+    const r = await ship(words, ["staging", "release/2.0"]);
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(r.json.question).toContain(`A) Use branch ${named}`);
+    expect(r.json.question).toContain(`B) Use branch ${own}`);
   });
 
   it.each([
@@ -9859,9 +9867,29 @@ describe("bkit workflows start — switch, change and set as verbs", () => {
     "#101 first switch to claude/fix-login",
     "#101 change this to claude/fix-login",
     "#101 set the ship branch to claude/fix-login",
-  ])("workflows start ships the branch after the verb in `%s`", async (words) => {
+  ])("workflows start asks about the name with a slash after the verb in `%s`", async (words) => {
     const r = await ship(words, ["claude/fix-login"]);
-    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: "claude/fix-login" });
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(r.json.question).toContain("A) Use branch claude/fix-login");
+  });
+
+  it("workflows start offers a name with a slash after set, and ships the one picked", async () => {
+    const t = startRepo();
+    for (const name of ["main", own, "claude/fix-login"]) t.branch(name);
+    const s = t.session("ship", "/bkit-ship #101 set the branch to claude/fix-login");
+    const r = await s.start();
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(r.json.question).toContain("A) Use branch claude/fix-login");
+    expect(r.json.question).toContain(`B) Use branch ${own}`);
+    const go = await s.answer("A");
+    expect(go.json, go.err).toMatchObject({ route: "go", shipBranch: "claude/fix-login" });
+  });
+
+  it("workflows start asks about a switch in the middle of a sentence", async () => {
+    const r = await ship("#101 ship it now switch to claude/fix-login", ["claude/fix-login"]);
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(r.json.question).toContain("A) Use branch claude/fix-login");
+    expect(r.json.question).toContain(`B) Use branch ${own}`);
   });
 
   it.each([
