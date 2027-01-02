@@ -30,3 +30,5 @@ SOURCE — TASK 6: route wording, `CANONICAL_REF` = `origin/dev`, `LAND_WARNING`
 WROTE — TASK 6: `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `design and plan route branches land exits 18 and 19 as landed with a warning`
 WROTE — TASK 6: `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `design and plan carry the same landing routes and show the command to repeat on Failure Path`
 WROTE — TASK 6: `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `design and plan accept a lock or worktree left behind after the landing`
+SOURCE — TASK 5: printed binary is chosen when `branches land` prints (pinned if it exists, else `bkit` on PATH) from .bkit/core/engine/commands/workflow/repo.ts:75
+WROTE — TASK 5: `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `prints the command to repeat when nothing landed, and not on exit 18`

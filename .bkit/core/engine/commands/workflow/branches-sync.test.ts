@@ -2433,11 +2433,10 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
   /** The command `branches land` prints to repeat: from its `cd` to the end of that line. */
   const repeatOf = (err: string) => /\bcd\s.*\bbranches\s+land\b.*$/m.exec(err)?.[0];
   /**
-   * Run `command` in a POSIX shell from another folder, with a recording stand-in as the
-   * repo's pinned `bkit`: the folder it was called in, and its arguments with
-   * `--flag value` read as `--flag=value`.
+   * Make a recording stand-in the repo's pinned `bkit`, and return the file it records
+   * to. `branches land` names the binary that exists when it prints, so pin it first.
    */
-  const runPrinted = (repo: string, command: string) => {
+  const pinStandIn = (repo: string) => {
     const calls = path.join(tmp("repeat"), "calls");
     write(repo, ".git/info/exclude", "node_modules/\n");
     write(
@@ -2446,6 +2445,14 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
       `#!/bin/sh\nprintf '%s\\n' "$(pwd -P)" "$@" > "${calls}"\n`,
     );
     fs.chmodSync(path.join(repo, "node_modules/.bin/bkit"), 0o755);
+    return calls;
+  };
+  /**
+   * Run `command` in a POSIX shell from another folder, and read what the stand-in
+   * recorded in `calls`: the folder it was called in, and its arguments with
+   * `--flag value` read as `--flag=value`.
+   */
+  const runPrinted = (calls: string, command: string) => {
     const shell = spawnSync("/bin/sh", ["-c", command], {
       cwd: tmp("elsewhere"),
       encoding: "utf-8",
@@ -2497,6 +2504,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     for (const [code, arrange] of stops) {
       const { repo, remote } = fixture();
       const env = arrange(repo, remote);
+      const calls = pinStandIn(repo);
       const r = await land(
         repo,
         { BKIT_RUNTIME: "LOCAL", ...env },
@@ -2507,7 +2515,7 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
       expect(r.code, r.err).toBe(code);
       const command = repeatOf(r.err);
       expect(command, `exit ${code}: ${r.err}`).toBeDefined();
-      expect(runPrinted(repo, command!), `exit ${code}`).toEqual({
+      expect(runPrinted(calls, command!), `exit ${code}`).toEqual({
         cwd: repo,
         args: [
           "branches",
