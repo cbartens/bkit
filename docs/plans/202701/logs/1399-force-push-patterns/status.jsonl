@@ -100,3 +100,8 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:01Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:02Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:03Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:40:41Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:41:11Z","noun":"locks","verb":"acquire","flags":["kind","workflow","fid"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:41:54Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:37Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:37Z","noun":"worktrees","verb":"setup","flags":["workflow","fid","month","detect"]}
