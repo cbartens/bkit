@@ -44,6 +44,9 @@ A run in a new checkout can fail before any code is written, because something i
 | A run without worktrees on a `dev` with uncommitted changes refuses and names the changed files | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 4 |
 | After the real `issues comment` step, a run without worktrees switches to the feature branch in a project that does not ignore `tmp/` | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 5 |
 | One more untracked file in `tmp/` is refused, and only that file is named | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 5 |
+| a debug setup goes on when the declared script fails and logs its output | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 6 |
+| setup runs the declared script with the variables of the project's .envrc | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 7 |
+| a run without worktrees does not leave a dev that another live run works on | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 8 |
 
 ## Out of Scope
 
@@ -247,3 +250,36 @@ A run in a new checkout can fail before any code is written, because something i
 
 <!-- bkit:task 5 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** A debug run can never start on a package that does not compile, because the failing setup script ends setup with exit 5
+      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/worktrees.ts:2850` · **Round:** 1
+  - **DONE WHEN:** the owner has decided what setup does when the script fails on code that the run is there to fix, and setup behaves that way. No agent can settle it: the plan's first Success Criterion and the approved sensitive-file entry for Task 1 say that a failing script fails the setup, and neither mentions debug or a resumed worktree. Options: A) for debug, and for a resumed build worktree, setup logs the script's last output lines, names the failure and exits 0, while a new worktree for design, plan, build or ship still exits 5 or 6; B) the exit stays as it is for every workflow, and `.bkit/core/.bkit/workflows.md` § Local gate scripts says that a person must repair a branch whose setup script fails
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a debug setup goes on when the declared script fails and logs its output` fails on exit 5 instead of 0 (option A)
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** The setup script runs without the `.envrc` variables when setup starts from an agent's shell, so a package build that checks its environment fails setup
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/worktrees.ts:1804` · **Round:** 1
+  - **DONE WHEN:** `runSetupScript` starts the script with the variables that `loadGateEnv` returns for the worktree. When they cannot be loaded, the script does not start, and setup exits 6 and logs the reason `loadGateEnv` gives. A project without `.envrc`, a cloud session and CI behave as now, and `install` is unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `setup runs the declared script with the variables of the project's .envrc` fails on the script seeing the variable unset (local runtime, `CI` empty, a stub direnv whose `exec` adds the variable)
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** Design, plan or build without worktrees switches the checkout away from `dev` while another feature's debug run is working in place there
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/worktrees.ts:2601` · **Round:** 1
+  - **DONE WHEN:** before design, plan or build leaves `dev`, setup makes the same check as `openSharedRecord`: when another feature has a shared-checkout record and a live or fresh workflow lock, setup exits 13, names that feature, and the checkout stays on `dev`. A record whose run is over does not block the switch. Ship's own switch is unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a run without worktrees does not leave a dev that another live run works on` fails on exit 0 and the checkout on `feat/{fid}` instead of exit 13 on `dev` (the other run's lock ignored and its status log committed, so `dev` is clean)
+
+<!-- bkit:task 8 end -->
+<!-- bkit:group 3 end -->
