@@ -280,7 +280,8 @@ function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
     out.push(wrapClaudeBash(`git ${sub} * ${lf} *`));
   }
   // Claude checks some commands as one piece, so a short flag or refspec row is tied to
-  // `origin`, the subcommand or the end: a later `+` or `-f` in the command does not match.
+  // `origin`, the subcommand or the end. A later `+` or `-f` still matches right after any
+  // `origin`, and a `-f` also at the end: `git push origin x; git fetch origin +y` is refused.
   for (const sf of rule.shortFlags) {
     out.push(wrapClaudeBash(`git ${sub} * -${sf}`));
     out.push(wrapClaudeBash(`git ${sub}* origin -${sf} *`));
