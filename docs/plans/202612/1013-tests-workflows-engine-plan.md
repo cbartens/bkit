@@ -493,7 +493,7 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Switch `loopProgress` in `counters.ts` to previous-round failing-test set comparison
+- [x] **TASK 2:** Switch `loopProgress` in `counters.ts` to previous-round failing-test set comparison
   - **READ:** `docs/plans/202612/1000-build-one-engine-plan.md`: how `bkit loops next` reads `loopProgress`'s `trend`, `trendLine`, and `recommend`
   - **READ:** `docs/architecture.md`: workflow command and `status.jsonl` query boundaries
   - **READ:** `docs/security.md`: § Input validation and `runGit` argv safety

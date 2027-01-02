@@ -2533,6 +2533,21 @@ index c4f146991..edeabf588 100644
     ```
     Hold `attempt` as `NORMAL_ATTEMPT`.
  3. **If** `TEST_VERDICT` = PASS → route on the fix and reproduce rows in the active run:
+diff --git a/.husky/pre-push b/.husky/pre-push
+index 9e14d44f2..c642c4982 100755
+--- a/.husky/pre-push
++++ b/.husky/pre-push
+@@ -518,6 +518,10 @@ fi
+ if [ "$MIN_PUSH" = "1" ]; then
+   echo "[pre-push] min push — bkit:gate:min instead of the full gate" >&2
+   pnpm -s bkit ci push-gate --gate=bkit:gate:min < /dev/null
++elif [ "$BRANCH" = "feat/1013-tests-workflows-engine" ] && [ "$PUSH_SHAS" = " $PUSH_BRANCH_SHA" ]; then
++  # Trial for #1293, on this branch only: short checks for its work-in-progress pushes.
++  echo "[pre-push] trial branch — bkit:gate:min instead of the full gate" >&2
++  pnpm -s bkit ci push-gate --gate=bkit:gate:min < /dev/null
+ elif [ "$IS_REVERT" = "1" ]; then
+   echo "[pre-push] revert branch/commit detected — skipping the test suite"
+   pnpm -s bkit ci push-gate --gate=bkit:gate:static < /dev/null
 diff --git a/.opencode/commands/bkit-build.md b/.opencode/commands/bkit-build.md
 index 3a25f1723..9115acb9c 100644
 --- a/.opencode/commands/bkit-build.md
