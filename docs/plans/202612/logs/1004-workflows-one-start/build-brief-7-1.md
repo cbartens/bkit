@@ -1,0 +1,202 @@
+# Brief: group 7 — Whole-plan check findings
+
+Plan: Workflow Step 1 Single Start Command Implementation Plan
+
+## Why and what
+
+### Narrative
+
+Steps 1 and 2 of ship, debug, plan, design and build do the same job in each file: work out which feature the run is for, read its issue, take the workflow lock (the marker that stops two runs working on the same feature), prepare the worktree (the feature's own working folder), open the run in its step log (`status.jsonl`) and write the labels. Each file runs the same engine commands in nearly the same order and then decides on every exit code in prose.
+
+On `dev` at `138a8e9e1` that costs these many `**If**` / `**Else if**` / `**Else**` lines in Step 1 alone: debug 29, ship 22, plan 20, build 20, design 17. Step 2 at `99c66d2ae` adds debug 16, plan 7, build 6 and design 5. A check of the v6.2 close-out (2026-11-17) found that almost all of the Step 1 lines are decisions the engine (the `bkit` command line tool) already makes or could make.
+
+After this change the owner sees no difference in a run that starts cleanly. The agent runs one start command, whether the run is new or resumed, and that command says where to continue.
+
+### Success Criteria
+
+- Unit tests cover every `route` value for each of the five workflows, and the failures before and after the run opens.
+- Step 1 in each file has fewer condition lines than at `138a8e9e1`, and Step 2 of design, plan, build and debug has fewer than at `99c66d2ae`.
+- Each phase workflow opens and resumes its run with the one `bkit workflows start` call; none of them calls `locks acquire`, `worktrees setup`, `branches rebase`, `runtime row` or `runtime assert` in Step 1 or 2, or `status resume` to find where to continue.
+- `workflows start` checks whether the language server may switch to the worktree. The rule for switching stands once, in Step 1, and the command `worktrees serena-check` is gone.
+- The Step 1 wording is one shared clause set in `.bkit/instructions.md`, not five copies.
+- `/bkit-ship` starts without a question only when it knows every word of its prompt. It asks about any other word, and it never drops one (Q146 A, owner, 2 January 2027).
+- When a bare number without `#` is all that the prompt names (`/bkit-ship 101`), ship asks for the issue, with the same `Action needed — Issue reference` question as the other four workflows ("Q154 B", owner, 2 January 2027). A bare number beside any other word gets the branch question. Ship never starts on a bare number and never drops it. Once the branch question is answered, ship still reads no bare number as a feature id, also when a log folder has that number as its name.
+- The full local gate `pnpm bkit:gate:static-unit-integration` is green.
+
+### Out of Scope
+
+<!-- prettier-ignore -->
+| Excluded item | Why `Exempt` | Where it belongs |
+| --- | --- | --- |
+| Consolidating `/bkit-auto` Step 1 (`bkit-auto.md`) and `.bkit/router.md` into `bkit workflows start` | `#1004` scopes the start of the five phase workflows (`ship`, `debug`, `plan`, `design`, `build`); `/bkit-auto` dispatches `{PHASE} {ARG}` via `bkit runs context` without workflow locks, FID minting, or phase-label writes | `docs/deferrals.jsonl` key `1004-auto-and-router-step-1-outside-workflows-begin` (`own-cycle`) |
+| Persisting the held values inside engine-owned state across Steps 2–16 | `workflows start` prints the held values for the orchestrator to carry into later steps; removing those placeholders from every later step is a separate multi-step architecture | `#910`; `docs/deferrals.jsonl` key `1004-engine-persisted-held-values-across-later-steps` (`own-cycle`) |
+| Writing the Step 2 input file, debug's CI evidence question and the Step 2 finish inside `start` | They run after the worktree exists, and debug's evidence step can ask the owner with the run already open, which `route: "ask"` does not cover | Step 2 of the workflow files, where they stay; debug's hand-written `issue-text.md` belongs to `#1014` |
+
+### Sensitive-file changes
+
+**Sensitive-file changes:**
+
+- `.bkit/core/workflows/bkit-{design,plan,build,debug,ship}.md`: Step 1 becomes the shared start pattern; Step 2 of design, plan, build and debug loses the setup, rebase, run-open and runtime commands; Step 2 of all five gets its new title and step name; the language-server switch moves from Step 2 to Step 1 of all five under the same condition; the `**Locks:**`, `**No issue:**`, `**Resume:**` and `**Worktrees:**` lines name `workflows start`. No gate, question or approval is removed.
+- `scripts/gate/bkit-text-ceiling.json`: `workflows.ceiling` goes down to the new word count, written only by `pnpm bkit:text:ceiling lower`.
+- `.bkit/core/engine/checks/status-holes.ts`: `SHIP_STEP_ORDER` and `MERGED_ON_ENTRY_SKIP` list `ship-verify-pr` in place of the two old step names, as the `[MODIFY]` section below describes.
+- The tests in `.bkit/core/engine/audits/workflows/` that the `[MODIFY]` sections below name: they expect the new steps instead of the old ones. _(Both entries approved by the owner on 2026-12-30, "Q58 A": https://github.com/cbartens/bkit/issues/1004#issuecomment-8213241638)_
+
+The verb's flags, output schema and held-values contract (which `#910` builds on):
+
+- **Verb:** `bkit workflows start` (`use: "workflow"` on `workflowsCommand` in `.bkit/core/engine/commands/workflow/workflows.ts`):
+  - `--workflow=<design|plan|build|debug|ship>` (required)
+  - `--prompt-file=<path>` (required — `{SESSION_DIR}/prompt.md`)
+  - `--session-dir=<path>` (optional — reuses `repo info`'s `{SESSION_DIR}`; mints one via `newSessionDir` when omitted)
+  - `--answer-file=<path>` (optional — `{SESSION_DIR}/owner-answer.md` after a `route: "ask"` turn)
+  - `--open-pr=<number|none>` (optional — `debug` MCP fallback after `mcpStep: "prs-probe"` exit `80`)
+  - `--post` (boolean — writes phase label/state/board transition and posts the Step 1 `Start Workflow` comment when `issueId` is non-empty)
+  - `--no-fetch` (boolean — skips the once-per-session `git fetch origin dev` when opted out)
+- **Routing contract (`route` on exit `0`):**
+  - `route: "go"` — the run is open and the worktree is ready (`question: null`, `message: null`); orchestrator holds printed values, shows each line of `advisories`, applies any non-fatal `tracker.done` / `labelsWrite.done` / `boardWrite.done` MCP fallback, runs `cd "{WORKTREE_PATH}"`, routes the language-server switch on `languageServer`, records the start step and proceeds to Gate 1. After Step 2 it continues at Step `resume.number`.
+  - `route: "ask"` — owner input required before any lock, label, comment, or status write (`askKind: "issue-ambiguous" | "branch-select" | "branch-rename" | "issue-reference"`, `question: string` pre-formatted in the shared layout, `message: null`, `pendingAsk` saved in `{SESSION_DIR}/start-state.json`); orchestrator displays `question` in plain text, writes no status row, ends the turn (`end turn → wait for the answer; no status file yet`), writes the reply to `{SESSION_DIR}/owner-answer.md`, and re-runs `workflows start` with `--answer-file="{SESSION_DIR}/owner-answer.md"`.
+  - `route: "stop"` — clean stop with no **Failure Path**, label, comment, or status row (`message: string` — empty on owner `"stop"` reply, populated on a busy or lost lock, `ship` with a prompt that names `dev`/`main` after releasing its transient lock, or headless `ask`; `heldBy` populated on a busy or lost lock); orchestrator shows `message` when non-empty and **STOP**s.
+- **Order inside `start`, the same for every workflow:** repo facts and one fetch → issue, branch and FID → `build` blockers → lock → workflow-specific reads (`plan` parent design and audits, `debug` push mode and start modes, `ship` runtime detection and `repo preflight`) → pre-worktree ledger commit (`design`, `plan`, `build`) → worktree setup, with rebase conflicts resolved in process → lock token check → run opened → outbox folder → runtime row and assert → `build` publish decision → labels and board → Step 1 comment → language-server check (read-only) → resume point.
+- **Non-zero exit codes (all `3..79` constants declared on `workflowsCommand.verbs.start.exitCodes` for `conventions.test.ts`). Before the run is open, any fatal exit releases a lock this call took. After it is open, the lock stays and the exit prints `fid`, `month`, `lockToken`, `file` and `worktreePath` for `workflows fail --token`:**
+  - `80` (`EXIT.USE_MCP`): read-side CLI transport unavailable (`mcpStep: "issue-fetch" | "blocked-by" | "prs-probe"`, `reason` emitted; when `mcpStep = "prs-probe"`, `fid`, `month`, and `lockToken` are also emitted on stdout so **Failure Path** can release `.lock` if MCP fails); orchestrator writes `{SESSION_DIR}/issue-{description.md,comments.json,facts.json}`, `{SESSION_DIR}/issue-blockers.json` (`Array<{ id: string; state: string; open?: boolean }>`, with `open` derived from non-terminal `state` when omitted), or `--open-pr=<number|none>` via MCP and re-runs `workflows start`.
+  - `2` (`EXIT.USAGE`), `3` (`EXIT_START_SETUP` — not inside a git repository, detached `HEAD`, an invalid `status.jsonl`, or a failed `prs probe`, `status route`, `ledgers commit`, worktree setup, rebase, `runtime` or resume read; `reason` names which), `4` (`EXIT_SEVERAL` — used exclusively when multiple features are logged for `--issue`, always with non-empty `fids: string[]`), `5` (`EXIT_NO_FREE`), `7` (`EXIT_SPLIT_BUCKET` — split month buckets or missing `plan` design/audit file), `13` (`EXIT_NO_INPUT` — missing `--prompt-file` or `--answer-file`), and `14` (`EXIT_BLOCKED_BY` — `build` issue has `open > 0` blockers, with `blockers: Array<{ id, state }>`) → **Failure Path**.
+- **Held-values output schema (identical keys in default `key: value` text and `--json`; no `textOmit`, because `start` no longer prints `row`, and `commentFile` + `tracker` without a raw `comment` field):**
+  - **Shared across all five workflows:** `route`, `askKind`, `question`, `message`, `advisories` (`string[]`), `bkit`, `ownerRepo` (`OWNER_REPO`), `owner` (`OWNER`), `repo` (`REPO`), `branch` (`BRANCH` — on `route: "go"` the branch checked out in `worktreePath`), `behindDev`, `divergedAgo`, `repoRoot` (`REPO_ROOT`), `outboxRoot` (`OUTBOX_ROOT`), `outbox` (`OUTBOX`, `string | null` — `"{outboxRoot}/{fid}"`, created on disk on `route: "go"`), `sessionDir` (`SESSION_DIR`), `bkitAdvisory`, `fid` (`FID`), `month` (`YYYYMM`), `lockToken` (`LOCK_TOKEN`), `heldBy`, `fids`, `trackerKind` (`"github" | "linear" | "jira" | "none"`), `trackerTeam` (`TRACKER_TEAM`), `trackerProject` (`TRACKER_PROJECT`), `trackerSite` (`TRACKER_SITE`), `issueId` (`ISSUE_ID`, `""` when issue-less or `none`), `ref` (`REF`), `state` (`STATE`), `labels` (`LABELS`), `add` (`string[]` — newly added label names for Linear MCP `save_issue_label` fallback), `title` (`TITLE`), `url` (`URL`), `noIssueWarning` (`NO_ISSUE_WARNING`, `string | null`), `trackerState` (`TRACKER_STATE`), `board` (`BOARD`), `boardSkipped`, `labelsWrite` (`TrackerOutcome | null` for label writes), `boardWrite` (`TrackerOutcome | null` for board moves), `commentFile`, `tracker` (`TrackerOutcome | null` for the `--session-dir`-deduped Step 1 comment), `mcpStep`, `reason`, `tasks` (`{ maxPerGroup, maxTestsPerGroup, maxTestsPerTask, maxTestFilesPerTask }` held by `plan` and `build`).
+  - **Worktree and run, shared across all five workflows:** `worktreePath` (`WORKTREE_PATH`), `mode` (`"created" | "resumed" | "adopted"`), `branchWarning` (`string | null`), `logDir` (`LOG_DIR`), `bookRoot` (`BOOK_ROOT`), `file` (`STATUS`), `run` (`RUN`), `resumed` (`boolean`), `openDecision` (as `start` prints it today), `baseSha` (`BASE_SHA`), `startSha` (`START_SHA`), `runtime` (`RUNTIME`), `runtimeHeadless` (`RUNTIME_HEADLESS`), `runtimeWorktrees` (`RUNTIME_WORKTREES`), `languageServer` (the object `serenaWorktreeCheck` returns: `languageServer.canSwitch`, `languageServer.reason`, `languageServer.searchRoot`; `null` unless `route` is `go`), and `resume` (the object `status resume` prints: `resume.number`, `resume.step`, `resume.title`, `resume.after`, `resume.group`, plus the build and debug fields; a run with no finished step after setup gets Step 3).
+  - **Workflow-specific keys (present on every workflow output, `null` / `[]` when inapplicable so schema shape is uniform for `#910`):**
+    - `plan`: `parentFid` (`PARENT_FID`, `""` when none), `parentMonth` (`PARENT_YYYYMM`, `""` when none), `auditPaths` (`AUDIT_PATHS`, `string[]`), `workstreams` (`WORKSTREAMS`, `string[]`).
+    - `build`: `blockers` (`Array<{ id, state }>`), `publish` (`PUBLISH`, `boolean | null`), `publishSource` (`PUBLISH_SOURCE`, `string | null`).
+    - `debug`: `namedBranch` (`NAMED_BRANCH`, `string | null`), `pushMode` (`PUSH_MODE`, `"PR" | "LOCAL" | null`), `prNumber` (`PR_NUMBER`, `number | null`), `debugAttempt` (`DEBUG_ATTEMPT`, `number | null`), `debugMode` (`DEBUG_MODE`, `"NORMAL" | "SOAK" | null`), `repro` (`REPRO`, `boolean | null`), `gates` (`GATES`, `string[]`).
+    - `ship`: `shipBranch` (`SHIP_BRANCH`, `string | null`).
+
+## Where it fits
+
+- Group 1: One `bkit workflows start`, Shared Step 1 Clauses, and Synced Catalogs — done
+  - TASK 1: Rework `bkit workflows start` with prompt resolution, the `{SESSION_DIR}/start-state.json` `ask` state machine, and `stop` routes for `design`, `plan`, and `build` — done
+  - TASK 2: Extend `bkit workflows start` to `debug` and `ship` start modes, multi-turn `ask` chaining, lock cleanup, and uniform text/JSON output parity — done
+  - TASK 3: Prepare the worktree and open or resume the run inside `bkit workflows start` for all five workflows, and remove its old flags — done
+  - TASK 4: Consolidate Steps 1 and 2 of the five workflow files into shared `.bkit/instructions.md` clauses, lower `bkit-text-ceiling.json`, and update render rules and workflow audits — done
+  - TASK 5: Sync CLI/workflow/provider/testing/observability/capability documentation, rebuild `dist/`, re-render host mirrors, and verify end-to-end `workflows start` CLI execution — done
+- Group 2: Challenge round 1 findings — done
+  - TASK 6: The owner picks branch B in the branch question, and the start still resolves the feature and issue from the branch named first in the prompt, so ship lands branch B under another feature's record or ships the branch that was not picked — done
+  - TASK 7: `/bkit-ship #101 branch=claude/fix-export` ships `feat/101-export` without a word, because the feature's worktree already exists on that other branch — done
+  - TASK 8: The owner answers ship's branch question with the option's own text, and the start reads it as a branch called "Use", exits 3 into the Failure Path, and keeps the bad answer so a corrected one fails too — done
+  - TASK 9: On a Linear or Jira repo the owner answers the issue question with `#1004`, as the question suggests, and the session is stuck on an issue id that can never resolve — done
+  - TASK 10: The owner answers "not #101 but #102", and the run starts on #101 — done
+- Group 3: Challenge round 1 findings — done
+  - TASK 11: `/bkit-ship #101 main` (or `dev`, or any branch name without a slash) drops the named branch without a word, and ship goes on to merge another branch — done
+  - TASK 12: The owner answers the issue question with "not #101, use #102", and the run starts on #101, the issue the owner ruled out — done
+- Group 4: Challenge round 2 findings — done
+  - TASK 13: From a checkout on `feat/101-export`, the owner picks `claude/b` in ship's branch question (or writes `/bkit-ship hotfix-login`), and the start ships that branch as feature 101-export and writes the ship labels and comment to #101 — done
+  - TASK 14: The owner writes ``/bkit-ship #101 `claude/fix-login` `` (or the name with a full stop, comma or brackets), and ship drops the named branch without a word and goes on to merge `feat/101-export-csv-report` — done
+  - TASK 16: The owner writes `/bkit-ship #101 to release/2.0`, naming the merge target, and ship goes on to merge the branch `release/2.0` itself — done
+  - TASK 17: `/bkit-ship #101 to release/1.0` ships `release/1.0` into `dev` without a question, although the prompt names it only as the merge target — done
+  - TASK 18: A ship prompt names `claude/fix-export` in backticks, with end punctuation or as `origin/hotfix-login`, the name is dropped without a word, and ship goes on to merge the feature branch instead — done
+- Group 5: Challenge round 2 findings — done
+  - TASK 15: With Linear read through MCP, the owner's first branch is refused after its issue was read, the owner picks the branch of another issue, and every further start exits 80 although the issue files it asks for are there — done
+- Group 6: Challenge round 3 findings — done
+  - TASK 19: Ship tries to understand a sentence, so a form it does not know drops the named branch without a word, and ship goes on to merge another branch. One rule replaces the word rules (Q146 A, owner, 2 January 2027) — done
+  - TASK 20: The owner names a branch that another machine or a cloud session pushed and this checkout has never fetched, and ship does not find it — done
+  - TASK 21: `/bkit-ship 102-import` or `/bkit-debug 102-import` from the checkout of `feat/101-export` works on #101 when the log folder of 102 is only on its own branch — done
+  - TASK 22: Ship asks at every start inside a manager's brief and through `/bkit-auto ship`, because Step 1 writes the whole session prompt and not only ship's own command (manager, 2 January 2027, part of TASK 19, which is at its limit of 10 tests) — done
+  - TASK 23: `/bkit-ship 101` asks for a branch, while the other four workflows ask for the issue as `#101` ("Q154 B", owner, 2 January 2027: one exception to Q146 A) — done
+- Group 7: Whole-plan check findings — this group
+  - TASK 24: After the branch question is answered, ship still reads a bare number as a feature id when a log folder has that number as its name (decision pause 5, Q2 "Fix now", manager, 2 January 2027; it carries out the owner's "Q154 B") — open
+
+### Skills to read
+
+None.
+
+## The work
+
+<!-- bkit:task 24 start -->
+
+- [ ] **TASK 24:** After the branch question is answered, ship still reads a bare number as a feature id when a log folder has that number as its name (decision pause 5, Q2 "Fix now", manager, 2 January 2027; it carries out the owner's "Q154 B")
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1008`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: the text that `startFromPrompt` searches for a feature id (`namedFid`)
+  - **DEPENDS ON:** 23
+  - **DONE WHEN:** With a tracker, ship reads no bare number as a feature id, before and after the branch question is answered. With a log folder named `101`, each prompt below goes on exactly as it does without that folder. The rule has one place: the test for a bare number that `readShipPrompt` and the lone-number case use today is shared, and no second rule is added beside it. The three engine files `workflows.ts`, `worktrees.ts` and `fids.ts` stay shorter together than before group 6 (10186 lines). No workflow, prompt or protected file changes. One more test keeps each of these, with the log folder `101`: `GitHub issue: 101` still names the issue; the answer `feat/101` still gives the feature `101`; `feat/101` and a path under `docs/plans/` in the prompt still name their feature; `branch=101` still names the branch; a prompt without a tracker and the other four workflows do not change. Those pass before the code too, so they are no planned tests.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start reads no bare number as a feature id after the ship branch is answered` fails on `/bkit-ship 101 please`, answered with `claude/x`, starting with `fid` `101` from the log folder `101`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships the issue named beside a bare number after the ship branch is answered` fails on `/bkit-ship #101 101` and `/bkit-ship #102 101`, answered with `claude/x`, ending in exit 3 with the log folder `101`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start reads no bare number as a feature id on a keyed tracker` fails on `/bkit-ship 101 please` in a Linear or Jira repository, answered with `claude/x`, taking `fid` `101` from the log folder `101`
+
+<!-- bkit:task 24 end -->
+
+### Earlier tasks this group depends on
+
+- TASK 23 (group 6, done): `/bkit-ship 101` asks for a branch, while the other four workflows ask for the issue as `#101` ("Q154 B", owner, 2 January 2027: one exception to Q146 A) — `.bkit/core/engine/commands/workflow/workflows.ts`, `.bkit/core/.bkit/workflows.md`
+
+### Reuse Inventory rows
+
+<!-- prettier-ignore -->
+| Capability | File | Search performed | Existing candidates | Decision | Justification |
+| --- | --- | --- | --- | --- | --- |
+| Unified `bkit workflows start` state machine, `ask`/`stop`/`go` routing, question formatting and run opening | `.bkit/core/engine/commands/workflow/workflows.ts` | `git grep -n "workflowsCommand" .bkit/core/engine/`, read `workflows.ts`, `repo.ts`, `locks.ts`, `prs.ts`, `runtime.ts` | `start` on `workflowsCommand` in `workflows.ts` — opens or resumes a run whose FID, month, lock and worktree the caller already prepared; missing everything before that point | EXTEND | Move today's `start` body into an exported `openRun`, and rework `start` to orchestrate repo facts (`repo.ts`), prompt/answer state (`{SESSION_DIR}/start-state.json`), FID and lock (`fids.ts`, `locks.ts`), workflow-specific reads, the worktree, `openRun`, the runtime record, `--post` tracker writes and the resume point. |
+
+### Architecture entries
+
+#### [MODIFY] `.bkit/core/engine/commands/workflow/workflows.ts`
+
+- **Existence Check:** `.bkit/core/engine/commands/workflow/workflows.ts` exists.
+- Move the body of today's `start` (create `status.jsonl`, clear `ship` sentinels, archive an earlier `build` run, freeze `limits`, append `workflow-started`, `recordChat`, find the open decision) unchanged into an exported `openRun({ cwd, workflow, fid, month, file, sessionDir, env, log })`. `workflows start` calls it with the worktree as `cwd`; tests that need an open run call it directly.
+- Rework `start` on `workflowsCommand.verbs` (`--workflow`, `--prompt-file`, `--session-dir`, `--answer-file`, `--open-pr`, `--post`, `--no-fetch`; no `textOmit`; own exit codes `EXIT_START_SETUP = 3`, `EXIT_SEVERAL = 4`, `EXIT_NO_FREE = 5`, `EXIT_SPLIT_BUCKET = 7`, `EXIT_NO_INPUT = 13`, `EXIT_BLOCKED_BY = 14`, declared on `exitCodes` without importing colliding constants from `repo.ts` or `worktrees.ts`), and remove `--fid`, `--month`, `--file`, `--lock-held`, `--token` and `--branch`.
+- Follow the order of the Breaking Changes section for every workflow. Write `lockToken` to `{SESSION_DIR}/start-state.json` as soon as the lock is taken, and check that the lock still carries it before `openRun`.
+- Implement lenient `{SESSION_DIR}/start-state.json` persistence across multi-turn `ask` and exit-`80` re-entries, `[bkit-workflows]` stderr diagnostics, canonical question formatting (`**Q1 — Issue:**`, `**Q1 — Branch:**`, `**Action needed — Branch name:**`, `**Action needed — Issue reference:**`), headless `ask` → `stop` fallback, null-safe `build` `longBranchAdvisory` formatting when `behindDev`/`divergedAgo` are `null`, and the uniform held-values output object.
+- Release a lock this call took on every fatal exit before `openRun`; after it, keep the lock and print `fid`, `month`, `lockToken`, `file` and `worktreePath`. On a `prs-probe` exit `80`, keep `.lock` and print `fid`, `month` and `lockToken`.
+- Before the resume point, call `serenaWorktreeCheck(worktreePath)` and print its result as `languageServer`. A refused switch is an answer, not a failure, so it never changes `route` or the exit code.
+
+## Deviations
+
+Instructions of the manager of managed run #1147, copied from the session messages:
+
+- Build that plan, do not widen it. Work in this clone and adopt this branch; do not make another one, never rebase it and never reset it to `origin/dev`.
+- Check every line number, symbol and count in the plan against the branch before you code. A moved line or a renamed helper is yours to correct. Anything that changes behaviour, the protected files, a promise of the plan or a task's goal is not: log it `BLOCKED` with the file, the exact change and the reason.
+- The protected edits are exactly the plan's list `Sensitive-file changes`. Nothing else is approved. Never extend that list.
+- Do not change `.husky/pre-push` and do not remove its four trial lines (https://github.com/cbartens/bkit/issues/1383#issuecomment-8200351870).
+- No gate, question or approval of the five workflows may get lost. Compare each condition of today's Step 1 and Step 2 with the place that carries it afterwards, and put that list into the run's log folder.
+- Your own run uses the workflow text it was started with. Do not run `bkit upgrade` in the middle of a task group in a way that changes the commands your run still needs; the plan's task order decides when it runs.
+- Overlap: #1374 lands next and changes the sentences on `workflows input` in the five workflow files, plus the input code in `workflows.ts` and the plan check in `tests.ts`. #1440 waits to change `ci.ts`, `branches.ts` and `runs.ts`. #1401, #1375 and #936 come later. Change only the lines your tasks need, and add tests in blocks of their own.
+- The word limit for the workflow files goes down with the text, only through `pnpm bkit:text:ceiling lower`. Raise no word limit. If one would have to go up, stop and report the exact old and new counts and the added sentences. The limit is the number on the branch today, not the 57895 in the plan.
+- Never write the name or the checkout path of a project that uses bkit into a tracked file or a comment: write `a consumer`.
+- Allowed files: those in the plan's tasks, their tests, the installed copies and `dist/` that the repo's own commands rebuild, the ledgers in `docs/*.jsonl` and `.bkit/friction.jsonl` where a rule requires a row, and this run's own files under `docs/plans/`. An existing test that an approved edit breaks may follow it, if every assertion that does not state the old behaviour stays: name it in your report. Anything else: stop and report the file, the exact change and the reason.
+- `.bkit/core/engine/commands/workflow/summary.test.ts` may follow the new interface of `workflows start`. Keep its test name and every assertion.
+- Build's Step 2 holds `CONVERTED` from `workflows input` (from issue 1316). Keep that behaviour.
+- The known test problems of this machine (it runs as `root`, and it has no `direnv`) are solved on this branch by #1399, so put no prefix in front of test commands. If a gate is still red only because of the machine, name the tests in your report.
+- Inspect processes by name only (`ps -o pid,comm`), never with `args` or `command`, `ps aux` or `pgrep -fl`, and send a stop signal only to a process that your own script started, by the number the start call returned.
+- Never: `git push`, `--no-verify`, `git stash`, `git reset --hard`, `git clean`, `git rebase`, a pull request. Report any refusal word for word, and never try the refused thing another way.
+- A foreground command stops after 10 minutes. Run a longer one in the background, write its output to a file, and check the file. Start each test run once. If a check is red only from timeouts, rerun it once.
+- This round carries out the owner's answer "Q146 A" (2 January 2027). Its order, word for word:
+
+**1. The rule, for `/bkit-ship` prompts only.** Ship starts without a question only if it recognises EVERY word of the prompt. Recognised is:
+- the command itself (`/bkit-ship`, `$bkit-ship`);
+- an issue reference in any form that the issue parser already reads, all words inside that reference included (`issue #101`, `ENG-101`, an issue URL);
+- a feature id: `feat/{FID}`, a `docs/plans/` path, or a bare word with a log folder or with a branch `feat/{word}`, here or on `origin`. `/bkit-auto` starts `/bkit-ship {FID} {REF}`, so that form must start without a question;
+- an existing branch, with the quotes, brackets, end punctuation and `origin/` that are already peeled off today;
+- `branch={name}` and `--branch={name}`, in any letter case, with one and the same meaning;
+- a `key=value` option that the start command really reads for ship. Any other `key=value` is an unknown word.
+Any other word gives the existing branch question. It offers the existing branches that the prompt names, then the branches of the issue, in today's order, never `dev` or `main`. So `to`, `into`, `onto`, `switch`, `not`, `and`, `please`, a mistyped name, `branch:x` and a `/tree/` URL all ask. `#101 to dev` asks too.
+- Without an unknown word: `dev` or `main` named as the branch stops the run, more than one branch asks, and `branch=` with a missing name exits 3, all as today.
+- A name that is unknown here is looked up on `origin` once per start (one `git ls-remote --heads`, with a time limit). If it exists there, fetch that one branch and go on. This holds for `branch=`, for an answer to the question, and for the `feat/{ISSUE_ID}-` branches that the question about another issue's checkout offers. If `origin` cannot be read, an unknown word asks. It is never dropped.
+- Remove what the rule makes useless: `MERGE_TARGET`, `SWITCH_WORD`, and the target, aside and doubtful handling in `promptWords` and `shipPromptBranches`. The finished code must be shorter than today's. If you need a new word list, stop: that is the design the owner replaced.
+- `debug` keeps its free text. The only change that also reaches `debug` is point 2.
+
+**2.** `/bkit-ship 102-import` or `/bkit-debug 102-import` from the checkout of `feat/101-export` works on #101, when the log folder of 102 is only on its own branch. In `namedFid` also accept a bare word that starts with an issue id when `feat/{word}` exists here or on `origin`, and correct rule 1 in `.bkit/core/.bkit/workflows.md` § FID generation.
+
+**3.** The question about a checkout of another issue says that the checkout's own branch cannot be chosen here. `.bkit/core/.bkit/workflows.md`, the close note `Branch eligibility` (near line 1586) and § Branch eligibility (near line 1812): the question comes only for another issue with the same project key. Rewrite the sentences on `to`, `switch` and `set` there to the new rule.
+
+**Tests:** an existing test that expects ship to understand a sentence now expects the question. No prompt of theirs may disappear from the tests, and no other assertion changes. If the engine refuses a test edit, report its exact message and work around nothing.
+
+- No conditionals inside test bodies (the lint refuses them). Do not change the body, name or constants of an existing planned test, except the tests that TASK 19 and TASK 20 name in their `TEST FIRST`. Put no git hooks setting and no global git setting in a script.
+
+## Newest order (manager, 2 January 2027, 13:04Z), for TASK 23 only
+
+The owner's exact words: "Q154 B". B = ask for the issue.
+
+What B means, and its limits:
+- When the bare number (without `#`) is the only thing that the prompt names, ship asks for `#N` with the same `Action needed — Issue reference` question as the other four workflows. Example: `/bkit-ship 101`.
+- Every other prompt with a word that ship does not know still gets the existing branch question (Q146 A). A bare number beside any other word, branch or issue is such a prompt: `101 and 102`, `101 into dev`, `feat/x 101`.
+- Ship never starts on a bare number and never drops it.
+- The red test and the sentence **Bare number** in `.bkit/core/.bkit/workflows.md` stay as they are. Change no existing assertion.
+- Write failing tests first: one for `/bkit-ship 101`, and one for each of the three neighbours above.
+- Use the question that exists already, and add no second word rule. This is one case before the branch question.
+- Any protected file that the plan does not list goes back to the manager.

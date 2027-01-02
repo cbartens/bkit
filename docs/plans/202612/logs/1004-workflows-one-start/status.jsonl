@@ -1312,3 +1312,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T16:37:38Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/5/comment","hash":"b041b53f5e7ae5a33b4385102e77501065efdff0e65e0dc73b61935635e2a9c6","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8311526385","at":"2027-01-02T16:37:39Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-02T16:37:39Z","parentSha":"2cba96b8f9ceba26c618e24a0cca727c82484424","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-decision-1-5.md"],"attempt":5,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T16:37:43Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T16:37:43Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T16:37:43Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2027-01-02T16:37:43Z","parentSha":"eab84805042a5bd7ed661325f20fff3196a2ed0e","artifacts":[],"group":7,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T16:37:44Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T16:38:57Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T16:42:44Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/7/1/comment","hash":"1e02b2480afd203f28d4c4453052b34381495022deb13ef1f486c9986cd45f77","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8311642321","at":"2027-01-02T16:43:29Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2027-01-02T16:43:29Z","parentSha":"eab84805042a5bd7ed661325f20fff3196a2ed0e","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-tests-7-log.md"],"verdict":"PASS","attempt":1,"group":7}

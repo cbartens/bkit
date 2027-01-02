@@ -12099,3 +12099,109 @@ describe("bkit workflows start — a bare number beside another word of a ship p
     expect([named.json.shipBranch, untracked.json.shipBranch]).toEqual(["101", "101"]);
   });
 });
+
+describe("bkit workflows start — a bare number after the ship branch is answered", () => {
+  /** A repository with the branches of `names` and the log folder that `feat/101` leaves behind. */
+  const withLogFolder = (names: string[], o?: Parameters<typeof startRepo>[0]) => {
+    const t = startRepo(o);
+    for (const name of names) t.branch(name);
+    write(t.cwd, "docs/plans/202612/logs/101/status.jsonl", "");
+    return t;
+  };
+
+  /** What `words` starts in the end, answered with `reply` when a reply is given. */
+  const started = async (
+    t: ReturnType<typeof startRepo>,
+    workflow: string,
+    words: string,
+    reply?: string,
+  ) => {
+    const s = t.session(workflow, `/bkit-${workflow} ${words}`);
+    const first = await s.start();
+    const r = reply === undefined ? first : await s.answer(reply);
+    const { route, fid, issueId, shipBranch } = r.json;
+    return { code: r.code, route, fid, issueId, shipBranch };
+  };
+
+  const go = { code: 0, route: "go" };
+  const unnamed = { ...go, fid: "x-claude-x", issueId: "", shipBranch: "claude/x" };
+  const feature101 = { ...go, fid: "101", issueId: "" };
+
+  it("workflows start reads no bare number as a feature id after the ship branch is answered", async () => {
+    const t = withLogFolder(["claude/x"]);
+
+    expect(await started(t, "ship", "101 please", "claude/x")).toEqual(unnamed);
+  });
+
+  it("workflows start ships the issue named beside a bare number after the ship branch is answered", async () => {
+    const results: object[] = [];
+    for (const words of ["#101 101", "#102 101"])
+      results.push(await started(withLogFolder(["claude/x"]), "ship", words, "claude/x"));
+
+    expect(results).toEqual([
+      { ...go, fid: CSV_FID, issueId: "101", shipBranch: "claude/x" },
+      { ...go, fid: "102-import-csv-report", issueId: "102", shipBranch: "claude/x" },
+    ]);
+  });
+
+  it("workflows start reads no bare number as a feature id on a keyed tracker", async () => {
+    const t = withLogFolder(["claude/x"], { tracker: "linear" });
+
+    expect(await started(t, "ship", "101 please", "claude/x")).toEqual(unnamed);
+  });
+
+  it("workflows start keeps `GitHub issue: 101` as the issue beside a log folder `101`", async () => {
+    const t = withLogFolder([]);
+    const r = await t.session("ship", "/bkit-ship GitHub issue: 101").start();
+
+    expect(r.json.issueId).toBe("101");
+  });
+
+  it("workflows start keeps the feature `101` for the answer `feat/101`", async () => {
+    const t = withLogFolder(["feat/101"]);
+
+    expect(await started(t, "ship", "101 please", "feat/101")).toEqual({
+      ...feature101,
+      shipBranch: "feat/101",
+    });
+  });
+
+  it.each(["feat/101", "docs/plans/202612/logs/101/status.jsonl"])(
+    "workflows start keeps the feature `101` that `%s` names in a ship prompt",
+    async (words) => {
+      const t = withLogFolder(["feat/101"]);
+
+      expect(await started(t, "ship", words)).toEqual({ ...feature101, shipBranch: "feat/101" });
+    },
+  );
+
+  it("workflows start keeps the branch that `branch=101` names beside a log folder `101`", async () => {
+    const t = withLogFolder(["101"]);
+
+    expect(await started(t, "ship", "branch=101")).toEqual({ ...feature101, shipBranch: "101" });
+  });
+
+  it("workflows start keeps `101` as a feature id without a tracker", async () => {
+    const alone = withLogFolder([], { tracker: "none" });
+    const first = await started(alone, "ship", "101");
+    const beside = withLogFolder(["claude/x"], { tracker: "none" });
+    const second = await started(beside, "ship", "101 please", "claude/x");
+
+    expect([first, second]).toEqual([
+      { ...feature101, shipBranch: "feat/101" },
+      { ...feature101, shipBranch: "claude/x" },
+    ]);
+  });
+
+  it.each(["design", "plan", "build", "debug"])(
+    "workflows start keeps the feature `101` for `%s 101 please`",
+    async (workflow) => {
+      const t = withLogFolder([]);
+
+      expect(await started(t, workflow, "101 please")).toEqual({
+        ...feature101,
+        shipBranch: null,
+      });
+    },
+  );
+});
