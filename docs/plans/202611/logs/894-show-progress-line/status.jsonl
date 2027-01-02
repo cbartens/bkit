@@ -304,3 +304,15 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T23:43:51Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/2/1/comment","hash":"4bd445a662af3d667683a84af2b450f339efead9b55406bc1bce660a694c774e","ref":"https://github.com/cbartens/bkit/issues/894#issuecomment-8293852464","at":"2027-01-01T23:43:52Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-01T23:43:52Z","parentSha":"1185a8590c676da1b9ae01b5625060215d47cfb0","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-plan-verify-2-1.md"],"verdict":"CONCERNS","attempt":1,"group":2,"failures":1,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:43:55Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:43:55Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:44:18Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:44:19Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T23:46:33Z","noun":"tests","verb":"changed","flags":["fallback"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:07:41Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:08:25Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:08:52Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:08:54Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:09:15Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T00:09:19Z","noun":"ci","verb":"slop","flags":[]}
+{"type":"test-span","workflow":"build","step":"tests-changed","at":"2027-01-02T00:10:16Z","startedAt":"2027-01-01T23:46:33.282Z","endedAt":"2027-01-02T00:10:16.028Z","testMs":1422292,"lockWaitMs":57,"outcome":"acquired","slots":1}

@@ -997,7 +997,7 @@ export const statusCommand = {
             },
         },
         progress: {
-            summary: "The progressLine of the newest finished step in the latest run, setup steps only when no other step is done; prints nothing without one, and writes nothing.",
+            summary: "The progressLine of the newest finished step in the run with the newest start or finished step, setup steps only when no other step is done; prints nothing without one, and writes nothing.",
             use: "by-hand",
             flags: [{ ...FILE_FLAG, help: "path to status.jsonl; a missing file prints nothing" }],
             output: { progressLine: "the progress line of that step" },
