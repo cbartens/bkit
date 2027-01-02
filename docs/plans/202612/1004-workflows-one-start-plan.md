@@ -64,6 +64,7 @@ After this change the owner sees no difference in a run that starts cleanly. The
 - `workflows start` checks whether the language server may switch to the worktree. The rule for switching stands once, in Step 1, and the command `worktrees serena-check` is gone.
 - The Step 1 wording is one shared clause set in `.bkit/instructions.md`, not five copies.
 - `/bkit-ship` starts without a question only when it knows every word of its prompt. It asks about any other word, and it never drops one (Q146 A, owner, 2 January 2027).
+- When a bare number without `#` is all that the prompt names (`/bkit-ship 101`), ship asks for the issue, with the same `Action needed — Issue reference` question as the other four workflows ("Q154 B", owner, 2 January 2027). A bare number beside any other word gets the branch question. Ship never starts on a bare number and never drops it.
 - The full local gate `pnpm bkit:gate:static-unit-integration` is green.
 
 ### Process Sketch
@@ -103,6 +104,7 @@ After this change the owner sees no difference in a run that starts cleanly. The
 | Another healthy `IN_PROGRESS` run (<30 min idle) holds the feature's workflow lock | `workflows start` returns exit `0` with `route: "stop"`, `message`, and `heldBy`; no label, comment, or status row is written and the healthy holder keeps its lock. |
 | `/bkit-ship` runs on a feature branch vs `dev`/`main`, or prompt omits / names a missing / ambiguous branch, or `repo preflight` fails | Omitted prompt branch resolves `shipBranch` from `FID`/issue/current branch without asking; ambiguous explicit prompt branches trigger `route: "ask"` (`askKind: "branch-select"`); `dev`/`main` (`worktrees setup` exit `7`) releases `lockToken` and returns exit `0` with `route: "stop"`; `repo preflight` runs before the setup, and when it fails `workflows start` prints its warning and carries on; a successful setup creates `{OUTBOX_ROOT}/{FID}` (`outbox`), sets `branch = shipBranch`, and posts the Step 1 comment with `--tree="{shipBranch}"` and `--session-dir` dedup; any post-lock error (a non-`7` `worktrees setup`, including a missing explicit prompt branch) releases `lockToken` before exiting `3` (`EXIT_START_SETUP`). |
 | `/bkit-ship` prompt holds a word ship does not know (`to`, `switch`, `please`, a mistyped name, `branch:x`, a `/tree/` URL, `publish=true`), `#101 to dev` included | `route: "ask"` (`askKind: "branch-select"`) with the existing branches the prompt names, then those of the issue, never `dev` or `main`; no lock is taken and nothing is posted. |
+| `/bkit-ship 101` under a wired tracker: a bare number is all that the prompt names (Q154 B) | `route: "ask"` (`askKind: "issue-reference"`) from every checkout, a feature branch of another issue included; `#101` as the answer starts the run on that issue. `101 and 102`, `101 into dev` and `feat/x 101` get the branch question. No lock is taken and nothing is posted. |
 | `/bkit-ship` prompt or answer names a branch that only `origin` has | `workflows start` reads the branch names of `origin` once, fetches that one branch and goes on. When `origin` cannot be read, it asks the branch question. |
 | `/bkit-ship 102-import` or `/bkit-debug 102-import` in the checkout of another issue, and the log folder of 102 is only on its own branch | The bare word names the feature because `feat/102-import` exists here or on `origin`, so the run works on 102. |
 | `/bkit-build` issue has `open > 0` blockers in `bkit:blocked-by` / Linear / Jira relations | `workflows start` emits `blockers` on stdout and exits `14` (`EXIT_BLOCKED_BY`), routing to **Failure Path** before acquiring a lock or mutating labels. |
@@ -197,6 +199,8 @@ After this change the owner sees no difference in a run that starts cleanly. The
 | workflows start works on the feature a bare feature id names when only its branch exists | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
 | workflows start says that the branch of the checkout cannot be chosen for another issue | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
 | ship writes the session prompt to a file and passes it to `workflows start` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
+| workflows start asks ship for the issue when a bare number is all that the prompt names | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 23 |
+| workflows start ships the issue that answers a lone bare number | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 23 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -946,6 +950,19 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `ship writes the session prompt to a file and passes it to \`workflows start\`` fails on ship's Step 1 telling the agent to write the whole session prompt
 
 <!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [ ] **TASK 23:** `/bkit-ship 101` asks for a branch, while the other four workflows ask for the issue as `#101` ("Q154 B", owner, 2 January 2027: one exception to Q146 A)
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1046` · **Round:** 3
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: one case before the branch question, with the issue question that exists already
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Branch eligibility; the sentence **Bare number** stays as it is
+  - **DEPENDS ON:** 19
+  - **DONE WHEN:** When a bare number is the only thing that the prompt names, ship asks for the issue with the `Action needed — Issue reference` question, from every checkout, and the answer `#101` starts the run on that issue. A bare number beside any other word, branch or issue gets the branch question, as now. Ship never starts on a bare number and never drops it. No second word rule is added, and the three engine files of this group stay shorter together than before the group. The test `every workflow's Step 1 slug and bare-number stops show the Action needed line` passes unchanged. One more test for each neighbour (`101 and 102`, `101 into dev`, `feat/x 101`) keeps the branch question; those three pass before the code too, so they are no planned tests.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start asks ship for the issue when a bare number is all that the prompt names` fails on `/bkit-ship 101` returning `askKind: "branch-select"` instead of `"issue-reference"`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships the issue that answers a lone bare number` fails on the answer `#101` to `/bkit-ship 101` ending in exit 3 or a second question instead of `route: "go"` with issue 101
+
+<!-- bkit:task 23 end -->
 <!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check

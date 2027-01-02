@@ -1157,3 +1157,8 @@
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-02T10:30:56Z","parentSha":"76e1e98e667e939eb935f0ec4e9bc0fb1ee23184","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-gaps-remediate-6-1-log.md"],"verdict":"FAIL","attempt":1,"group":6,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:04:08Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-02T13:04:08Z","by":"owner","via":"manager","words":"Q154 B"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:10:36Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:11:00Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:12:48Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:13:44Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:13:45Z","noun":"ci","verb":"prose","flags":["glob"]}
