@@ -8,12 +8,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
+import { gatePackage, stubDirenv, useGateRunner } from "../../../../../vitest.gate-fixture";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 
 import { runCommand } from "../lib";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { branchesCommand } from "./branches";
+import { locksCommand } from "./locks";
 import { workflowsCommand } from "./workflows";
 import { install, ownershipMarker, rebaseNoteFile, worktreesCommand } from "./worktrees";
 import { localLimit } from "../../../../../vitest.timeout-budget";
@@ -2660,6 +2661,102 @@ describe("bkit worktrees setup — the project's own setup script", () => {
     },
     localLimit(60_000),
   );
+
+  const SCRIPT_FAILED = new RegExp(`${SCRIPT}\\b.*\\bfailed\\b`);
+
+  it(
+    "a debug setup goes on when the declared script fails and logs its output",
+    async () => {
+      const f = declaring();
+      git(f.repo, "fetch", "-q", "origin", "dev");
+      git(f.repo, "branch", "--no-track", `feat/${FID}`, "origin/dev");
+
+      vi.stubEnv("SCRIPT_EXIT", "1");
+      const created = await setup(f.repo, "debug", "--worktrees");
+      expect(created.code, created.err).toBe(0);
+      expect(created.json).toMatchObject({ mode: "created", installed: true });
+      expect(created.err).toContain("setup-script-output");
+      expect(created.err).toMatch(SCRIPT_FAILED);
+      expect(takeCalls()).toEqual([installed(f), scripted(f)]);
+
+      // The next setup runs the failed script again.
+      const resumed = await setup(f.repo, "debug", "--worktrees");
+      expect(resumed.code, resumed.err).toBe(0);
+      expect(resumed.json.mode).toBe("resumed");
+      expect(resumed.err).toMatch(SCRIPT_FAILED);
+      expect(takeCalls()).toEqual([installed(f), scripted(f)]);
+
+      // A script that could not start still stops a debug run.
+      vi.stubEnv("SCRIPT_EXIT", "127");
+      const notRun = await setup(f.repo, "debug", "--worktrees");
+      expect(notRun.code, notRun.err).toBe(6);
+      expect(notRun.err).toContain(SCRIPT);
+    },
+    localLimit(60_000),
+  );
+
+  it(
+    "a build resumed in its own worktree goes on when the declared script fails",
+    async () => {
+      const f = declaring();
+      vi.stubEnv("SCRIPT_EXIT", "0");
+      const created = await setup(f.repo, "build", "--worktrees");
+      expect(created.code, created.err).toBe(0);
+      takeCalls();
+
+      vi.stubEnv("SCRIPT_EXIT", "1");
+      const resumed = await setup(f.repo, "build", "--worktrees");
+      expect(resumed.code, resumed.err).toBe(0);
+      expect(resumed.json).toMatchObject({ mode: "resumed", installed: true });
+      expect(resumed.err).toContain("setup-script-output");
+      expect(resumed.err).toMatch(SCRIPT_FAILED);
+      expect(takeCalls()).toEqual([installed(f), scripted(f)]);
+
+      // The next setup runs the failed script again.
+      const again = await setup(f.repo, "build", "--worktrees");
+      expect(again.code, again.err).toBe(0);
+      expect(takeCalls()).toEqual([installed(f), scripted(f)]);
+    },
+    localLimit(60_000),
+  );
+
+  it(
+    "setup runs the declared script with the variables of the project's .envrc",
+    async () => {
+      // A local shell that never loaded `.envrc`, with a `direnv` that loads it on `exec`.
+      stubDirenv(path.dirname(stubLog));
+      vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+      vi.stubEnv("CI", "");
+      vi.stubEnv("BKIT_PRE_PUSH_LOGGED", "");
+      vi.stubEnv("WT_FROM_ENVRC", undefined);
+
+      /** A fixture that tracks a `.envrc`, whose stub records the variable each call sees. */
+      function withEnvrc(...markers: string[]): Fixture {
+        const f = declaring();
+        advanceDev(f, ".envrc", "export WT_FROM_ENVRC=loaded\n");
+        for (const marker of markers) advanceDev(f, marker, "");
+        git(f.repo, "pull", "-q", "origin", "dev");
+        fs.writeFileSync(
+          path.join(path.dirname(stubLog), PACKAGE_RUNNER),
+          `#!/bin/sh\necho "$PWD $* seen=\${WT_FROM_ENVRC:-unset}" >> "${stubLog}"\n`,
+        );
+        return f;
+      }
+
+      const f = withEnvrc();
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code, r.err).toBe(0);
+      expect(takeCalls()).toEqual([`${installed(f)} seen=unset`, `${scripted(f)} seen=loaded`]);
+
+      // Variables that cannot be loaded: the script does not start.
+      const blocked = withEnvrc(".envrc-untrusted");
+      const refused = await setup(blocked.repo, "build", "--worktrees");
+      expect(refused.code, refused.err).toBe(6);
+      expect(refused.err).toContain(".envrc is not trusted");
+      expect(takeCalls()).toEqual([`${installed(blocked)} seen=unset`]);
+    },
+    localLimit(60_000),
+  );
 });
 
 describe("bkit worktrees setup — no worktrees, starting on dev", () => {
@@ -2760,6 +2857,62 @@ describe("bkit worktrees setup — no worktrees, starting on dev", () => {
     expect(head(f.repo)).toBe(tip);
     expect(fs.existsSync(path.join(f.repo, "held.txt"))).toBe(false);
   });
+
+  it(
+    "a run without worktrees does not leave a dev that another live run works on",
+    async () => {
+      const OTHER = "77-other";
+      const f = cleanOnDev();
+      advanceDev(f, ".gitignore", ".worktrees/\ndocs/plans/*/logs/**/.lock\n");
+      git(f.repo, "pull", "-q", "origin", "dev");
+      const bkit = async (...argv: string[]) => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runCommand(
+          [...argv, "--json"],
+          [worktreesCommand, locksCommand, workflowsCommand],
+          {
+            classicVerbs: new Set(),
+            cwd: f.repo,
+            io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+          },
+        );
+        expect(code, err.join("")).toBe(0);
+        return JSON.parse(out.join(""));
+      };
+      // Another feature's debug run, in place on dev: its record, its lock and its status log.
+      const other = [`--fid=${OTHER}`, `--month=${MONTH}`];
+      await bkit("worktrees", "setup", "--workflow=debug", ...other);
+      const lock = await bkit("locks", "acquire", "--kind=workflow", "--workflow=debug", ...other);
+      await bkit(
+        "workflows",
+        "start",
+        "--workflow=debug",
+        ...other,
+        "--lock-held",
+        `--token=${lock.token}`,
+      );
+      git(f.repo, "add", "-A");
+      git(f.repo, "commit", "-q", "-m", "other run's status log");
+      git(f.repo, "push", "-q", "origin", "dev");
+      expect(git(f.repo, "status", "--porcelain")).toBe("");
+
+      for (const workflow of WORKFLOWS_THAT_SWITCH) {
+        const r = await setup(f.repo, workflow);
+        expect(r.code, r.err).toBe(13);
+        expect(r.err).toContain(OTHER);
+        expect(current(f)).toBe("dev");
+        expect(git(f.repo, "branch", "--list", BRANCH)).toBe("");
+      }
+
+      // A record whose run is over does not block the switch.
+      await bkit("locks", "release", "--kind=workflow", "--workflow=debug", ...other);
+      const r = await setup(f.repo, "build");
+      expect(r.code, r.err).toBe(0);
+      expect(current(f)).toBe(BRANCH);
+    },
+    localLimit(60_000),
+  );
 
   const untrackedFiles = (f: Fixture) =>
     git(f.repo, "ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean);
