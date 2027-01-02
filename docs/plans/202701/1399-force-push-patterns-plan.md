@@ -2,7 +2,7 @@
 
 ## Context
 
-Two kinds of pattern in Claude's settings that should stop only force pushes also refuse ordinary ones. This plan narrows them, for Claude's rows only ([#1399](https://github.com/cbartens/bkit/issues/1399), the one part built now).
+Two kinds of pattern in Claude's settings that should stop only force pushes also refuse ordinary ones. This plan narrows them, for Claude's rows only ([#1399](https://github.com/cbartens/bkit/issues/1399), the one part built now). It also adds two rows to Cursor's list and three to Claude's, for force pushes that the narrower patterns would let through.
 
 ## Narrative
 
@@ -23,7 +23,9 @@ An agent cannot get past the refusal by trying again.
 - Claude's settings refuse neither of the two commands above.
 - Claude's settings still refuse every force push that the tests list today, `git push origin +dev` and `git -c a=b push origin +dev` included. No existing must-block test is changed or removed.
 - `bkit upgrade` removes the four old rows from a project's `.claude/settings.json` and keeps the person's own rows.
-- bkit's guard hook and the rows for OpenCode, Cursor and Codex are unchanged.
+- Cursor's list, which Grok Build (the Cursor CLI) also reads, refuses a force push with a Git option before `push`: `git -C ../x push upstream +dev` and `git -C ../x push origin dev -f --tags`.
+- Claude's settings refuse `git push origin dev -f 2>&1 | tail -5`, `git push origin dev -f > push.log` and `git push -u -f origin dev`.
+- bkit's guard hook and the rows for OpenCode and Codex are unchanged. Cursor's list gains two rows and loses none.
 
 ## Edge Cases
 
@@ -33,6 +35,10 @@ An agent cannot get past the refusal by trying again.
 | `git push origin feat/x +dev`, `git push upstream +dev`, `git push origin dev -f --tags` | Claude's settings no longer refuse them. bkit's guard hook still does. The owner accepted this with Q27 A |
 | A project holds the four old rows from an earlier bkit version | `bkit upgrade` removes them and adds the new rows. A second upgrade changes nothing |
 | A person added a force-push row of their own that differs from the four | It stays |
+| `git -C ../x push upstream +dev`, `git -C ../x push origin dev -f --tags` on Grok Build, where bkit's guard hook does not run | Cursor's list refuses them through `git -* push* +*` and `git -* push* -f*`. Claude's settings do not |
+| An ordinary command with a Git option before its subcommand, which contains `push` and later ` +` or ` -f`: `git -C ../x push origin feat/x; rm -f a.txt`, `git -C ../x commit -m "fix push + pull"` | Cursor's list refuses it too. The owner accepted this cost with Q149 B. Cursor's list already does the same to these pushes without `-C` |
+| `git push origin dev -f 2>&1 \| tail -5`, `git push origin dev -f > push.log`, `git push -u -f origin dev` | Claude's settings refuse them through `git push * -f 2>*`, `git push * -f >*` and `git push -u -f *` |
+| `git push --tags -f origin dev`, `git push upstream -f dev`, `git push origin -fu dev`, and the forms of this row and the row above with a Git option before `push` | Still open in Claude's settings. bkit's guard hook refuses them. The owner was told this with Q150 B |
 
 ## Derived Test Matrix
 
@@ -59,7 +65,7 @@ These parts stay in this issue and wait. They are not part of the build above, a
 | Record for each host in `.bkit/core/.bkit/cloud.md` whether a code push works and how long it takes | The pushes above |
 
 - **Left from the first part:** the rare Ctrl-C test failure on Codex (2 of 80 repeats), open as `awake-cancel-shell-misses-worker-orphaned-before-first-ps` in `docs/failures.jsonl`.
-- The same kind of pattern for OpenCode and Cursor. Nobody has reported this refusal there.
+- Narrower patterns for OpenCode and Cursor. Nobody has reported this refusal there.
 - bkit's guards on Codex and Antigravity: [#1397 — Get bkit's guards running in Codex and Antigravity cloud sessions](https://github.com/cbartens/bkit/issues/1397)
 - Starting, waking and stopping cloud workers: [#1293 — Feature: Let /bkit-manage run cloud workers alongside local ones](https://github.com/cbartens/bkit/issues/1293)
 
@@ -67,16 +73,22 @@ These parts stay in this issue and wait. They are not part of the build above, a
 
 - **Names:** None.
 - **Behaviour change:** Claude's settings alone no longer refuse `git push origin feat/x +dev`, `git push upstream +dev` or `git push origin dev -f --tags`. bkit's guard hook still refuses them.
-- **Unchanged:** the rows for OpenCode, Cursor and Codex, and bkit's guard hook.
-- **Limit of the approval:** "Q27 A", confirmed by "Q109 A", covers the rows below and nothing else. Any other row that would change, or an existing must-block test that would have to change, stops the build with a question to the manager.
+- **Still open in Claude's settings:** `git push --tags -f origin dev`, `git push upstream -f dev`, `git push origin -fu dev`, and these forms and the three that Q150 B closes when a Git option stands before `push`. bkit's guard hook still refuses them.
+- **Behaviour change:** Cursor's list also refuses two kinds of ordinary command, such as `git -C ../x push origin feat/x; rm -f a.txt` and `git -C ../x commit -m "fix push + pull"`.
+- **Unchanged:** the rows for OpenCode and Codex, and bkit's guard hook.
+- **Limit of the approval:** "Q27 A", confirmed by "Q109 A", and "Q149 B, Q150 B" cover the rows below and nothing else. Any other row that would change, or an existing must-block test that would have to change, stops the build with a question to the manager.
 
 **Sensitive-file changes:**
 
 - `.bkit/core/engine/install/shell-permissions.ts`, `claudePatternsForDenyRule`, Claude's rows only: `git push * +*` becomes `git push* origin +*`; `git -* push* +*` becomes `git -* push* origin +*`; `git push * -f*` becomes `git push * -f` and `git push* origin -f *`; `git -* push* -f*` becomes `git -* push -f*`, `git -* push* -f` and `git -* push* origin -f *`.
 - `.bkit/core/engine/install/write.ts`, `RETIRED_SETTINGS_ENTRIES`: four rows added for `.claude/settings.json`, `permissions.deny`: `Bash(git push * +*)`, `Bash(git -* push* +*)`, `Bash(git push * -f*)` and `Bash(git -* push* -f*)`.
 - `.claude/settings.json`, as `bkit upgrade` writes it: those four rows leave `permissions.deny`, and the seven `Bash(...)` rows of the first line enter it.
-- `.bkit/version`, as `bkit upgrade` writes it: only the `canonicalHashes` entries of the files this change re-renders [check this first]
-- `dist/install/shell-permissions.js` (generated copy): rebuilt by `pnpm build` from the first line, nothing else.
+- `.bkit/core/engine/install/shell-permissions.ts`, `cursorEntriesForDenyRule`, Cursor's rows only, approved by the owner on 2 January 2027 with "Q149 B": `Shell(git -* push* +*)` and `Shell(git -* push* -f*)` are added.
+- `.cursor/cli.json`, as `bkit upgrade` writes it, approved with "Q149 B": those two `Shell(...)` rows enter `permissions.deny`, nothing else.
+- `.bkit/core/engine/install/shell-permissions.ts`, `claudePatternsForDenyRule`, Claude's rows only, approved by the owner on 2 January 2027 with "Q150 B": `git push * -f 2>*`, `git push * -f >*` and `git push -u -f *` are added.
+- `.claude/settings.json`, as `bkit upgrade` writes it, approved with "Q150 B": the three `Bash(...)` rows of the line above enter `permissions.deny`, nothing else.
+- `.bkit/version`, as `bkit upgrade` writes it: only the `canonicalHashes` entries of the files this change re-renders, also approved with "Q149 B" and "Q150 B" [check this first]
+- `dist/install/shell-permissions.js` (generated copy): rebuilt by `pnpm build` from the three `shell-permissions.ts` lines, nothing else. "Q149 B" and "Q150 B" approve it for their rows.
 - `dist/install/write.js` (generated copy): rebuilt by `pnpm build` from the second line, nothing else.
 
 No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` has none. `.opencode/opencode.json` holds OpenCode's own keys, which stay. `tests/fixtures/shipped-text/da97be38/.claude/settings.json` is a stored copy of older shipped text and stays. `.bkit/instructions.md` lists the rows and is a catalog, not a protected file.
@@ -87,13 +99,15 @@ No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` h
 
 - **Decided (owner, 2026-12-30):** "Q27 A": the narrower patterns, exactly as in the [proposal](https://github.com/cbartens/bkit/issues/1399#issuecomment-8204299156), for Claude's rows only. Decision row `1399-narrow-claude-force-push-patterns`.
 - **Decided (owner, 2027-01-01):** "Q109 A": only the narrower patterns are built now ([comment](https://github.com/cbartens/bkit/issues/1399#issuecomment-8275823100)).
+- **Decided (owner, 2027-01-02):** "Q149 B" (Fix now): Cursor's list gets `git -* push* +*` and `git -* push* -f*`, with a test ([comment](https://github.com/cbartens/bkit/issues/1399#issuecomment-8303434064)).
+- **Decided (owner, 2027-01-02):** "Q150 B" (Fix now): Claude's list gets `git push * -f 2>*`, `git push * -f >*` and `git push -u -f *`, with two tests ([comment](https://github.com/cbartens/bkit/issues/1399#issuecomment-8303434064)).
 - **Checked on 1 January 2027:** of 42 push commands from the source and the tests, only the two ordinary pushes and the three forms in the first edge case get another answer with the new patterns.
 - **Assumption [check this first]:** the two refused commands are matched as one piece of text. The existing helper `claudeShellVerdict` splits a command at `;` and `|`, so a new test built on it would pass against the old rows.
-- **Limit:** a command that ends in ` -f` after a push, such as `git push origin feat/x; ls -f`, is still refused by `git push * -f` when checked as one piece. The approved rows keep this, and neither command in `Success Criteria` ends that way.
+- **Limit:** a command that ends in ` -f` after a push, such as `git push origin feat/x; ls -f`, is still refused by `git push * -f` when checked as one piece. The rows of "Q150 B" also refuse one where ` -f >` or ` -f 2>` follows, such as `git push origin feat/x; ls -f > a.txt`. The approved rows keep this, and neither ordinary push in `Narrative` has that form.
 
 ## Alternative Approaches & Recommendations
 
-- **Smallest approach (taken, owner choice "Q27 A" and "Q109 A"):** narrow the `+` and `-f` patterns in Claude's rows and list the four old rows as retired. It leaves out OpenCode and Cursor, and gives up the second layer for the three forms in the first edge case. `Decision order` step 7, and decision `1006-settings-rows-generated-from-hook-tables`.
+- **Smallest approach (taken, owner choice "Q27 A" and "Q109 A"):** narrow the `+` and `-f` patterns in Claude's rows and list the four old rows as retired. It leaves narrower rows for OpenCode and Cursor out, and gives up the second layer for the three forms in the first edge case and the forms `Breaking Changes` lists as still open. "Q149 B" and "Q150 B" add five rows that close the other gaps the review found. `Decision order` step 7, and decision `1006-settings-rows-generated-from-hook-tables`.
 - **Rejected, remove the `+` rows:** every `+` force push would then get past the settings, and only the hook would stop it. `Decision order` step 2.
 - **Rejected, keep the rows and tell agents to run each push alone:** it depends on every agent remembering it. `Decision order` step 4, goal `Checks over instructions`.
 - **Suggestion, as written in the input (How it was found):** Seen on real runs: the first causes in six test pushes from Codex Cloud on 29 December 2026 for [#1365 — Set up a bkit cloud environment for Claude, Codex, Cursor and Antigravity](https://github.com/cbartens/bkit/issues/1365), and the refused ordinary pushes in managed runs on a Mac. The patterns were tested with the real Claude Code 2.1.358 and a harmless program in place of `git`.
@@ -155,19 +169,34 @@ No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` h
 
 - [ ] **TASK 2:** On Grok Build (the Cursor CLI), a force push with a Git option before `push`, such as `git -C ../x push upstream +dev`, is no longer refused by any bkit rule or hook
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/install/shell-permissions.ts:299` · **Round:** 1
-  - **DONE WHEN:** the owner has chosen, and the choice is a row in `docs/decisions.jsonl`: either (A) rows that refuse these forms on Grok Build again, in Claude's or Cursor's list, or (B) the gap is accepted and the Grok Build bullet at `.bkit/core/.bkit/providers.md:325` names it. No agent can settle it: "Q27 A" covers the seven listed rows and nothing else, the plan keeps Cursor's rows unchanged, and the owner was told that the hook or the Cursor rows still cover what is given up
+  - **READ:** `evaluateCursorShellVerdict` in `.bkit/core/engine/install/shell-permissions.ts`: how Cursor matches a `Shell(...)` row
+  - **UPDATE:** `.bkit/core/engine/install/shell-permissions.test.ts`: one new test that checks each command against Claude's and Cursor's rows together, the two lists Grok Build loads. The existing tests stay unchanged, the one that expects Cursor's list to allow `git -C ../x push --force` included
+  - **UPDATE:** `cursorEntriesForDenyRule` in `.bkit/core/engine/install/shell-permissions.ts`: add `Shell(git -* push* +*)` and `Shell(git -* push* -f*)`, built from the rule's `sub`, `refspecPrefix` and `shortFlags`
+  - **UPDATE:** `.bkit/core/.bkit/providers.md`: § the row `Shell / destructive`, Cursor cell: after a Git option, Cursor's list refuses `+refspec` and `-f`, the other force spellings stay with the hook, and the two rows also refuse an ordinary command with a Git option that contains `push` and later ` +` or ` -f`
+  - **UPDATE:** `docs/decisions.jsonl`: one row for "Q149 B", with `bkit ledgers append`
+  - **UPDATE:** `.cursor/cli.json`: run `pnpm build`, then `bkit upgrade`, which writes it and the other generated copies; never edit it by hand
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** the new test passes, every existing test in `shell-permissions.test.ts` passes unchanged, `git diff` on `.cursor/cli.json` shows only the two added rows, the rows for OpenCode and Codex are unchanged, `providers.md` and the decision row are written, and `bkit check` reports no drift
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/shell-permissions.test.ts` `a force push after a git option is refused by the deny rows Grok Build loads` fails on `git -C ../x push upstream +dev` and `git -C ../x push origin dev -f --tags` being allowed by both Claude's and Cursor's rows (choice A only)
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `a force push after a git option is refused by the deny rows Grok Build loads` fails on `git -C ../x push upstream +dev` and `git -C ../x push origin dev -f --tags` being allowed by both Claude's and Cursor's rows
 
 <!-- bkit:task 2 end -->
 <!-- bkit:task 3 start -->
 
 - [ ] **TASK 3:** Claude's settings let through a `-f` force push when its output goes to `tail` or a file (`git push origin dev -f 2>&1 | tail -5`) or when another flag stands before `-f` (`git push -u -f origin dev`), which is wider than the three forms the owner accepted
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/install/shell-permissions.ts:286` · **Round:** 1
-  - **DONE WHEN:** the owner has chosen, and the choice is a row in `docs/decisions.jsonl`: either (A) more rows for these forms, or (B) the wider gap is accepted, and the plan's `Edge Cases` and `Breaking Changes` and the `Shell / destructive` row of `.bkit/core/.bkit/providers.md` name the redirect, the pipe, a flag before `-f`, and `-fu` after `origin`. No agent can settle it: the plan's `Limit of the approval` stops the build for any row beyond the seven. For choice A, a row for `-f` in every position would again refuse `git push origin feat/x; rm -f nothing.txt`, but `git push * -f 2>*`, `git push * -f >*` and `git push -u -f *` match neither command in `Success Criteria` (probed)
+  - **READ:** `claudeRuleMatches` in `.bkit/core/engine/install/modules/index.integration.test.ts`: matches one row against the whole command text
+  - **UPDATE:** `.bkit/core/engine/install/modules/index.integration.test.ts`: two new tests inside `describe("permissions-parity")`, which match each rendered row against the whole, unsplit command text. The first covers `git push origin dev -f 2>&1 | tail -5` and `git push origin dev -f > push.log`, the second `git push -u -f origin dev`
+  - **UPDATE:** `claudePatternsForDenyRule` in `.bkit/core/engine/install/shell-permissions.ts`: Claude's rows only: add `git push * -f 2>*`, `git push * -f >*` and `git push -u -f *`. A row for `-f` in every position would again refuse `git push origin feat/x; rm -f nothing.txt`
+  - **UPDATE:** `.bkit/core/.bkit/providers.md`: § the row `Shell / destructive`, Claude cell: the settings also cover `-f` directly before ` 2>` or ` >`, and directly after `push -u`. The hook covers every other position
+  - **UPDATE:** `.bkit/instructions.md`: § Permissions, `deny-force-push`: add the three new rows, and `count` goes from 48 to 51
+  - **UPDATE:** `docs/decisions.jsonl`: one row for "Q150 B" that names the forms still open, with `bkit ledgers append`
+  - **UPDATE:** `.claude/settings.json`: run `pnpm build`, then `bkit upgrade`, which writes it and the other generated copies; never edit it by hand
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** the two new tests pass, every existing must-block test and Task 1's ordinary-push test pass unchanged, this task's `git diff` on `.claude/settings.json` shows only the three added rows, `providers.md`, `.bkit/instructions.md` and the decision row are written, `bkit check` reports no drift, and the packed package check in `Verification Plan` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/modules/index.integration.test.ts` `Claude's deny rows refuse a short-flag force push whose output goes to tail or a file` fails on no row matching the whole text `git push origin dev -f 2>&1 | tail -5` (choice A only)
-    - `.bkit/core/engine/install/modules/index.integration.test.ts` `Claude's deny rows refuse a short-flag force push with another flag before -f` fails on no row matching `git push -u -f origin dev` (choice A only)
+    - `.bkit/core/engine/install/modules/index.integration.test.ts` `Claude's deny rows refuse a short-flag force push whose output goes to tail or a file` fails on no row matching the whole text `git push origin dev -f 2>&1 | tail -5`
+    - `.bkit/core/engine/install/modules/index.integration.test.ts` `Claude's deny rows refuse a short-flag force push with another flag before -f` fails on no row matching `git push -u -f origin dev`
 
 <!-- bkit:task 3 end -->
 <!-- bkit:group 2 end -->
@@ -176,4 +205,4 @@ No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` h
 
 - [ ] **Named files:** `pnpm bkit:test:file` on `index.integration.test.ts`, `write.test.ts`, `.bkit/core/engine/install/shell-permissions.test.ts` and `.bkit/core/engine/tools/instructions-sources.test.ts`.
 - [ ] **Full local gate:** `pnpm bkit:gate:static-unit-integration` and `bkit check` pass.
-- [ ] **Packed package check** (`.agents/rules.md` `Packed package check`): after `pnpm build`, run `npm pack --ignore-scripts`, install the tarball in an empty folder outside the repo and run `bkit install`. Put a `.claude/settings.json` there that holds the four old rows plus one row of a person, `Bash(git push upstream +*)`. Run `bkit upgrade`: the four old rows are gone, the seven new rows are there and the person's row stays. A second `bkit upgrade` changes nothing, and `bkit check` passes.
+- [ ] **Packed package check** (`.agents/rules.md` `Packed package check`): after `pnpm build`, run `npm pack --ignore-scripts`, install the tarball in an empty folder outside the repo and run `bkit install`. Put a `.claude/settings.json` there that holds the four old rows plus one row of a person, `Bash(git push upstream +*)`. Run `bkit upgrade`: the four old rows are gone, the seven new rows and the three of Task 3 are there, the person's row stays, and `.cursor/cli.json` holds the two rows of Task 2. A second `bkit upgrade` changes nothing, and `bkit check` passes.
