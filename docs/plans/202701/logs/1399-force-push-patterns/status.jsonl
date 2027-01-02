@@ -105,3 +105,14 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:41:54Z","noun":"ci","verb":"prose","flags":["glob"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:37Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:37Z","noun":"worktrees","verb":"setup","flags":["workflow","fid","month","detect"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:52Z","noun":"workflows","verb":"start","flags":["workflow","fid","month","lock-held","token","session-dir"]}
+{"type":"session","workflow":"build","at":"2027-01-02T04:43:52Z","platform":"claude-code","session":"fp:b628aa52487b"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:52Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2027-01-02T04:43:52Z","runtime":"LOCAL","runtimeWorktrees":true,"runtimeDevPushes":true,"runtimeGithubCli":true,"runtimeGithubCliExit":0,"runtimeGithubCliErr":"","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:53Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:53Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:59Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:43:59Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2027-01-02T04:43:59Z","parentSha":"2e757e1a6112b8cb170fd5552a7a085257ebdba7","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:44:00Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-02T04:44:00Z","parentSha":"2e757e1a6112b8cb170fd5552a7a085257ebdba7","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-input-1.md"]}
