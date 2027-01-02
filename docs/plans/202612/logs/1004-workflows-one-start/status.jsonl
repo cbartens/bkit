@@ -1155,3 +1155,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T10:29:31Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate/6/1/comment","hash":"131e102857cf89cb62975facc4a854cf780ba7c0c9b184224d11459eb1dc631c","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8304800714","at":"2027-01-02T10:30:56Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-02T10:30:56Z","parentSha":"76e1e98e667e939eb935f0ec4e9bc0fb1ee23184","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-gaps-remediate-6-1-log.md"],"verdict":"FAIL","attempt":1,"group":6,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:04:08Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-02T13:04:08Z","by":"owner","via":"manager","words":"Q154 B"}
