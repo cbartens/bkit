@@ -2591,3 +2591,172 @@ describe("bkit worktrees remove", () => {
     expect(git(f.repo, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
   });
 });
+
+describe("bkit worktrees setup — the project's own setup script", () => {
+  const SCRIPT = "bkit:worktree:setup";
+
+  /** A fixture whose `dev` declares the setup script, with a stub that can fail it alone. */
+  function declaring(): Fixture {
+    const f = fixture();
+    advanceDev(
+      f,
+      "package.json",
+      `${JSON.stringify({ private: true, scripts: { [SCRIPT]: "build-packages" } })}\n`,
+    );
+    fs.writeFileSync(
+      path.join(path.dirname(stubLog), PACKAGE_RUNNER),
+      `#!/bin/sh\necho "$PWD $*" >> "${stubLog}"\n` +
+        `if [ "$1" = "${SCRIPT}" ]; then echo setup-script-output; exit \${SCRIPT_EXIT:-0}; fi\n` +
+        `exit \${STUB_EXIT:-0}\n`,
+    );
+    return f;
+  }
+
+  /** The package-manager calls since the last read. */
+  function takeCalls(): string[] {
+    const calls = installCalls();
+    fs.rmSync(stubLog, { force: true });
+    return calls === "" ? [] : calls.split("\n");
+  }
+  const installed = (f: Fixture) => `${wtOf(f)} install --frozen-lockfile`;
+  const scripted = (f: Fixture) => `${wtOf(f)} ${SCRIPT}`;
+
+  it(
+    "setup runs the declared script and reports its failure",
+    async () => {
+      const ok = declaring();
+      const passed = await setup(ok.repo, "build", "--worktrees");
+      expect(passed.code, passed.err).toBe(0);
+      expect(takeCalls()).toEqual([installed(ok), scripted(ok)]);
+
+      const failing = declaring();
+      vi.stubEnv("SCRIPT_EXIT", "1");
+      const failed = await setup(failing.repo, "build", "--worktrees");
+      expect(failed.code, failed.err).toBe(5);
+      expect(failed.err).toContain(SCRIPT);
+      expect(failed.err).toContain("setup-script-output");
+      expect(takeCalls()).toEqual([installed(failing), scripted(failing)]);
+      // The next setup resumes the worktree and runs the script again.
+      vi.stubEnv("SCRIPT_EXIT", "0");
+      const again = await setup(failing.repo, "build", "--worktrees");
+      expect(again.code, again.err).toBe(0);
+      expect(again.json.mode).toBe("resumed");
+      expect(takeCalls()).toEqual([installed(failing), scripted(failing)]);
+
+      const absent = declaring();
+      vi.stubEnv("SCRIPT_EXIT", "127");
+      const notRun = await setup(absent.repo, "build", "--worktrees");
+      expect(notRun.code, notRun.err).toBe(6);
+      expect(notRun.err).toContain(SCRIPT);
+      takeCalls();
+
+      const broken = declaring();
+      vi.stubEnv("SCRIPT_EXIT", "0");
+      vi.stubEnv("STUB_EXIT", "1");
+      const noInstall = await setup(broken.repo, "build", "--worktrees");
+      expect(noInstall.code, noInstall.err).toBe(5);
+      expect(takeCalls()).toEqual([installed(broken)]);
+    },
+    localLimit(60_000),
+  );
+});
+
+describe("bkit worktrees setup — no worktrees, starting on dev", () => {
+  const BRANCH = `feat/${FID}`;
+  const WORKFLOWS_THAT_SWITCH = ["design", "plan", "build"];
+
+  /** A fixture on `dev` with nothing uncommitted: the untracked `.env` is removed. */
+  function cleanOnDev(): Fixture {
+    const f = fixture();
+    fs.rmSync(path.join(f.repo, ".env"));
+    return f;
+  }
+  const current = (f: Fixture) => git(f.repo, "branch", "--show-current");
+  const head = (cwd: string) => git(cwd, "rev-parse", "HEAD");
+
+  it(
+    "a run without worktrees leaves a clean dev for its branch",
+    async () => {
+      for (const workflow of WORKFLOWS_THAT_SWITCH) {
+        const f = cleanOnDev();
+        const tip = advanceDev(f, "b.txt", "new\n");
+        const r = await setup(f.repo, workflow);
+        expect(r.code, r.err).toBe(0);
+        expect(r.json).toMatchObject({ mode: "adopted", branch: BRANCH, worktreePath: f.repo });
+        expect(current(f)).toBe(BRANCH);
+        // No feature branch anywhere: a new one is cut off a freshly fetched dev.
+        expect(head(f.repo)).toBe(tip);
+        expect(fs.existsSync(wtOf(f))).toBe(false);
+      }
+
+      const local = cleanOnDev();
+      git(local.repo, "switch", "-q", "-c", BRANCH);
+      git(local.repo, "commit", "-q", "--allow-empty", "-m", "local feature work");
+      const featTip = head(local.repo);
+      git(local.repo, "switch", "-q", "dev");
+      const r = await setup(local.repo, "build");
+      expect(r.code, r.err).toBe(0);
+      expect(current(local)).toBe(BRANCH);
+      expect(head(local.repo)).toBe(featTip);
+    },
+    localLimit(60_000),
+  );
+
+  it(
+    "a run without worktrees on a dev with uncommitted changes refuses and names the files",
+    async () => {
+      for (const workflow of WORKFLOWS_THAT_SWITCH) {
+        const f = cleanOnDev();
+        fs.writeFileSync(path.join(f.repo, "a.txt"), "edited\n");
+        fs.writeFileSync(path.join(f.repo, "untracked-note.txt"), "new\n");
+        const r = await setup(f.repo, workflow);
+        expect(r.code, r.err).toBe(7);
+        expect(r.err).toContain("a.txt");
+        expect(r.err).toContain("untracked-note.txt");
+        expect(current(f)).toBe("dev");
+        expect(git(f.repo, "branch", "--list", BRANCH)).toBe("");
+        expect(fs.readFileSync(path.join(f.repo, "a.txt"), "utf-8")).toBe("edited\n");
+      }
+
+      // One untracked file is enough.
+      const untracked = fixture();
+      const r = await setup(untracked.repo, "build");
+      expect(r.code, r.err).toBe(7);
+      expect(r.err).toContain(".env");
+      expect(current(untracked)).toBe("dev");
+    },
+    localLimit(60_000),
+  );
+
+  it(
+    "a run without worktrees takes the feature branch that origin holds",
+    async () => {
+      for (const workflow of WORKFLOWS_THAT_SWITCH) {
+        const f = cleanOnDev();
+        git(f.seed, "commit", "-q", "--allow-empty", "-m", "feature work");
+        git(f.seed, "push", "-q", "origin", `HEAD:${BRANCH}`);
+        const r = await setup(f.repo, workflow);
+        expect(r.code, r.err).toBe(0);
+        expect(r.json).toMatchObject({ mode: "adopted", branch: BRANCH, worktreePath: f.repo });
+        expect(current(f)).toBe(BRANCH);
+        expect(head(f.repo)).toBe(head(f.seed));
+      }
+    },
+    localLimit(60_000),
+  );
+
+  it("a design run without worktrees cuts its branch off origin/dev while local dev is ahead", async () => {
+    const f = cleanOnDev();
+    fs.writeFileSync(path.join(f.repo, "held.txt"), "unpushed\n");
+    git(f.repo, "add", "held.txt");
+    git(f.repo, "commit", "-q", "-m", "held on local dev");
+    const tip = git(f.repo, "rev-parse", "origin/dev");
+
+    const r = await setup(f.repo, "design");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ mode: "adopted", branch: BRANCH, baseRef: "origin/dev" });
+    expect(current(f)).toBe(BRANCH);
+    expect(head(f.repo)).toBe(tip);
+    expect(fs.existsSync(path.join(f.repo, "held.txt"))).toBe(false);
+  });
+});
