@@ -379,7 +379,7 @@ flowchart LR
   nscripts_ci["scripts/ci<br/>41 symbols · 6 files"]
   nscripts_gate["scripts/gate<br/>103 symbols · 4 files"]
   nscripts_harvest["scripts/harvest<br/>177 symbols · 3 files"]
-  n_bkit_core_engine_commands_workflow_branches -->|134| n_bkit_core_engine_commands_lib
+  n_bkit_core_engine_commands_workflow_branches -->|135| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_workflows -->|124| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_runs -->|84| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_decisions -->|75| n_bkit_core_engine_commands_workflow_open_decision

@@ -2802,10 +2802,11 @@ function landedCommit(root, o, merged) {
         .find((c) => titles.includes(c.subject) && holdsDoc(c.sha));
     return landing?.sha ?? null;
 }
-/** Whether the checkout `tree` holds a merge of origin/dev that `origin/{branch}` lacks. */
-function holdsUnpushedDevMerge(tree, branch, log) {
-    const remote = `refs/remotes/${REMOTE}/${branch}`;
-    const fetched = runGit(tree, ["fetch", REMOTE, `+refs/heads/${branch}:${remote}`]);
+/**
+ * Whether the checkout `tree` holds a merge of origin/dev that `remote`, the
+ * tracking ref of `branch`, lacks. `fetched` is the fetch that updates `remote`.
+ */
+function holdsUnpushedDevMerge(tree, branch, remote, fetched, log) {
     const merges = fetched.ok
         ? runGit(tree, ["rev-list", "--merges", "--parents", `${remote}..${branch}`])
         : fetched;
@@ -2822,8 +2823,9 @@ function holdsUnpushedDevMerge(tree, branch, log) {
 /**
  * A land retry: merge origin/dev's docs and ledger commits into the PR branch in
  * the checkout holding it and push, so the PR carries dev's ledger rows. A merge
- * of dev the branch already holds, and the remote lacks, is pushed too. GitHub's
- * own branch update ignores `merge=union` and fails on the same conflict each time.
+ * of dev the branch already holds, and the remote lacks, is pushed too. Nothing
+ * is pushed over a commit that only the remote PR branch holds. GitHub's own
+ * branch update ignores `merge=union` and fails on the same conflict each time.
  */
 async function mergeDevIntoPrBranch(root, branch, log) {
     const tree = branchTree(root, branch);
@@ -2834,8 +2836,15 @@ async function mergeDevIntoPrBranch(root, branch, log) {
     const m = mergeDevDocs(tree, { branch, generate: false }, log);
     if (m.code !== EXIT.OK)
         throw new Stop(EXIT_LAND_STOPPED, `merging ${UPSTREAM} into ${branch} stopped on a conflict outside docs/ and the ledgers — the PR stays open`);
-    if (!m.merged && !holdsUnpushedDevMerge(tree, branch, log))
+    const remote = `refs/remotes/${REMOTE}/${branch}`;
+    const fetched = runGit(tree, ["fetch", REMOTE, `+refs/heads/${branch}:${remote}`]);
+    if (!m.merged && !holdsUnpushedDevMerge(tree, branch, remote, fetched, log))
         return;
+    // The fetch moves the ref `--force-with-lease` compares with, so the push alone would overwrite these commits.
+    if (!fetched.ok)
+        log(`git fetch of ${branch} failed — its remote commits are not checked: ${fetched.stderr}`);
+    else if (!runGit(tree, ["merge-base", "--is-ancestor", remote, branch]).ok)
+        throw new Stop(EXIT_LAND_STOPPED, `${REMOTE}/${branch} holds commits that ${branch} lacks — nothing pushed, the PR stays open; bring the remote commits into the checkout ${tree} (git merge ${REMOTE}/${branch}), then repeat the command`);
     const pushed = await pushBranch(tree, { mode: "feature" }, log);
     if (pushed.code !== EXIT.OK)
         throw pushStop(pushed, `push of ${branch} after merging ${DEV} failed`);
@@ -3691,7 +3700,7 @@ export const branchesCommand = {
             exitCodes: {
                 [EXIT_PUSH_FAILED]: "dev moved before every one of LAND_ATTEMPTS pushes, or the PR branch push failed (nothing landed)",
                 [EXIT_FETCH_FAILED]: `git fetch ${REMOTE} ${DEV} failed (nothing landed)`,
-                [EXIT_LAND_STOPPED]: "a guard stopped the land: stray files, failed squash, staged non-doc files, canonical blob mismatch, no checkout holds the branch, PR not opened / not merged after LAND_ATTEMPTS tries, PR base not dev or unreadable (nothing landed; the PR stays open); or the merge commit cannot be read or is not on origin/dev, or the document is missing there",
+                [EXIT_LAND_STOPPED]: "a guard stopped the land: stray files, failed squash, staged non-doc files, canonical blob mismatch, no checkout holds the branch, PR not opened / not merged after LAND_ATTEMPTS tries, PR base not dev or unreadable, the remote PR branch holds commits the local branch lacks (nothing landed; the PR stays open); or the merge commit cannot be read or is not on origin/dev, or the document is missing there",
                 [EXIT_LANDED_UNVERIFIED]: "landed, with the commit and the document on origin/dev, but the body scan or transport cross-check failed, or the branch holds work origin/dev lacks",
                 [EXIT_LOCK_LEFT]: "landed and audited, but the workflow lock file survived removal",
             },
