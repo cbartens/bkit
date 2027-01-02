@@ -176,7 +176,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 1. Send one preflight summary: your surface (the owner can correct it), keep-awake, mains power, logins, watcher health, competing locks, missing setup, `bkit check` results, the quota reading, and where owner alerts arrive. Say plainly when no alert can reach the owner.
 2. **If** another manager, a competing lock holder or foreign `dev` edits conflict with delivery → recommend `Until: plan`.
 3. Propose related scope additions or postponements with one plain line each, and change scope ONLY on the owner's yes.
-4. Sweep the description and all comments of unblocked issues and of issues blocked only by active work, with one cheap helper per 10 issues. The newest text wins. For the rest, read only priority, size and blockers. Report both counts.
+4. Sweep the description and all comments of unblocked issues and of issues blocked only by active work, with one cheap helper per 10 issues. The newest text wins. For the rest, read only priority, size and blockers. Report both counts. Size each swept issue that has none (§ Route and start workers, step 2).
 5. Verify each swept issue's `next:*` label against `dev`, and explain any departure:
    - `next:design` → whether up to three owner answers can send it straight to plan.
    - `next:plan` → whether a tight `change`-shape spec suffices without `/bkit-plan`.
@@ -316,7 +316,9 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Cross-step contract, schema, API or CI break, more than 10 tasks or a required pre-build review → `/bkit-plan` (1-2 task groups).
    - Unknown options or multi-PR shared design → `/bkit-design`. **If** up to three owner decisions settle it → park, record the answers, then route to plan or build.
    - Other bugs and single-PR changes → tighten to `change` shape and run `/bkit-build`. **If** `bkit tests plan-check` fails twice in Plan Convert → `/bkit-plan`.
-2. For size L or larger, post three plain sentences on the end state and who writes what, and get the owner's yes unless a standing rule covers it.
+2. Check the size:
+   - **If** the issue has no size → size the work left in it from its current text (`docs/templates/bkit-audit-issues.md` § Size Scale), and set that size in the tracker.
+   - For size L or larger, post three plain sentences on the end state and who writes what, and get the owner's yes unless a standing rule covers it.
 3. For a monitoring bug, first read last-seen date and event count from the error tracker, and put them in the brief.
 4. **`plan` mode:**
    - Run only design, plan, refresh, spec tightening, tracker upkeep and decision capture.

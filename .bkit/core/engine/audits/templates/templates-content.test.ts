@@ -2333,21 +2333,37 @@ describe("tracker review and issues audit follow the six-role guide (#1079)", ()
     expect(audit).toMatch(/no `\/bkit-plan` trigger|settled single-PR/i);
   });
 
-  it("only Task and Bug roles receive executable size estimates", () => {
+  it("the guide, issues audit and tracker review size every delivery issue except a parent with only child work", () => {
     const utility = read(utilityPath);
     const audit = read(issuesAuditPath);
-    const sizeScale = audit.slice(audit.indexOf("### Size Scale"));
+    const guide = read(TRACKER_GUIDE_PATH);
+    const sizeScale = audit.slice(
+      audit.indexOf("### Size Scale"),
+      audit.indexOf("### Readiness and Phase"),
+    );
+    const guideRule = guide.split("\n").find((l) => l.startsWith("- **Estimate"));
+    const utilityRule = utility.split("\n").find((l) => /^\s*- Size /.test(l));
 
-    expect(sizeScale).toMatch(
-      /(?:only|leaf)[^\n]{0,120}Tasks?[^\n]{0,40}Bugs?|Tasks?(?: and |\/|, )Bugs?[^\n]{0,120}(?:only|leaf)/i,
-    );
-    expect(sizeScale).toMatch(/Area[\s\S]{0,200}Feature|Feature[\s\S]{0,200}Area/);
-    expect(sizeScale).toMatch(/Audits?[\s\S]{0,120}Management|Management[\s\S]{0,120}Audits?/i);
-    expect(sizeScale).toMatch(/(?:empty|no size|unsized|no estimate)/i);
-    expect(utility).toMatch(/(?:only|leaf)[^\n]{0,160}Tasks?[^\n]{0,40}Bugs?/i);
-    expect(utility).toMatch(
-      /size[^\n]{0,200}(?:Area|Feature)[^\n]{0,200}(?:empty|none|unsized|never)/i,
-    );
+    for (const [name, rule] of [
+      ["issues audit", sizeScale],
+      ["tracker guide", guideRule],
+      ["tracker review", utilityRule],
+    ] as const) {
+      expect(rule, `${name}: sizes Features, Tasks and Bugs`).toMatch(
+        /Size [^\n.]*Features?, Tasks? and Bugs?/,
+      );
+      expect(rule, `${name}: a parent with only child work stays unsized`).toMatch(
+        /all (?:its )?remaining work|remaining work is all/,
+      );
+      expect(rule, `${name}: no role-only rule`).not.toMatch(/only (?:leaf )?Tasks and Bugs/i);
+    }
+    for (const rule of [sizeScale, guideRule]) {
+      expect(rule).toMatch(/Areas?, Audits?[^\n]{0,10} Management[^\n]*guide/);
+    }
+
+    const featureRow = guide.split("\n").find((l) => /^\| Feature\s+\| Native/.test(l));
+    expect(featureRow).toMatch(/estimate `XS`-`XL` unless/);
+    expect(guide).not.toMatch(/leaf-only sizing|leaf estimate/);
   });
 
   it("feature phase selection preserves later phases and child-only evidence", () => {

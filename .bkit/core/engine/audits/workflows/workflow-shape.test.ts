@@ -5965,6 +5965,25 @@ it("manage prompts do not reference an undefined BKIT placeholder in Owner answe
   }
 });
 
+it("every manage prompt sizes an unsized issue before the owner check for size L and larger", () => {
+  for (const rel of [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+    ".agents/skills/manage/SKILL.md",
+  ]) {
+    const content = fs.readFileSync(path.resolve(rel), "utf-8");
+    const sizing = content.indexOf("**If** the issue has no size →");
+    const ownerCheck = content.indexOf("For size L or larger, post three plain sentences");
+    expect(sizing, `${rel}: sizes an issue that has no size`).toBeGreaterThan(-1);
+    expect(ownerCheck, `${rel}: keeps the owner check`).toBeGreaterThan(sizing);
+    expect(content, `${rel}: the opening sweep sizes issues too`).toContain(
+      "Size each swept issue that has none",
+    );
+  }
+});
+
 it("the Claude manage prompt starts CLI workers with a one-hour prompt cache", () => {
   const rel = ".claude/commands/manage.md";
   const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");

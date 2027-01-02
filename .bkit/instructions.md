@@ -13463,7 +13463,7 @@ NEVER a state of type `completed|canceled|duplicate`.
 **If** the issue is in progress or review with no workflow label → `Proposed`.
 **Phase:** Use feature-wide evidence; child-only evidence never changes the feature. Keep later phases: a completed plan never downgrades one.
 [tracker-issue-settings] **Priority / size:** `REPORT` `Proposal`, then `Ranking Rules` and `Size Scale` applied to the body, labels, links, and in-flight neighbours.
-Size only leaf Tasks and Bugs; Area and Feature stay unsized.
+Size Features, Tasks and Bugs unless children hold all remaining work.
 **If** the set value differs from a `REPORT` value → overwrite it.
 **If** the set value differs from your own judgement only → `Proposed`.
 **Milestone:** `REPORT`, then the parent's milestone when the child has none, then the milestone named in the body or title.
