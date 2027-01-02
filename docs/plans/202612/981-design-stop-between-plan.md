@@ -110,6 +110,7 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 | does not report a landing when the merge commit is not on origin/dev | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 7 |
 | reports the given merge commit on a --pr re-run only when the branch is gone | Integration | `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` | 7 |
 | a --pr re-run after exit 81 pushes the merge of dev that the first run committed | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 8 |
+| a --pr re-run after exit 81 keeps a commit that only the remote PR branch holds | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 9 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -436,6 +437,21 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 8 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 2 findings
+
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** A `--pr` re-run that still holds an unpushed merge of `dev` overwrites commits that only the remote PR branch has
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3397` · **Round:** 2
+  - **DONE WHEN:** A `branches land --pr={n}` re-run stops with the existing exit 17 and names the branch when `origin/{branch}` holds a commit that the local branch lacks, and the remote branch keeps that commit. A remote branch whose tip is an ancestor of the local branch still gets the unpushed merge of `dev`, as TASK 8 of the plan requires. The older fetch in `landPr` (`branches.ts:3477`) is not part of this task and stays under the failure row, because a local branch that bkit rebased is also not a descendant of its remote copy there.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `a --pr re-run after exit 81 keeps a commit that only the remote PR branch holds` fails on the remote `feat/{FID}` no longer containing a commit that a second clone pushed between the two runs, with the `gh` stub that refuses the merge until the remote branch contains `dev`
+
+<!-- bkit:task 9 end -->
+<!-- bkit:group 3 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
