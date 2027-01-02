@@ -486,3 +486,4 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-01T10:45:54Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T10:45:54Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-01T10:46:17Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-01T22:47:49Z","noun":"worktrees","verb":"remove","flags":["fid","branch"]}

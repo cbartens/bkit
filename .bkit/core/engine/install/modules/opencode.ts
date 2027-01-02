@@ -345,12 +345,14 @@ export function renderOpencodeJson(
         : undefined;
     perm.bash = buildOpencodeShellPermissions(baseBash);
   }
-  // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
-  // so there is no npm driver and no baseURL — emit a minimal block keyed by the
-  // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
+  // Built-in opencode providers (Zen/Go and the direct vendors): opencode resolves the
+  // provider from models.dev, so there is no npm driver and no baseURL — emit a minimal
+  // block keyed by the opencode-side provider id, carrying the apiKey and any cache lifetime.
+  // The lifetime goes under `options`: opencode ignores `settings` in a `provider` block.
   if (providerDefaults.builtin) {
     const pid = providerDefaults.providerId ?? provider;
     const options: Record<string, unknown> = { apiKey: providerDefaults.apiPlaceholder };
+    if (providerDefaults.cacheTtl) options.cache = { ttl: providerDefaults.cacheTtl };
     (parsed.provider as Record<string, unknown>) = { [pid]: { options } };
     injectOpencodeDerivedAllows(parsed, cwd);
     return JSON.stringify(parsed, null, 2) + "\n";

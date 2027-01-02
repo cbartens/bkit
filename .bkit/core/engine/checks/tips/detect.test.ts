@@ -555,7 +555,7 @@ describe("missingMcpHosts", () => {
   it("missingMcpHosts reports only installed hosts that lack the server", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
     write(".claude/agents/x.md", "");
-    write(".codex/agents/x.toml", "");
+    write(".codex/agents/bkit-x.toml", "");
     write(".opencode/agents/x.md", "");
     write(".agents/plugins/bkit/plugin.json", JSON.stringify({ name: "bkit" }));
 
@@ -710,6 +710,41 @@ describe("codexUnapprovedMcpServers", () => {
     expect(codexUnapprovedMcpServers(noContextDir)).toEqual([]);
   });
 
+  it("names the configured tracker when its Codex mcp_servers table is missing or not approved", () => {
+    const tracker = (name: string) =>
+      write("package.json", JSON.stringify({ bkit: { tracker: { default: name } } }));
+    const table = (name: string, ...lines: string[]) =>
+      write(
+        ".codex/config.toml",
+        [`[mcp_servers.${name}]`, 'url = "https://example.com/mcp"', ...lines, ""].join("\n"),
+      );
+    const approved = 'default_tools_approval_mode = "approve"';
+    writeMcpServersBlock([]);
+    tracker("github");
+
+    table("stripe", approved);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github", 'default_tools_approval_mode = "prompt"');
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github", "enabled = false", approved);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+    table("github", approved);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual([]);
+
+    // Listed under mcp-servers as well, the tracker is named once.
+    writeMcpServersBlock(["github"]);
+    table("github");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["github"]);
+
+    writeMcpServersBlock([]);
+    tracker("linear");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(["linear"]);
+    tracker("none");
+    expect(codexUnapprovedMcpServers(cwd)).toEqual([]);
+  });
+
   it("codexUnapprovedMcpServers ignores [mcp_servers.<name>.tools.<tool>] keys, inline comments and disabled servers", () => {
     writeMcpServersBlock([
       "subtable_only",
@@ -755,7 +790,7 @@ describe("codexUnapprovedMcpServers", () => {
 
   it("tracks TOML multi-line strings in .codex/config.toml so embedded brackets do not drop approval or fabricate servers", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
-    write(".codex/agents/x.toml", "");
+    write(".codex/agents/bkit-x.toml", "");
     writeMcpServersBlock(["serena", "github"]);
 
     write(

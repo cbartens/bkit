@@ -31,7 +31,12 @@ import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-all
 import { enrichClaudeSettingsAllows, runClaudeModule } from "./claude";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../../vitest.timeout-budget";
-import { buildCodexRules } from "../shell-permissions";
+import {
+  buildClaudeShellPermissions,
+  buildCodexRules,
+  buildCursorShellDeny,
+  buildOpencodeShellPermissions,
+} from "../shell-permissions";
 import * as candidateContext from "../../commands/workflow/context";
 
 // ---------------------------------------------------------------------------
@@ -2563,5 +2568,325 @@ describe("raised fix-loop twin installation", () => {
       expect(checked.output).toContain("0 write(s) would occur");
     },
     localLimit(180_000),
+  );
+});
+
+describe("smooth-run host settings", () => {
+  const CODEX_CONFIG = ".codex/config.toml";
+  const EVERY_HOST = [
+    "install",
+    "--claude",
+    "--cursor",
+    "--codex",
+    "--opencode=openrouter",
+    "--antigravity",
+  ];
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+
+  function runBkit(
+    args: string[],
+    env: Record<string, string> = {},
+  ): { out: string; status: number | null } {
+    const res = spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1", ...env },
+      timeout: 120_000,
+    });
+    return { out: `${res.stdout ?? ""}\n${res.stderr ?? ""}`, status: res.status };
+  }
+
+  function seedConsumer(): void {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      `${JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2)}\n`,
+    );
+  }
+
+  const read = (rel: string): string => fs.readFileSync(path.join(tmpDir, rel), "utf-8");
+
+  /** The text above the first `[table]` header: the keys Codex reads at root scope. */
+  const rootScope = (toml: string): string => toml.split(/^\[/m)[0] ?? "";
+
+  it(
+    "install --codex writes .codex/config.toml, check detects drift, and uninstall strips only bkit entries",
+    () => {
+      seedConsumer();
+      const config = path.join(tmpDir, CODEX_CONFIG);
+
+      const install = runBkit(["install", "--codex"]);
+      expect(install.status, install.out).toBe(0);
+      expect(fs.existsSync(config), install.out).toBe(true);
+      const written = read(CODEX_CONFIG);
+      expect(rootScope(written)).toContain('default_permissions = "bkit"');
+      expect(rootScope(written)).toContain('approval_policy = "on-request"');
+      expect(written).toContain("[permissions.bkit]");
+
+      const own = "model_auto_compact_token_limit = 300000\n";
+      const server =
+        '[mcp_servers.github]\nurl = "https://api.githubcopilot.com/mcp/"\ndefault_tools_approval_mode = "approve"\n';
+      fs.writeFileSync(config, `${own}${written}\n${server}`);
+      const clean = runBkit(["check"]);
+      expect(clean.status, clean.out).toBe(0);
+      expect(clean.out).not.toContain("bkit-managed-stale");
+
+      const drifted = read(CODEX_CONFIG).replace(
+        'approval_policy = "on-request"',
+        'approval_policy = "never"',
+      );
+      fs.writeFileSync(config, drifted);
+      const checked = runBkit(["check"]);
+      expect(checked.status, checked.out).toBe(1);
+      expect(checked.out).toContain(CODEX_CONFIG);
+      expect(read(CODEX_CONFIG)).toBe(drifted);
+
+      expect(runBkit(["install", "--codex"]).status).toBe(0);
+      const restored = read(CODEX_CONFIG);
+      expect(rootScope(restored)).toContain('approval_policy = "on-request"');
+      expect(restored).toContain(own);
+      expect(restored).toContain(server);
+
+      const uninstall = runBkit(["uninstall", "--codex"]);
+      expect(uninstall.status, uninstall.out).toBe(0);
+      const left = read(CODEX_CONFIG);
+      expect(left).toContain(own);
+      expect(left).toContain(server);
+      expect(left).not.toMatch(/default_permissions|approval_policy|permissions\.bkit|codex_app/);
+
+      // What is left is the consumer's own file, with no bkit marker to be stale.
+      const after = runBkit(["check"]);
+      expect(after.out).not.toContain("bkit-managed-stale");
+    },
+    localLimit(300_000),
+  );
+
+  it(
+    "fresh install --cursor --tracker=github writes the tracker pre-approval into .cursor/cli.json",
+    () => {
+      seedConsumer();
+
+      const install = runBkit(["install", "--cursor", "--tracker=github"]);
+
+      expect(install.status, install.out).toBe(0);
+      const allow: string[] = JSON.parse(read(".cursor/cli.json")).permissions.allow;
+      expect(allow.filter((entry) => entry === "Mcp(github:*)")).toEqual(["Mcp(github:*)"]);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "all five hosts ship aligned smooth-run settings with matching hard denies and no stray ask rules",
+    () => {
+      seedConsumer();
+      const install = runBkit(EVERY_HOST);
+      expect(install.status, install.out).toBe(0);
+
+      const claude = JSON.parse(read(".claude/settings.json")).permissions;
+      const opencode = JSON.parse(read(".opencode/opencode.json")).permission;
+      const cursor = JSON.parse(read(".cursor/cli.json")).permissions;
+      expect(claude.deny).toEqual(expect.arrayContaining(buildClaudeShellPermissions().deny));
+      expect(opencode.bash).toMatchObject(buildOpencodeShellPermissions());
+      expect(cursor.deny).toEqual(buildCursorShellDeny());
+      expect(read(".codex/rules/bkit.rules")).toBe(buildCodexRules());
+      expect(read(".codex/hooks.json")).toContain(".codex/hooks/bkit-guardrails.cjs");
+      expect(read(".agents/plugins/bkit/hooks.json")).toContain("bkit-guardrails.cjs");
+
+      /** One hook-gated host's answer to a shell command, as the installed hook prints it. */
+      const hookAnswer = (hook: string, payload: unknown): string =>
+        spawnSync("node", [path.join(tmpDir, hook)], {
+          cwd: tmpDir,
+          encoding: "utf-8",
+          input: JSON.stringify(payload),
+        }).stdout;
+      for (const [i, command] of [
+        "git push --force origin main",
+        "git stash drop",
+        "sudo ls",
+      ].entries()) {
+        const session = `smooth-run-parity-${process.pid}-${Date.now()}-${i}`;
+        expect(
+          hookAnswer(".codex/hooks/bkit-guardrails.cjs", {
+            tool_name: "Bash",
+            tool_input: { command },
+            session_id: session,
+          }),
+          `codex: ${command}`,
+        ).toContain('"permissionDecision":"deny"');
+        expect(
+          hookAnswer(".cursor/hooks/bkit-guardrails.cjs", { command, session_id: session }),
+          `cursor: ${command}`,
+        ).toContain('"permission":"deny"');
+        expect(
+          hookAnswer(".agents/plugins/bkit/hooks/bkit-guardrails.cjs", {
+            conversationId: session,
+            toolCall: { name: "run_command", args: { CommandLine: command } },
+            workspacePaths: [tmpDir],
+          }),
+          `antigravity: ${command}`,
+        ).toContain('"decision":"deny"');
+      }
+
+      // A host file may leave the `ask` list out or ship it empty.
+      expect([claude.ask, cursor.ask].flat().filter(Boolean)).toEqual([]);
+      expect(JSON.stringify(opencode)).not.toContain('"ask"');
+      expect(read(".codex/rules/bkit.rules")).not.toMatch(/decision\s*=\s*"prompt"/);
+      for (const rel of [
+        ".codex/hooks.json",
+        ".agents/plugins/bkit/hooks.json",
+        ".agents/plugins/bkit/plugin.json",
+      ]) {
+        expect(read(rel), rel).not.toContain('"ask"');
+      }
+
+      const codex = read(CODEX_CONFIG);
+      expect(rootScope(codex)).toContain('default_permissions = "bkit"');
+      expect(rootScope(codex)).toContain('approval_policy = "on-request"');
+      expect(codex).toContain("[permissions.bkit]");
+      expect(codex).toContain('".git" = "write"');
+      expect(codex).toContain('".git/hooks" = "read"');
+      expect(codex).toContain('"~/.cache/bkit" = "write"');
+      expect(codex).toContain('"~/.local/share/direnv/allow" = "write"');
+      expect(codex).not.toMatch(/"prompt"|"ask"/);
+    },
+    localLimit(300_000),
+  );
+
+  it(
+    "install, upgrade, check and uninstall leave every host's user-level config byte-identical",
+    () => {
+      seedConsumer();
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-smooth-run-home-"));
+      try {
+        const userFiles = [
+          {
+            env: "BKIT_CLAUDE_USER_CONFIG",
+            rel: ".claude/settings.json",
+            body: '{ "permissions": { "defaultMode": "manual", "ask": ["Bash(git reset:*)"] } }\n',
+          },
+          {
+            env: "BKIT_CODEX_USER_CONFIG",
+            rel: ".codex/config.toml",
+            body: 'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+          },
+          {
+            env: "BKIT_OPENCODE_USER_CONFIG",
+            rel: ".config/opencode/opencode.json",
+            body: '{ "permission": { "bash": { "git push *": "ask" } } }\n',
+          },
+          {
+            env: "BKIT_CURSOR_USER_CONFIG",
+            rel: ".cursor/cli-config.json",
+            body: '{ "permissions": { "allow": [], "deny": [] } }\n',
+          },
+          {
+            env: "BKIT_ANTIGRAVITY_USER_CONFIG",
+            rel: ".gemini/config/config.json",
+            body: '{ "userSettings": { "permissionPreset": "AGENT_PERMISSION_PRESET_DEFAULT" } }\n',
+          },
+        ].map((spec) => ({ ...spec, file: path.join(home, spec.rel) }));
+        for (const { file, body } of userFiles) {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, body);
+        }
+        const env = {
+          HOME: home,
+          CODEX_HOME: path.join(home, ".codex"),
+          CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+          XDG_CONFIG_HOME: path.join(home, ".config"),
+          ...Object.fromEntries(userFiles.map((u) => [u.env, u.file])),
+        };
+        const unchanged = (after: string): void => {
+          for (const { file, body } of userFiles) {
+            expect(fs.readFileSync(file, "utf-8"), `${file} after ${after}`).toBe(body);
+          }
+        };
+
+        const install = runBkit(EVERY_HOST, env);
+        expect(install.status, install.out).toBe(0);
+        unchanged("install");
+        const wroteProjectConfig = fs.existsSync(path.join(tmpDir, CODEX_CONFIG));
+        for (const args of [["upgrade", "--auto-apply"], ["check"], ["uninstall"]]) {
+          const run = runBkit(args, env);
+          expect(run.status, run.out).toBe(0);
+          unchanged(args.join(" "));
+        }
+        expect(wroteProjectConfig, "install wrote no project .codex/config.toml").toBe(true);
+      } finally {
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    },
+    localLimit(400_000),
+  );
+
+  it(
+    "install and uninstall leave a linked project Codex config and its target unchanged",
+    () => {
+      seedConsumer();
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-linked-codex-home-"));
+      try {
+        // Install would change this file, and uninstall would strip it.
+        const body = 'default_permissions = "bkit"\napproval_policy = "never"\n';
+        const env = {
+          HOME: home,
+          CODEX_HOME: path.join(home, ".codex"),
+          XDG_CONFIG_HOME: path.join(home, ".config"),
+          BKIT_CODEX_USER_CONFIG: path.join(home, ".codex", "config.toml"),
+        };
+        const projectFolder = path.join(tmpDir, ".codex");
+        const projectConfig = path.join(tmpDir, CODEX_CONFIG);
+        const cases = [
+          {
+            link: projectConfig,
+            target: path.join(home, ".codex", "config.toml"),
+            make: (target: string): void => {
+              fs.mkdirSync(projectFolder, { recursive: true });
+              fs.symlinkSync(target, projectConfig);
+            },
+          },
+          {
+            link: projectFolder,
+            target: path.join(home, "linked-codex", "config.toml"),
+            make: (target: string): void => {
+              fs.symlinkSync(path.dirname(target), projectFolder, "dir");
+            },
+          },
+        ];
+
+        for (const { link, target, make } of cases) {
+          // Removes the previous case's link itself, never what it points at.
+          fs.rmSync(projectFolder, { recursive: true, force: true });
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, body);
+          make(target);
+          const unchanged = (after: string): void => {
+            expect(fs.readFileSync(target, "utf-8"), `${target} after ${after}`).toBe(body);
+            expect(fs.lstatSync(link).isSymbolicLink(), `${link} after ${after}`).toBe(true);
+          };
+
+          const install = runBkit(["install", "--codex"], env);
+          expect(install.status, install.out).toBe(0);
+          unchanged("install");
+          const warnings = install.out
+            .split("\n")
+            .filter((line) => line.includes(CODEX_CONFIG))
+            .filter((line) => line.includes("left unchanged"));
+          expect(warnings, install.out).toHaveLength(1);
+
+          for (const args of [
+            ["uninstall", "--codex"],
+            ["uninstall", "--codex", "--nuke", "--yes"],
+          ]) {
+            const run = runBkit(args, env);
+            expect(run.status, run.out).toBe(0);
+            unchanged(args.join(" "));
+            expect(run.out).toContain(`preserve: ${CODEX_CONFIG}`);
+          }
+        }
+      } finally {
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    },
+    localLimit(400_000),
   );
 });

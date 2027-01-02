@@ -4,14 +4,15 @@
     "reason": "Q42 A: #1376 lets the manager decide what passes the three-part test (owner, 30 December 2026)"
   },
   "prompts": {
-    "ceiling": 90039,
-    "reason": "Q45 A: #1401 adds the Provider stop route, the helper budget rule and the run log lines, within the 400 words for workflows and 200 for prompts that the owner approved (owner, 30 December 2026, https://github.com/cbartens/bkit/issues/1401#issuecomment-8208369064)"
+    "ceiling": 90062,
+    "reason": "#1448 launches every required reviewer and quotes a refusal word for word (owner, 2 January 2027)"
   },
   "workflows": {
-    "ceiling": 59322,
-    "reason": "Q126 B.1: bkit-build.md gives a compacted chat its publish value and open question back (owner, 1 January 2027, https://github.com/cbartens/bkit/issues/1305#issuecomment-8287418394)"
+    "ceiling": 59452,
+    "reason": "re-read rules, workflow and input after a compaction (#1305)"
   },
   "managerRaises": {
+    "1305": 247,
     "1316": 8
   }
 }

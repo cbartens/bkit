@@ -10,6 +10,7 @@ import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { CODEX_CLOUD_RELPATH, cloudGuideLogNote, writeCodexCloudDoc } from "../cloud-env.js";
 import { writeCodexRulesArtifact } from "../shell-permissions.js";
+import { writeCodexConfigToml } from "../codex-config.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
 /**
  * Status of the Codex private-key shell-read deny. Set from the recorded real-host result
@@ -66,8 +67,9 @@ export function applyCodexSkill(content, skillName, issueTracker) {
 // Workflows are invoked `$bkit-design` on Codex, not `/bkit-design`, and the skills are
 // visible to every host.
 //
-// NOTE there is no `.codex/config.toml`: `openai` is a RESERVED built-in provider id in
-// Codex; re-stating it is rejected.
+// `.codex/config.toml` is co-owned: bkit merges only its own entries into it
+// (install/codex-config.ts). It writes no provider block: `openai` is a RESERVED built-in
+// provider id in Codex, and re-stating it is rejected.
 // ---------------------------------------------------------------------------
 /** Directory holding bkit-generated workflow skills, shared across hosts. */
 export const CODEX_SKILLS_DIR = ".agents/skills";
@@ -223,6 +225,15 @@ export function runCodexModule(ctx) {
         const art = writeCodexRulesArtifact(process.cwd(), dryRun);
         if (art.wrote) {
             ws.writes.push({ path: art.path, action: "write" });
+            console.log(`${logPrefix} ${tag}codex: ${art.path}`);
+        }
+    }
+    // --- .codex/config.toml — bkit's entries merged in; the consumer's own lines stay, so the
+    // file never gets a canonical hash ---
+    {
+        const art = writeCodexConfigToml(process.cwd(), dryRun);
+        if (art.wrote) {
+            ws.writes.push({ path: art.path, action: "write", unhashed: true });
             console.log(`${logPrefix} ${tag}codex: ${art.path}`);
         }
     }

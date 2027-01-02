@@ -1499,8 +1499,9 @@ export interface WriteEntry {
   path: string;
   action: "write" | "update" | "append";
   /**
-   * A copy-and-own file a brand migration rewrote (`docs/migrations.md`). It stays in the
-   * write set for dry-run parity and `bkit check`, and never gets a canonical hash.
+   * A copy-and-own file a brand migration rewrote (`docs/migrations.md`), or
+   * `.codex/config.toml`, which bkit shares with the consumer. It stays in the write set for
+   * dry-run parity and `bkit check`, and never gets a canonical hash.
    */
   unhashed?: true;
 }
