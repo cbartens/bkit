@@ -3465,7 +3465,9 @@ async function mergeDevIntoPrBranch(
  * an empty body. A merge that does not land on an open PR → merge dev into its
  * branch locally, push, and try again, with backoff, LAND_ATTEMPTS tries in all; then stop with
  * the PR left open. gh missing → EXIT.USE_MCP with what to create / merge; re-run
- * with `--pr` (and `--merged-sha` once merged).
+ * with `--pr` (and `--merged-sha` once merged). The roadmap commit carries
+ * `[skip ci]` unless the branch holds a merge of dev that the remote lacks: the
+ * push then takes dev's code with it, so CI has to run on its head.
  */
 async function landPr(
   ctx: RunContext,
@@ -3488,12 +3490,16 @@ async function landPr(
         EXIT_LAND_STOPPED,
         `no checkout has ${o.branch} checked out — the PR close commits the roadmap row on it; nothing landed`,
       );
-    runGit(tree, [
+    const remote = `refs/remotes/${REMOTE}/${o.branch}`;
+    const fetched = runGit(tree, [
       "fetch",
       REMOTE,
       DEV_REFSPEC,
-      `+refs/heads/${o.branch}:refs/remotes/${REMOTE}/${o.branch}`,
+      `+refs/heads/${o.branch}:${remote}`,
     ]);
+    // The fetch fails while the remote has no such branch, and then there is no merge to compare.
+    const carriesDevMerge =
+      fetched.ok && holdsUnpushedDevMerge(tree, o.branch, remote, fetched, ctx.log);
     appendFeature(tree, { workflow: o.workflow, fid: o.fid }, ctx.log);
     commitBookkeeping(
       {
@@ -3502,7 +3508,7 @@ async function landPr(
         fid: o.fid,
         scope: "core",
         mode: "commit-allow-empty",
-        message: `docs(${o.fid}): ${o.workflow} roadmap update bkit [skip ci]`,
+        message: `docs(${o.fid}): ${o.workflow} roadmap update bkit${carriesDevMerge ? "" : " [skip ci]"}`,
       },
       ctx.log,
     );
