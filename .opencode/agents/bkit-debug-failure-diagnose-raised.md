@@ -4,16 +4,6 @@ name: bkit-debug-failure-diagnose-raised
 description: Senior debug engineer specialising in CI / runtime failure root-cause analysis.
 model: anthropic/claude-opus-5-6
 variant: xhigh
-tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
-  webfetch: true
-  websearch: true
 ---
 <!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 

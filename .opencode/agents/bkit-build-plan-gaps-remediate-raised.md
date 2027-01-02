@@ -5,13 +5,8 @@ description: Senior engineer closing specific verification gaps with surgical, s
 model: anthropic/claude-opus-5-6
 variant: medium
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
-  bash: true
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 

@@ -5,12 +5,9 @@ description: Independent reviewer verifying pre-fix replay failures and historic
 model: anthropic/claude-opus-5-6
 variant: xhigh
 tools:
-  read: true
-  grep: true
-  glob: true
-  serena_*: true
-  write: true
-  edit: true
+  bash: false
+  webfetch: false
+  websearch: false
 ---
 <!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
