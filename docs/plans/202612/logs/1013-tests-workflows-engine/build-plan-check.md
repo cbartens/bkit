@@ -12,7 +12,9 @@ Plan: `docs/plans/202612/1013-tests-workflows-engine-plan.md`. Caps: 5 tasks and
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Derive test-step verdicts from `test-run` rows and judge progress by prior-round failing test sets | 4 | 15 | 24.1 |
+| 1 | Derive test-step verdicts from `test-run` rows and judge progress by prior-round failing test sets | 4 | 15 | 24.3 |
+| 2 | Challenge round 1 findings | 1 | 1 | 1.2 |
+| 3 | Challenge round 2 findings | 2 | 2 | 2.5 |
 
 ## Tasks
 
@@ -23,6 +25,9 @@ Plan: `docs/plans/202612/1013-tests-workflows-engine-plan.md`. Caps: 5 tasks and
 | 2 | 1 | 6 | 1 |
 | 3 | 1 | 3 | 2 |
 | 4 | 1 | 0 | 0 |
+| 5 | 2 | 1 | 1 |
+| 6 | 3 | 1 | 1 |
+| 7 | 3 | 1 | 1 |
 
 ## Problems
 
