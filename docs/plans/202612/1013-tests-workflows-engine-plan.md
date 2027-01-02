@@ -145,7 +145,8 @@ After each test round, in build and in debug, `bkit steps finish` reads the verd
 | loopProgress reads an ungated round as closing when fewer cases of the same failing name fail | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 5 |
 | loopProgress reads a round as closing when fewer cases of an earlier failing name fail beside a new failing test | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 6 |
 | loopProgress reads an unnamed failure followed by named failures without a source change as unknown | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 7 |
-| loopProgress reads a static check that still fails in the same file as unchanged when only its scope label or rules differ | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 8 |
+| loopProgress reads a static check that still fails in the same file as unchanged when only its scope label differs or a rule is added | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 8 |
+| loopProgress counts a static check's rule that is gone from the same file as an earlier failure gone | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 8 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -609,9 +610,10 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 - [ ] **TASK 8:** A gated round reads `closing` and keeps the normal fixer when the same static check still fails in the same file, because its recorded name carries the scope label and the rule list (1 → 1)
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:933` · **Round:** 3
-  - **DONE WHEN:** Under `1013-fix-round-progress-is-any-earlier-failure-gone`, two names of the same static stage in the same file count as one failing test in `loopProgress`, whatever their scope label, rule list or exit code say, so the replayed rounds read `stuck` with `recommend: stop` and `tier: raised`, and a file that no longer fails the stage still counts as fixed. The names of real tests are compared whole, also when a title holds brackets and a colon. The `test-run` rows, the gate scripts and the names shown to agents stay as they are.
+  - **DONE WHEN:** `loopProgress` pairs two names of the same static stage in the same file, whatever their scope label or exit code say. Under `1013-fix-round-progress-is-any-earlier-failure-gone`, such a pair counts as fixed only when at least one earlier rule is missing from the later name. A pair with the same rules, or with added rules only, counts as neither fixed nor new, so the replayed rounds read `stuck` with `recommend: stop` and `tier: raised`. A file that no longer fails the stage counts as fixed, and a file that fails it for the first time counts as new. The names of real tests are compared whole, also when a title holds brackets and a colon. The `test-run` rows, the gate scripts and the names shown to agents stay as they are.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress reads a static check that still fails in the same file as unchanged when only its scope label or rules differ` fails on `trend: "closing"` and `recommend: "try-again"` for a gated verify loop with 1 failure named `src/caller.ts > types [in scope by import]: TS2322`, then 1 failure named `src/caller.ts > types [directly changed]: TS2322` and changed code
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress reads a static check that still fails in the same file as unchanged when only its scope label differs or a rule is added` fails on `trend: "closing"` and `recommend: "try-again"` for a gated verify loop with 1 failure named `src/caller.ts > types [in scope by import]: TS2322`, then 1 failure named `src/caller.ts > types [directly changed]: TS2322` and changed code, and for the same loop whose later name lists `TS2322, TS2345`
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress counts a static check's rule that is gone from the same file as an earlier failure gone` fails on a trend line that counts one new failing test, for a gated verify loop with 1 failure named `src/caller.ts > types [in scope by import]: TS2322, TS2345`, then 1 failure named `src/caller.ts > types [directly changed]: TS2322` and changed code
 
 <!-- bkit:task 8 end -->
 <!-- bkit:group 4 end -->
