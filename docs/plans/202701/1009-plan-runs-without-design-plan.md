@@ -56,6 +56,7 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 | workflows start for plan fetches dev again in the same session after a failed fetch | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
 | workflows start for plan says that origin/dev could not be fetched when it finds no design | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
 | workflows start for plan keeps the month folder of the design after a start that could not reach origin | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
+| workflows start for plan keeps the log folder of an earlier run after a start that could not reach origin | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 7 |
 
 The Task 2 row replaces the issue's `workflow-shape.test.ts` row: the line now comes from the engine, so the test reads what `workflows start` prints instead of the text of `bkit-plan.md`.
 
@@ -218,3 +219,18 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 
 <!-- bkit:task 6 end -->
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 3 findings
+
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** A failed `workflows start` deletes the empty log folder that an earlier, unlanded run left in the main checkout, so the next start in a later month opens a second month folder instead of resuming that run
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:853` · **Round:** 3
+  - **DONE WHEN:** a failed start removes the empty `docs/plans/{YYYYMM}/logs/{FID}` folder only when the lock of this start made that folder, or when an earlier call with the same `--session-dir` did. A folder that was there before stays, empty or holding only an idle lock that the start reclaimed, and the next start takes `month` from it. A folder that the failed start made is still removed, as Task 6 asks. `dist/` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan keeps the log folder of an earlier run after a start that could not reach origin` fails on `month` being the current month instead of `202607` in the second start, with an empty `docs/plans/202607/logs/{FID}` in the main checkout, no log folder for the feature on `origin/dev`, a first start made while `remote.origin.url` names a missing path, and a new session after the address is restored
+
+<!-- bkit:task 7 end -->
+<!-- bkit:group 5 end -->
