@@ -2600,12 +2600,28 @@ export const worktreesCommand: CommandSpec = {
           // Design, plan and build leave a clean dev for the feature branch.
           const leavesDev = checkedOut === DEV && workflow !== "ship" && workflow !== "debug";
           if (leavesDev) {
-            const dirty = runGit(adoptRoot, ["status", "--porcelain"]);
-            if (!dirty.ok || dirty.stdout.trim() !== "") {
+            // `--no-renames` keeps each NUL-separated entry to one status and one file name.
+            const dirty = cleanupRead(adoptRoot, [
+              "status",
+              "--porcelain",
+              "-z",
+              "--no-renames",
+              "--untracked-files=all",
+            ]);
+            // bkit's own first step writes the comment body file and, on a failure, the friction ledger.
+            const blocking = dirty.stdout
+              .split("\0")
+              .filter(
+                (entry) =>
+                  entry !== "" &&
+                  entry !== `?? ${APPEND_LEDGERS.friction.file}` &&
+                  !/^\?\? tmp\/bkit-comment-[^/]*\.md$/.test(entry),
+              );
+            if (!dirty.ok || blocking.length > 0) {
               throw new CommandError(
                 EXIT_REFUSED,
                 dirty.ok
-                  ? `adopt mode: ${DEV} has uncommitted changes — commit, stash, or discard them first:\n${dirty.stdout}`
+                  ? `adopt mode: ${DEV} has uncommitted changes — commit, stash, or discard them first:\n${blocking.join("\n")}`
                   : `adopt mode: cannot read the status of ${DEV}: ${dirty.stderr}`,
               );
             }

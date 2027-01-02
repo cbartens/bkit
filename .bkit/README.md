@@ -28,6 +28,7 @@ Here is a typical cycle for `ISSUE-123` "Add feature X":
    - Links `.bkit/.env` (bkit's own token file) to the main checkout's copy, so the worktree can sign in.
    - Runs `direnv allow` when the worktree's `.envrc` matches the main checkout's.
    - Runs `pnpm install --frozen-lockfile`, unless `bkit.workflows.worktrees.install: false`.
+   - Runs the `package.json` script `bkit:worktree:setup`, when the project declares it. A failing script fails the setup.
 5. **Phase steps** — the workflow dispatches subagents: `@bkit-plan-generate`, then `@bkit-plan-review-1`, `-2` and `@bkit-plan-scope-check` in parallel, and so on. Each one writes to `docs/plans/{YYYYMM}/logs/{FID}/`. The orchestrator posts each completed step as a new tracker comment. `{YYYYMM}` is the canonical month bucket, taken at design start.
 6. **Phase summary** — `bkit workflows summary` writes the summary from the run's status rows, with a verdict (`PASS` / `CONCERNS` / `FAIL`). The workflow commits it as `chore(issue-123-…): summary bkit [skip ci]` for design / plan, or as `chore(issue-123-…): summary` for build/debug/ship. Build and debug push it in the same step, ship pushes it with its bookkeeping, and design and plan land it when the run closes.
 7. **Close Workflow** — the tracker issue moves to `In Review`, and the phase label stays. `/bkit-design` / `/bkit-plan` prune the worktree and delete `feat/issue-123-…`, which is merged into `dev`. `/bkit-build` / `/bkit-debug` keep the worktree.
