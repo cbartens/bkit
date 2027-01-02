@@ -184,3 +184,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:10Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/2/2/comment","hash":"f9f4b9c9dce85bf1725d17212e63ca81f2de9094bce6da3ba7ff25cf8c365c45","ref":"https://github.com/cbartens/bkit/issues/1403#issuecomment-8308763893","at":"2027-01-02T14:13:11Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T14:13:11Z","parentSha":"9e49462149ab3b512b2c10181dcfc15e22ef63aa","artifacts":["docs/plans/202701/logs/1403-fresh-checkouts-fail/build-plan-verify-2-2.md"],"verdict":"PASS","attempt":2,"group":2,"failures":0,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:14Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:14Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:14Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:14Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:37Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:13:37Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T14:16:45Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/2/comment","hash":"bfd84713044b2905cc222861121acf5528c7bfaed00f862eefbe9cace6bee135","ref":"https://github.com/cbartens/bkit/issues/1403#issuecomment-8308830771","at":"2027-01-02T14:16:46Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-02T14:16:46Z","parentSha":"ae0f33e1f69cc016e279fdad4ded997cc6739905","artifacts":["docs/plans/202701/logs/1403-fresh-checkouts-fail/build-plan-verify-holistic-1-2.md"],"verdict":"PASS","attempt":2,"failures":0}
