@@ -175,6 +175,11 @@ After this change the owner sees no difference in a run that starts cleanly. The
 | workflows start asks when the prompt rules out a branch with a slash in its name | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 17 |
 | workflows start ships a branch with a slash named in quotes or with end punctuation | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 18 |
 | workflows start reads origin/ before a branch name as that branch | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 18 |
+| workflows start ships a branch of origin that this checkout never fetched | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 19 |
+| workflows start refuses a mistyped branch name in a ship prompt | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 20 |
+| workflows start reads --branch= and Branch= in a ship prompt as branch= | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
+| workflows start refuses dev, main and a missing branch after --branch= | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
+| workflows start does not drop a branch named after branch: or in a tree URL | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -856,6 +861,41 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 15 end -->
 <!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 3 findings
+
+<!-- bkit:task 19 start -->
+
+- [ ] **TASK 19:** The owner writes `/bkit-ship #101 claude/fix-login`, a branch that another machine or a cloud session pushed and this checkout has never fetched, and ship drops the name without a word and goes on to merge `feat/101-export-csv-report`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:843` · **Round:** 3
+  - **DONE WHEN:** In a ship prompt and in an answer to ship's branch question, a branch that exists on `origin` counts as an existing branch also when this checkout has never fetched it, with and without a `/` and as `branch={name}`, and the same rules for targets, sentences and questions apply to it. The question about a checkout of another issue offers such `feat/{ISSUE_ID}-` branches too. When `origin` cannot be read, the start goes by the branches it knows, as now.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start ships a branch of origin that this checkout never fetched` fails on `shipBranch` feat/101-export-csv-report for `/bkit-ship #101 claude/fix-login`, and on exit 3 for `/bkit-ship #101 branch=claude/fix-login`, after a second clone pushed claude/fix-login
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [ ] **TASK 20:** The owner mistypes the branch in a ship prompt (`/bkit-ship #101 claude/fix-logn`), and ship drops the unknown name without a word and goes on to merge `feat/101-export-csv-report`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:771` · **Round:** 3
+  - **DONE WHEN:** In a ship prompt that holds only references, branch names and the words `PLAIN_PROMPT_WORD` allows, a word with a `/` that is a valid branch name but no existing branch, merge target, issue reference, URL or existing path exits 3 with `branch {name} does not exist`, no lock left and nothing posted, as `branch={name}` does. The same holds for the word after `branch`. Each of the five written forms at the end of the evidence, the `/tree/` URL included, ships the existing branch it names or is refused in the same way, never with another `shipBranch`. Sentences, and `debug`, work as they do now.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start refuses a mistyped branch name in a ship prompt` fails on exit 0 with `shipBranch` feat/101-export-csv-report for `/bkit-ship #101 claude/fix-logn`, where exit 3 and `branch claude/fix-logn does not exist` are expected
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [ ] **TASK 21:** `/bkit-ship #101 --branch=claude/fix-export` drops the named branch without a word, and ship goes on to merge `feat/101-export-csv-report`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:824` · **Round:** 3
+  - **DONE WHEN:** in a ship prompt, `--branch={name}` and `branch={name}` in any letter case mean the same: an existing branch ships without a question, `dev` and `main` stop the run, and a name that does not exist exits 3. A word that holds an existing branch name after `branch:` or in a GitHub `tree/` URL of this repository ships that branch or asks the branch question, and never ships another branch without a word. `branch={name}`, merge targets after `to`, `into` or `onto`, and `debug` work as they do now.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start reads --branch= and Branch= in a ship prompt as branch=` fails on `/bkit-ship #101 --branch=claude/fix-export` and `/bkit-ship #101 Branch=claude/fix-export` returning `shipBranch` = `feat/101-export-csv-report` instead of `claude/fix-export`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start refuses dev, main and a missing branch after --branch=` fails on `/bkit-ship #101 --branch=main` returning `route: "go"` instead of `"stop"`, and on `/bkit-ship #101 --branch=nope/none` returning exit 0 instead of 3
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start does not drop a branch named after branch: or in a tree URL` fails on `/bkit-ship #101 branch:claude/fix-export` and `/bkit-ship #101 https://github.com/o/r/tree/claude/fix-export` returning `route: "go"` with `shipBranch` = `feat/101-export-csv-report`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
