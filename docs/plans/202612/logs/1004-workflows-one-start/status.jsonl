@@ -1259,3 +1259,10 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T15:50:02Z","noun":"steps","verb":"finish","flags":["workflow","step","file","verdict","scope","attempt-of","derived-artifact","clamp-log","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-holistic-gate/-/9/comment","hash":"d04c0bcc2d0fb3d33a9a033ddd37dfdbad2fb853f5237405db62394720d6fe58","ref":"https://github.com/cbartens/bkit/issues/1004#issuecomment-8310592737","at":"2027-01-02T15:50:03Z"}
 {"type":"step-done","workflow":"build","step":"build-holistic-gate","status":"DONE","at":"2027-01-02T15:50:03Z","parentSha":"aeb7ec47a6593b01d0c2ee88face4dac7b702219","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-holistic-gate-1-9.md"],"verdict":"PASS","attempt":9,"scope":"pnpm bkit:gate:changed (5 changed files)","clamped":[{"artifact":"docs/plans/202612/logs/1004-workflows-one-start/build-holistic-gate-1-9.md","clamped":true,"origLines":31817,"keptLines":3610,"origBytes":2286602,"keptBytes":266034,"lineCapped":1,"ceilingHit":false,"raw":".git/bkit-outbox/1004-workflows-one-start/build-holistic-gate-9.log","source":"pnpm bkit:gate:changed (5 changed files)","fetchedAt":"2027-01-02T15:33:23Z"}]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:51:51Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:51:51Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:51:51Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:52:07Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:52:07Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:52:11Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T15:59:27Z","noun":"context","verb":"provision","flags":[]}

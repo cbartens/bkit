@@ -12046,3 +12046,56 @@ describe("bkit workflows start — a lone bare number in a ship prompt", () => {
     },
   );
 });
+
+describe("bkit workflows start — a bare number beside another word of a ship prompt", () => {
+  const own = `feat/${CSV_FID}`;
+  const withBranches = (...names: string[]) => {
+    const t = startRepo();
+    for (const name of names) t.branch(name);
+    return t;
+  };
+
+  it("workflows start never ships a branch that a bare number names beside another word", async () => {
+    const t = withBranches(own, "feat/102-import", "101", "102");
+    const prompts: Array<[words: string, offered: string[]]> = [
+      ["#101 101", [own]],
+      ["101 #101", [own]],
+      ["#102, 102", ["feat/102-import"]],
+      ["#101 102", [own]],
+      ["#102 101", ["feat/102-import"]],
+      ["101 102-import", ["feat/102-import"]],
+      ["102-import 101", ["feat/102-import"]],
+      ["101 102", []],
+    ];
+    for (const [words, offered] of prompts)
+      expect(await askShip(t, words), words).toEqual(branchAsk(offered));
+  });
+
+  it("workflows start ships the named feature beside its own bare number, not a branch of that name", async () => {
+    const t = withBranches("feat/102-import", "102");
+    const r = await t.session("ship", "/bkit-ship 102 102-import").start();
+    const { route, shipBranch } = r.json;
+
+    expect({ route, shipBranch }).toEqual({ route: "go", shipBranch: "feat/102-import" });
+  });
+
+  it("workflows start asks when a bare number beside another word is also a `feat/` branch", async () => {
+    const t = withBranches(own, "feat/101");
+    for (const [words, offered] of [
+      ["#101 101", [own]],
+      ["101 101", []],
+      ["101 dev", []],
+    ] as const)
+      expect(await askShip(t, words), words).toEqual(branchAsk([...offered]));
+  });
+
+  it("workflows start still ships a branch named as a number after branch= and without a tracker", async () => {
+    const t = withBranches(own, "101");
+    const named = await t.session("ship", "/bkit-ship #101 branch=101").start();
+    const bare = startRepo({ tracker: "none" });
+    bare.branch("101");
+    const untracked = await bare.session("ship", "/bkit-ship 101").start();
+
+    expect([named.json.shipBranch, untracked.json.shipBranch]).toEqual(["101", "101"]);
+  });
+});

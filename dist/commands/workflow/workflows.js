@@ -449,14 +449,15 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
             shared ??= names[1];
             continue;
         }
-        // An existing branch counts as one whether it is here or only on `origin`.
-        const branch = names.find(lookup.here) ?? names.find(lookup.has);
+        // A branch counts, here or on `origin`. With a tracker, a bare number names none, nor a feature.
+        const number = !inRef && tracker !== "none" && /^[0-9]+$/.test(unwrapped(raw));
+        const branch = number ? undefined : (names.find(lookup.here) ?? names.find(lookup.has));
         if (inRef) {
             if (branch !== undefined)
                 named.push({ branch, ofRef: true });
             continue;
         }
-        const unmatched = !option && branch === undefined;
+        const unmatched = !option && !number && branch === undefined;
         const fid = unmatched ? /^(?:feat\/)?([a-z0-9][a-z0-9-]*)$/.exec(word)?.[1] : undefined;
         const planFid = !option && /^(?:\.\/)?docs\/plans\//.test(word) ? namedFid(word, []) : null;
         if (branch !== undefined)
@@ -465,7 +466,7 @@ function readShipPrompt(cwd, text, tracker, lookup, fidNamed) {
             fids.add(planFid);
         else if (fid !== undefined && (fidNamed(fid) || lookup.has(`feat/${fid}`)))
             fids.add(fid);
-        else if (unmatched && (/^[0-9]+$/.test(word) || skipped.some((s) => s.value === word)))
+        else if (number || (unmatched && skipped.some((s) => s.value === word)))
             ids.push(word);
         else if (option && value !== "" && lookup.onOrigin() !== null)
             missing = names[1];
