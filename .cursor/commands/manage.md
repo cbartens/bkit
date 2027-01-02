@@ -8,7 +8,7 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
 
 **Local builds:** 3
 
-**Cloud builds:** 0
+**Cloud builds:** 3 if enabled
 
 **Unsticks per issue:** 3
 
