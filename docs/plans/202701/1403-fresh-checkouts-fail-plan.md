@@ -15,7 +15,7 @@ A run in a new checkout can fail before any code is written, because something i
 
 ## Success Criteria
 
-- A project can name one setup script, and a new worktree runs it after the install. A failing script fails the setup with its output.
+- A project can name one setup script, and a new worktree runs it after the install. A failing script fails the setup with its output. In a debug run, and in a build resumed in its existing worktree, setup prints the script's last output lines, says that it failed, and goes on (owner, 2 January 2027: "Q159 B.1"). A script that could not start still fails every setup.
 - A gate that bkit starts loads the same env files as the pre-push hook.
 - The code prompt checks direnv before it reports a secret as missing.
 - Design, plan and build without worktrees start on `dev` by switching to the feature branch when the checkout is clean.
@@ -27,6 +27,10 @@ A run in a new checkout can fail before any code is written, because something i
 | Scenario | Expected Behavior |
 | --- | --- |
 | The project declares no setup script | Setup behaves as today |
+| The setup script fails in a debug run, or in a build resumed in its existing worktree | Setup prints the script's last lines, names the failure and exits 0. The next setup runs the script again |
+| The setup script fails in a new worktree for design, plan, build or ship | Setup exits 5 with the output |
+| The setup script cannot start, or its `.envrc` variables cannot be loaded | Setup exits 6 with the reason, in every run |
+| Design, plan or build without worktrees starts on `dev` while another feature's run works in that checkout | Setup exits 13, names that feature, and the checkout stays on `dev` |
 | `.envrc` exists and direnv is missing or has not been allowed | The gate stops and names the command to run |
 | The checkout on `dev` has uncommitted changes | The run still refuses, and names the changed files |
 | The checkout on `dev` holds only an untracked `tmp/bkit-comment-*.md` or `.bkit/friction.jsonl` | The run switches to the feature branch |
@@ -45,6 +49,7 @@ A run in a new checkout can fail before any code is written, because something i
 | After the real `issues comment` step, a run without worktrees switches to the feature branch in a project that does not ignore `tmp/` | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 5 |
 | One more untracked file in `tmp/` is refused, and only that file is named | integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 5 |
 | a debug setup goes on when the declared script fails and logs its output | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 6 |
+| a build resumed in its own worktree goes on when the declared script fails | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 6 |
 | setup runs the declared script with the variables of the project's .envrc | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 7 |
 | a run without worktrees does not leave a dev that another live run works on | Integration | `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` | 8 |
 
@@ -81,6 +86,11 @@ A run in a new checkout can fail before any code is written, because something i
 - `.bkit/core/.bkit/README.md`: Task 5, the list of what setup does gains one line on `bkit:worktree:setup` after the install line. Approved by the manager on 2 January 2027 for this task, beyond the list above.
 - `.bkit/README.md`: Task 5, the re-rendered installed copy of that line. Approved by the manager on 2 January 2027 for this task, beyond the list above.
 - `.bkit/version`: Task 5, the hashes of those two copies. Approved by the manager on 2 January 2027 for this task, beyond the list above.
+- `.bkit/core/engine/commands/workflow/worktrees.ts`: Task 6, in a debug run and in a build resumed in its existing worktree, a failing `bkit:worktree:setup` no longer stops setup. Task 7, the script starts with the variables that `loadGateEnv` reads from `.envrc`, and setup exits 6 with the reason when they cannot be loaded. Task 8, design, plan and build check for another feature's live run before they leave `dev`, and exit 13 naming that feature. The help text of the exit codes follows. Approved by the owner on 2 January 2027 ("Q159 B.1"), beyond the list above.
+- `dist/commands/workflow/worktrees.js`: Tasks 6, 7 and 8, the compiled copy of those changes, written by `pnpm build`. Approved by the owner on 2 January 2027 ("Q159 B.1"), beyond the list above.
+- `.bkit/core/.bkit/workflows.md`: Tasks 6, 7 and 8, the matching sentences on the setup script and on leaving a clean `dev`. Approved by the owner on 2 January 2027 ("Q159 B.1"), beyond the list above.
+- `.bkit/workflows.md`: Tasks 6, 7 and 8, the re-rendered installed copy of those sentences. Approved by the owner on 2 January 2027 ("Q159 B.1"), beyond the list above.
+- `.bkit/version`: Tasks 6, 7 and 8, the hash of `.bkit/workflows.md`. Approved by the owner on 2 January 2027 ("Q159 B.1"), beyond the list above.
 
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
@@ -259,9 +269,10 @@ A run in a new checkout can fail before any code is written, because something i
 
 - [ ] **TASK 6:** A debug run can never start on a package that does not compile, because the failing setup script ends setup with exit 5
       **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/worktrees.ts:2850` · **Round:** 1
-  - **DONE WHEN:** the owner has decided what setup does when the script fails on code that the run is there to fix, and setup behaves that way. No agent can settle it: the plan's first Success Criterion and the approved sensitive-file entry for Task 1 say that a failing script fails the setup, and neither mentions debug or a resumed worktree. Options: A) for debug, and for a resumed build worktree, setup logs the script's last output lines, names the failure and exits 0, while a new worktree for design, plan, build or ship still exits 5 or 6; B) the exit stays as it is for every workflow, and `.bkit/core/.bkit/workflows.md` § Local gate scripts says that a person must repair a branch whose setup script fails
+  - **DONE WHEN:** the owner chose this on 2 January 2027 ("Q159 B.1"). In a debug run, and in a build resumed in its existing worktree, a declared script that fails no longer stops setup: setup logs the script's last output lines, says that `bkit:worktree:setup` failed, and exits 0. The next setup runs the script again. A new worktree for design, plan, build or ship still exits 5 with the output. A script that could not start still exits 6 in every run, which the debug test also asserts. The help text of exit 5 and the paragraph on `bkit:worktree:setup` in `.bkit/core/.bkit/workflows.md` say so
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a debug setup goes on when the declared script fails and logs its output` fails on exit 5 instead of 0 (option A)
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a debug setup goes on when the declared script fails and logs its output` fails on exit 5 instead of 0
+    - `.bkit/core/engine/commands/workflow/worktrees.integration.test.ts` `a build resumed in its own worktree goes on when the declared script fails` fails on exit 5 instead of 0
 
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
