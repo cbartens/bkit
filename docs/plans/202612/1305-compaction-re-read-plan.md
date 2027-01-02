@@ -468,7 +468,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 21 start -->
 
-- [ ] **TASK 21:** A published local build that compacts after its close commit and no longer holds `PUBLISH` always gets `false` back, so it closes a second time as "Built locally, not published" and never opens its PR
+- [x] **TASK 21:** A published local build that compacts after its close commit and no longer holds `PUBLISH` always gets `false` back, so it closes a second time as "Built locally, not published" and never opens its PR
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:751` · **Round:** 2
   - **DONE WHEN:** only § After a compaction of `.bkit/core/workflows/bkit-build.md` changes, plus its rendered copies. A chat whose build run has ended takes `PUBLISH` first from that run's own last `workflow-done` row: `ending` `done` = published, `held` = not published. A `workflow-done` row of a design or plan run, or of an earlier build run, never counts. The rest of the order stays: the saved prompt file, then the recorded runtime. The existing tests of the section stay unchanged, and no engine file, post-compaction message or protected file changes (manager, 2027-01-02). Use as few words as the fix needs, and cut no other text to make room.
   - **TEST FIRST:**
@@ -477,7 +477,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 <!-- bkit:task 21 end -->
 <!-- bkit:task 22 start -->
 
-- [ ] **TASK 22:** A cloud build that compacts, no longer holds `PUBLISH` and then fails leaves its commits and its record unpushed in a container that is thrown away, and reports nothing
+- [x] **TASK 22:** A cloud build that compacts, no longer holds `PUBLISH` and then fails leaves its commits and its record unpushed in a container that is thrown away, and reports nothing
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:195` · **Round:** 2
   - **DONE WHEN:** only the Failure Path of `.bkit/core/workflows/bkit-build.md` changes, plus its rendered copies. A chat that does not hold `PUBLISH` reads it again with `status route` before the Failure Path's first command, because `workflows fail --session-dir` deletes the saved prompt. A read that fails leaves `PUBLISH` not held, pushes nothing and goes on with the Failure Path, never back into it. The Failure Path never runs `runtime assert`. The line that NEVER passes `--push` stays word for word. No engine file, post-compaction message or protected file changes (manager, 2027-01-02). Use as few words as the fix needs, and cut no other text to make room.
   - **TEST FIRST:**
