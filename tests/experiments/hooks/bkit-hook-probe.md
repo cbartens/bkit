@@ -9,7 +9,7 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files when editing this experiment.
 > - Report observed behavior for the tested client, model and version. Do not infer support from a generated hook response alone.
 
-This kit extends the earlier [live transport experiment](../../../docs/plans/202611/logs/787-show-authoring-rules/spike/live-transport.mjs) into a user-run protocol. The earlier files remain the record of the original blocked spike. This kit does not launch an agent, load credentials, contact a service or modify production hooks. The user opens the synthetic workspace in their chosen host, which processes that workspace through its normal account and permissions.
+This kit extends the earlier live transport experiment into a user-run protocol. It does not launch an agent, load credentials, contact a service or modify production hooks. The user opens the synthetic workspace in their chosen host, which processes that workspace through its normal account and permissions.
 
 The [2026-11-03 report](reports/bkit-hook-probe-report-2026-11-03.md) links the preserved results for all five hosts. This manual compatibility experiment is outside normal CI; the local integration checks below validate only the collector.
 

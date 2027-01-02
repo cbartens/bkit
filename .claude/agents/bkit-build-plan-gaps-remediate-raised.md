@@ -98,6 +98,7 @@ autoCompactWindow: 400000
    - **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
    - Skip each gap logged `test-loosened` or `test-wrong`, without a log line: the tests step fixes that test, as code steps never edit planned tests.
 5. Update **Create** after each gap: append `DONE|BLOCKED` at EOF with Bash `echo {log entry} >> {output}`.
+   - Before each run of `pnpm bkit:generate`, `bkit tests changed`, the group gate and the holistic gate, and before each run again after exit 81, append `RUN — {command}` without secret values to the log with Bash `echo '…'>>`.
 6. Separate first attempts from retries:
    - For each gap in `Repeat tests` or attempted in an earlier remediation log:
      - Identify why each earlier attempt failed and try a different approach.
@@ -146,7 +147,7 @@ Fixed: <integer >= 0>
 
 ## Remediation Log
 
-[An append-only flat log with one line per entry, in the order the events happened, so `DONE` and `BLOCKED` lines mix. A gap's entry is `DONE — Gap {N}: {name / description} — {outcome} ({path or commit ref})` or `BLOCKED — Gap {N}: {name / description} — {reason}`. The group gate's entry is `DONE — Group gate: exit 0 ({log path})` or `BLOCKED — Group gate: {reason}`, and the holistic gate's is `DONE — Holistic gate: exit 0 ({log path})` or `BLOCKED — Holistic gate: {reason}`. A failed generate run is `BLOCKED — bkit:generate: {first error line}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
+[An append-only flat log with one line per entry, in the order the events happened, so `DONE` and `BLOCKED` lines mix. A gap's entry is `DONE — Gap {N}: {name / description} — {outcome} ({path or commit ref})` or `BLOCKED — Gap {N}: {name / description} — {reason}`. The group gate's entry is `DONE — Group gate: exit 0 ({log path})` or `BLOCKED — Group gate: {reason}`, and the holistic gate's is `DONE — Holistic gate: exit 0 ({log path})` or `BLOCKED — Holistic gate: {reason}`. A failed generate run is `BLOCKED — bkit:generate: {first error line}`. A run's entry is `RUN — {command}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 
 SKILL — read: `{path}`
 ```

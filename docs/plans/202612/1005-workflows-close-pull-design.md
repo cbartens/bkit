@@ -10,6 +10,12 @@ Verdict: PASS
 
 # Design: Workflows: close and pull-request steps print their route
 
+## What Not to Build
+
+**Leave out the `/bkit-auto` part**, by the owner's decision of 1 January 2027 (#1441 — Scope audit — https://github.com/cbartens/bkit/issues/1441): WS-16, decisions D3 and D25, and every line about `bkit-auto.md` or auto Step 1 in the sections below. It belongs to the GitHub Actions cloud route, which is on hold with #983.
+
+**#983 is no longer a blocker.** The build waits for #1003 and #1013. Where a section below says to build after #983, ignore that condition.
+
 ## Related Issues
 
 - #983 — Cloud: manual dispatch misreads the issue, early failures are silent (open) — https://github.com/cbartens/bkit/issues/983

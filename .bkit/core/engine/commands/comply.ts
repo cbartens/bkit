@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import * as path from "node:path";
 import { isMirrorPath } from "../shared/protected-paths.js";
 import {
-  gitEnv,
+  gitReadEnv,
   resolveGitSha,
   type TelemetryEnvelope,
   type CompliancePayload,
@@ -72,7 +72,7 @@ export const realGitAdapter: GitAdapter = {
     try {
       const output = execFileSync("git", ["diff", "--name-only", `${parentSha}..${head}`], {
         cwd,
-        env: gitEnv(),
+        env: gitReadEnv(),
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         maxBuffer: OUTPUT_LIMIT,
@@ -92,7 +92,7 @@ export const realGitAdapter: GitAdapter = {
     try {
       return execFileSync("git", ["log", "-1", "--format=%s", head], {
         cwd,
-        env: gitEnv(),
+        env: gitReadEnv(),
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();

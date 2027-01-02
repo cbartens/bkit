@@ -6,11 +6,11 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, statSync, writeFile } from "node:fs";
+import { existsSync, realpathSync, statSync, writeFile } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 /** The first executable `ps` on PATH, else /bin/ps. */
 function psBinary() {
@@ -356,7 +356,10 @@ function holdOptions(argv) {
   return { hold: { holdS, graceS, stoppedFile, fds }, rest };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+) {
   let argv = process.argv.slice(2);
   let hold = null;
   if (argv[0] === "--hold-s") {

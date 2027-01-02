@@ -50,6 +50,7 @@ description: "Build Feature — Autonomous implementation (Codex)"
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Friction:** Watch own context and subagent returns for manual installs, agent rework, repeated tool failures, destructive backouts → append rows to `.bkit/friction.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) → continue or escalate; an owner pause is not friction, so do not log one; logging does not replace **Failure Path**.
+- **Provider stop:** **If** the provider stops a helper (refusal, not turn limit) → check it has ended and none of its commands still run (`lsof -d cwd | grep "{WORKTREE_PATH}"`, else `ps -Ao pid,comm`); stop only its own by process ID. Start fresh once more. **If** stopped again → **Failure Path**, provider's message verbatim.
 - **Finish:** `bkit steps finish` derives the attempt (`--attempt-of`; `<attempt>` in a path or message becomes it), checks artifacts and row, writes the row, commits, prints `comment`. **Interrupted review** overrides review repair. Exit 5 **or** 6 → invoke `reask.agent` again: `"Your prior output '<reask.artifact>' was refused: <problem>."` → wait, retry once; if unsuccessful → **Failure Path**, otherwise continue. Exit 8 changes nothing: fix hook, retry. Hold `verdict`, `fields`, `attempt` as its attempt.
 - **Interrupted review:** Share one continuation per reviewer across turn-limit interruption and report repair. Resume: `"Complete the existing report from collected evidence, preserving findings and disclosing gaps."` Require successful current-dispatch host completion before finishing. Preserve completed siblings and the round. Another `reask.agent` gets its own allowance. If that reviewer needs recovery after exhausting its allowance → **Failure Path** before invocation. Retry `steps finish`; exit 0 → continue.
 - **Resume:** After Step 2, `"{BKIT}" status resume --workflow=build --file="{STATUS}"` names where the active `IN_PROGRESS` run picks up — after its last `DONE` step; Steps 1-2 run again on every resume, and rows of steps this workflow no longer has are ignored → continue at Step `number`.
@@ -125,7 +126,7 @@ For a routed loop pause, before numbering pause questions, hold the routing outp
   ```bash
   "{BKIT}" tests progress --who="{HELPER_WHO}" --checkout="{WORKTREE_PATH}" --invocation="{HELPER_INVOCATION}" --budget-ms="{HELPER_BUDGET_MS}" --snapshot="{HELPER_SNAPSHOT}"
   ```
-  Expire at `remainingMs` zero, retaining retries. Unknown, held, running and ambiguous intervals consume budget.
+  Expire at `remainingMs` zero, retaining retries. Until then, changed files or a running test restore the whole budget. Unknown, held and ambiguous intervals consume it. Before the restart, confirm that the old helper has ended and that no command it started still runs: `lsof -d cwd | grep "{WORKTREE_PATH}"` lists the processes that run in its checkout. Stop only one that the helper started, by its process ID, and leave any other alone. Without `lsof`, `ps -Ao pid,comm` lists names only, so stop none that you cannot tie to the helper.
 - At final verdict, end the wait and remove its snapshot.
 
 An unconfigured host keeps its wait mechanism.
@@ -552,7 +553,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    Hold `publish` as `PUBLISH`, `publishSource` as `PUBLISH_SOURCE`.
    **If** `PUBLISH_SOURCE` = coerced → emit: Warning: publish=false needs a local run, so this run publishes.
 
-4. Write the input file — session prompt, issue text, plan (when present):
+4. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
    "{BKIT}" workflows input --workflow=build --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" || exit 1
@@ -1085,6 +1086,8 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
      Context: You are a subagent in the Build phase running in parallel with another agent. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
      Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
      Create: `docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md`.
+   - Launch every required reviewer, even one you expect to refuse.
+   - **If** a launched reviewer refuses → clear `NEXT_STEP` → **Failure Path**, quoting its refusal word for word.
 4. Apply **Interrupted review** recovery, then finish — `verdict` = worst of the reports (`FAIL > CONCERNS > PASS`), `failures` = their sum. Hold `attempt` as `CHALLENGE_ATTEMPT`. **If** `CHALLENGE_SIZE` = small → drop the `--agent=bkit-build-challenge-1` / `--artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md` pair:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-challenge --file="{STATUS}" --attempt=next --agent=bkit-build-challenge-1 --agent=bkit-build-challenge-2 --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md --field=round={CHALLENGE_ROUND} --number=11 --post --title="Build Challenge" --message="chore({FID}): build-challenge attempt <attempt>"

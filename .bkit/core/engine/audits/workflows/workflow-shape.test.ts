@@ -484,6 +484,119 @@ describe("interrupted reviewers", () => {
   });
 });
 
+it("every workflow routes a helper the provider stopped", () => {
+  const routes = ["build", "debug", "design", "plan"].map((phase) => {
+    const source = workflow(phase);
+    const route = bulletBlock(source, "Provider stop");
+    const at = source.indexOf("\n- **Provider stop:**");
+    expect(at, phase).toBeGreaterThan(source.indexOf("\n- **Friction:**"));
+    expect(at, phase).toBeLessThan(source.indexOf("\n- **Finish:**"));
+    return route;
+  });
+  expect(new Set(routes).size).toBe(1);
+
+  const route = routes[0]!.replace(/[*`]/g, "");
+  expect(route).toMatch(/provider stops a helper/i);
+  expect(route).toMatch(/once more[^.]*fresh|fresh[^.]*once more/i);
+  // Nothing of the stopped helper may still run when the next one starts.
+  expect(route).toMatch(
+    /check it has ended and none of its commands still run[^.]*\.[^.]*Start fresh once more/i,
+  );
+  expect(route).toMatch(/stop only its own by process ID/);
+  expect(route).toMatch(/stopped again[^.]*Failure Path[^.]*provider's message/i);
+});
+
+it("the check for leftover commands lists processes by name only", () => {
+  const catalog = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf-8");
+  const places = [
+    ...["build", "debug", "design", "plan"].map(
+      (phase) =>
+        [`bkit-${phase} Provider stop`, bulletBlock(workflow(phase), "Provider stop")] as const,
+    ),
+    ["bkit-build § Helper fallback", section(workflow("build"), /Helper fallback/)] as const,
+    ["catalog § Helper fallback", section(catalog, /Helper fallback/)] as const,
+  ];
+  for (const [place, text] of places) {
+    // A listing with full command lines can print a key passed as an argument.
+    const listings = [...text.matchAll(/`(ps [^`]*)`/g)].map((match) => match[1]);
+    expect(listings, place).toEqual(["ps -Ao pid,comm"]);
+  }
+});
+
+it("the check for leftover commands ties a process to the helper's checkout", () => {
+  const catalog = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf-8");
+  const bullets = ["build", "debug", "design", "plan"].map(
+    (phase) =>
+      [`bkit-${phase} Provider stop`, bulletBlock(workflow(phase), "Provider stop")] as const,
+  );
+  const sections = [
+    ["bkit-build § Helper fallback", section(workflow("build"), /Helper fallback/)] as const,
+    ["catalog § Helper fallback", section(catalog, /Helper fallback/)] as const,
+  ];
+  for (const [place, text] of [...bullets, ...sections]) {
+    // A process number and a program name do not show whose command it is.
+    expect(text, place).toContain('`lsof -d cwd | grep "{WORKTREE_PATH}"`');
+    expect(text.replace(/[*`]/g, ""), place).toMatch(
+      /stop only (?:its own|one that the helper started,?) by (?:its )?process ID/i,
+    );
+  }
+  for (const [place, text] of sections) {
+    expect(text.replace(/[*`]/g, ""), place).toMatch(
+      /without lsof,[^.]*ps -Ao pid,comm[^.]*stop none that you cannot tie to the helper/i,
+    );
+  }
+});
+
+it("every manage prompt takes the helper budget from tests progress", () => {
+  for (const rel of [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+    ".agents/skills/manage/SKILL.md",
+  ]) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+    expect(text, rel).not.toContain("20-minute timer");
+    const budget = text.split("\n").find((line) => line.includes("20-minute budget"));
+    expect(budget, `${rel}: missing the helper budget`).toBeDefined();
+    expect(budget, rel).toContain("bkit tests progress");
+    expect(budget, rel).toContain("--budget-ms=1200000");
+    expect(budget, rel).toMatch(/at most `remainingMs` later/);
+    expect(budget, rel).toMatch(/`\.bkit\/workflows\.md` § Helper fallback accounting/);
+  }
+
+  const catalog = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf-8");
+  const section = catalog.split("\n## Helper fallback accounting\n")[1]!.split("\n## ")[0]!;
+  for (const flag of ["--who", "--checkout", "--invocation", "--budget-ms", "--snapshot"])
+    expect(section, flag).toContain(flag);
+  expect(section).toMatch(/before (?:the|a) restart/i);
+  expect(section).toMatch(/no command it started still runs/i);
+});
+
+it("the plan-currency prompt reads each diff from files by path", () => {
+  const name = "bkit-build-plan-current";
+  for (const rel of [
+    `.bkit/core/prompts/${name}.md`,
+    `.claude/agents/${name}.md`,
+    `.cursor/agents/${name}.md`,
+    `.opencode/agents/${name}.md`,
+    `.codex/agents/${name}.toml`,
+    `.agents/plugins/bkit/agents/${name}.md`,
+  ]) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+    const steps = text.split(/\n(?=\d+\. )/);
+    const run = steps.find((step) => step.includes("bkit tasks currency --plan="));
+    expect(run, `${rel}: no currency step`).toBeDefined();
+    expect(run, rel).toContain("`files`");
+    const read = steps.find((step) => /^\d+\. For each matched task, read /.test(step));
+    expect(read, `${rel}: no step reading the diffs`).toBeDefined();
+    expect(read, rel).toContain("`files`");
+    expect(read, rel).toMatch(/\bpaths?\b/);
+    // No diff is looked for under a task.
+    expect(text, rel).not.toMatch(/task's matched paths, needles and diff hunks/);
+  }
+});
+
 describe("finish repair", () => {
   it("continues after a successful finish repair in every phase", () => {
     const failedRetry =
@@ -4094,6 +4207,31 @@ describe("challenge reviewer prompts", () => {
     const line = step6!.split("\n").find((l) => l.includes("Input validation:"));
     expect(line, "step 6 has an Input validation line").toBeDefined();
   });
+
+  it("neither challenge prompt describes the review as an attack", () => {
+    for (const name of ["bkit-build-challenge-1", "bkit-build-challenge-2"]) {
+      const text = prompt(name);
+      expect(text, name).not.toMatch(/as an attacker|exploit scenario|security researcher/i);
+      for (const line of [/^description: (.*)$/m, /^\*\*Role:\*\* (.*)$/m]) {
+        expect(line.exec(text)?.[1], `${name} ${line}`).toMatch(
+          /checking the project's own diffs .* before they ship\.$/,
+        );
+      }
+    }
+  });
+
+  it("Step 11 launches every required reviewer and fails the run on a launched reviewer's refusal", () => {
+    const step = stepBody(workflow("build"), /Step 11 — Build Challenge/);
+    const launch = step.indexOf("Launch these subagents in parallel");
+    const start = step.indexOf("Launch every required reviewer, even one you expect to refuse.");
+    const refusal = /\*\*If\*\* a launched reviewer refuses → .*$/m.exec(step);
+    expect(launch).toBeGreaterThanOrEqual(0);
+    expect(start).toBeGreaterThan(launch);
+    expect(refusal?.[0]).toContain("clear `NEXT_STEP`");
+    expect(refusal?.[0]).toContain("**Failure Path**");
+    expect(refusal?.[0]).toContain("word for word");
+    expect(refusal!.index).toBeLessThan(step.indexOf("Apply **Interrupted review** recovery"));
+  });
 });
 
 describe("challenge trend pause recommendation", () => {
@@ -5825,6 +5963,25 @@ it("manage prompts do not reference an undefined BKIT placeholder in Owner answe
       [!ownerAnswers!.includes("{BKIT}"), definesBkit].some(Boolean),
       `${rel}: references undefined {BKIT} placeholder in Owner answers`,
     ).toBe(true);
+  }
+});
+
+it("every manage prompt sizes an unsized issue before the owner check for size L and larger", () => {
+  for (const rel of [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+    ".agents/skills/manage/SKILL.md",
+  ]) {
+    const content = fs.readFileSync(path.resolve(rel), "utf-8");
+    const sizing = content.indexOf("**If** the issue has no size →");
+    const ownerCheck = content.indexOf("For size L or larger, post three plain sentences");
+    expect(sizing, `${rel}: sizes an issue that has no size`).toBeGreaterThan(-1);
+    expect(ownerCheck, `${rel}: keeps the owner check`).toBeGreaterThan(sizing);
+    expect(content, `${rel}: the opening sweep sizes issues too`).toContain(
+      "Size each swept issue that has none",
+    );
   }
 });
 

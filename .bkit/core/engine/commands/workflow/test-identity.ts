@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { BKIT_TEST_FILE_SCRIPT } from "../../install/manifest.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { OUTPUT_LIMIT } from "../lib.js";
 import { REPORT_ENV } from "./junit.js";
 
@@ -103,6 +104,7 @@ export function blobText(top: string, blob: string | null): string | null {
   if (!isGitObjectSha(blob)) return null;
   const res = spawnSync("git", ["cat-file", "-p", blob], {
     cwd: top,
+    env: gitReadEnv(process.env),
     encoding: "utf-8",
     maxBuffer: OUTPUT_LIMIT,
   });

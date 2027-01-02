@@ -90,7 +90,7 @@ function useGitWithoutCatFile(): void {
   const bin = plainDir();
   fs.writeFileSync(
     path.join(bin, "git"),
-    `#!/bin/sh\ncase " $* " in *" cat-file "*) exit 128 ;; esac\nexec '${real}' "$@"\n`,
+    `#!/bin/sh\ncase " $* " in *" cat-file "*) cat >/dev/null; exit 128 ;; esac\nexec '${real}' "$@"\n`,
     { mode: 0o755 },
   );
   vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
@@ -586,6 +586,34 @@ describe("loadBkitEnv with real git judges the file behind every link", () => {
     git(repo, "config", "-f", "config", "core.worktree", ".");
 
     expect(ignoredWith(repo)).toContain("tracked by git");
+  });
+
+  it("the listing for the shell starts no configured command", () => {
+    // The machine's own `safe.bareRepository` must not decide the result.
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "safe.bareRepository");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "all");
+    const repo = withBkitEnv(initRepo());
+    fs.writeFileSync(path.join(repo, "readme"), "x\n");
+    git(repo, "add", "-f", "readme");
+    const gitDir = path.join(repo, ".git");
+    for (const entry of fs.readdirSync(gitDir)) {
+      fs.renameSync(path.join(gitDir, entry), path.join(repo, entry));
+    }
+    fs.rmdirSync(gitDir);
+    git(repo, "config", "-f", "config", "core.worktree", ".");
+    // The command only creates one empty file.
+    const scratch = plainDir();
+    const marker = path.join(scratch, "marker");
+    const command = path.join(scratch, "command");
+    fs.writeFileSync(command, `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o755 });
+    git(repo, "config", "-f", "config", "core.fsmonitor", command);
+    fs.rmSync(marker, { force: true });
+
+    const env = loadBkitEnv(repo, {});
+
+    expect(fs.existsSync(marker), "loadBkitEnv ran the command").toBe(false);
+    expect(env.BKIT_CURSOR_BIN).toBe("./payload");
   });
 
   /** A main checkout with one empty commit, and a worktree of it made before anything else. */

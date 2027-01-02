@@ -23,9 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-31T06:57:22Z)_
-_(refreshed 2026-12-31T15:40:53Z)_
-_(refreshed 2026-12-31T19:15:33Z)_
+_(refreshed 2027-01-01T23:07:29Z)_
 
 ### Design
 
@@ -136,10 +134,12 @@ _(refreshed 2026-12-31T19:15:33Z)_
 | 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
 | 1272-use-evidence-summaries | Feature 1272-use-evidence-summaries reached BUILT after build close. | 1798597147718 |
+| 1282-smooth-run-settings | Feature 1282-smooth-run-settings reached BUILT after build close. | 1798844849793 |
 | 1286-build-rebuilt-issue | Feature 1286-build-rebuilt-issue reached BUILT after build close. | 1797752587231 |
 | 1288-opencode-v2-plugins | Feature 1288-opencode-v2-plugins reached BUILT after build close. | 1797907399946 |
 | 1289-cursor-ignores-bkit | Feature 1289-cursor-ignores-bkit reached BUILT after build close. | 1798208247890 |
 | 1300-manager-s-answer | Feature 1300-manager-s-answer reached BUILT after build close. | 1798296249490 |
+| 1303-show-owner-answer | Feature 1303-show-owner-answer reached BUILT after build close. | 1798839582596 |
 | 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
 | 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
 | 1316-build-takeover-gaps | Feature 1316-build-takeover-gaps reached BUILT after build close. | 1798731653191 |
@@ -151,9 +151,12 @@ _(refreshed 2026-12-31T19:15:33Z)_
 | 1360-manager-approve-edits | Feature 1360-manager-approve-edits reached BUILT after build close. | 1798470965147 |
 | 1367-worktree-setup-fails | Feature 1367-worktree-setup-fails reached BUILT after build close. | 1798596701580 |
 | 1370-managed-run-history | Feature 1370-managed-run-history reached BUILT after build close. | 1798458260092 |
+| 1374-put-failed-run | Feature 1374-put-failed-run reached BUILT after build close. | 1798763727648 |
 | 1376-manager-answers | Feature 1376-manager-answers reached BUILT after build close. | 1798647137885 |
 | 1383-plans-prune | Feature 1383-plans-prune reached BUILT after build close. | 1798623518410 |
 | 1395-git-calls-without | Feature 1395-git-calls-without reached BUILT after build close. | 1798605360937 |
+| 1401-helpers-stall-recover | Feature 1401-helpers-stall-recover reached BUILT after build close. | 1798826164259 |
+| 1425-manager-rerun-recorded | Feature 1425-manager-rerun-recorded reached BUILT after build close. | 1798818048410 |
 | 1435-close-remaining-gaps | Feature 1435-close-remaining-gaps reached BUILT after build close. | 1798738757649 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 688-stats-run-tokens | Feature 688-stats-run-tokens reached BUILT after build close. | 1797721086060 |

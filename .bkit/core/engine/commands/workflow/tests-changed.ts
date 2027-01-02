@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
-import { gitEnv } from "../../ledgers/telemetry.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
 import {
   CommandError,
@@ -277,7 +277,7 @@ export function runGitGrep(cwd: string, args: string[]): GitGrepResult {
   const res = spawnSync("git", args, {
     cwd,
     encoding: "utf-8",
-    env: gitEnv(),
+    env: gitReadEnv(),
     maxBuffer: OUTPUT_LIMIT,
   });
   const stderr = (res.stderr ?? "").trim();

@@ -403,7 +403,7 @@ This section applies to `.bkit/core/prompts/*.md`. § Prompts and Workflows appl
 - **Role line:** `**Role:**` and the frontmatter `description:` give a seniority title and the job, nothing more.
   - Why: The role sets the standard of work, and the Process sets the work. Keeping the role generic keeps every behaviour in one place.
   - Parallel siblings share the seniority title, and each one's lens (the angle it takes) lives in its Process. Siblings that differ only by model have identical Role lines.
-  - Example (`bkit-build-challenge-2.md` § Role): "Veteran security researcher probing diffs for auth holes, exploits and data exposure."
+  - Example (`bkit-build-challenge-2.md` § Role): "Veteran reviewer checking the project's own diffs for auth holes, unsafe input and data exposure before they ship."
 
 - **Process steps:** Number the steps in the order they run, with one action per step and its conditions as sub-bullets.
   - Why: The model works top to bottom. A numbered list is a checklist it can track and a reviewer can audit.

@@ -53,7 +53,7 @@ import {
 import {
   SEARCH_KEEP,
   cutNotice,
-  gitEnv,
+  gitReadEnv,
   queryLedger,
   resolveRepoSlug,
   type LineDiagnostic,
@@ -2396,7 +2396,7 @@ export interface DiffArtifact {
 
 /** git's stdout as bytes; empty when git fails (a range it rejects diffs as nothing). */
 function gitBytes(cwd: string, args: string[]): Buffer {
-  const res = spawnSync("git", args, { cwd, env: gitEnv(), maxBuffer: 1 << 29 });
+  const res = spawnSync("git", args, { cwd, env: gitReadEnv(), maxBuffer: 1 << 29 });
   return res.status === 0 ? (res.stdout ?? Buffer.alloc(0)) : Buffer.alloc(0);
 }
 

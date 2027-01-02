@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { BKIT_TEST_FILE_SCRIPT } from "../../install/manifest.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { OUTPUT_LIMIT } from "../lib.js";
 import { REPORT_ENV } from "./junit.js";
 /** The status row step a group's red writes: one row per `tests red` run, a state and blob per planned test. */
@@ -42,6 +43,7 @@ export function blobText(top, blob) {
         return null;
     const res = spawnSync("git", ["cat-file", "-p", blob], {
         cwd: top,
+        env: gitReadEnv(process.env),
         encoding: "utf-8",
         maxBuffer: OUTPUT_LIMIT,
     });

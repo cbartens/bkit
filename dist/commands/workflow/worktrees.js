@@ -19,7 +19,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { actionHash, actionKey, lastRun, recordAction, withTargetLock, } from "../../ledgers/status.js";
-import { APPEND_LEDGERS, gitEnv } from "../../ledgers/telemetry.js";
+import { APPEND_LEDGERS, gitCallEnv, gitEnv } from "../../ledgers/telemetry.js";
 import { parseJson } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
@@ -728,7 +728,7 @@ export function setAsideDir(root, fid) {
 function gitRaw(cwd, args, input, env = {}, literalPathspecs = true) {
     const res = spawnSync("git", literalPathspecs ? ["--literal-pathspecs", ...args] : args, {
         cwd,
-        env: { ...gitEnv(), ...env },
+        env: gitCallEnv(args, { ...gitEnv(), ...env }),
         input,
         maxBuffer: 1 << 29,
     });

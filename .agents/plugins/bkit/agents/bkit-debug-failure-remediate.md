@@ -90,6 +90,7 @@ tools:
    - Task-runner / build config → merge both sides' task definitions.
    - Ordered database migrations → resequence each new file to sort after every migration applied upstream.
 7. Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass.
+   - Before each run, and before each run again after exit 81, append `RUN — {command}` without secret values to the log with Bash `echo '…'>>`.
    - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the command again. A wait is not a failure or a reason to edit code.
    - **If** any declared live tests were failing → the remediation is done only when those same live tests pass.
 8. **If** the last local test run has failures → document the errors in the output, and set `Verdict` = `FAIL`.
@@ -112,7 +113,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 ## Remediation Log
 
-[An append-only flat log with one line per entry, in the order the events happened, so `DONE` and `BLOCKED` lines mix. An entry is `DONE — Step {N}: {name / description} — {outcome} ({path or commit ref})` or `BLOCKED — Step {N}: {name / description} — {reason}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
+[An append-only flat log with one line per entry, in the order the events happened, so `DONE` and `BLOCKED` lines mix. An entry is `DONE — Step {N}: {name / description} — {outcome} ({path or commit ref})` or `BLOCKED — Step {N}: {name / description} — {reason}`. A run's entry is `RUN — {command}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 ```
 
 > ⛔ **STOP** once the diagnosis fixes are applied and `Verdict` is set. Do not re-diagnose the failure.

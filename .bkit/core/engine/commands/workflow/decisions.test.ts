@@ -2739,6 +2739,41 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(msg).not.toContain("no --by");
   });
 
+  it("the --answer needs --by=owner hint says --by=owner goes first", async () => {
+    const goesFirst = (r: Awaited<ReturnType<typeof run>>) => {
+      const msg = `${r.err}${JSON.stringify(r.json)}`;
+      expect(r.code).toBe(2);
+      expect(msg).toContain("--by=owner");
+      expect(msg).toContain("goes first");
+      expect(msg).toContain("decisions apply");
+      return msg;
+    };
+
+    const plain = checkout();
+    const bare = attemptedPause(plain.logs, ["Task 3 [src/a.ts:10]"], 1);
+    seedStatus(plain.logs);
+    const noBy = goesFirst(await lone(plain.root, bare, "--answer=Q1=B"));
+    expect(noBy).toContain("--answer needs --by=owner");
+    expect(noBy).not.toContain("no --by");
+    const noAnswer = goesFirst(await owner(plain.root, bare));
+    expect(noAnswer).toContain("--by=owner needs --answer=");
+
+    const settled = checkout();
+    const { out } = await composeCounted(settled.root, settled.logs, ITEMS);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
+          settled.root,
+        )
+      ).code,
+    ).toBe(0);
+    const recorded = goesFirst(await lone(settled.root, out, "--answer=Q2=B", "--fix-task=Q2=31"));
+    expect(recorded).toContain("--answer needs --by=owner");
+    expect(recorded).toContain("no --by");
+  });
+
   it("refuses an --answer that is not Q{n} and an option letter", async () => {
     const { root, logs } = checkout();
     const out = attemptedPause(logs, ["Task 3 [src/a.ts:10]", "Task 4 [src/b.ts:2]"], 1);
@@ -5315,6 +5350,33 @@ describe("bkit decisions route", () => {
     expect(lines[0]).toContain('"by":"manager"');
     expect(lines[0]).toContain('"why":"rerun"');
     expect(lines[0]).not.toContain('"by":"owner"');
+  });
+
+  it("route --rerun names in its sentence whoever the record names", async () => {
+    const alone = fixture({ pause: redGatePause() });
+    const managed = fixture({ pause: redGatePause() });
+    const run1 = path.join(managed.root, ".git", "bkit-outbox", "manage", "1");
+    fs.mkdirSync(run1, { recursive: true });
+    fs.writeFileSync(path.join(run1, "active"), "7-x\n");
+    const recorded: unknown[] = [];
+    for (const f of [alone, managed]) {
+      const r = await f.route("--rerun");
+      expect(r.code, r.err).toBe(0);
+      const lines = rawAnswers(f.status);
+      expect(lines).toHaveLength(1);
+      const row = JSON.parse(String(lines[0])) as Record<string, unknown>;
+      recorded.push({ by: row["by"], answer: row["answer"] });
+    }
+    const sentence = (by: string) =>
+      expect.stringMatching(
+        new RegExp(
+          `^Try again — the ${by} resumed the run, so the gate runs again first \\(\\d{4}-\\d{2}-\\d{2}\\)$`,
+        ),
+      ) as unknown;
+    expect(recorded).toEqual([
+      { by: "owner", answer: sentence("owner") },
+      { by: "manager", answer: sentence("manager") },
+    ]);
   });
 
   /** `bkit tests base` output for a gate red on the branch only, outside the checkout. */
@@ -10869,11 +10931,6 @@ describe("bkit decisions answers for a manager answer", () => {
 });
 
 describe("bkit decisions counts in a bound managed run", () => {
-  /** The first line of `show` that contains `needle`, with the line before it. */
-  const around = (show: string[], needle: string) => {
-    const i = show.findIndex((l) => l.includes(needle));
-    return i < 0 ? "" : `${show[i - 1] ?? ""}\n${show[i]}`;
-  };
   const counted = async (root: string, logs: string) => {
     const out = attemptedPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
     seedStatus(logs);
@@ -10882,7 +10939,6 @@ describe("bkit decisions counts in a bound managed run", () => {
     return { out, show: (r.json.show as string[]) ?? [] };
   };
   const OTHER_FORM = /"[^"\n]*bkit" decisions apply --by=owner/;
-  const CODEX_FORM = "npx bkit decisions apply --by=owner";
 
   it("counts shows who may answer each option in a bound managed run", async () => {
     const { root, logs } = checkout();
@@ -11009,7 +11065,7 @@ describe("bkit decisions counts in a bound managed run", () => {
   });
 
   it.each([{ host: undefined }, { host: "mystery-host" }])(
-    "counts shows the manager command and both owner command forms with the absolute decision file path",
+    "counts shows the manager command and one owner command with the absolute decision file path",
     async ({ host }) => {
       const { root, logs } = checkout();
       fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
@@ -11026,14 +11082,10 @@ describe("bkit decisions counts in a bound managed run", () => {
       expect(manager).toBeDefined();
       expect(manager).toContain(out);
       expect(manager).toContain("node_modules/.bin/bkit");
-      const codex = show.find((l) => l.includes(CODEX_FORM));
-      const other = show.find((l) => OTHER_FORM.test(l));
-      expect(codex).toBeDefined();
-      expect(other).toBeDefined();
-      expect(codex).toContain(out);
-      expect(other).toContain(out);
-      expect(around(show, CODEX_FORM)).toMatch(/codex/i);
-      expect(around(show, other as string)).toMatch(/claude/i);
+      const owner = show.filter((l) => l.includes("decisions apply --by=owner"));
+      expect(owner).toHaveLength(1);
+      expect(owner[0]).toMatch(OTHER_FORM);
+      expect(owner[0]).toContain(out);
       expect(text).not.toContain("--by=headless");
       expect(Array.isArray(handover)).toBe(true);
       const handoverText = handover.join("\n");
@@ -11061,21 +11113,68 @@ describe("bkit decisions counts in a bound managed run", () => {
     expect(text).toMatch(/Only the owner may answer [^\n]*Accept/);
   });
 
-  it.each([
-    { host: "codex", codex: true, other: false },
-    { host: "claude", codex: false, other: true },
-  ])(
-    "counts shows only the owner command form for the host the run's host file names",
-    async ({ host, codex, other }) => {
+  it("counts shows one owner command in the standard form on every host", async () => {
+    for (const host of ["codex", "claude", "mystery-host", undefined]) {
       const { root, logs } = checkout();
+      const pinned = path.join(root, "node_modules/.bin/bkit");
+      fs.mkdirSync(path.dirname(pinned), { recursive: true });
+      fs.writeFileSync(pinned, "#!/bin/sh\n");
       bindManagedRun(root, "7-x", host);
-      const { show } = await counted(root, logs);
-      const text = show.join("\n");
-      expect(text).toContain("--by=manager");
-      expect(text.includes(CODEX_FORM)).toBe(codex);
-      expect(show.some((l) => OTHER_FORM.test(l))).toBe(other);
-    },
-  );
+      const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+      seedStatus(logs);
+      const r = await run(["decisions", "counts", `--decision=${out}`], root);
+      expect(r.code, r.err).toBe(0);
+      const show = r.json.show as string[];
+      const bkit = path.join(fs.realpathSync(root), "node_modules/.bin/bkit");
+      const owner = show.filter((l) => l.includes("decisions apply --by=owner"));
+      expect(owner, `host ${host}`).toEqual([
+        `"${bkit}" decisions apply --by=owner --file="${out}" --answer=Q{n}={letter}`,
+      ]);
+      expect(show[show.indexOf(owner[0]!) - 1], `host ${host}`).toBe("Owner command:");
+      expect(show.join("\n"), `host ${host}`).not.toContain("npx");
+      expect((r.json.handoverShow as string[]).join("\n")).not.toContain("decisions apply");
+    }
+  });
+
+  it("a pause escapes shell characters in the bkit path and the file path of both commands", async () => {
+    const inDoubleQuotes = (p: string) => p.replace(/[\\"$`]/g, "\\$&");
+    // A path with a space needs no escape, so it prints unchanged.
+    for (const name of ['a$(echo PWN)"q"', "a`echo BT`\\b", "a b"]) {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-decisions-esc-"));
+      dirs.push(base);
+      const root = path.join(base, name);
+      const logs = path.join(root, "docs/plans/202610/logs/7-x");
+      fs.mkdirSync(logs, { recursive: true });
+      spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
+      const pinned = path.join(root, "node_modules/.bin/bkit");
+      fs.mkdirSync(path.dirname(pinned), { recursive: true });
+      fs.writeFileSync(pinned, '#!/bin/sh\nprintf \'%s\\n\' "$0" "$@"\n', { mode: 0o755 });
+      bindManagedRun(root);
+      const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+      seedStatus(logs);
+      const r = await run(["decisions", "counts", `--decision=${out}`], root);
+      expect(r.code, r.err).toBe(0);
+      const show = r.json.show as string[];
+      const bkit = path.join(fs.realpathSync(root), "node_modules/.bin/bkit");
+      for (const [heading, by] of [
+        ["Manager command:", "manager"],
+        ["Owner command:", "owner"],
+      ] as const) {
+        const line = show[show.indexOf(heading) + 1]!;
+        const start = `"${inDoubleQuotes(bkit)}" decisions apply --by=${by} --file="${inDoubleQuotes(out)}" --answer=Q{n}={letter}`;
+        expect(line.slice(0, start.length), name).toBe(start);
+        const ran = spawnSync("/bin/sh", ["-c", line], { cwd: root, encoding: "utf-8" });
+        expect(ran.status, ran.stderr).toBe(0);
+        expect(ran.stdout.split("\n").slice(0, 5), name).toEqual([
+          bkit,
+          "decisions",
+          "apply",
+          `--by=${by}`,
+          `--file=${out}`,
+        ]);
+      }
+    }
+  });
 
   it("check shows the same who-may-answer lines on resume", async () => {
     const { root, logs } = checkout();

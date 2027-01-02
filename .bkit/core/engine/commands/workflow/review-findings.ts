@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import type { StatusRow } from "../../ledgers/status.js";
+import { gitReadEnv } from "../../ledgers/telemetry.js";
 import { CommandError, git } from "../lib.js";
 import { nextFence, parsePlanBlocks, TASK_HEAD, type PlanTaskBlock } from "./plan-blocks.js";
 
@@ -1034,6 +1035,7 @@ export function checkStaleEvidence(
       ["-c", "core.quotepath=false", "diff", "--name-only", "--end-of-options", sha, "--"],
       {
         cwd: root,
+        env: gitReadEnv(process.env),
         encoding: "utf-8",
       },
     );

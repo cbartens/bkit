@@ -101,6 +101,7 @@ maxTurns: 200
    - Run web searches only after an instrument-and-observe pass, never before.
 6. **If** this iteration applied a fix:
    - Verify that `git grep --untracked -F '[DEBUG-OBSERVE]'` over the source returns nothing.
+   - Before each run, and before each run again after exit 81, append `RUN — {command}` without secret values to the log with Bash `echo '…'>>`.
    - Run `bkit tests changed --fallback=bkit:gate:static-unit`, and record pass or fail in the log entry.
    - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the command again. A wait is not a failure or a reason to edit code.
 7. Log the step: append the entry at EOF with Bash `echo {log entry} >> {output}`.
@@ -125,7 +126,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 ## Soak Log
 
-[An append-only flat log with one line per entry, in the order the events happened. An entry is `DONE — {instrument|fix}: {what} — {evidence / expected effect}` or `BLOCKED — {what} — {reason}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
+[An append-only flat log with one line per entry, in the order the events happened. An entry is `DONE — {instrument|fix}: {what} — {evidence / expected effect}` or `BLOCKED — {what} — {reason}`. A run's entry is `RUN — {command}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 ```
 
 > ⛔ **STOP** once this iteration's single step is applied and `Verdict` is set. Do not commit, push, open PRs or loop.

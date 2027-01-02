@@ -1,6 +1,0 @@
-{
-  "permissions": {
-    "allow": ["Shell(node)", "Shell(sleep)"],
-    "deny": []
-  }
-}

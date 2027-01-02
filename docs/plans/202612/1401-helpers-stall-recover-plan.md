@@ -148,6 +148,13 @@ A helper is an agent a workflow starts for one step. Six faults stop a helper be
 | A matched task names its paths, and the diff is found under the file | Unit | `.bkit/core/engine/commands/workflow/tasks.test.ts` | 5 |
 | No diff is printed for a file outside the matched set | Unit | `.bkit/core/engine/commands/workflow/tasks.test.ts` | 5 |
 | The prompt that reads the `currency` output, and its copy on each of the five hosts, takes each diff from `files` by path and asks for none under a task | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
+| Take over progress counts new report lines but not the run journal from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 6 |
+| the code helper sets a report path for each single-file test run | Unit | `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` | 7 |
+| progress ignores the snapshot of another helper | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
+| every run log line leaves out environment values | Unit | `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` | 9 |
+| the check for leftover commands lists processes by name only | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 10 |
+| every workflow routes a helper the provider stopped | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 11 |
+| the check for leftover commands ties a process to the helper's checkout | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 11 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -453,7 +460,7 @@ None. A helper snapshot lives for one helper, so the change to schema 2 needs no
 #### [MODIFY] `.bkit/core/workflows/bkit-build.md`
 
 - **Existence Check:** the file exists.
-- A new bullet between **Friction** and **Finish**, with the same words in all four workflows: "**Provider stop:** **If** the model provider stops a helper (a safeguard or policy refusal, not a turn limit) → start the same agent once more in a fresh context, with the same prompt and paths. Before the restart, confirm that the old helper has ended and that no command it started still runs. Stop one only by its process ID. **If** it is stopped again → **Failure Path**, with the provider's message word for word as the error text."
+- A new bullet between **Friction** and **Finish**, with the same words in all four workflows: "**Provider stop:** **If** the model provider stops a helper (a refusal, not a turn limit) → before the restart, confirm the old helper has ended and no command it started still runs; stop one only by process ID. Start it once more in a fresh context. **If** stopped again → **Failure Path**, provider's message verbatim."
 - § Helper fallback accounting: "Expire at `remainingMs` zero, retaining retries. Until then, changed files or a running test restore the whole budget. Unknown, held and ambiguous intervals consume it. Before the restart, confirm that the old helper has ended and that no command it started still runs. Stop one only by its process ID."
 - The check before the restart is there because a second helper has already started beside the first one's leftovers. The manager's check names three records of it: `plan-tasks-gate-wait`, `code-step-pending-at-timeout` and `build-gaps-remediate-subagent-returns-pending-while-gate-runs`.
 
@@ -604,7 +611,7 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add one recovery route for a helper the provider stops
+- [x] **TASK 1:** Add one recovery route for a helper the provider stops
   - **READ:** `docs/security.md`: § Untrusted Content & Prompt Injection, because the provider's message is outside text
   - **UPDATE:** `.bkit/instructions.md`: the new clause `workflow-provider-stop`, carried by the four workflows
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the **Provider stop** bullet between **Friction** and **Finish**
@@ -621,7 +628,7 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Let the timer follow progress
+- [x] **TASK 2:** Let the timer follow progress
   - **READ:** `docs/testing.md`: § Test data and the machine load limit
   - **UPDATE:** `helperProgressBudget` in `.bkit/core/engine/commands/workflow/tests.ts`: restore the budget on a changed fingerprint or a running test, but never once it has reached 0
   - **UPDATE:** `progressSnapshot` in `.bkit/core/engine/commands/workflow/tests.ts`: schema 2 with `activity` and `extendedMs`
@@ -651,7 +658,7 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Keep gate runs out of the code helper, log each fixing run and give the plan reviewer enough turns
+- [x] **TASK 3:** Keep gate runs out of the code helper, log each fixing run and give the plan reviewer enough turns
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, and how single test files are run
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: replace the step that runs `bkit tests changed` with the tasks' own test files plus lint and types, a log line before each run, and no handing back while a run is alive; name the helper's own tests in the `PASS` and `FAIL` lines
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: append `RUN — {command}` to the log before each run of `pnpm bkit:generate`, `bkit tests changed` and the group or holistic gate, and before each run again after exit 81; name the entry in the log format
@@ -677,7 +684,7 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Check the helper's model on Antigravity before the start
+- [x] **TASK 4:** Check the helper's model on Antigravity before the start
   - **READ:** `docs/technology.md`: § Conventions, on editing sources and generating the copies
   - **UPDATE:** `ANTIGRAVITY_SUBAGENT_PROTOCOL` in `.bkit/core/engine/render/hosts.ts`: compare the pinned model with the `swarm` model list before the start, then say in one sentence that `gemini-4-carbon` replaces only a missing `gemini-4-neon` (Q1, option D); add "give a replacement a new `name`" to the sentence on a fresh retry or re-ask
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Antigravity, the row on `invoke_subagent` and `swarm`
@@ -692,7 +699,7 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Print each diff once in `bkit tasks currency`
+- [x] **TASK 5:** Print each diff once in `bkit tasks currency`
   - **READ:** `docs/architecture.md`: § Package boundaries, on commands and their readers
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tasks.ts`: the `currency` verb prints one `files` entry per changed file, tasks refer to it by path, and the output help matches
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-current.md`: the two steps that read the `currency` output
@@ -712,6 +719,80 @@ The code helper never edits `scripts/gate/bkit-text-ceiling.json`. It logs Task 
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Planned tests the build took over
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Take over `progress counts new report lines but not the run journal` from TASK 2
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/tests.test.ts` `progress counts new report lines but not the run journal` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `progress counts new report lines but not the run journal` fails until TASK 5's code exists: build-plan-tasks in group 1 changed the recorded planned test from TASK 2 at blob e52c685c5a52df71600d9d7ec70fde2c445f7a56
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** The code helper follows its new step in a project that uses bkit's own Vitest example, and the run replaces the test file with an XML report
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:130` · **Round:** 1
+  - **DONE WHEN:** the code helper's step says to run `BKIT_TEST_REPORT="$(mktemp)" pnpm bkit:test:file {file}`, in `bkit-build-plan-tasks.md`, in its entry in `.bkit/instructions.md` and on all five hosts, so a run in a project that declares the shipped Vitest example leaves the test file unchanged. `bkit-build-plan-tests.md` does not change.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` `the code helper sets a report path for each single-file test run` fails on the step naming `bkit:test:file` without `BKIT_TEST_REPORT`, in the prompt and in its five copies
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Two parallel helpers hang, each timer check rewrites the other helper's snapshot, and neither budget ever runs out
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:2751` · **Round:** 1
+  - **DONE WHEN:** a helper progress snapshot never counts as activity, whichever helper it belongs to, so two idle helpers with snapshots in one checkout both reach `remainingMs` 0 and stay there. A snapshot is recognised by its own marker, `kind: bkit-helper-progress`, never by a `*.json` name, so any other changed file, an ordinary JSON file included, still restores the budget. `docs/data-schema.md` says that `activity` leaves out every helper snapshot.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `progress ignores the snapshot of another helper` fails on the idle helper getting its budget back (`extendedMs` above 0) after the second helper's snapshot in the same checkout is rewritten; it also shows that a changed ordinary JSON file restores the budget
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** A helper logs the test command it is about to run, and the value of a secret variable in that command is committed with its report
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:131` · **Round:** 1
+  - **DONE WHEN:** the sentence that asks for the `RUN` line reads ``append `RUN — {command}` without secret values to the log with Bash `echo '…'>>` `` in each of the four prompts, where the single quotes keep the shell from filling a value in; the clause `helper-run-log-line` and the local entry of `bkit-build-plan-tasks` in `.bkit/instructions.md` hold the same words, and the copies on the five hosts match. Tasks 7 and 9 together keep the prompts within the 200 words that the owner approved ("Q45 A").
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` `every run log line leaves out environment values` fails on the four prompts asking for the `RUN — {command}` line without leaving out secret values and without single quotes around the logged text
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** A workflow that looks for a stopped helper's leftover commands lists processes with their full command lines, and a key passed as an argument lands in the chat or the CI log
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:48` · **Round:** 1
+  - **DONE WHEN:** the shared clause `workflow-provider-stop`, `bkit-build.md` § Helper fallback accounting and the catalog section of the same name give `ps -Ao pid,comm` as the way to look, which lists names only and also shows a process without a terminal, and the copies on the five hosts match. The bullet makes its own room: it starts with "**If** the provider stops a helper (refusal, not turn limit)", and drops no rule. The Jira header of `bkit-build` stays at most 19,999 characters, and the workflows stay within the 400 words that the owner approved ("Q45 A"). The `manage` prompts do not change.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the check for leftover commands lists processes by name only` fails on the four **Provider stop** bullets and both § Helper fallback accounting sections, which do not name `ps -Ao pid,comm`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** A workflow looks for a stopped helper's leftover command in a list that shows only program names, and stops another build's test run or starts the new helper beside the old run
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:142` · **Round:** 2
+  - **DONE WHEN:** each of the six places (four **Provider stop** bullets, both § Helper fallback accounting sections) names `lsof -d cwd | grep "{WORKTREE_PATH}"`, which lists only the processes that run in the helper's checkout, without their full command lines, and says to stop only what the helper started, by its process ID. On a machine without `lsof`, `ps -Ao pid,comm` is the fallback, and both § Helper fallback accounting sections say to stop no process there that cannot be tied to the helper. The bullet keeps its order: the check comes before the fresh start. The clause `workflow-provider-stop` and the copies on the five hosts match. The Jira header of `bkit-build` stays under 20,000 characters, and the workflows stay within the 400 words of "Q45 A" (134 are left). The planned test of TASK 10 passes unchanged.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow routes a helper the provider stopped` fails on the old words of the check; it takes over the planned test of TASK 1 and asserts, as strictly as before, that the stopped helper has ended, that none of its commands still run, and that both are checked before the fresh start
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the check for leftover commands ties a process to the helper's checkout` fails on the four **Provider stop** bullets and both § Helper fallback accounting sections, which name no working folder
+
+<!-- bkit:task 11 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
