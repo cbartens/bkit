@@ -944,3 +944,4 @@
 {"type":"owner-pause","workflow":"build","at":"2027-01-02T04:42:10Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:46:56Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-02T04:46:56Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:51:41Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}

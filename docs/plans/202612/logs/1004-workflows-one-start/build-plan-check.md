@@ -15,7 +15,7 @@ Plan: `docs/plans/202612/1004-workflows-one-start-plan.md`. Caps: 5 tasks and 25
 | 1 | One `bkit workflows start`, Shared Step 1 Clauses, and Synced Catalogs | 5 | 25 | 34.2 |
 | 2 | Challenge round 1 findings | 5 | 11 | 6.3 |
 | 3 | Challenge round 1 findings | 2 | 4 | 3.0 |
-| 4 | Challenge round 2 findings | 5 | 10 | 7.5 |
+| 4 | Challenge round 2 findings | 5 | 10 | 7.9 |
 | 5 | Challenge round 2 findings | 1 | 1 | 1.0 |
 
 ## Tasks
@@ -49,3 +49,9 @@ None.
 ## Existence (reported only)
 
 None.
+
+## Planned test names already in use (reported only)
+
+- `docs/plans/202612/1004-workflows-one-start-plan.md:817` TASK 16: `.bkit/core/engine/commands/workflow/workflows.test.ts` already holds a test named "workflows start ignores a merge target with a slash" — name the update to it in TEST FIRST, or give the new test a new name
+- `docs/plans/202612/1004-workflows-one-start-plan.md:817` TASK 16: `.bkit/core/engine/commands/workflow/workflows.test.ts` already holds a test named "workflows start asks about a branch word after switch, change or set" — name the update to it in TEST FIRST, or give the new test a new name
+- `docs/plans/202612/1004-workflows-one-start-plan.md:817` TASK 16: `.bkit/core/engine/commands/workflow/workflows.test.ts` already holds a test named "workflows start ships a branch word next to a merge target" — name the update to it in TEST FIRST, or give the new test a new name
