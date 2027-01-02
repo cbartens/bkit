@@ -740,7 +740,7 @@ function withoutBareBranches(
 const cleaned = (word: string) => unwrapped(word).replace(/^origin\//, "");
 
 /** What precedes a name that is the merge target. */
-const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?$/i;
+const MERGE_TARGET = /\b(?:to|into|onto)(?:\s+the)?(?:\s+branch)?$/i;
 
 /** Before a `to`, these words can name the branch to ship as well as the merge target. */
 const SWITCH_WORD = /^(?:switch|change|set)$/i;
@@ -769,7 +769,9 @@ function promptWords(promptText: string, branches: string[]) {
   words.forEach((word, i) => {
     if (!branches.includes(word.text) && !isSharedBranch(word.text)) return;
     const before = words.slice(0, i);
-    const led = MERGE_TARGET.test(before.map((w) => w.text).join(" "));
+    const lead =
+      MERGE_TARGET.exec(before.map((w) => w.text).join(" "))?.[0].split(/\s+/).length ?? 0;
+    const led = lead > 0;
     const switched =
       led && !isSharedBranch(word.text) && before.some((w) => SWITCH_WORD.test(w.text));
     word.target = led && !switched;
@@ -780,7 +782,6 @@ function promptWords(promptText: string, branches: string[]) {
       : last?.target && last.raw.endsWith(",");
     word.doubtful = switched || joined === true || last?.text.toLowerCase() === "not";
     if (!word.target) return;
-    const lead = before.at(-1)?.text.toLowerCase() === "the" ? 2 : 1;
     for (const w of words.slice(i - lead, i + 1)) w.aside = true;
   });
   return words;

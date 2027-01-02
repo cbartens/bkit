@@ -11440,3 +11440,26 @@ describe("bkit workflows start — a second issue read through MCP", () => {
     });
   });
 });
+
+describe("bkit workflows start — the word branch before a merge target", () => {
+  it("workflows start reads `branch` between `to` and a merge target", async () => {
+    const own = `feat/${CSV_FID}`;
+    const ship = async (words: string): Promise<unknown> => {
+      const t = startRepo();
+      for (const name of ["main", own, "claude/fix-login", "release/2.0"]) t.branch(name);
+      return (await t.session("ship", `/bkit-ship ${words}`).start()).json;
+    };
+    const got = [
+      await ship("#101 to branch release/2.0"),
+      await ship("#101 into the branch release/2.0"),
+      await ship("#101 switch to branch claude/fix-login"),
+      await ship("#101 change the base to branch release/2.0"),
+    ];
+    expect(got).toMatchObject([
+      { route: "go", shipBranch: own },
+      { route: "go", shipBranch: own },
+      { route: "ask", askKind: "branch-select" },
+      { route: "ask", askKind: "branch-select" },
+    ]);
+  });
+});
