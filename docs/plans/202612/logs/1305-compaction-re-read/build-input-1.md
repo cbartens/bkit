@@ -1,6 +1,68 @@
 ## Session Prompt — this run's, newer than everything below
 
-/bkit-build #1305 publish=false
+Here is your task: finish the build of issue #1305 — After compaction, re-read rules, workflow and input on all hosts, https://github.com/cbartens/bkit/issues/1305. First a short setup check: `node --version`, `pnpm -v`, `vale --version`, `ls .husky/_/pre-push`, and the content of `.bkit/.unavailable` if that file exists. If a tool is missing, stop and say so. You are a cloud worker of managed run #1147, and this message comes from its manager, a Claude Code chat on the owner's computer.
+
+I pushed your branch for you. You build on that branch and push to it. I bring the code back to local `dev`.
+
+First, in this order:
+
+1. `git fetch origin feat/1305-compaction-re-read:refs/remotes/origin/feat/1305-compaction-re-read dev:refs/remotes/origin/dev`. `git log -1 --format=%H origin/feat/1305-compaction-re-read` must print 481ae109507fe6971d1a9554bf64ec96c7369aab. If it does not, stop and say so.
+2. `git switch -c feat/1305-compaction-re-read --track origin/feat/1305-compaction-re-read`. The bkit guard refuses the first switch once: read the refusal, then repeat the identical command.
+3. `pnpm install --frozen-lockfile`.
+4. Create the file `.git/bkit-outbox/manage/1147/active` in this clone with exactly one line, `1305-compaction-re-read`. It tells bkit that this copy belongs to the managed run (owner, "Q104 A"). It is never committed. Write it again after any change of machine.
+5. Read `.agents/rules.md` from this branch in full and follow it, including the managed-run worker rules in § Orchestrator Rules.
+
+Then invoke the skill `bkit-build` with the arguments `#1305` and work through it. The feature id is `1305-compaction-re-read`. If `fids parse` calls this message ambiguous because it links other issues, the issue is #1305. Work in this clone and adopt this branch; do not make another one, never rebase it and never reset it to `origin/dev`.
+
+**Where it stands.** The owner's computer built this until 2 January 2027, 00:16 UTC. That worker is closed, and you are the only writer now. The plan `docs/plans/202612/1305-compaction-re-read-plan.md` has two task groups, and both have passed their checks. No task is open. The check of the whole build was cut off at its start: `build-plan-verify-holistic-1-2.md` is an empty stub and counts as not run. So resume at Step 10, Plan Verify Holistic, attempt 2, by the workflow's own resume route. Do not write the code again.
+
+- **First of all** run `git merge origin/dev --no-edit`, so that the whole-build check covers the merged code. A trial merge today had conflicts in `.bkit/version` and `scripts/gate/bkit-text-ceiling.json` only. Take `origin/dev`'s copy of both, then `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm tsx .bkit/core/engine/cli.ts upgrade` and the graph refresh. For a conflict in code, a workflow or a test, run `@bkit-ship-conflict-resolve`; if that cannot settle it, stop.
+- **Word limit, approved by the manager (`.agents/rules.md`, up to 250 words for one issue):** the workflow text of this branch is about 247 words above `dev`. After the merge, stage the files and run `pnpm bkit:text:ceiling update --manager-issue 1305 --reason "re-read rules, workflow and input after a compaction (#1305)"`, then the command it prints. This covers workflows up to 59455 words, and no raise for rules or prompts. If the count is higher, stop and report it.
+- After the merge, `docs/*.jsonl` must equal `origin/dev` plus this branch's own rows. Harvested rows of `.bkit/friction.jsonl` must not come back.
+- For the build summary, later: the live probes stop at the start of Step 8, and the message names `/bkit-manage` while the command is `/manage`.
+- Run no live probe of a host: they cost the owner money, and they are done.
+
+**Questions.** When the workflow reaches the plan review (`PLAN_REVIEW`), check that `Sensitive-file changes` names every protected file the tasks edit, push the plan, post an issue comment and end your turn. The same holds for every question the workflow asks a person: show it word for word. Never record an answer yourself. I record it on the branch and send you the commit. Then:
+
+- Commit only your own `engine-call` rows in `status.jsonl`, fetch, and run `git merge --no-edit origin/feat/1305-compaction-re-read`. No restore, stash or reset.
+- Read the answer with `bkit decisions answers` and go on.
+- Never extend an approved `Sensitive-file changes` list: that cancels the approval.
+
+**Already approved by the owner:**
+
+- Pushes of this branch run the short checks, through four added lines in `.husky/pre-push` that are on the branch ("Q18 A", https://github.com/cbartens/bkit/issues/1383#issuecomment-8200351870). Do not change that file. I remove the lines before the code lands.
+- Your own checks may add fix tasks, within limits (decision `1206-builds-may-add-fix-tasks-within-limits` in `docs/decisions.jsonl`, by the owner): only in files already approved for this issue, plus test checks tied to text that the plan removes, each replaced by an equal one. No check loosened, no exit code beyond the signed plan. Name every fix task in your closing comment.
+- The plan and its questions: every answer so far is recorded on the branch. Read them with `bkit decisions answers`. Nothing else is approved.
+
+**Allowed files:** those in the plan's tasks, their tests, the installed copies and `dist/` that the repo's own commands rebuild, the ledgers in `docs/*.jsonl` and `.bkit/friction.jsonl` where a rule requires a row, and this run's own files under `docs/plans/`. Generated files may change exactly as the generators write them. Anything else: stop and report the file, the exact change and the reason. Never write the name or the checkout path of a project that uses bkit into a tracked file or a comment: write `a consumer`.
+
+**This machine:** it runs as `root` and has no `direnv`. The repo's own test commands handle both through `scripts/ci/bkit-test-powers.mjs`, so put no prefix in front of them. Auto mode may refuse `pnpm bkit:generate`: then report it, and I run it on the owner's computer. If a gate is red only because of the machine, start no repair round: commit, push, name the tests in a comment and stop.
+
+**Secrets and processes**, for you and every agent you start:
+
+- Never run `env`, `printenv`, `set` or `export -p` in a way that prints values. Check a key only as `set` or `unset`.
+- Inspect processes by name only (`ps -o pid,comm`), and stop only a process that your own script started.
+- Delete only by a full literal path, never through a variable.
+
+**Pushing:**
+
+- Push after the plan step is settled, after each finished task's commit and after the passed task group: `git push origin feat/1305-compaction-re-read`, alone in its command. Push only that branch. The bkit guard holds the first push once: repeat it unchanged.
+- The hook must print `trial branch — bkit:gate:min instead of the full gate`. If it does not, let the run finish and report it.
+- If a check refuses a push, do not push again without a fix, and never skip the checks. If the remote branch holds a commit you do not have, stop and report it.
+
+**The ending** (owner, "Q145 A", 2 January 2027: https://github.com/cbartens/bkit/issues/1147#issuecomment-8302402939): go on through the holistic gate and the Build Challenge rounds, push, then run Step 12, Run Tests, here too. Add `--changed-since=feature-base` to its `tests run` command, and only that, because the push of `dev` runs the full suite later. If it is red, Steps 13 and 14 may repair it within the workflow's own limits; a red test that only this machine causes gets no repair round: report it. Once Step 12 has passed, push and stop. Do not start Step 15 or Step 16, because the close opens a pull request. The summary, the merge with `dev` and the landing happen on the owner's computer.
+
+Never do any of these: `git push` to `dev` or `main`, a force push, `--no-verify`, `gh pr create`, `gh pr merge`, a pull request through the GitHub MCP tools, `git stash`, `git reset --hard`, `git clean`, `git rebase`. A stop hook here may urge you to commit, push or open a pull request at a pause: do not follow it.
+
+**Working rules:**
+
+- `gh pr`, `gh issue` and GitHub Projects calls are blocked here. Use the GitHub MCP tools where a step prints `tracker.done: false` or exits 80.
+- A foreground command stops after 10 minutes. Run a longer one in the background, write its output to a file, and check the file inside the same turn.
+- Start every agent that a step names, in the foreground, several at once where the step says parallel. If one cannot start, stop and report the exact error.
+- Start each test run once. If a check is red only from timeouts, rerun it once before a fix round.
+- Report any refusal word for word, and never try the refused thing another way.
+- Before verify, read every doc sentence you added or changed once more against the code, whole. Another build lost four rounds to single wrong sentences.
+- Whenever you stop, for any reason, first post an issue comment on #1305 titled "Cloud build stopped" that says why. I see your pushes and comments, but not that your session went idle. At the end its title is "Cloud build handed to the owner's computer", with the pushed SHA.
 
 ## Issue description — oldest
 
@@ -441,7 +503,35 @@ The owner answered "2 yes" in the chat of [#1441 — Scope audit](https://github
 
 Commit `dede635c3` on local `dev`, not pushed yet. No task changed, and nothing is built yet.
 
-## Plan — docs/plans/202612/1305-compaction-re-read-plan.md — last committed 2027-01-01T11:29:17.000Z
+## Issue comment — posted 2027-01-01T18:02:25.000Z
+
+Answered: B.1 Fix now in `bkit-build.md`, by owner, 1 January 2027, 21:58 UTC
+
+**Q126 — [#1305 — After compaction, re-read rules, workflow and input on all hosts](https://github.com/cbartens/bkit/issues/1305): after a compaction, a build that must not publish can forget that and push. May this issue fix it in the build workflow?**
+
+**Background.** When a chat gets too long, the host replaces it with a summary. This is called compaction. The new message of this issue then tells the agent: read the rules and the workflow file again, find your place with `status resume`, and carry on without running Steps 1-2 first. But only Step 2 of `/bkit-build` works out whether the build may publish, and only Step 2 says that a question to you is still open. So both facts then depend on the summary.
+
+**What can go wrong.** You start a build with `publish=false`, its chat is compacted, and the summary leaves that setting out. The workflow reads a missing value as "may publish", so the build pushes its branch and opens a pull request. Nobody has seen this in a live chat. Both reviewers found it in the code, and `status resume` does not print the value.
+
+- **A)** Accept: leave it, and record the gap. **Cost:** a push that you had ruled out stays possible, and what is pushed to a public repository cannot be taken back.
+- **B)** Fix now, in one of two ways:
+  - **B.1** In `.bkit/core/workflows/bkit-build.md`: a chat that no longer knows the setting runs the command of Step 2 again before it pushes, and never pushes while the setting is unknown. It looks for an open question the same way. The message stays word for word as you approved it. **Cost:** a few more lines in one workflow file and two more tests.
+  - **B.2** In the engine: bkit stores the setting, and `status resume` prints it and the open question. **Cost:** a larger change, because nothing stores the setting today.
+- **C)** Stop the build. **Cost:** the finished message does not land.
+
+**Recommended: B.1** — step 6 of `Decision order`: it is the smaller of the two fixes, and when the setting is unknown the build does not push.
+
+**Why you decide:** you limited this issue to the text of two messages (`1305-reminder-text-only-on-three-hosts`, 1 January), and `bkit-build.md` is a protected file. B covers only that file for B.1, or only `status.ts` and `workflows.ts` with their tests for B.2, plus the generated copies.
+
+**Meanwhile:** #1305 waits. The other builds go on.
+
+## Issue comment — posted 2027-01-02T00:24:14.000Z
+
+**Board size changed from L to M** (2 January 2027), after the [#1441 — Scope audit](https://github.com/cbartens/bkit/issues/1441).
+
+The audit cut the plan from 17 tasks to 5. The fix in `bkit-build.md` that the owner added with Q126 is counted in. Nothing changes for the running build.
+
+## Plan — docs/plans/202612/1305-compaction-re-read-plan.md — last committed 2027-01-02T00:13:48.000Z
 
 <!-- bkit:anchor
 baseSha: d470d0d3a
@@ -563,6 +653,10 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 | Codex sends exactly the post-compaction constant on `source: "compact"`, and OpenCode sends it once after `session.compacted` and `session.compaction.ended` (existing cases, unchanged) | Integration | `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` | 5 |
 | A resume, startup or clear session start keeps today's startup line on Claude (existing case, unchanged) | Integration | `.bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts` | 5 |
 | The rendered mirrors match their sources, and the changed docs pass the prose lint and the word ceiling | Static | `.bkit/providers.md`, `.bkit/core/.bkit/providers.md`, `docs/testing.md` and the re-rendered hook mirrors in `Breaking Changes & Naming Review` (checked by `bkit check`, `pnpm bkit:lint:prose`, `pnpm bkit:text:ceiling check`) | 18 |
+| a compacted build chat gets publish back without Steps 1-2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 19 |
+| a compacted build chat reaches the open decision without Steps 1-2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 19 |
+| bkit-build.md: Step 15 resolves a publish value the chat no longer holds before any push | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
+| bkit-build.md: a Decision Pause with no held publish value never pushes the record | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -623,6 +717,8 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 ## Alternative Approaches & Recommendations
 
 - **Smallest approach, taken:** change the fixed text in the two hook parts, which reaches Claude, Codex and OpenCode with no new state. It leaves out Cursor and Antigravity, which get no message after a compaction. It gives up certainty when the summary does not say which run the chat was on. `Decision order` step 1: the owner's scope decision of 1 January 2027 (#1441).
+  - Suggestion, verbatim from #1305 `Smallest fix`: "This issue is the smallest fix: add fixed text to the shared after-compaction message. It reaches Claude, Codex and OpenCode with no new state. It leaves out naming the exact files, and it leaves out Cursor and Antigravity. It gives up certainty when the summary does not say which run the chat was on."
+  - Suggestion, verbatim from #1305 `How it was found`: "The workflow-file gap was seen on a real run: the build worker for [#1127 — Build agents read matched skills by path; ship flags keepers](https://github.com/cbartens/bkit/issues/1127) in the managed run of 2026-12-24, measured from its Claude chat log."
 - **Stopping the message after the workflow file (Q2 B):** not recommended. Step 1: the owner's decision `1305-reread-rules-workflow-then-run-record` includes the place-finding step.
 - **Re-reading the run's input file as well:** rejected. Step 1: the same decision leaves it out. Mostly subagents read that file, and it is large.
 - **Naming the run's exact files in the message:** rejected. Step 1: the owner's decision `1305-compaction-message-stays-fixed-text`.
@@ -693,10 +789,10 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
 | Index | `.agents/docs.md` | yes | `.agents/docs.md` § Universal Documents, § Project Documents | covered | None. |
-| architecture | `docs/architecture.md` | yes — shared hook parts | `docs/architecture.md` § File placement ("Shared hook source and host-specific hook drivers") | covered | None: no new file. |
-| technology | `docs/technology.md` | yes — Vitest | `docs/technology.md` § Stack, § Conventions ("Test placement") | covered | None: no new library. |
-| security | `docs/security.md` | yes — agent hooks | `docs/security.md` § Trust boundaries ("CLI and project hooks") | covered | None: only constant text changes. |
-| testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Which tier does a behaviour need?, § Test first, § Runner configuration (`tests/experiments/hooks/`), § Key test files | covered | Task 17 updates two Key test files rows. |
+| architecture | `docs/architecture.md` | yes — shared hook parts | `docs/architecture.md` § File placement ("Shared hook source and host-specific hook drivers") | covered | None: no new file. Task 5 reads it. |
+| technology | `docs/technology.md` | yes — Vitest | `docs/technology.md` § Stack, § Conventions ("Test placement") | covered | None: no new library. Task 5 reads it. |
+| security | `docs/security.md` | yes — agent hooks | `docs/security.md` § Trust boundaries ("CLI and project hooks") | covered | None: only constant text changes. Task 5 reads it. |
+| testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Which tier does a behaviour need?, § Test first, § Runner configuration (`tests/experiments/hooks/`), § Key test files | covered | None. Tasks 1 and 5 read it, and Task 17 updates two Key test files rows. |
 | host facts | `.bkit/core/.bkit/providers.md` | yes — the one home for host routes | § Rules-read advisory, § ReadGuard, § Context compaction | covered | Tasks 1 and 16 update § Rules-read advisory and § Context compaction. |
 | observability, data schema, deployments, design, noise, setup | `docs/observability.md`, `docs/data-schema.md`, `docs/deployments.md`, `docs/design.md`, `docs/noise.md`, `docs/setup.md` | no — no log line, stored data, release, UI, alert or setup change | none | none | None. |
 
@@ -797,7 +893,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Prove the fixed text works on Claude Code, codex-cli and OpenCode, in a main chat running no workflow and in a Claude subagent (WS-13)
+- [x] **TASK 1:** Prove the fixed text works on Claude Code, codex-cli and OpenCode, in a main chat running no workflow and in a Claude subagent (WS-13)
   - **READ:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, § Context compaction (the hosts' compaction triggers and current routes)
   - **READ:** `docs/testing.md`: § Runner configuration (`tests/experiments/hooks/`, live host checks run by hand)
   - **READ:** `docs/plans/202612/logs/1305-compaction-re-read/spike/c2c3-claude-compact.sh`: the Claude Code probe to adapt, its hook now sending the Q2 A text word for word in place of the spike's text. The adapted copy also allows the shell tool and gives the scratch workspace a working `bkit` and a status log to resume from: an active build run whose last `DONE` row is `build-plan-tasks`, so `status resume` prints Step 8. A second adapted copy runs a main chat that runs no `/bkit-*` workflow
@@ -812,9 +908,11 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** The wider fixed message in both hook parts (WS-2, WS-3)
+- [x] **TASK 5:** The wider fixed message in both hook parts (WS-2, WS-3)
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, § Test first
   - **READ:** `docs/security.md`: § Trust boundaries ("CLI and project hooks")
+  - **READ:** `docs/architecture.md`: § File placement ("Shared hook source and host-specific hook drivers")
+  - **READ:** `docs/technology.md`: § Conventions ("Test placement")
   - **UPDATE:** `RULES_COMPACT_ADVISORY` in `.bkit/core/hooks/session-rules-advisory.js`: the Q2 A text, as one double-quoted literal
   - **UPDATE:** `BKIT_RULES_COMPACT_ADVISORY` in `.bkit/core/hooks/preflight-rules.sh`: the same text, as one single-quoted literal
   - **UPDATE:** `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts`: the case below, in `describe("the shared rules-read advisory")`
@@ -829,7 +927,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 16 start -->
 
-- [ ] **TASK 16:** Update the host facts in `providers.md` (WS-7; Success criterion 4)
+- [x] **TASK 16:** Update the host facts in `providers.md` (WS-7; Success criterion 4)
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, "After a compaction" — a compaction also replaces the agent's read of its workflow file and can lose its place in the run; the message on Claude, Codex and OpenCode asks for the three steps of Q2 A; a subagent gets the same text, and a resume does not get it
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, the "Cursor, Antigravity" line — bkit sends no message after a compaction on either host; on Cursor `preCompact` fires before the summary and `sessionStart` does not fire again after `/compact` (Grok Build 2.0.25); Antigravity has no compaction hook; keep the checked versions the line already names
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Rules-read advisory, "Dedup scope" — delete the sentence "Claude and Cursor's `SessionStart` hooks hold no state on disk."
@@ -842,7 +940,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 17 start -->
 
-- [ ] **TASK 17:** Test-file rows in `docs/testing.md` (WS-7)
+- [x] **TASK 17:** Test-file rows in `docs/testing.md` (WS-7)
   - **UPDATE:** `docs/testing.md`: § Key test files rows for `session-rules-advisory.integration.test.ts` and `preflight-sh.integration.test.ts` name the post-compaction text they check
   - **DEPENDS ON:** 5
   - **DONE WHEN:** the two `docs/testing.md` rows name the new coverage and `pnpm bkit:lint:prose` passes on the file.
@@ -852,7 +950,7 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 18 start -->
 
-- [ ] **TASK 18:** Re-render the mirrors, landing chores and the packed-tarball run (WS-7)
+- [x] **TASK 18:** Re-render the mirrors, landing chores and the packed-tarball run (WS-7)
   - **UPDATE:** `.claude/hooks/bkit-preflight.sh`: re-rendered by `pnpm tsx .bkit/core/engine/cli.ts upgrade`, never edited by hand
   - **UPDATE:** `.cursor/hooks/bkit-preflight.sh`: re-rendered the same way
   - **UPDATE:** `.codex/hooks/bkit-rules.cjs`: re-rendered the same way
@@ -866,6 +964,36 @@ Build order: the live check of the text, then the text itself with its tests, th
 <!-- bkit:task 18 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** A `/bkit-build` chat that compacts skips the only steps that set `PUBLISH` and `openDecision`, so a `publish=false` run can push and open a PR, and an open owner question is passed over
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/hooks/session-rules-advisory.js:13` · **Round:** 1
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: one new section `## After a compaction` directly above `## Pending takeovers`, so the header and the **Resume** rule keep their length
+  - **DONE WHEN:** the owner's direction (B.1) is met by text in `bkit-build.md` alone, with no engine change and the post-compaction message word for word as it is. The new section says, for a chat that was compacted after Step 2: (1) when `PUBLISH` is not held, it runs Step 2's `status route` command again with the run's saved `{SESSION_DIR}/prompt.md` and holds the printed value; (2) it NEVER writes a new prompt file for that command, because one without the `publish=false` token prints `publish: true`; (3) when the value is still unknown, it reads the recorded runtime with `runtime assert`: `PUBLISH` = false on a LOCAL run, true on any other, because the engine never holds a cloud run; (4) it reads the run's state with the read-only `status resume` before it opens anything: a run that is not active is neither started again nor failed, a missing verification commit follows its **Resume** route, and only an open question leads to `workflows start --lock-held`, which takes no lock, adds no `workflow-started` row to a run in progress and stops the chat on exit 6. The section runs no `locks acquire` and no `repo info`. Points 3 and 4 are the manager's directed fix of 2 January 2027.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `a compacted build chat gets publish back without Steps 1-2` fails on `bkit-build.md` having no `## After a compaction` section that runs `status route` on the saved prompt file, forbids a new prompt file and sets `PUBLISH` = false when the value stays unknown
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `a compacted build chat reaches the open decision without Steps 1-2` fails on `bkit-build.md` having no `## After a compaction` section that runs `workflows start --lock-held` without `locks acquire` and names the **Open decision** steps
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** A build the owner set to stay local (`publish=false`) is pushed after a compaction, because the message skips the only step that sets `PUBLISH`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/hooks/session-rules-advisory.js:13` · **Round:** 1
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: one line each in Decision Pause step 7 (before the record is kept), Step 15 sub-step 2 (before `workflows summary`) and Step 16 (before **Held close** or **Publish close** is chosen)
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: the comment in `re-derives publish on resume`, which says that Step 2 is the only place that sets `PUBLISH` and that the Decision Pause treats an unset value as publish true; its assertions stay unchanged
+  - **DEPENDS ON:** 19
+  - **DONE WHEN:** each of the three places sends a chat that does not hold `PUBLISH` to `## After a compaction` before any command that pushes and before the value is used, so **Publish close** is never reached while the value is not held; the existing `PUBLISH` = false lines stay word for word; the rendered workflow copies and snapshots match their source; every rendered header stays under 20000 characters; and `pnpm bkit:text:ceiling check` is red only by the words this fix adds, whose old and new counts go to the manager before any raise.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build.md: Step 15 resolves a publish value the chat no longer holds before any push` fails on Step 15 and Step 16 using `PUBLISH` with no earlier line that sends a chat without the value to `## After a compaction`
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build.md: a Decision Pause with no held publish value never pushes the record` fails on Decision Pause step 7 reaching `workflows handover --push` with no earlier line for a `PUBLISH` that is not held
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
