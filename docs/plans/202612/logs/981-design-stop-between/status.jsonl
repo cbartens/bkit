@@ -51,3 +51,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T07:12:36Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"d4b697d9855766dafdfbe2934ef553289cbcb16198f23e3fe0b534afdfd0b51a","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8301527722","at":"2027-01-02T07:12:37Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-02T07:12:37Z","parentSha":"9a79812970b15a0906eb7bc33cc680403705b53d","artifacts":["docs/plans/202612/logs/981-design-stop-between/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:12:43Z","noun":"branches","verb":"sync","flags":["merge-docs"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T07:12:43Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"bb15021c301d922e463dae0a282067a9c0796f4754d8acdad02aa65854b09d43","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8301529623","at":"2027-01-02T07:12:44Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-02T07:12:44Z","parentSha":"bd1ecf4577712e2087f702e8973273b84feb76b3","artifacts":[]}
