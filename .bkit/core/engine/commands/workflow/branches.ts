@@ -3391,9 +3391,28 @@ function landedCommit(
   return landing?.sha ?? null;
 }
 
+/** Whether the checkout `tree` holds a merge of origin/dev that `origin/{branch}` lacks. */
+function holdsUnpushedDevMerge(tree: string, branch: string, log: (m: string) => void): boolean {
+  const remote = `refs/remotes/${REMOTE}/${branch}`;
+  const fetched = runGit(tree, ["fetch", REMOTE, `+refs/heads/${branch}:${remote}`]);
+  const merges = fetched.ok
+    ? runGit(tree, ["rev-list", "--merges", "--parents", `${remote}..${branch}`])
+    : fetched;
+  if (!merges.ok) {
+    log(`cannot tell whether ${branch} holds an unpushed merge of ${DEV}: ${merges.stderr}`);
+    return false;
+  }
+  // A line is the merge, its first parent, then the merged parents.
+  return merges.stdout
+    .split("\n")
+    .flatMap((line) => line.split(" ").slice(2))
+    .some((p) => runGit(tree, ["merge-base", "--is-ancestor", p, UPSTREAM]).ok);
+}
+
 /**
  * A land retry: merge origin/dev's docs and ledger commits into the PR branch in
- * the checkout holding it and push, so the PR carries dev's ledger rows. GitHub's
+ * the checkout holding it and push, so the PR carries dev's ledger rows. A merge
+ * of dev the branch already holds, and the remote lacks, is pushed too. GitHub's
  * own branch update ignores `merge=union` and fails on the same conflict each time.
  */
 async function mergeDevIntoPrBranch(
@@ -3415,11 +3434,11 @@ async function mergeDevIntoPrBranch(
       EXIT_LAND_STOPPED,
       `merging ${UPSTREAM} into ${branch} stopped on a conflict outside docs/ and the ledgers — the PR stays open`,
     );
-  if (!m.merged) return;
+  if (!m.merged && !holdsUnpushedDevMerge(tree, branch, log)) return;
   const pushed = await pushBranch(tree, { mode: "feature" }, log);
   if (pushed.code !== EXIT.OK)
     throw pushStop(pushed, `push of ${branch} after merging ${DEV} failed`);
-  log(`merged ${UPSTREAM} into ${branch} and pushed it`);
+  log(`pushed ${branch} with its merge of ${UPSTREAM}`);
 }
 
 /**
@@ -3671,12 +3690,25 @@ async function landVerb(ctx: RunContext): Promise<number> {
 
     const fetched = fetchDev(root).ok;
 
-    // The audit: canonical docs on origin/dev, the landed body clean, the transport recorded.
-    const docs = canonicalDocs(root, landed.sha, workflow, month, fid);
-    const main = `docs/plans/${month}/${fid}-${workflow}.md`;
-    const missing = [main, ...docs].filter(
-      (d) => !runGit(root, ["cat-file", "-e", `${UPSTREAM}:${d}`]).ok,
-    );
+    // Nothing landed unless dev holds the commit and the doc. origin/dev answers, except
+    // when the fetch after this call's own push failed: a fetch refspec that omits dev
+    // leaves origin/dev behind that push, so the commit the server accepted answers.
+    const devRef = !fetched && landed.pushAttempts > 0 ? landed.sha : UPSTREAM;
+    const doc = `docs/plans/${month}/${fid}-${workflow}.md`;
+    const cause = !runGit(root, ["merge-base", "--is-ancestor", landed.sha, devRef]).ok
+      ? `commit ${landed.sha} is not on ${UPSTREAM}, or cannot be read`
+      : !runGit(root, ["cat-file", "-e", `${devRef}:${doc}`]).ok
+        ? `${doc} is missing ${devRef === UPSTREAM ? `on ${UPSTREAM}` : `in the pushed commit ${landed.sha}`}`
+        : null;
+    if (cause !== null) {
+      const hint =
+        mergedSha === undefined
+          ? ""
+          : `; the value of --merged-sha has to be the real merge commit of PR ${pr}`;
+      throw new Stop(EXIT_LAND_STOPPED, `${cause}${hint}`);
+    }
+
+    // The audit: the landed body clean, the transport recorded.
     const token = bodySkipToken(root, landed.sha);
     if (token === undefined)
       throw new Stop(EXIT_LANDED_UNVERIFIED, `post-close body scan errored on ${landed.sha}`);
@@ -3699,11 +3731,6 @@ async function landVerb(ctx: RunContext): Promise<number> {
       throw new Stop(
         EXIT_LANDED_UNVERIFIED,
         `landed commit ${landed.sha} inherited a CI-suppression token in its body`,
-      );
-    if (missing.length)
-      throw new Stop(
-        EXIT_LANDED_UNVERIFIED,
-        `canonical ${workflow} missing on ${UPSTREAM}: ${missing.join(", ")}`,
       );
     // With an earlier landing the branch is gone, so there is nothing to compare.
     const notLanded = already !== null ? [] : notOnDev(root, branch);
@@ -4393,9 +4420,9 @@ export const branchesCommand: CommandSpec = {
           "dev moved before every one of LAND_ATTEMPTS pushes, or the PR branch push failed (nothing landed)",
         [EXIT_FETCH_FAILED]: `git fetch ${REMOTE} ${DEV} failed (nothing landed)`,
         [EXIT_LAND_STOPPED]:
-          "a guard stopped the land: stray files, failed squash, staged non-doc files, canonical blob mismatch, no checkout holds the branch, PR not opened / not merged after LAND_ATTEMPTS tries, PR base not dev or unreadable (nothing landed; the PR stays open)",
+          "a guard stopped the land: stray files, failed squash, staged non-doc files, canonical blob mismatch, no checkout holds the branch, PR not opened / not merged after LAND_ATTEMPTS tries, PR base not dev or unreadable (nothing landed; the PR stays open); or the merge commit cannot be read or is not on origin/dev, or the document is missing there",
         [EXIT_LANDED_UNVERIFIED]:
-          "landed, but the body scan, transport cross-check or canonical-on-dev check failed",
+          "landed, with the commit and the document on origin/dev, but the body scan or transport cross-check failed, or the branch holds work origin/dev lacks",
         [EXIT_LOCK_LEFT]: "landed and audited, but the workflow lock file survived removal",
       },
       run: landVerb,
