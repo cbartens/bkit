@@ -2664,4 +2664,53 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(remoteHoldsDev(), again.err).toBe(true);
     expect(again.code, again.err).toBe(0);
   });
+
+  it("a --pr re-run after exit 81 keeps a commit that only the remote PR branch holds", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "push", "-q", "origin", `feat/${FID}`);
+    landOnDev(remote, { "docs/notes.md": "a later note\n" });
+    const base = tmp("gh-behind-theirs");
+    const git_ = `"${REAL_GIT}"`;
+    // GitHub refuses the merge until the remote branch contains dev, then squash-merges it.
+    const bin = stubBin({
+      gh: [
+        `case "$1 $2" in`,
+        `  "pr merge")`,
+        `    ${git_} -C "${remote}" merge-base --is-ancestor dev feat/${FID} || { echo "not mergeable" >&2; exit 1; }`,
+        `    ${git_} clone -q -b dev "${remote}" "${base}/c" && cd "${base}/c" && ${git_} merge -q --squash origin/feat/${FID} && ${git_} -c user.email=t@t -c user.name=t commit -qm "docs(${FID}): design DONE" && ${git_} push -q origin HEAD:dev && ${git_} rev-parse HEAD > "${base}/merged" ;;`,
+        `  "pr view") if [ -f "${base}/merged" ]; then printf '{"number":5,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"%s"}}\\n' "$(cat "${base}/merged")"; else echo '{"number":5,"state":"OPEN","baseRefName":"dev"}'; fi ;;`,
+        `esac`,
+      ].join("\n"),
+    });
+    const rerun = () =>
+      land(
+        repo,
+        { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(bin) },
+        "--pr=5",
+        `--branch=feat/${FID}`,
+      );
+
+    pushWaitsOnLock(repo);
+    const waited = await rerun();
+    expect(waited.code, waited.err).toBe(81);
+    fs.rmSync(path.join(repo, ".git", "hooks", "pre-push"));
+
+    // Someone else adds a commit to the PR branch while the run waits.
+    const other = tmp("theirs");
+    git(other, "clone", "-q", "-b", `feat/${FID}`, remote, ".");
+    git(other, "config", "user.email", "t@t");
+    git(other, "config", "user.name", "t");
+    commit(other, { "docs/theirs.md": "their note\n" }, "their commit");
+    git(other, "push", "-q", "origin", `feat/${FID}`);
+    const theirs = sha(other, "HEAD");
+
+    const again = await rerun();
+
+    expect(
+      git(remote, "merge-base", "--is-ancestor", theirs, `feat/${FID}`).ok,
+      `the remote branch lost ${theirs}: ${again.err}`,
+    ).toBe(true);
+    expect(again.code, again.err).toBe(17);
+    expect(causeOf(again.err)).toContain(`feat/${FID}`);
+  });
 });
