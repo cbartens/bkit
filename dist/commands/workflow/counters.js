@@ -546,6 +546,40 @@ function failingTests(row) {
         ? row.failedTests.filter((t) => typeof t === "string")
         : undefined;
 }
+/**
+ * A static gate stage's failed name, as `caseLabel` joins it: `{file or stage} > {stage}
+ * [{scope label}]: {rules, or exit code}`. A test directly under its file with a title of this
+ * shape reads the same.
+ */
+const STATIC_CHECK = /^([^>]+) > ([^\s>[\]]+) \[(?:directly changed|in scope by import|stage)\]: (.+)$/;
+/**
+ * The check a failed name stands for, with the rules it lists. A static name is its stage and
+ * file, whatever its scope label says, and an exit code or the stage's own name is no rule. Any
+ * other name is its own check.
+ */
+function checkOf(name) {
+    const [, where, stage, list] = STATIC_CHECK.exec(name) ?? [];
+    if (list === undefined)
+        return { check: name, rules: [] };
+    const rules = /^exit \d+$/.test(list) ? [] : list.split(", ").filter((r) => r !== stage);
+    return { check: `${where}\0${stage}`, rules };
+}
+/** Each check the names stand for, with every rule they list for it. */
+function rulesByCheck(names) {
+    const checks = new Map();
+    for (const { check, rules } of names.map(checkOf))
+        checks.set(check, new Set([...(checks.get(check) ?? []), ...rules]));
+    return checks;
+}
+/**
+ * Whether an earlier failed name no longer fails: its check is gone, or the later names list
+ * rules for it that lack one of its rules.
+ */
+function passesIn(name, later) {
+    const { check, rules } = checkOf(name);
+    const now = later.get(check);
+    return now === undefined || (now.size > 0 && rules.some((r) => !now.has(r)));
+}
 const newTestsFailed = (n) => `${n} new test${n === 1 ? "" : "s"} failed`;
 /**
  * A fix loop's progress in the active run: `check` counts problems, `fix` fixes them. With
@@ -557,9 +591,11 @@ const newTestsFailed = (n) => `${n} new test${n === 1 ? "" : "s"} failed`;
  * so a clean verify with no gate row (not run) is not clean once the gate ran in any round, and
  * a `sinceClean` loop never closes on a gate that did not run. The last round is compared with the
  * previous one that had the same scope and the same gate state (ran or not): by the names of the
- * failing tests where the test step or gate recorded them, else by the problem counts. The counts
- * also judge two rounds with the same failing names, and the test rows' failing cases judge a
- * round that adds new names beside every earlier one.
+ * failing tests where the test step or gate recorded them, else by the problem counts. A static
+ * stage's name is matched by its stage and file, and passes when the file no longer fails the
+ * stage or an earlier rule is gone. The counts also judge two rounds where no earlier name passes
+ * and none is new, and the test rows' failing cases judge a round that adds new names while every
+ * earlier one still fails.
  */
 export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean = false, gate) {
     const runs = readRuns(file);
@@ -668,8 +704,14 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
     // Whether the two rounds are judged by test names: the previous round named its failing
     // tests, or it passed and the last one is red.
     const byNames = prevTests !== undefined && (prevTests.length > 0 || lastRow?.verdict === "FAIL");
-    const fixed = byNames && lastTests ? prevTests.filter((t) => !lastTests.includes(t)).length : 0;
-    const added = byNames && lastTests ? lastTests.filter((t) => !prevTests.includes(t)).length : 0;
+    let fixed = 0;
+    let added = 0;
+    if (byNames && lastTests) {
+        const before = rulesByCheck(prevTests);
+        const after = rulesByCheck(lastTests);
+        fixed = prevTests.filter((t) => passesIn(t, after)).length;
+        added = lastTests.filter((t) => !before.has(checkOf(t).check)).length;
+    }
     // A name missing from a cut list may be past the cut: a test missing from the last one may
     // still fail, and with no gate a test past the previous one's cut may now pass.
     const cut = (fixed > 0 && lastRow?.failedTestsTruncated === true && (lastTests?.length ?? 0) > 0) ||
@@ -694,7 +736,8 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
                     lastRow.failures - added < prevRow.failures;
                 return fewerEarlier && codeChanged !== false ? "closing" : "worse";
             }
-            // The same names fail: the counts show whether fewer cases or verify gaps remain.
+            // No earlier name passes and none is new: the counts show whether fewer cases or verify
+            // gaps remain.
             return loopTrend([from, to], codeChanged);
         }
         // With no source change, a round that named no test gives nothing to judge this one by.
