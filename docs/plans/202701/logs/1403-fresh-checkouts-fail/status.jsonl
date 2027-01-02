@@ -10,3 +10,7 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T12:47:55Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"72618a8e8f84f6727149873fa652ddee55f3c7da5de4aeb743048c5d7407fb99","ref":"https://github.com/cbartens/bkit/issues/1403#issuecomment-8307169233","at":"2027-01-02T12:47:56Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-02T12:47:56Z","parentSha":"e9609072649a3d9e76bd0799d03e444add11e5a3","artifacts":["docs/plans/202701/logs/1403-fresh-checkouts-fail/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:48:03Z","noun":"branches","verb":"sync","flags":["merge-docs"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:48:03Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"3a10c4bb4bd5ebf7364f40110b3e58368fd9e2cb009a19a5c712549ddaa57cc3","ref":"https://github.com/cbartens/bkit/issues/1403#issuecomment-8307171448","at":"2027-01-02T12:48:04Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2027-01-02T12:48:04Z","parentSha":"9fbe5bbb9d54aca9f2feda92bb306fcee748e8ba","artifacts":[]}
