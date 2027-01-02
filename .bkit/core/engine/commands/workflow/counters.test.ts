@@ -4702,6 +4702,39 @@ describe("loopProgress compares the failing tests of the previous comparable rou
     }
   });
 
+  it("loopProgress reads an ungated round as closing when fewer cases of the same failing name fail", () => {
+    // `failures` counts failing cases, while `failedTests` keeps each case name once.
+    const rounds = (before: number, after: number) => {
+      const f = tierFixture(testsLoop);
+      f.check(before, ["A"]);
+      f.check(after, ["A"]);
+      return f;
+    };
+
+    const fewer = progressOf(rounds(3, 1));
+    expect(fewer).toMatchObject({
+      counts: "3 → 1",
+      codeChanged: true,
+      trend: "closing",
+      recommend: "try-again",
+    });
+    expect(fewer.trendLine).not.toMatch(/no failing test .* now passes/i);
+
+    expect(progressOf(rounds(3, 3))).toMatchObject({
+      codeChanged: true,
+      trend: "stuck",
+      recommend: "stop",
+    });
+
+    const untouched = rounds(3, 1);
+    sameSource(untouched);
+    expect(progressOf(untouched)).toMatchObject({
+      codeChanged: false,
+      trend: "stuck",
+      recommend: "stop",
+    });
+  });
+
   it("loopProgress marks unchanged failing sets and zero-diff passes as stuck and superset failing sets as worse", () => {
     const untouched = testRounds(["A"], ["B", "C"]);
     sameSource(untouched);

@@ -142,6 +142,7 @@ After each test round, in build and in debug, `bkit steps finish` reads the verd
 | `bkit-build.md` and `bkit-debug.md` omit `--verdict`, `--scope`, and `--failures` on all test-step `steps finish` calls, and `bkit-build.md` omits ``Decide `TEST_VERDICT` `` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
 | Build test blocks advance to completion only on `tests run` exit `0` or `1`, retain the header's confirmed-lock-wait retry for `81`, and route no-gate, could-not-run, and artifact/output errors to `Failure Path` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
 | Multi-round `/bkit-debug` simulation finishes local and CI `debug-run-tests` rounds without `--verdict` or `--scope` | Integration | `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` | 3 |
+| loopProgress reads an ungated round as closing when fewer cases of the same failing name fail | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 5 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -557,6 +558,21 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 <!-- bkit:task 4 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** An ungated test round reads `stuck` and recommends `stop` when a fix clears some of several failing cases that share one recorded name (3 → 1)
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:952` · **Round:** 1
+  - **DONE WHEN:** Under `1013-fix-round-progress-is-any-earlier-failure-gone`, an ungated round whose names equal the previous round's is judged by the two `failures` counts: a lower count with changed code reads `closing`, and equal counts still read `stuck`. `trendLine` no longer says that no failing test passes when the count of same-named cases fell. The cut-list cases still read `unknown`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress reads an ungated round as closing when fewer cases of the same failing name fail` fails on `trend: "stuck"` and `recommend: "stop"` for `failures` 3 then 1 with one shared name in `failedTests` and changed code
+
+<!-- bkit:task 5 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
