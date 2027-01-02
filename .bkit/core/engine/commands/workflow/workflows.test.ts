@@ -9835,3 +9835,52 @@ describe("bkit workflows start — the words around a merge target", () => {
     expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
   });
 });
+
+describe("bkit workflows start — switch, change and set as verbs", () => {
+  const own = `feat/${CSV_FID}`;
+  /** `ship` for `words` in a fresh repository holding #101's branch, `main` and `names`. */
+  const ship = async (words: string, names: string[]) => {
+    const t = startRepo();
+    for (const name of ["main", own, ...names]) t.branch(name);
+    return t.session("ship", `/bkit-ship ${words}`).start();
+  };
+
+  it.each([
+    "#101 set branch to claude/fix-login",
+    "#101 change branch to claude/fix-login",
+    "#101 now switch to claude/fix-login",
+    "#101 can you switch to claude/fix-login",
+    "#101 but switch to claude/fix-login",
+    "#101 ship it but change the branch to claude/fix-login",
+    "now switch to claude/fix-login",
+    "#101 switch branches to claude/fix-login",
+    "#101 first switch to claude/fix-login",
+    "#101 change this to claude/fix-login",
+    "#101 set the ship branch to claude/fix-login",
+  ])("workflows start ships the branch after the verb in `%s`", async (words) => {
+    const r = await ship(words, ["claude/fix-login"]);
+    expect(r.json, r.err).toMatchObject({ route: "go", shipBranch: "claude/fix-login" });
+  });
+
+  it.each([
+    `#101 switch from ${own} to claude/fix-login`,
+    "#101 set branch to hotfix-login",
+    "#101 change branch to hotfix-login",
+    "#101 now switch to hotfix-login",
+    "#101 can you switch to hotfix-login",
+    "#101 (switch to hotfix-login)",
+  ])("workflows start asks about the branch after the verb in `%s`", async (words) => {
+    const r = await ship(words, ["claude/fix-login", "hotfix-login"]);
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+  });
+
+  it.each([
+    "#101 to release/1.0 & release/2.0",
+    "#101 to release/1.0 / release/2.0",
+    "#101 to release/1.0 + release/2.0",
+    "#101 to release/1.0 plus release/2.0",
+  ])("workflows start asks about a name added to a merge target: `%s`", async (words) => {
+    const r = await ship(words, ["release/1.0", "release/2.0"]);
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+  });
+});
