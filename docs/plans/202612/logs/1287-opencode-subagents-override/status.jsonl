@@ -83,3 +83,15 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:30Z","noun":"issues","verb":"comment","flags":["post","issue","workflow","workflow-heading","step-number","step-title","owner-repo","tree","session-dir"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:36Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:37Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:38Z","noun":"worktrees","verb":"setup","flags":["workflow","fid","month","detect"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:43Z","noun":"workflows","verb":"start","flags":["workflow","fid","month","lock-held","token","session-dir"]}
+{"type":"session","workflow":"build","at":"2027-01-02T08:48:43Z","platform":"claude-code","session":"fp:edbd1ef298b3"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:43Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2027-01-02T08:48:43Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - Token scopes: none","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:43Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:43Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:48Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:48Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2027-01-02T08:48:48Z","parentSha":"85eb9a1c58bf681abe4250631374bdbb7ed34726","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:48:48Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-02T08:48:48Z","parentSha":"85eb9a1c58bf681abe4250631374bdbb7ed34726","artifacts":["docs/plans/202612/logs/1287-opencode-subagents-override/build-input-1.md"]}
