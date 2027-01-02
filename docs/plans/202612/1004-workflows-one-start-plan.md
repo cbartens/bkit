@@ -196,6 +196,7 @@ After this change the owner sees no difference in a run that starts cleanly. The
 | workflows start asks when origin cannot be read | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 20 |
 | workflows start works on the feature a bare feature id names when only its branch exists | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
 | workflows start says that the branch of the checkout cannot be chosen for another issue | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 21 |
+| ship writes the session prompt to a file and passes it to `workflows start` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -933,6 +934,18 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
     - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start says that the branch of the checkout cannot be chosen for another issue` fails on the question for `/bkit-ship #102` in the checkout of #101 not saying so
 
 <!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [ ] **TASK 22:** Ship asks at every start inside a manager's brief and through `/bkit-auto ship`, because Step 1 writes the whole session prompt and not only ship's own command (manager, 2 January 2027, part of TASK 19, which is at its limit of 10 tests)
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-ship.md:160` · **Round:** 3
+  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: the sentence of Step 1 that writes `prompt.md`
+  - **UPDATE:** `.bkit/instructions.md`: a wording of its own for ship; the other four workflows keep the shared clause
+  - **DEPENDS ON:** 19
+  - **DONE WHEN:** The sentence tells the agent to write the `/bkit-ship` command with all its arguments word for word, without the text around it (a manager's brief, the `/bkit-auto` command). It stays one sentence and adds no word to the total that `pnpm bkit:text:ceiling check` counts. The sentence of design, plan, build and debug does not change. `/bkit-ship #101`, `/bkit-ship 101 feat/101-name` and `/bkit-ship {FID} {REF}` start without a question; a bare number counts as known only when it is the issue of a feature id that the prompt names.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `ship writes the session prompt to a file and passes it to \`workflows start\`` fails on ship's Step 1 telling the agent to write the whole session prompt
+
+<!-- bkit:task 22 end -->
 <!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
