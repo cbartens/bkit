@@ -51,6 +51,7 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 ### Success Criteria
 
 - Exits `18` and `19` of `branches land` continue Close Workflow as landed, show the loose end as a warning, and never enter **Failure Path**, in both `bkit-design.md` and `bkit-plan.md`.
+- `branches land` exits `18` only when the landed commit and the document are on `origin/dev`. When either is missing, it exits `17` and the run enters **Failure Path** (owner, "Q148 B.1", 2 January 2027).
 - `branches land` exits `81` when the landing gate or a PR-close push gave up waiting for the tests lock, and the workflow re-runs the block.
 - Every other non-zero exit keeps its route: exit `80` goes to the GitHub MCP steps, and the rest enter **Failure Path**.
 - When `branches land` stops without a landing, stderr holds the exact `branches land` command to repeat, and the workflow's final message shows it.
@@ -81,11 +82,12 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| `branches land` exits `18` because `{BRANCH}` carries work that `origin/dev` lacks, or because the audit after the landing failed | The workflow finishes as landed and shows the reason. The branch, the worktree and the lock file stay, and local `dev` is not moved. The next workflow reclaims the lock, because the run is `DONE`. |
+| `branches land` exits `18` because `{BRANCH}` carries work that `origin/dev` lacks, or because another check of the audit after the landing failed | The workflow finishes as landed and shows the reason. The branch, the worktree and the lock file stay, and local `dev` is not moved. The next workflow reclaims the lock, because the run is `DONE`. |
 | Removing the lock file throws (`EACCES` or `EPERM`) after the landing | `landVerb` catches the error, logs it with `Lock removal failed` and exits `19`. |
 | The tests lock stays held during the direct landing's gate | `branches land` exits `81` at once, without using another landing attempt, and `origin/dev` is unchanged. Every other caller of `pushToDev` keeps its exit code and its route. |
 | The tests lock stays held during a PR-close push: the first push, or the push after `dev` was merged into the PR branch | `branches land` exits `81`. The re-run reuses the open PR when there is one. |
 | `branches land` exits `1`, `8`, `10` or `17` | The workflow enters **Failure Path**. The branch and its worktree stay, and the repeat command is shown. |
+| The merge commit given with `--merged-sha` cannot be read or is not on `origin/dev`, or the document is missing on `origin/dev` | `branches land` exits `17`, names what is missing, and the workflow enters **Failure Path**. This is checked before every cause of exit `18`. |
 | The PR merged, but the fetch of `origin/dev` after the merge fails | `branches land` exits `17` and the workflow enters **Failure Path**, as it does today. |
 | The session stops between `workflows close` and `branches land` | Nothing detects it. The branch and its worktree stay, and a person or agent runs the `branches land` command given in `.bkit/workflows.md`. Invoking the workflow again starts a new run, as it does today. |
 
@@ -105,6 +107,8 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 | `bkit-design.md` and `bkit-plan.md` carry the same landing routes: the **Commands** contract covers exit `81`, and the **Else** route shows the repeat command | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 | The `Locks` bullet and the Close Workflow gate of both workflows accept a lock or worktree left behind by exit `18` or `19` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 | does not report a landing when the merged commit's document is missing on origin/dev | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 7 |
+| does not report a landing when the merge commit is not on origin/dev | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 7 |
+| reports the given merge commit on a --pr re-run only when the branch is gone | Integration | `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` | 7 |
 | a --pr re-run after exit 81 pushes the merge of dev that the first run committed | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 8 |
 
 ### 👤 ✅ Human Confirmation
@@ -122,6 +126,7 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 
 - `bkit branches land` exits `81` for a tests-lock wait, where it exited `1` (direct landing) or `8` (PR close).
 - `bkit branches land` exits `19` when removing the lock file throws, where it stopped with an unhandled error.
+- `bkit branches land` exits `17` when the merge commit or the document is not on `origin/dev`, where it exited `18` (owner, "Q148 B.1").
 - `bkit branches land` prints one more stderr line, with the command to repeat, when it stops without a landing.
 - `LAND_WARNING`: a held value in `bkit-design.md` and `bkit-plan.md`, the reason printed on exit `18` or `19`.
 - `LandLockWait`: an error class in `.bkit/core/engine/commands/land.ts`.
@@ -129,7 +134,8 @@ No CLI flag, output key or `status.jsonl` row changes. Changed behaviour and new
 **Sensitive-file changes:** The owner approved the changes listed here on 1 January 2027.
 
 - `.bkit/core/engine/commands/land.ts`: a tests-lock wait in the landing gate is reported as its own error.
-- `.bkit/core/engine/commands/workflow/branches.ts`: `branches land` exits `81` on that wait, exits `19` when the lock file cannot be removed, and prints the command to repeat.
+- `.bkit/core/engine/commands/workflow/branches.ts`: `branches land` exits `81` on that wait, exits `19` when the lock file cannot be removed, and prints the command to repeat. It exits `17` when the merge commit or the document is not on `origin/dev`, with its help text (owner, "Q148 B.1", 2 January 2027).
+- `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts`: one expected exit changes from `18` to `17`, with its comment (owner, "Q148 B.1", 2 January 2027).
 - `.bkit/core/workflows/bkit-design.md` and `.bkit/core/workflows/bkit-plan.md`: the landing routes, the `Locks` bullet, the final message and the Close Workflow gate.
 - `.bkit/instructions.md`: the entries that hold those workflow lines.
 - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: the three tests of TASK 6.
@@ -412,9 +418,12 @@ Code-only — `git revert` sufficient.
 
 - [ ] **TASK 7:** A close whose document is not on `origin/dev` is finished as landed, because exit 18 also covers that case
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/workflows/bkit-design.md:701` · **Round:** 1
-  - **DONE WHEN:** An exit 18 whose audit did not find the document on `origin/dev` no longer sets the next label, posts links or reports the run as landed. Every other exit 18 still finishes as landed with its warning. No agent can settle this: the signed Success Criteria send every exit 18 past **Failure Path**, and decision `1206-builds-may-add-fix-tasks-within-limits` allows no exit code change beyond the signed plan. The owner decides between a separate exit code for "document not on `origin/dev`", a check in the workflow route, and accepting the case as it is.
+  - **Owner's decision:** "Q148 B.1" (2 January 2027): fix it now, when the merge commit is not on `origin/dev` or the document is missing there.
+  - **DONE WHEN:** After the landing, `landVerb` in `.bkit/core/engine/commands/workflow/branches.ts` exits `17` (`EXIT_LAND_STOPPED`) when the merge commit cannot be read, when it is not on `origin/dev`, or when the document is missing on `origin/dev`. It checks this before every cause of exit `18` and writes no `close-transport` row then. The message names the commit or the document. The help text of exits `17` and `18` says the same. Every other cause of exit `18` stays, and neither workflow file changes.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `does not report a landing when the merged commit's document is missing on origin/dev` fails on `branches land --pr=5 --merged-sha={a branch commit never merged}` exiting 18, the code both workflows route as landed
+    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `does not report a landing when the merge commit is not on origin/dev` fails on exit 18 for a commit that was never merged, while an older version of the document is on `origin/dev`
+    - `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` `reports the given merge commit on a --pr re-run only when the branch is gone` fails on exit 18 for the branch tip, where it now expects 17 (an existing test, updated)
 
 <!-- bkit:task 7 end -->
 <!-- bkit:task 8 start -->
