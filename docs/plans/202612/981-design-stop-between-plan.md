@@ -104,6 +104,8 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 | `bkit-design.md` and `bkit-plan.md` route exits `18` and `19` as landed, and show `LAND_WARNING` in the final message | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 | `bkit-design.md` and `bkit-plan.md` carry the same landing routes: the **Commands** contract covers exit `81`, and the **Else** route shows the repeat command | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 | The `Locks` bullet and the Close Workflow gate of both workflows accept a lock or worktree left behind by exit `18` or `19` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
+| does not report a landing when the merged commit's document is missing on origin/dev | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 7 |
+| a --pr re-run after exit 81 pushes the merge of dev that the first run committed | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 8 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -401,6 +403,30 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 6 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** A close whose document is not on `origin/dev` is finished as landed, because exit 18 also covers that case
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/workflows/bkit-design.md:701` · **Round:** 1
+  - **DONE WHEN:** An exit 18 whose audit did not find the document on `origin/dev` no longer sets the next label, posts links or reports the run as landed. Every other exit 18 still finishes as landed with its warning. No agent can settle this: the signed Success Criteria send every exit 18 past **Failure Path**, and decision `1206-builds-may-add-fix-tasks-within-limits` allows no exit code change beyond the signed plan. The owner decides between a separate exit code for "document not on `origin/dev`", a check in the workflow route, and accepting the case as it is.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `does not report a landing when the merged commit's document is missing on origin/dev` fails on `branches land --pr=5 --merged-sha={a branch commit never merged}` exiting 18, the code both workflows route as landed
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** After exit 81 on the push that follows the merge of `dev`, a re-run with `--pr` never pushes that merge
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3418` · **Round:** 1
+  - **DONE WHEN:** A `branches land --pr={n}` re-run pushes a merge of `dev` that the PR branch holds locally and the remote branch lacks, before it tries the PR merge again. A branch with nothing to push is still not pushed.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `a --pr re-run after exit 81 pushes the merge of dev that the first run committed` fails on the remote `feat/{FID}` still lacking `origin/dev`, with a `gh` stub that refuses the merge until the remote branch contains `dev`
+
+<!-- bkit:task 8 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
