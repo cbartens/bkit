@@ -62,3 +62,5 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-23T04:46:20Z","noun":"counters","verb":"escalate","flags":["workflow","file"]}
 {"type":"test-span","workflow":"build","step":"tests-changed","at":"2026-12-23T05:14:49Z","startedAt":"2026-12-23T04:46:01.572Z","endedAt":"2026-12-23T05:14:49.406Z","testMs":1727349,"lockWaitMs":55,"outcome":"acquired","slots":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T12:51:21Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:03:17Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-02T08:03:17Z","by":"owner","via":"manager"}
