@@ -8,8 +8,8 @@
     "reason": "#1448 launches every required reviewer and quotes a refusal word for word (owner, 2 January 2027)"
   },
   "workflows": {
-    "ceiling": 59452,
-    "reason": "re-read rules, workflow and input after a compaction (#1305)"
+    "ceiling": 59508,
+    "reason": "Finishes the owner's Q126 B.1: the setting is looked up again after a compaction (owner, Q152 A)"
   },
   "managerRaises": {
     "1305": 247,

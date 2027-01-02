@@ -323,6 +323,7 @@ None — bkit has no database.
 ### Docs and mirrors
 
 - [MODIFY] `.bkit/core/.bkit/providers.md` (§ Rules-read advisory, § Context compaction), `docs/testing.md`.
+- [MODIFY] `.bkit/core/.bkit/workflows.md` (**Publish resolution**) — one sentence on where a compacted build chat gets the publish value from.
 - [MODIFY] `.bkit/core/workflows/bkit-build.md` (§ After a compaction and the lines that point to it, **Failure Path**) and its entries in `.bkit/instructions.md`.
 - Re-rendered by `pnpm tsx .bkit/core/engine/cli.ts upgrade`: the five hook mirrors in `Sensitive-file changes`, `.bkit/providers.md` and the copies of `bkit-build.md`.
 
