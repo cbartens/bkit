@@ -121,7 +121,7 @@ No other protected copy holds these rows. `.bkit/shared/.claude/settings.json` h
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Narrow the `+` and `-f` force-push patterns in Claude's settings
+- [x] **TASK 1:** Narrow the `+` and `-f` force-push patterns in Claude's settings
   - **READ:** `docs/architecture.md`: § File placement, `dist/` mirrors the engine sources
   - **READ:** `docs/technology.md`: § Conventions, edit sources and regenerate the installed copies
   - **READ:** `docs/security.md`: § Trust boundaries and § Shell-Edit Inspection, live permission files are written by `bkit upgrade` only
