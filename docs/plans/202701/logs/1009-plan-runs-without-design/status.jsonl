@@ -150,3 +150,5 @@
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/2/comment","hash":"298d2942da8c7e2fb5d9f2bce185c71d5f351eb0baddbdd96b04682b32afaac6","ref":"https://github.com/cbartens/bkit/issues/1009#issuecomment-8307414695","at":"2027-01-02T13:00:13Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-02T13:00:13Z","parentSha":"b4a4fbea34801ea49fb3280548daf1e7dc047243","artifacts":["docs/plans/202701/logs/1009-plan-runs-without-design/build-plan-verify-holistic-1-2.md"],"verdict":"PASS","attempt":2,"failures":0}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T18:46:40Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T18:48:37Z","noun":"ci","verb":"prose","flags":["glob"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T18:54:46Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}

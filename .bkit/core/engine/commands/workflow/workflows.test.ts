@@ -8714,7 +8714,7 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     t.advanceDev({
       [design]: "# Design\n",
       [`docs/plans/202607/logs/${CSV_FID}/status.jsonl`]:
-        designRow("workflow-started") + designRow("workflow-completed"),
+        designRow("workflow-started") + designRow("workflow-done"),
     });
     expect(fs.existsSync(path.join(t.cwd, design))).toBe(false);
 
