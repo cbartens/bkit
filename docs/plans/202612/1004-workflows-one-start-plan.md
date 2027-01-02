@@ -952,7 +952,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 22 end -->
 <!-- bkit:task 23 start -->
 
-- [ ] **TASK 23:** `/bkit-ship 101` asks for a branch, while the other four workflows ask for the issue as `#101` ("Q154 B", owner, 2 January 2027: one exception to Q146 A)
+- [x] **TASK 23:** `/bkit-ship 101` asks for a branch, while the other four workflows ask for the issue as `#101` ("Q154 B", owner, 2 January 2027: one exception to Q146 A)
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1046` · **Round:** 3
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: one case before the branch question, with the issue question that exists already
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Branch eligibility; the sentence **Bare number** stays as it is
