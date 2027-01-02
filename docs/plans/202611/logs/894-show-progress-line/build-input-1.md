@@ -1,64 +1,6 @@
 ## Session Prompt — this run's, newer than everything below
 
-Here is your task: build issue #894 — Show the group start line and each worker's newest progress, https://github.com/cbartens/bkit/issues/894. First a short setup check: `node --version`, `pnpm -v`, `vale --version`, `ls .husky/_/pre-push`, and the content of `.bkit/.unavailable` if that file exists. If a tool is missing, stop and say so. You are a cloud worker of managed run #1147, and this message comes from its manager, a Claude Code chat on the owner's computer.
-
-I cut your branch from the owner's local `dev` and pushed it for you. You build on that branch and push to it. I bring the code back to local `dev`.
-
-First, in this order:
-
-1. `git fetch origin feat/894-show-progress-line:refs/remotes/origin/feat/894-show-progress-line dev:refs/remotes/origin/dev`. `git log -1 --format=%H origin/feat/894-show-progress-line` must print 56b19c1b54aa87661f6695f85fe2abe0adca6391. If it does not, stop and say so.
-2. `git switch -c feat/894-show-progress-line --track origin/feat/894-show-progress-line`. The bkit guard refuses the first switch once: read the refusal, then repeat the identical command.
-3. `pnpm install --frozen-lockfile`.
-4. Create the file `.git/bkit-outbox/manage/1147/active` in this clone with exactly one line, `894-show-progress-line`. It tells bkit that this copy belongs to the managed run (owner, "Q104 A"). It is never committed.
-5. Read `.agents/rules.md` from this branch in full and follow it, including the managed-run worker rules in § Orchestrator Rules.
-
-Then invoke the skill `bkit-build` with the arguments `#894` and work through it. The feature id is `894-show-progress-line`. If `fids parse` calls this message ambiguous because it links other issues, the issue is #894. Work in this clone and adopt this branch; do not make another one, never rebase it and never reset it to `origin/dev`.
-
-**What to build.** The plan is `docs/plans/202611/894-show-progress-line-plan.md`: one group, three tasks, six tests. Build that plan, do not widen it. Older comments and decision rows describe a larger version; the plan and the decision row `894-group-start-line-and-manager-progress-read` win.
-
-- **The owner's answer of 1 January 2027, 11:07 UTC: "Q115 A"** (https://github.com/cbartens/bkit/issues/894#issuecomment-8279254125): the plan is accepted as it stands on this branch, with the new command `bkit status progress`. The answer also confirms the plan's three open boxes and its list `Sensitive-file changes`. It replaces the answer Q114 A (a field on `bkit status resume`), so ignore every text that describes that field. At the plan review I record it as the owner's on the branch.
-- **Protected files:** exactly the plan's list `Sensitive-file changes`. Do not edit that list. **If** a task needs another protected file (such as `.bkit/core/engine/commands/lib.ts`, should the engine ask for it) → name it at the plan review.
-- **The five `manage` files** are kept by hand, and their changed lines are the same in all five. **If** this machine refuses an edit under `.claude/` → do not try another way. Finish tasks 1 and 2, push, and report it. I finish task 3 on the owner's computer.
-- **Overlap:** #1004 (one start command for Step 1 of every workflow) is in its last round on another branch. It changes Steps 1 and 2 of `bkit-build.md`, and parts of `status.ts`, `.bkit/core/.bkit/workflows.md` and `.bkit/instructions.md`. Change only the lines your tasks need, and add tests in blocks of their own. I merge both.
-- The plan dates from before several landings. Check each symbol and line in it against the branch. A moved line or renamed helper is yours to correct. Anything that changes behaviour or a promise of the plan is a question.
-
-**Questions.** When the workflow reaches the plan review (`PLAN_REVIEW`), check that `Sensitive-file changes` names every protected file the tasks edit, push the plan, post an issue comment and end your turn. The same holds for every question the workflow asks a person: show it word for word. Never record an answer yourself. I record it on the branch and send you the commit. Then:
-
-- Commit only your own `engine-call` rows in `status.jsonl`, fetch, and run `git merge --no-edit origin/feat/894-show-progress-line`. No restore, stash or reset.
-- Read the answer with `bkit decisions answers` and go on.
-- Never extend an approved `Sensitive-file changes` list: that cancels the approval.
-
-**Already approved by the owner:** pushes of this branch run the short checks, through four added lines in `.husky/pre-push` that are on the branch ("Q18 A", https://github.com/cbartens/bkit/issues/1383#issuecomment-8200351870). Do not change that file. I remove the lines before the code lands.
-
-**Allowed files:** those in the plan's tasks, their tests, the installed copies and `dist/` that the repo's own commands rebuild, the ledgers in `docs/*.jsonl` and `.bkit/friction.jsonl` where a rule requires a row, and this run's own files under `docs/plans/`. Generated files may change exactly as the generators write them. Anything else: stop and report the file, the exact change and the reason. Never write the name or the checkout path of a project that uses bkit into a tracked file or a comment: write `a consumer`.
-
-**This machine:** it runs as `root` and has no `direnv`. The repo's own test commands handle both through `scripts/ci/bkit-test-powers.mjs`, so put no prefix in front of them. Auto mode may refuse `pnpm bkit:generate`: then report it, and I run it on the owner's computer. If a gate is red only because of the machine, start no repair round: commit, push, name the tests in a comment and stop.
-
-**Secrets and processes**, for you and every agent you start:
-
-- Never run `env`, `printenv`, `set` or `export -p` in a way that prints values. Check a key only as `set` or `unset`.
-- Inspect processes by name only (`ps -o pid,comm`), and stop only a process that your own script started.
-- Delete only by a full literal path, never through a variable.
-
-**Pushing:**
-
-- Push after the plan step is settled, after each finished task's commit and after the passed task group: `git push origin feat/894-show-progress-line`, alone in its command. Push only that branch. The bkit guard holds the first push once: repeat it unchanged.
-- The hook must print `trial branch — bkit:gate:min instead of the full gate`. If it does not, let the run finish and report it.
-- If a check refuses a push, do not push again without a fix, and never skip the checks. If the remote branch holds a commit you do not have, stop and report it.
-
-**The ending:** go on through the holistic gate and the Build Challenge rounds, push, and stop before Step 12, the full test run. I repeat it on the owner's computer, where the build also ends.
-
-Never do any of these: `git push` to `dev` or `main`, a force push, `--no-verify`, `gh pr create`, `gh pr merge`, a pull request through the GitHub MCP tools, `git stash`, `git reset --hard`, `git clean`, `git rebase`. A stop hook here may urge you to commit, push or open a pull request at a pause: do not follow it.
-
-**Working rules:**
-
-- `gh pr`, `gh issue` and GitHub Projects calls are blocked here. Use the GitHub MCP tools where a step prints `tracker.done: false` or exits 80.
-- A foreground command stops after 10 minutes. Run a longer one in the background, write its output to a file, and check the file inside the same turn.
-- Start every agent that a step names, in the foreground, several at once where the step says parallel. If one cannot start, stop and report the exact error.
-- Start each test run once. If a check is red only from timeouts, rerun it once before a fix round.
-- Report any refusal word for word, and never try the refused thing another way.
-- Before verify, read every doc sentence you added or changed once more against the code, whole. Another build lost four rounds to single wrong sentences.
-- Whenever you stop, for any reason, first post an issue comment on #894 titled "Cloud build stopped" that says why. I see your pushes and comments, but not that your session went idle. At the end its title is "Cloud build handed to the owner's computer", with the pushed SHA.
+/bkit-build #894 publish=false
 
 ## Issue description — oldest
 
@@ -86,7 +28,7 @@ The owner reads only the manager's chat, the chat that runs several builds at on
 | A build continues inside a group that already started | No second group start line in its chat. The manager's read still shows the group. |
 | Resumed run | The repeated Steps 1 and 2 are passed over. The line from before the stop shows. |
 | New run | The command prints nothing and exits 0 until a step finishes, or while there is no run log. Then it prints that step's line, Steps 1 and 2 included. |
-| A run log with several workflows, such as plan and then build | The line of the run that started last. |
+| A run log with several workflows, such as plan and then build | The line of the run that did something last, which means the newest started or finished step. |
 | Finished, failed or paused run | The line of the last step that finished; 100% for a finished run. |
 | Retry loop | The newest finished step with its `Attempt {a}`. The percentage can go down when a run goes back a step. |
 | Ship Steps 3 and 9, which write no row | The line of the step before them, until the next step finishes. |
@@ -458,7 +400,376 @@ The three tasks keep their numbers. Only Task 1 changes in substance.
 
 - The owner's confirmation in the manager's chat, and the three confirmation boxes in the plan, whose text changed again.
 
-## Plan — docs/plans/202611/894-show-progress-line-plan.md — last committed 2027-01-01T10:51:04.000Z
+## Issue comment — posted 2027-01-01T11:21:54.000Z
+
+## Cloud build stopped
+
+**Why:** the build reached the plan review (`PLAN_REVIEW`, Step 4) and waits for the recorded answer. No code is written yet. Steps 1 to 4 are done and pushed in `44a42474c` on `feat/894-show-progress-line`. The push ran the short checks and passed.
+
+**Decision file:** `docs/plans/202611/logs/894-show-progress-line/build-decision-1-1.md`. The question, word for word:
+
+**Q1 — Plan review:** May the build start from this plan, with the protected edits listed below? A build will show its progress line when a task group starts, and the new command `bkit status progress` will print a run's newest line, which the manager reads before each report. Two points to know first. One: the plan check required two lines under "Open Questions & Assumptions", which repeat decisions you already made on this issue; no other line of the plan changed. Two: the tasks also edit three files that the list does not name, and an Accept does not approve them as protected edits. They are `.bkit/core/engine/commands/lib.ts` (Task 1: `status progress` adds no row to the run log it reads), `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` (Tasks 2 and 3: two new tests, no existing test changes) and `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt` (Task 2: regenerated from the changed step). The build reads them as ordinary engine and test files that the tasks name. If you count one as protected, say so with your answer.
+Sensitive-file changes:
+- `.bkit/core/workflows/bkit-build.md`: Step 7 sub-step 2 shows the group start line instead of discarding it. Nothing else in the file changes.
+- The five `manage` files that Task 3 lists: § Reports and finish, item 2 and **Output format** item 3. Nothing else in them changes.
+- The entry in `.bkit/instructions.md` and the installed copies of the build workflow, written by the sync and upgrade commands.
+
+Accept also approves these sensitive-file changes.
+A) Accept — the plan and its sensitive-file changes are approved, and the build starts
+B) Stop — the run stops and hands over; the next run resumes here
+Recommended: none — only you can approve a sensitive-file change
+Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+**Who may answer:** Q1: manager may answer A) Accept. Only the owner may answer B) Stop.
+
+**To continue:** record the answer on the branch, push it, and send this session the commit.
+
+**Also noted for the build, no answer needed:** `docs/testing.md` has a row for `progress.integration.test.ts` too, which gets two of the new tests. The plan names only the rows of the other three test files.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-01T12:48:54.000Z
+
+## Cloud build stopped
+
+**I did not repeat the holistic gate.** There are two reasons: the engine asks for a fix round first, and a third part of the gate is red, which your message did not list. That part would fail again in this clone.
+
+**State:** everything is pushed at `dff7c007600dd4c8a366dd26717f0fce55948b9f`, with your repair commit merged. The holistic plan verify passed with 0 gaps. Holistic gate attempt 1 is recorded as FAIL. The Build Challenge has not started.
+
+### 1. What the engine printed
+
+`bkit loops next --loop=holistic`, after the red gate was recorded:
+
+```
+next: fix
+attempt: 1
+gateVerdict: FAIL
+scope: fixable only
+pauseMax: 3
+```
+
+### 2. What was red in attempt 1
+
+The gate's last line was `[bkit:gate:changed] failed: related, named, graph`.
+
+<!-- prettier-ignore -->
+| Part | Red | Now, on the merged commit |
+| --- | --- | --- |
+| named | `tracker.integration.test.ts`, "redacts malformed Jira authorization from live probe diagnostics" | passes |
+| related | `launch.integration.test.ts`, "loadBkitEnv ignores .bkit/.env and says why when git cannot look up its content in the repo" | passes |
+| graph | `pnpm bkit:graph:check`: `DRIFT: docs/capabilities.md is not what this tree produces` | **still red in this clone** |
+
+I ran the two test files once on the merged commit: 142 passed, 6 skipped. That is not a repeat of the gate.
+
+### 3. The graph check
+
+- **In this checkout** it fails, also after a full rebuild with `pnpm bkit:graph:clean`.
+- **In a clean checkout of the same commit** it passes: `docs/capabilities.md matches a rebuild at dff7c0076`. By the script's own comments, CI and the push check for `dev` use that form (`check-at`).
+- **The difference in imports is one edge:** the in-place graph lacks the import from `steps.ts` to `status.ts`, so the register shows 29 instead of 30.
+- **#894 may play a part:** it adds an import in the other direction (`status.ts` loads `steps.ts`). I have not proven that this is the cause, and I have not tested whether your computer shows the same drift.
+- Refreshing the register should not be the fix, because the committed file already matches the clean checkout.
+
+### Decision for you
+
+- **A) Repeat the gate on your computer (recommended).** If the graph check passes there, record the result and send me on to the Build Challenge.
+- **B) Repeat it here,** and accept in advance that only the graph part may be red, because the clean-checkout form passes. This loosens a check, so it may need the owner.
+- **C) Start the fix round** that the engine asks for, aimed at the graph difference only.
+
+### Also
+
+`docs/failures.jsonl` already holds a row for the `launch.integration.test.ts` test. The code step wrote it before your message (key `launch-env-cat-file-cause-test-reports-epipe-under-load`). I added none since, and left that one in place.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-01T13:18:14.000Z
+
+## Cloud build stopped
+
+**One approval is needed: may I add `latest-progress.ts` to the `HELPER_SOURCES` list in `conventions.test.ts`?** The fix round is otherwise done and pushed at `9e65bf44eb8084483365cb61d7100de3b850df2d`.
+
+### What is red
+
+`.bkit/core/engine/commands/conventions.test.ts`, "each export a command, and every exported command is in COMMANDS (reachable)":
+
+```
+commands/workflow/latest-progress.ts: exports no command
+```
+
+The test expects each file in `commands/` to export a command, unless the file is in its `HELPER_SOURCES` list. Your decision puts a file there that exports none. The change would be exactly this entry:
+
+```ts
+  // The newest finished step's progress line, read by `status progress`.
+  path.join("commands", "workflow", "latest-progress.ts"),
+```
+
+The list already holds other helper files of that folder, such as `review-findings.ts` and `loop-defs.ts`. It is still an opt-out inside a check, and no recorded decision covers it, so I did not add it.
+
+- **A) Approve the entry (recommended).** It follows the existing pattern and covers this one file.
+- **B) Put the file outside `commands/`.** That changes your decision and the plan.
+
+### What is done
+
+<!-- prettier-ignore -->
+| Item | Result |
+| --- | --- |
+| 1. Move `latestProgress` | Done. On `d9f046e43`, **both** `pnpm bkit:graph:check` and `check-at HEAD` pass. |
+| 2. Exit 3 on an unusable log | Done, tests first. A directory exited 1. A link to itself and a file that is not UTF-8 exited 0. All three now exit 3, and a missing file still prints nothing. |
+| 3. Two `debug-failure-remediate` rows | Test added. The newer row is used and shown as `Attempt 2`, which is today's behaviour. |
+| Row in `docs/failures.jsonl` | Added: `graph-check-and-check-at-disagree-on-mutual-imports`. |
+| Your edit in `launch.integration.test.ts` | Committed alone as `9e65bf44e`. That file: 113 passed, 6 skipped. |
+
+### Please know
+
+- **New test file:** the tests for item 2 are in `latest-progress.test.ts`, because the same conventions test wants a test file beside each source file.
+- **Plan:** besides the lines you named, I added one Reuse Inventory row for the new file, because the plan check refuses a new file without it.
+- **Another two-way import:** `latest-progress.ts` imports `status.ts`, and `status.ts` loads `latest-progress.ts` with `await import`. Both graph checks pass with it.
+- **Gap left open:** a log line that holds a JSON array, such as `[1]`, passes the shared reader, so `status progress` prints nothing and exits 0. A fix there would touch every command that reads the log.
+
+### Not done yet
+
+The holistic gate has not run again, and the Build Challenge has not started. The fix step is still open in the run log, so its record waits for your answer. After A, I add the entry, close the fix step, run the gate as the next attempt, and go on as agreed.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-01T13:56:06.000Z
+
+## Cloud build stopped
+
+**The holistic gate is green. The run now needs your approval of the `HELPER_SOURCES` entry as a recorded answer.** Everything is pushed at `a147c8d34dd25e591cdac059c6ab588c29cece2f`.
+
+### Gate, attempt 2
+
+- Last line: `[bkit:gate:changed] every stage passed`.
+- Tests: 9509 and 13068 passed in the two Vitest stages, 0 failed. The graph stage passed too.
+
+### Why it stopped
+
+The holistic plan verify, attempt 2, found one gap, and it is about the record, not the code. It treats `conventions.test.ts` as a sensitive file, and it accepts only an approval that `bkit decisions answers` can read. Your approval is in the commit text of `1118687ed` and in the fix log, which do not count. The engine then printed `next: pause`, `pauseQuestion: VERIFY_GAPS`.
+
+### The question, word for word
+
+From `docs/plans/202611/logs/894-show-progress-line/build-decision-1-2.md`:
+
+> **Q1 — Task 1 — .bkit/core/engine/commands/conventions.test.ts — Sensitive files:** May one helper file be exempt from the check that every file in the commands folder exports a command? The change is already in place as commit `1118687ed`, and no more code is needed. It adds one entry with its comment line to the list `HELPER_SOURCES`, for `.bkit/core/engine/commands/workflow/latest-progress.ts`, and changes nothing else in the file. The manager approved exactly this entry in chat, but the run holds no decision record of it, so the plan check reports it as a gap.
+> A) Accept — the item is recorded as accepted and the build moves on
+> B) Fix now — this approves the entry in `.bkit/core/engine/commands/conventions.test.ts` as it stands; one more fix round runs before the build moves on
+> Recommended: none — only you can approve a sensitive-file change
+> Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+### Who may answer
+
+- **The engine prints:** `Q1: manager may answer B) Fix now. Only the owner may answer A) Accept.`
+- **The docs may say otherwise:** `.bkit/workflows.md` § Managed-run ask-point authority says owner-only answers win when both groups apply, "such as a `Fix code not gates` opt-out that edits a sensitive file". This entry looks like that case. Please check whether the owner has to answer, even for B.
+
+**The owner's A is the shorter way:** it closes the gap with no further round. B brings another fix round, holistic verify and gate, although no code is left to change. The holistic loop has used 2 of its 3 attempts.
+
+Please record the answer on the branch and send me the commit. Then I merge it, read it with `bkit decisions answers`, and go on to the Build Challenge.
+
+### For the landing
+
+- `build-summary.md` does not exist yet, because a step after Step 12 writes it. Please name the approval there on the owner's computer.
+- Two rows in `docs/failures.jsonl` are still OPEN although this branch holds their fixes: `tracker-jira-redaction-test-imports-pruned-spike-file` and `launch-env-cat-file-cause-test-reports-epipe-under-load`. I left them as they are.
+- The LOW row for the `[1]` log line is added: `status-log-reader-accepts-a-json-array-line`.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-01T13:57:22.000Z
+
+Answered: A Accept, by owner, 1 January 2027, 22:06 UTC
+
+**Q121 — May one new helper file be listed as "contains no command" in `conventions.test.ts`?**
+
+**Background:** This build adds the small file `.bkit/core/engine/commands/workflow/latest-progress.ts`, which finds the newest progress line. A test requires every file in the `commands` folder to export a command, except the helper files named in its list `HELPER_SOURCES`. The new file is such a helper, and about 30 others are already on that list. Commit `1118687ed` on the build's branch adds these two lines, and nothing else in that test file:
+
+```ts
+  // The newest finished step's progress line, read by `status progress`.
+  path.join("commands", "workflow", "latest-progress.ts"),
+```
+
+The whole-build test gate passes with it. The plan check found one gap: no recorded approval for this edit.
+
+**Why only you can decide:** The entry exempts one file from a check. `.bkit/workflows.md` § Managed-run ask-point authority gives that to the owner when the edit is also in a file that controls checks. The manager told the worker at 13:21 UTC that the entry was fine. That was not the manager's to approve, so it does not count as an approval. The edit is only on the build's branch and has not landed.
+
+- **A) Accept** — the entry stays as it is, and the build moves on to its last reviews.
+- **B) Fix now** — this also approves the entry, but the build first runs one more fix round, plan check and test gate, although no code is left to change.
+
+If you want neither, say so: the file would then have to move out of the `commands` folder, which changes the plan.
+
+**Recommended: A** (`Decision order` step 6: the same result as B with less computing. Earlier builds added entries of the same kind).
+
+**What it holds up:** only this build, [#894 — Show the group start line and each worker's newest progress](https://github.com/cbartens/bkit/issues/894). Its decision file is `docs/plans/202611/logs/894-show-progress-line/build-decision-1-2.md`, question Q1.
+
+Reply in the manager chat: `Q121 A`.
+
+## Issue comment — posted 2027-01-01T22:21:09.000Z
+
+## Cloud build stopped
+
+**Reason:** Build Challenge round 1 found one problem that only the owner can settle. It sets the recorded decision `894-group-start-line-and-manager-progress-read` against a promise of the plan. The build waits at Step 11, Decision Pause 3.
+
+**Pushed:** `1d0374cc2` on `feat/894-show-progress-line`. The push passed the short checks (`trial branch — bkit:gate:min instead of the full gate`).
+
+**Done since the last stop:** the owner's answer to Decision 2 (Q121 A) is merged, read back and recorded as one row in `docs/decisions.jsonl`. No code changed.
+
+### The question, word for word (`docs/plans/202611/logs/894-show-progress-line/build-decision-1-3.md`)
+
+> **Q1 — Task 4 C1-1 [.bkit/core/engine/commands/workflow/latest-progress.ts:31]:** When a paused build goes on after another workflow ran for the same feature, whose progress should the manager see? Today the manager sees the other workflow's finished line, for example `100% · Step 8/8 Close Workflow`, while the build is still working. That follows your decision on #894, which takes the line from the run that started last, and a continued build does not count as a new start. But the plan also promises that a restarted run shows its percentage from before the stop. None of the 202 run logs kept in the repo holds this order, so it is rare. I repeated it with a made-up log, and the wrong line came out.
+> A) Accept — the item is recorded as accepted and the build moves on; in this rare order the manager sees the wrong line until the build ends
+> B) Fix now — one more fix round runs before the build moves on; the line then comes from the run with the newest start or finished step, which changes the words "the run that started last" in your decision and in the plan
+> C) Stop — the run stops and hands over; the next run resumes here
+> Recommended: none — the finding sets your recorded decision against a promise of the plan, and only you can change either
+> Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Who may answer: Q1, owner only (`workflow:build.hard-blocker-accept`).
+
+### Three LOW findings, each now a row in `docs/deferrals.jsonl`
+
+- `steps.ts:898`: after a debug run switches to soak mode, an earlier step's line changes from `Attempt 2 of 3` to `Attempt 2 of 5`.
+- `.husky/pre-push:521`: the trial lines for this branch are still there. They must be reverted before landing.
+- `latest-progress.ts:32`: a forged log row whose workflow is named `constructor` hides the line or crashes the command. bkit never writes such a name itself.
+
+### Next
+
+- **With A:** the build moves on to Step 12, so I push and hand over there.
+- **With B:** I run one fix round, which would also take in the manager's two LOW points (`steps.ts:954`, `status.ts:1288`), then the checks and the next challenge round.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-01T22:22:51.000Z
+
+Answered: B Fix now, by owner, 1 January 2027, 23:04 UTC
+
+**Q129 — When a build goes on after another workflow ran for the same issue, whose progress should the manager see?**
+
+**Background:** [#894 — Show the group start line and each worker's newest progress](https://github.com/cbartens/bkit/issues/894) adds the command `bkit status progress`, which the manager uses to read each worker's progress line. By your decision of 1 January the line comes from "the run that started last". The first challenge round found one order of events where that gives the wrong line:
+
+1. A build stops halfway.
+2. Another workflow runs for the same issue, for example `/bkit-debug`, and finishes.
+3. The build goes on. A continued build does not count as a new start.
+
+The manager then reports `100% · Step 8/8 Close Workflow` from the other workflow, while the build is still working. The reviewer repeated this with a made-up log. None of the 202 run logs kept in this repo holds this order.
+
+**Why only you can decide:** the plan also promises that a restarted run shows its percentage from before the stop. So your decision and that promise disagree here, and the fix changes the words of your decision.
+
+- **A) Accept:** in this order of events the manager reports the wrong line until the build ends.
+- **B) Fix now:** the line comes from the run that did something last, which means the newest started or finished step. In every other case the line stays the same.
+  - **Files:** `.bkit/core/engine/commands/workflow/latest-progress.ts`, its tests, one row of the plan, and § Progress Lines in `.bkit/core/.bkit/workflows.md` with its copy.
+- **C) Stop:** the build stops and hands over.
+
+**Recommended: B** (`Decision order` step 4, goal "Quality code out"). You wanted this command so that the manager's report shows what each worker is doing now, and A can report a working build as finished. Going on with a build after `/bkit-debug` is an ordinary path in bkit, even if the kept logs do not show it yet.
+
+**What B costs:** one more fix round with its checks in the cloud. It also takes in two small points from the landing review. In your decision, "the run that started last" becomes "the run that did something last".
+
+**What it holds up:** only the rest of #894. All other builds go on.
+
+The answer is recorded for Q1 in `docs/plans/202611/logs/894-show-progress-line/build-decision-1-3.md`. Reply in the manager chat: `Q129 B`.
+
+## Issue comment — posted 2027-01-02T00:13:07.000Z
+
+## Cloud build stopped
+
+**Reason:** the manager told this build to stand down, because the owner is ending the managed run and will restart it in a new thread. No check is red, and no question is open.
+
+**Pushed:** `9437661579695ff10dc6edcb16a2e4c542a27fa2` on `feat/894-show-progress-line`. The push passed the short checks (`trial branch — bkit:gate:min instead of the full gate`).
+
+### Resume here
+
+**Step 9 — Plan Gaps Remediate, group 2, Task 4, verify round 1, sub-step 4.** The fix is written and committed, and its report is `build-plan-gaps-remediate-2-1-log.md` (PASS, 1 fixed). The step itself is not recorded, so run its `steps finish` first. After that:
+
+1. Step 8: verify round 2 of group 2, then the group gate.
+2. Step 10: holistic verify and holistic gate, because code changed after the last passing ones.
+3. Step 11: Build Challenge round 2 of at most 3.
+4. Stop before Step 12 — Run Tests, as instructed for the cloud build.
+
+### Done and checked
+
+- **Owner's answers:** Decision 2 (Q121 A) and Decision 3 (Q129 B) are merged, read back and routed. `docs/decisions.jsonl` has one new row for Decision 2. For Decision 3 the existing row `894-group-start-line-and-manager-progress-read` is updated under the same key.
+- **Task 4:** `bkit status progress` now takes the run with the newest start or finished step. The planned test was recorded failing first and now passes unchanged. A second test covers a newer run that is still working.
+- **Verify round 1:** the old and the new rule chose the same run in all 203 tracked run logs. 225 tests in 4 files passed. The one gap was the command's help text, which still described the old rule.
+- **Help text fix:** corrected in `status.ts`, with `cli.md`, its copy and `dist/` regenerated. The check of changed files (`bkit:gate:changed`) passed.
+- **The two LOW points from the landing review needed no new code.** Commit `d9f046e43` already covers both, and I confirmed it by breaking each line on purpose:
+  - `steps.ts:954` is now in `latest-progress.ts`. Breaking it fails the repeated debug fix test in `step-table.test.ts`.
+  - Exit 3 on an unreadable `status.jsonl`: breaking it fails two cases in `latest-progress.test.ts`.
+
+### Not checked
+
+- No second verify has looked at the help text fix.
+- Group 2's gate, the holistic verify and gate, and Build Challenge round 2 have not run on this code. The last holistic gate passed before Task 4.
+- The full test run (Step 12) has not run. Task 4 is not ticked in the plan.
+
+### Open items
+
+- The trial lines in `.husky/pre-push` must be reverted before landing.
+- Three LOW findings from Build Challenge round 1 are `OPEN` in `docs/deferrals.jsonl`. Their keys start with `894-show-progress-line-challenge-low-`.
+- Two rows in `docs/failures.jsonl` are still `OPEN`, although this branch fixes them: `tracker-jira-redaction-test-imports-pruned-spike-file` and `launch-env-cat-file-cause-test-reports-epipe-under-load`.
+- `build-summary.md`, which is written later, must name the approval of the `HELPER_SOURCES` entry (Q121 A).
+- Besides the Edge Cases row, I changed one line under `Architecture & Component Changes` in the plan, so that it states the same rule.
+- `docs/capabilities.md` may need `pnpm bkit:graph:refresh` before landing: one source file changed since its last refresh.
+
+### Only in this session
+
+- The workflow lock file, which git ignores. It is still held in this clone and does not affect another one.
+- The task messages and the note for the agents, under `.git/bkit-outbox/`. The note for group 2 is also copied into the committed brief `build-brief-2-1.md`.
+- Gate logs and temporary files under `.git/bkit-outbox/` and `tmp/`. Nothing there is needed to resume.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-02T05:24:53.000Z
+
+## Cloud build handed to the owner's computer
+
+**Pushed SHA:** `b29719c252f67ac23546606b812fa74754654466` on `feat/894-show-progress-line`. Steps 1 to 11 are done. The next step is Step 12 — Run Tests, which I did not start.
+
+### Results
+
+<!-- prettier-ignore -->
+| Step | Result |
+| --- | --- |
+| Group 2: verify round 2 and gate | PASS |
+| Merge of `dev` (`21aba59bb`) | Done, as `a03815055` |
+| Step 10: whole-build check, attempt 3 | PASS, no gaps |
+| Step 10: whole-build gate | PASS: 14,658 tests passed, 21 skipped, 0 failed; last line `every stage passed` |
+| Step 11: Build Challenge, round 2 | No fix tasks; only `LOW` findings. The `MEDIUM` finding of round 1 is fixed. |
+
+Both pushes printed `trial branch — bkit:gate:min instead of the full gate`. The full pre-push gate has not run on this branch.
+
+### To name in `build-summary.md`
+
+- **Approval (Q121 A):** the owner approved the one `HELPER_SOURCES` entry in `conventions.test.ts` (commit `1118687ed`).
+- **Failure rows this branch closes.** Both still read `OPEN` in `docs/failures.jsonl`:
+  - `launch-env-cat-file-cause-test-reports-epipe-under-load`
+  - `tracker-jira-redaction-test-imports-pruned-spike-file`
+
+### Before landing
+
+- Revert `6d7a21c52`, the trial lines in `.husky/pre-push`.
+
+### To know
+
+- **New `LOW` deferral:** when the owner grants a paused loop more tries, the manager can read `Attempt 2 of 4` for a step that printed `Attempt 2 of 2` (`steps.ts:920`).
+- **One finding, two open deferral rows:** the finding in `latest-progress.ts` moved from line 32 to line 37, so the merge command wrote a second row. The keys contain `latest-progress-ts-32` and `latest-progress-ts-37`; one can be closed as a duplicate.
+- **One line twice in `docs/failures.jsonl`:** `dev` already holds our row `plans-prune-deletes-files-that-tracked-code-still-reads` word for word. Ledger reads fold it, and the ledger test passes.
+- **Friction row from a test:** a reviewer's crash test on a made-up log wrote an `OPEN` row `status-progress/status-progress`. I closed it with a second row; no real run failed.
+- **Workflow lock:** it is still held, but only in the cloud clone. It is not in git.
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Issue comment — posted 2027-01-02T05:27:58.000Z
+
+**Issue text brought in line with the owner's Q129 B** (manager of the v7 run, 2 January 2027)
+
+Changed item: § Edge Cases, row "A run log with several workflows, such as plan and then build". It now says "The line of the run that did something last, which means the newest started or finished step." Before, it said "The line of the run that started last." The code, its tests and the docs already follow the new rule.
+
+An independent landing review of `83febf502..7600a0b49` passed with three `LOW` points, none of them in the code. The last steps of the build now run on the owner's computer.
+
+## Plan — docs/plans/202611/894-show-progress-line-plan.md — last committed 2027-01-02T04:34:46.000Z
 
 <!-- bkit:anchor
 baseSha: c12808aa7d4c89d9098f54d17f5a12bc6c56ba54
@@ -538,7 +849,7 @@ When a build starts a task group, its chat shows the progress line for that grou
 | A build continues inside a group that already started | No second group start line in its chat. The manager's read still shows the group. |
 | Resumed run | The repeated Steps 1 and 2 are passed over. The line from before the stop shows. |
 | New run | The command prints nothing and exits 0 until a step finishes, or while there is no run log. Then it prints that step's line, Steps 1 and 2 included. |
-| A run log with several workflows, such as plan and then build | The line of the run that started last. |
+| A run log with several workflows, such as plan and then build | The line of the run that did something last: the run with the newest start or finished step. A paused build that goes on after another workflow ran shows its own line again. |
 | Finished, failed or paused run | The line of the last step that finished; 100% for a finished run. |
 | Retry loop | The newest finished step with its `Attempt {a}`. The percentage can go down when a run goes back a step. |
 | Ship Steps 3 and 9, which write no row | The line of the step before them, until the next step finishes. |
@@ -557,6 +868,7 @@ When a build starts a task group, its chat shows the progress line for that grou
 | With no finished step or no run log, `status progress` prints nothing and exits 0 | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 1 |
 | Build does not discard the group start line, and says to show it | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 2 |
 | All five `manage` prompts hold the read command | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
+| status progress follows a resumed build after another workflow ran in between | Unit | `.bkit/core/engine/commands/workflow/step-table.test.ts` | 4 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -592,6 +904,8 @@ When a build starts a task group, its chat shows the progress line for that grou
 
 - **Assumption:** #1073 has not landed when this is built, so the manager's text is in five `manage` files. → **If** it has landed, Task 3 changes `.bkit/core/workflows/bkit-manage.md` instead. Neither issue waits for the other.
 - **Assumption:** The manager can read each worker's run log on this machine. → For a cloud worker the line is as old as the last push.
+- **Decided (owner, 2027-01-01):** This issue shows the line that is hidden today when a task group starts, and has the manager read each worker's newest progress just before it reports. Nothing else.
+- **Decided (owner, 2027-01-01) — Q1, where the current line is printed:** in a new command, `bkit status progress`, as the owner first decided on [#948 — Show step progress and open questions as tracker labels](https://github.com/cbartens/bkit/issues/948) on 10 December 2026. #948 no longer builds it.
 - **Decided (owner, 2027-01-01) — Q1, where the current line is printed:** in a new command, `bkit status progress`, as the owner first decided on #948 on 10 December 2026. → #948 drops its Task 3, which would build the same command.
 
 ### 👤 ✅ Human Confirmation
@@ -682,6 +996,7 @@ None
 | --- | --- | --- | --- | --- | --- |
 | Print the current progress line without writing anything | `.bkit/core/engine/commands/workflow/status.ts` | `git grep -n progressLine -- .bkit/core/engine`, `docs/capabilities.md` | `status resume` reads the same run but prints no line; `steps done` and `steps finish` print the line but write a row | EXTEND | Add the verb `progress` to `bkit status`, by the owner's answer to Q1 |
 | Work out the line of a step already in the log | `.bkit/core/engine/commands/workflow/steps.ts` | the callers of `stepProgress` and `runProgress` | `stepProgress` covers a step being recorded now, and counts attempts from every row in the log | EXTEND | Let it count only the rows before the step |
+| Pick the newest finished step of a run log | `.bkit/core/engine/commands/workflow/latest-progress.ts` | `git grep -n latestProgress -- .bkit/core/engine`, the importers of `steps.ts` and `status.ts` | None — `resumePoint` names the next step, not the last finished one | NEW | In `steps.ts` it would make `status.ts` and `steps.ts` import each other |
 | Keep one command out of the run log | `.bkit/core/engine/commands/lib.ts` | `git grep -n selfRecorded -- .bkit/core/engine` | the rule that keeps `status invocation` from adding a row | EXTEND | Let the rule cover `status progress` too |
 
 ## Architecture & Component Changes
@@ -693,9 +1008,15 @@ None
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.ts`
 
 - **Existence Check:** the file exists, and `stepProgress` is in it.
-- `stepProgress` takes an optional list of the rows before the step. Without it, it behaves as today.
+- `stepProgress` takes an optional list of the rows before the step. Without it, it behaves as today. It becomes an export, for the new file below.
+
+#### [NEW] `.bkit/core/engine/commands/workflow/latest-progress.ts`
+
+- **Existence Check:** no file of this name exists.
+- It holds `latestProgress` apart from `steps.ts`, because `pnpm bkit:graph:check` and its clean-checkout form disagreed on the register while `status.ts` and `steps.ts` imported each other.
+- It imports `stepProgress` from `steps.ts`. `steps.ts` never imports it.
 - New export `latestProgress(file)` returns `string | null`:
-  - Take the last run in `file` whose workflow is in `WORKFLOW_STEPS`, whatever its status. **If** there is none, or no file → `null`.
+  - Take the run in `file` that did something last, among those whose workflow is in `WORKFLOW_STEPS`, whatever its status: the run with the newest start or finished step. **If** there is none, or no file → `null`.
   - Pick the newest `DONE` row found in `WORKFLOW_STEPS` that is not a setup step. **If** there is none → the newest `DONE` setup row. **If** there is none → `null`.
   - Call `stepProgress` with the rows before it, and with the checkout that holds `file` as the working folder. From any other checkout, `containedPlanInput` refuses the plan and the line says `Group 1 of 1`.
   - Build a real `StepRow`; use no type cast.
@@ -705,7 +1026,7 @@ None
 - **Existence Check:** the file exists, and holds the `status` verbs. None is called `progress`.
 - New verb `progress`, `use: "by-hand"`, with the flag `--file` and the exit code `EXIT_NO_STATUS`. It prints `progressLine` from `latestProgress`. **If** that is `null` → print nothing and exit 0.
 - Never take the line from `resumePoint`: that names the next step, not the last finished one.
-- Load `latestProgress` with `await import("./steps.js")`, because `steps.ts` already imports `status.ts`.
+- Load `latestProgress` with `await import("./latest-progress.js")`, because that file reaches `steps.ts`, which already imports `status.ts`.
 - Let a `CommandError` through: the command then prints the reason on stderr and exits 2 for a broken plan, or 3 for a run log that is not valid.
 
 #### [MODIFY] `.bkit/core/engine/commands/lib.ts`
@@ -769,8 +1090,9 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add `bkit status progress`, which prints the newest progress line
-  - **UPDATE:** `stepProgress` in `.bkit/core/engine/commands/workflow/steps.ts`: optional rows before the step, and the new export `latestProgress` beside it
+- [x] **TASK 1:** Add `bkit status progress`, which prints the newest progress line
+  - **UPDATE:** `stepProgress` in `.bkit/core/engine/commands/workflow/steps.ts`: optional rows before the step, and the function becomes an export
+  - **CREATE:** `.bkit/core/engine/commands/workflow/latest-progress.ts`: the new export `latestProgress`
   - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: the new verb `progress`
   - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: `selfRecorded` covers `status progress`
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: "Progress output", then `pnpm cli:sync`
@@ -788,7 +1110,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Show the group start line in build
+- [x] **TASK 2:** Show the group start line in build
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Step 7 sub-step 2, as in `Architecture & Component Changes`
   - **UPDATE:** `.bkit/instructions.md`: its copy of the changed line, through `pnpm instructions:sync`
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: the rendered text, through `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u`
@@ -801,7 +1123,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Have the manager read each worker's newest line, and refresh the copies
+- [x] **TASK 3:** Have the manager read each worker's newest line, and refresh the copies
   - **UPDATE:** `.claude/commands/manage.md`: § Reports and finish, item 2 and **Output format** item 3
   - **UPDATE:** `.agents/skills/manage/SKILL.md`: the same text
   - **UPDATE:** `.agents/plugins/bkit/skills/manage/SKILL.md`: the same text
@@ -817,6 +1139,25 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 3 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 4 start -->
+
+- [x] **TASK 4:** A paused build resumes after a plan or debug run of the same feature, and every manager report shows that other run's `100% · Step 8/8 Close Workflow` while the build is still working
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/latest-progress.ts:31` · **Round:** 1
+  - **UPDATE:** `latestProgress` in `.bkit/core/engine/commands/workflow/latest-progress.ts`: take the run with the newest start or step row, instead of the run that started last; its doc comment says so
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/step-table.test.ts`: one more case, for a newer run that is still working. Its own line shows once it has a finished step, and nothing shows before that. The existing cases with a single run stay as they are
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Progress Lines says which run the line comes from
+  - **UPDATE:** `docs/testing.md`: the row of `step-table.test.ts`
+  - **DONE WHEN:** the planned test passes; the existing `status progress` tests pass unchanged; in every other order of events the line stays as it was; the code, the Edge Cases row and `.bkit/core/.bkit/workflows.md` § Progress Lines agree; and `pnpm build` and `pnpm tsx .bkit/core/engine/cli.ts upgrade` refreshed `dist/` and the installed copies
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/step-table.test.ts` `status progress follows a resumed build after another workflow ran in between` fails on the finished plan run's 100% line in place of the build's Step 7 line
+
+<!-- bkit:task 4 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
