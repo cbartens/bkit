@@ -31,7 +31,7 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 | A named path is a folder, or is missing in both places | Exit `7` (`EXIT_NO_FILE`) |
 | No design in either place and no `**Parent design:**` link | Exit `1`, `PARENT_FID` stays empty, and Step 1 prints one line |
 | The ref holds only an unpromoted `design-v{N}-{name}.md` draft | It is returned with `promoted: false`, by the same pick rule as on disk |
-| A plan run takes a design that only `origin/dev` holds | Step 2 reads it in the plan worktree, which `worktreeBase` cuts from `origin/dev` [check this first] |
+| A plan run takes a design that only `origin/dev` holds | Step 2 reads it in the plan worktree: setup cuts a new branch from `origin/dev` and rebases an existing one onto it. Only an adopted branch older than the design lacks the file; there Step 2 stops with exit `13` and names it |
 
 ## Derived Test Matrix
 
