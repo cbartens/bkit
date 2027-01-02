@@ -198,3 +198,12 @@
 {"workflow":"build","at":"2027-01-02T08:51:14Z","file":"docs/plans/202612/logs/981-design-stop-between/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:51:15Z","noun":"decisions","verb":"answers","flags":["file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:52:14Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:04:51Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:04:57Z","noun":"decisions","verb":"apply","flags":["file","fix-task"]}
+{"workflow":"build","at":"2027-01-02T09:04:57Z","file":"docs/plans/202612/logs/981-design-stop-between/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner","fixTask":7}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:04:57Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:05:05Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:05:05Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T09:05:10Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"94d26fa7a1ad9520418086d081b9bf78675fe6289f014cc596451b09dda204cf","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8303342403","at":"2027-01-02T09:05:12Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-02T09:05:12Z","parentSha":"a81670ada2b322875043c4a6263d0d6e37789a8b","artifacts":["docs/plans/202612/logs/981-design-stop-between/build-decision-1-2.md"],"attempt":2,"route":"fix"}

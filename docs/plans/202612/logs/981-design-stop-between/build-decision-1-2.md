@@ -9,3 +9,9 @@ B) Fix now — one more fix round runs before the build moves on; without anothe
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — the signed plan says every exit 18 counts as landed, so only you can narrow it; B closes the gap without a new exit code
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2027-01-02):
+
+> Q148 B.1
+
+The manager of run #1147 relayed this answer and wrote it into TASK 7 of the plan.
