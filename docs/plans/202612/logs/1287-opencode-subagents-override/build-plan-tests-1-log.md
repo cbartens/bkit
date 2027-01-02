@@ -24,3 +24,5 @@ WROTE — TASK 3: `.bkit/core/engine/audits/hooks/guardrails-parity.integration.
 SOURCE — TASK 4: expected block from `opencodeToolsBlock` signature and output form at .bkit/core/engine/render/hosts.ts:12
 SOURCE — TASK 4: declared tools of the two masters from .claude/agents/utility-new-release.md:6 and .claude/agents/utility-pre-release-check.md:6
 WROTE — TASK 4: `.bkit/core/engine/render/hosts.test.ts` `the hand-written OpenCode release agents disable what their Claude masters omit`
+SOURCE — TASK 5: `opencodeToolsBlock` signature, inline `tools:` form and output form from .bkit/core/engine/render/hosts.ts:17
+WROTE — TASK 5: `.bkit/core/engine/render/hosts.test.ts` `opencodeToolsBlock disables write and edit only when both are omitted`

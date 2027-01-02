@@ -871,6 +871,19 @@ it("opencodeToolsBlock emits false for omitted built-in tools and never emits tr
   expect(opencodeToolsBlock("")).toBe("");
 });
 
+it("opencodeToolsBlock disables write and edit only when both are omitted", () => {
+  const others = ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch"];
+  for (const [fileTools, expected] of [
+    [["Write"], ""],
+    [["Edit"], ""],
+    [[], "tools:\n  write: false\n  edit: false\n"],
+    [["Write", "Edit"], ""],
+  ] as const) {
+    const declared = `tools: [${[...others, ...fileTools].join(", ")}]`;
+    expect(opencodeToolsBlock(declared), declared).toBe(expected);
+  }
+});
+
 it("applyOpencodeAgent omits tools block when all built-in tools are declared", () => {
   const tools = ["Read", "Write", "Edit", "Grep", "Glob", "Bash", "WebFetch", "WebSearch"];
   for (const field of [
@@ -1028,9 +1041,9 @@ describe("applyOpencodeAgent", () => {
     const input = `---\nname: build-plan\ndescription: desc\neffort: medium\nmodel: claude-sonnet-4-6\ntools:\n  - Read\n  - Edit\n  - Bash\n---\nBody.\n`;
     const result = applyOpencodeAgent(input, opencodeModelLookup, effortMap, "ollama");
     expect(result).toContain("tools:");
-    expect(result).toContain("  write: false\n  grep: false\n  glob: false\n");
+    expect(result).toContain("  grep: false\n  glob: false\n");
     expect(result).toContain("  webfetch: false\n  websearch: false\n");
-    expect(result).not.toMatch(/^\s+(?:read|edit|bash):|:\s*true\b/m);
+    expect(result).not.toMatch(/^\s+(?:read|write|edit|bash):|:\s*true\b/m);
     expect(result).not.toContain("- Read");
   });
 
