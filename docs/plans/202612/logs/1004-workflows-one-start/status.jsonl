@@ -940,3 +940,7 @@
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2027-01-02T04:34:51Z","parentSha":"99e74ae00fab5e49abe65a97c0a9f523d7cd69df","artifacts":["docs/plans/202612/logs/1004-workflows-one-start/build-plan-gaps-remediate-4-2-log.md"],"verdict":"CONCERNS","attempt":2,"group":4,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:39:15Z","noun":"context","verb":"provision","flags":[]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T04:50:57Z","noun":"context","verb":"provision","flags":[]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:42:10Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2027-01-02T04:42:10Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T04:46:56Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-02T04:46:56Z","by":"owner","via":"manager"}
