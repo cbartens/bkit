@@ -175,6 +175,8 @@ The persistent variant is a `RunAtLoad` LaunchAgent plist (`~/Library/LaunchAgen
 - Insert a `- **Subagent spawns:**` protocol bullet in every workflow skill that invokes subagents, requiring `fork_turns: "none"` on every `spawn_agent` call (including retries and re-asks) and `followup_task` for continuing an already-spawned subagent. Codex's `spawn_agent` otherwise defaults `fork_turns` to `"all"`, which copies the full parent conversation into every subagent and locks the subagent to the parent's model and reasoning effort.
 - Keep `@<name>` unchanged, and leave workflows with no subagent calls (`bkit-auto`) untouched.
 
+**Nested subagents (Codex CLI 0.179.0, `gpt-6.3-astra`):** A subagent can start its own subagents, and each named agent keeps its pinned model and effort.
+
 **Transform (Claude → Antigravity, workflow skills):**
 
 - Replace literal `` `Agent` tool `` with `` `invoke_subagent` / `swarm` route (per **Subagent spawns**) ``.

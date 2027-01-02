@@ -119,7 +119,6 @@ description: "Manage — Run one parent issue or milestone to completion, only w
   - Pass `fork_turns: "none"` on every `spawn_agent` call, your own included.
   - Never end your turn while a background command of yours is running. Its completion notice will not wake you. Wait for it inside the turn with short bounded checks of its log, then carry on.
 - **CLI agent limit:** Workers and their helpers share `agents.max_concurrent_threads_per_session`. Three workers with three helpers each need 13, counting you. **If** the limit is lower → run fewer workers and tell the owner.
-- **CLI helpers `(probe)`:** Check that a worker can start its own helpers. **If** it cannot → start no `/bkit-*` workflow there, and tell the owner.
 
 ## Set up the run
 

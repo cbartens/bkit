@@ -10,7 +10,7 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - This file ships to every project that installs bkit. Describe the current setup and the trade-offs behind it.
 > - Leave out internal labels, such as tracker issue numbers, ledger keys and review-finding ids, and leave out project history. Decisions go in `docs/decisions.jsonl`, and incidents go in `docs/knowledge.jsonl`.
-> - Subagents are leaves. A subagent never invokes another subagent.
+> - Subagents, except managed-run workers, are leaves and never invoke another subagent.
 > - A workflow's steps, routes and exit codes live in its workflow file (`.bkit/core/workflows/bkit-*.md`). Change this file with it only when the edit changes something this file states.
 > - The authoring rules for `.bkit/core/workflows/*.md` are in `.bkit/authoring.md`. The explanations behind them stay here.
 

@@ -24,6 +24,7 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 - **A re-run's sentence names whoever its record names.** When the manager of a managed run directs `bkit decisions route --rerun`, the saved answer now reads `the manager resumed the run` instead of `the owner resumed the run`.
 - **The next run gets the failed run's handover.** When the newest finished run of a feature failed, `bkit workflows input` adds that run's handover to the input file, so `/bkit-debug` starts with what was already tried. A rerun's input file holds it too. An out-of-date handover is left out.
 - **A gate that bkit starts loads the repo's `.envrc`, as the pre-push hook does.** Before, a gate started from a shell that had not loaded it ran for a long time and then failed on missing settings. On a local machine, a gate now stops before it runs anything when direnv is missing or refuses to load `.envrc`, and the log says what to fix. That counts as "could not run", not as a failed test. See [#1403 — Fresh checkouts fail their first gate because setup is incomplete](https://github.com/cbartens/bkit/issues/1403).
+- **A managed run's workers can start their own helpers in the Codex CLI.** The CLI runs each worker as a helper of the manager, and bkit's rules let no helper start another. Managed-run workers are now exempt. See [#260 — Create and refine the bkit-manage prompt](https://github.com/cbartens/bkit/issues/260).
 
 ## [6.4.0] — 2026-12-29
 
