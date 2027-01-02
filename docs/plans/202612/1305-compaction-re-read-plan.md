@@ -122,6 +122,8 @@ My chat running `/bkit-build` on Claude, Codex or OpenCode gets compacted. Its a
 | a compacted build chat reaches the open decision without Steps 1-2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 19 |
 | bkit-build.md: Step 15 resolves a publish value the chat no longer holds before any push | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
 | bkit-build.md: a Decision Pause with no held publish value never pushes the record | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 20 |
+| a compacted build chat takes the publish value of an ended run from its workflow-done row | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 21 |
+| bkit-build.md: a Failure Path after a compaction reads publish back before workflows fail deletes the saved prompt | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -459,6 +461,30 @@ Build order: the live check of the text, then the text itself with its tests, th
 
 <!-- bkit:task 20 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 2 findings
+
+<!-- bkit:task 21 start -->
+
+- [ ] **TASK 21:** A published local build that compacts after its close commit and no longer holds `PUBLISH` always gets `false` back, so it closes a second time as "Built locally, not published" and never opens its PR
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:751` · **Round:** 2
+  - **DONE WHEN:** in `.bkit/core/workflows/bkit-build.md` § After a compaction, a chat whose run has already ended takes the publish value from that run's last `workflow-done` row (`ending` `done` = published, `held` = not published) before the prompt file and the runtime are tried, so a published run finishes **Publish close** and a held run never pushes. The existing tests of the section stay unchanged, no engine file changes (decision `1305-build-resolves-publish-again-after-compaction`), and the rendered workflow copies match their source.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `a compacted build chat takes the publish value of an ended run from its workflow-done row` fails on § After a compaction naming neither `workflow-done` nor `ending` ahead of its `runtime assert` block
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [ ] **TASK 22:** A cloud build that compacts, no longer holds `PUBLISH` and then fails leaves its commits and its record unpushed in a container that is thrown away, and reports nothing
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:195` · **Round:** 2
+  - **DONE WHEN:** a chat in the **Failure Path** that has passed Step 2 and does not hold `PUBLISH` reads it back before step 1, because `workflows fail --session-dir` deletes the saved prompt: a cloud run then pushes its record, and a local held run still pushes nothing. A read that fails leaves the value not held and goes on with the Failure Path, never back into it (`.bkit/workflows.md`: "Failure Path never calls `bkit runtime assert`: its non-zero route would loop into itself"; that line is updated if the fix reads the runtime there). The guard that `PUBLISH` = false or not held never passes `--push` stays word for word, and the rendered workflow copies match their source.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build.md: a Failure Path after a compaction reads publish back before workflows fail deletes the saved prompt` fails on the Failure Path holding no line that names § After a compaction ahead of its `workflows fail` block
+
+<!-- bkit:task 22 end -->
+<!-- bkit:group 3 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
