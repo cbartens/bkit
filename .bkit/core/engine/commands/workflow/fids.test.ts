@@ -783,6 +783,142 @@ describe("bkit fids design", () => {
     });
     expect((await run(plans(), ["design", "--fid=50-sync"])).code).toBe(1);
   });
+
+  it("fids design returns its own design from origin/dev when local dev is behind", async () => {
+    const own = "docs/plans/202609/50-sync-design.md";
+    const { d } = behindRepo({ [own]: "# own\n" });
+    expect(fs.existsSync(path.join(d, "docs", "plans"))).toBe(false);
+    expect(await run(d, ["design", "--fid=50-sync", "--month=202610"])).toMatchObject({
+      code: 0,
+      json: {
+        fid: "50-sync",
+        month: "202609",
+        path: own,
+        promoted: true,
+        parentFid: "50-sync",
+        parentMonth: "202609",
+        parentPath: own,
+        parentPromoted: true,
+        parentSource: "fid",
+      },
+    });
+
+    // `--month` first, else the newest folder; a local `dev` split from `origin/dev`.
+    const months = behindRepo(
+      {
+        "docs/plans/202607/50-sync-design.md": "# a\n",
+        "docs/plans/202608/50-sync-design.md": "# b\n",
+        "docs/plans/202609/50-sync-design.md": "# c\n",
+      },
+      { "docs/plans/202610/51-other-design.md": "# other\n" },
+    ).d;
+    const month = async (...argv: string[]) =>
+      (await run(months, ["design", "--fid=50-sync", ...argv])).json.month;
+    expect(await month("--month=202607")).toBe("202607");
+    expect(await month("--month=202610")).toBe("202609");
+    expect(await month()).toBe("202609");
+
+    // The copy on disk wins over a newer one on the ref.
+    const disk = behindRepo(
+      { "docs/plans/202609/50-sync-design.md": "# ref\n" },
+      { "docs/plans/202607/50-sync-design.md": "# disk\n" },
+    ).d;
+    expect(await run(disk, ["design", "--fid=50-sync", "--month=202609"])).toMatchObject({
+      code: 0,
+      json: { month: "202607", path: "docs/plans/202607/50-sync-design.md" },
+    });
+
+    const logs = "docs/plans/202609/logs/50-sync";
+    const drafts = {
+      [`${logs}/design-v2-reviewed.md`]: "# 2\n",
+      [`${logs}/design-v3-organised.md`]: "# 3\n",
+      [`${logs}/design-v4-split.md`]: "# 4\n",
+    };
+    expect(await run(behindRepo(drafts).d, ["design", "--fid=50-sync"])).toMatchObject({
+      code: 0,
+      json: {
+        month: "202609",
+        path: `${logs}/design-v3-organised.md`,
+        promoted: false,
+        parentPath: `${logs}/design-v3-organised.md`,
+        parentPromoted: false,
+      },
+    });
+    const both = behindRepo({ ...drafts, "docs/plans/202608/50-sync-design.md": "# p\n" }).d;
+    expect(await run(both, ["design", "--fid=50-sync", "--month=202609"])).toMatchObject({
+      code: 0,
+      json: { path: "docs/plans/202608/50-sync-design.md", promoted: true },
+    });
+  });
+
+  it("fids design returns a linked design and a named audit path from origin/dev", async () => {
+    const design = "docs/plans/202609/40-parent-design.md";
+    const audit = "docs/audits/202609/a.md";
+    const { d } = behindRepo({ [design]: "# d\n", [audit]: "# a\n" });
+    expect(fs.existsSync(path.join(d, "docs"))).toBe(false);
+    const description = promptFile(
+      d,
+      `**Parent design:** [40-parent-design.md](https://github.com/o/r/blob/dev/${design})\n**Audit reports:** ${audit}\n`,
+      "description.md",
+    );
+    expect(
+      await run(d, [
+        "design",
+        "--fid=50-sync",
+        "--month=202610",
+        `--description-file=${description}`,
+      ]),
+    ).toMatchObject({
+      code: 0,
+      json: {
+        fid: null,
+        parentFid: "40-parent",
+        parentMonth: "202609",
+        parentPath: design,
+        parentPromoted: true,
+        parentSource: "link",
+        auditPaths: [audit],
+      },
+    });
+
+    const prompt = promptFile(d, `see ${audit}`);
+    expect(await run(d, ["design", "--fid=50-sync", `--prompt-file=${prompt}`])).toMatchObject({
+      code: 1,
+      json: { parentFid: null, parentSource: null, auditPaths: [audit] },
+    });
+  });
+
+  it("fids design keeps exit 1 and exit 7 when the file is nowhere, and reads dev without origin/dev", async () => {
+    const own = "docs/plans/202609/50-sync-design.md";
+    const { d, g } = gitRepo("github");
+    g("checkout", "-q", "-b", "work");
+    g("checkout", "-q", "dev");
+    commitFiles(d, g, { [own]: "# own\n", "docs/audits/202609/dir.md/inner.md": "x\n" });
+    g("checkout", "-q", "work");
+    expect(fs.existsSync(path.join(d, "docs"))).toBe(false);
+
+    expect(await run(d, ["design", "--fid=50-sync", "--month=202610"])).toMatchObject({
+      code: 0,
+      json: { month: "202609", path: own, promoted: true, parentSource: "fid" },
+    });
+    expect(await run(d, ["design", "--fid=51-none"])).toMatchObject({
+      code: 1,
+      json: { fid: null, path: null, parentPath: null, parentSource: null },
+    });
+    const named = async (text: string) =>
+      (await run(d, ["design", "--fid=51-none", `--prompt-file=${promptFile(d, text)}`])).code;
+    expect(await named("**Parent design:** [x](docs/plans/202609/41-gone-design.md)")).toBe(7);
+    expect(await named("see docs/audits/202609/dir.md")).toBe(7);
+
+    // With an `origin/dev`, a design only local `dev` holds is not read.
+    const other = behindRepo({ "b.txt": "moved\n" });
+    other.g("checkout", "-q", "-b", "work");
+    other.g("checkout", "-q", "dev");
+    commitFiles(other.d, other.g, { [own]: "# own\n" });
+    other.g("checkout", "-q", "work");
+    expect(fs.existsSync(path.join(other.d, own))).toBe(false);
+    expect((await run(other.d, ["design", "--fid=50-sync"])).code).toBe(1);
+  });
 });
 
 /** A git repo on `branch` with bkit.tracker.default = `tracker`, one commit, and `files` written. */
@@ -801,6 +937,28 @@ function gitRepo(tracker: string, branch = "dev", files: Record<string, string> 
 }
 
 /** Writes the prompt (and any extra files) into the repo's tmp/ and returns its path. */
+/** Writes `files` and commits them on the checked-out branch. */
+function commitFiles(d: string, g: ReturnType<typeof gitRepo>["g"], files: Record<string, string>) {
+  for (const [rel, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(d, rel)), { recursive: true });
+    fs.writeFileSync(path.join(d, rel), body);
+  }
+  g("add", "-A");
+  g("commit", "-q", "-m", "more");
+}
+
+/** A `gitRepo` on `dev` whose `origin/dev` holds `onRef`; `local` is then committed on `dev` only. */
+function behindRepo(onRef: Record<string, string>, local?: Record<string, string>) {
+  const { d, g } = gitRepo("github");
+  g("checkout", "-q", "-b", "ahead");
+  commitFiles(d, g, onRef);
+  g("update-ref", "refs/remotes/origin/dev", "HEAD");
+  g("checkout", "-q", "dev");
+  g("branch", "-q", "-D", "ahead");
+  if (local !== undefined) commitFiles(d, g, local);
+  return { d, g };
+}
+
 function promptFile(d: string, text: string, name = "prompt.md") {
   const file = path.join(d, "tmp", name);
   fs.mkdirSync(path.dirname(file), { recursive: true });

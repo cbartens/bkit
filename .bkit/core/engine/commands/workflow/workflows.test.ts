@@ -8668,6 +8668,44 @@ describe("bkit workflows start from the session prompt: design, plan and build",
     expect(refused.json.message).toBeTruthy();
   });
 
+  it("workflows start for plan takes the design from origin/dev when local dev is behind", async () => {
+    const t = startRepo();
+    const design = `docs/plans/202607/${CSV_FID}-design.md`;
+    t.advanceDev({ [design]: "# Design\n" });
+    expect(fs.existsSync(path.join(t.cwd, design))).toBe(false);
+
+    const go = await t.session("plan", "/bkit-plan #101").start();
+
+    expect(go.code, go.err).toBe(0);
+    expect(go.json).toMatchObject({
+      route: "go",
+      fid: CSV_FID,
+      parentFid: CSV_FID,
+      parentMonth: "202607",
+      parentPath: design,
+      parentPromoted: true,
+    });
+    expect(fs.readFileSync(path.join(go.json.worktreePath, design), "utf-8")).toBe("# Design\n");
+    expect(fs.existsSync(path.join(t.cwd, design))).toBe(false);
+  });
+
+  it("workflows start for plan prints one line only when no design was found", async () => {
+    const line = "[bkit-plan] no parent design found: this plan is written without one";
+
+    const without = await startRepo().session("plan", "/bkit-plan #101").start();
+    expect(without.code, without.err).toBe(0);
+    expect(without.json).toMatchObject({ route: "go", parentFid: "" });
+    expect((without.json.advisories as string[]).filter((a) => a === line)).toEqual([line]);
+
+    const found = startRepo({
+      files: { [`docs/plans/202607/${CSV_FID}-design.md`]: "# Design\n" },
+    });
+    const withDesign = await found.session("plan", "/bkit-plan #101").start();
+    expect(withDesign.code, withDesign.err).toBe(0);
+    expect(withDesign.json).toMatchObject({ route: "go", parentFid: CSV_FID });
+    expect(withDesign.json.advisories.join("\n")).not.toContain("no parent design found");
+  });
+
   it("workflows start routes build across go ask and stop and exits 14 on open blockers", async () => {
     const t = startRepo();
     t.advanceDev({ "b.txt": "moved\n" });
