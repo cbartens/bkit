@@ -461,3 +461,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:00:53Z","noun":"issues","verb":"comment","flags":["post","issue","workflow","workflow-heading","step-number","step-title","owner-repo","tree","session-dir"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:00:54Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T13:00:58Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:00Z","noun":"worktrees","verb":"setup","flags":["workflow","fid","month","detect"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:04Z","noun":"workflows","verb":"start","flags":["workflow","fid","month","lock-held","token","session-dir"]}
+{"type":"session","workflow":"build","at":"2027-01-02T13:01:04Z","platform":"claude-code","session":"fp:9fee8c25dc59"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:04Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2027-01-02T13:01:04Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - Token scopes: none","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:04Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:05Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:05Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:11Z","noun":"worktrees","verb":"serena-check","flags":["target"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:11Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:11Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2027-01-02T13:01:11Z","parentSha":"ea25ddf8ca0e312ca08691fabecfd4bc39a2a3e1","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T13:01:11Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-02T13:01:11Z","parentSha":"ea25ddf8ca0e312ca08691fabecfd4bc39a2a3e1","artifacts":["docs/plans/202611/logs/894-show-progress-line/build-input-1.md"]}

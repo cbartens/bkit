@@ -1,6 +1,6 @@
 ## Session Prompt — this run's, newer than everything below
 
-/bkit-build #894 publish=false
+/bkit-build #894
 
 ## Issue description — oldest
 
