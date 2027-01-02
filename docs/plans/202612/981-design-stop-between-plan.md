@@ -416,7 +416,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** A close whose document is not on `origin/dev` is finished as landed, because exit 18 also covers that case
+- [x] **TASK 7:** A close whose document is not on `origin/dev` is finished as landed, because exit 18 also covers that case
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/workflows/bkit-design.md:701` · **Round:** 1
   - **Owner's decision:** "Q148 B.1" (2 January 2027): fix it now, when the merge commit is not on `origin/dev` or the document is missing there.
   - **DONE WHEN:** After the landing, `landVerb` in `.bkit/core/engine/commands/workflow/branches.ts` exits `17` (`EXIT_LAND_STOPPED`) when the merge commit cannot be read, when it is not on `origin/dev`, or when the document is missing on `origin/dev`. It checks this before every cause of exit `18` and writes no `close-transport` row then. The message names the commit or the document. The help text of exits `17` and `18` says the same. Every other cause of exit `18` stays, and neither workflow file changes.
@@ -428,7 +428,7 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 7 end -->
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** After exit 81 on the push that follows the merge of `dev`, a re-run with `--pr` never pushes that merge
+- [x] **TASK 8:** After exit 81 on the push that follows the merge of `dev`, a re-run with `--pr` never pushes that merge
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3418` · **Round:** 1
   - **DONE WHEN:** A `branches land --pr={n}` re-run pushes a merge of `dev` that the PR branch holds locally and the remote branch lacks, before it tries the PR merge again. A branch with nothing to push is still not pushed.
   - **TEST FIRST:**
