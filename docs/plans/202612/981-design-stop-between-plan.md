@@ -111,6 +111,7 @@ When a design or plan is on `dev`, its run ends as landed: a loose end is shown 
 | reports the given merge commit on a --pr re-run only when the branch is gone | Integration | `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` | 7 |
 | a --pr re-run after exit 81 pushes the merge of dev that the first run committed | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 8 |
 | a --pr re-run after exit 81 keeps a commit that only the remote PR branch holds | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 9 |
+| a re-run without --pr after exit 81 pushes the merge of dev past the skip-token hook | Unit | `.bkit/core/engine/commands/workflow/branches-sync.test.ts` | 10 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -452,6 +453,21 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 9 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 3 findings
+
+<!-- bkit:task 10 start -->
+
+- [ ] **TASK 10:** After exit 81 on the push that follows the merge of `dev`, the re-run without `--pr` puts a `[skip ci]` commit on top of that merge, and the pre-push hook bkit ships refuses the push
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3505` · **Round:** 3
+  - **DONE WHEN:** A `branches land` re-run without `--pr` after exit 81 on the push that follows the merge of `dev` gets that merge onto the remote PR branch with the shipped pre-push hook active, and tries the PR merge again. The hook's rule stays as it is, and the first push of a landing still carries the roadmap row.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `a re-run without --pr after exit 81 pushes the merge of dev past the skip-token hook` fails on exit 8 and a remote `feat/{FID}` that still lacks `origin/dev`, with a protected `dev` that gained a code file, a `gh` stub that reuses the open PR, and a `pre-push` hook that refuses a `[skip ci]` HEAD whose push changes a code file
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
