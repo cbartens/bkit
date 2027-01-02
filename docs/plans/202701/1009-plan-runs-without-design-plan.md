@@ -53,6 +53,9 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 | A plan `workflows start` takes the design and its month folder from `origin/dev` when local `dev` is behind | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
 | workflows start for plan takes the design from origin/dev when the fetch refspec omits dev | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 4 |
 | workflows start for plan takes the design from origin/dev when local dev is behind | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 4 |
+| workflows start for plan fetches dev again in the same session after a failed fetch | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
+| workflows start for plan says that origin/dev could not be fetched when it finds no design | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 5 |
+| workflows start for plan keeps the month folder of the design after a start that could not reach origin | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 6 |
 
 The Task 2 row replaces the issue's `workflow-shape.test.ts` row: the line now comes from the engine, so the test reads what `workflows start` prints instead of the text of `bkit-plan.md`.
 
@@ -190,3 +193,28 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 
 <!-- bkit:task 4 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 5 start -->
+
+- [ ] **TASK 5:** When the first fetch of `dev` fails, a plan `workflows start` goes on with the old `origin/dev`, says `no parent design found` and writes the plan without its design, and a re-run in the same session never fetches again
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:873` · **Round:** 2
+  - **DONE WHEN:** a failed fetch of `dev` is not recorded as done, so a re-run with the same `--session-dir` fetches again before the FID, month and design lookups. Within one call, a failed fetch is tried once more before those lookups. When it still fails and the plan finds no design, an `advisories` line says that `origin/dev` could not be fetched, so a design there may be missing. `--no-fetch` and a successful fetch behave as today. `dist/` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan fetches dev again in the same session after a failed fetch` fails on an empty `parentFid` and on `month` being the current month instead of `202607`, with the design on `origin/dev`, the prompt `/bkit-plan #101 #102` started while `remote.origin.url` names a missing path, and `#101` answered after the address is restored
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan says that origin/dev could not be fetched when it finds no design` fails on `advisories` holding only the `no parent design found` line, with `remote.origin.url` naming a missing path
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** After a plan `workflows start` that failed because `origin` was out of reach, the next start writes the plan to another month folder than the design, because the empty log folder left on disk counts as the feature's month
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1204` · **Round:** 2
+  - **DONE WHEN:** a start that fails after it took the lock removes the `docs/plans/{YYYYMM}/logs/{FID}` folder when nothing else is in it, so the next start takes `month` from `origin/dev` and exits 0 after local `dev` has caught up. A folder with any file in it stays and decides the month as today, and two such folders still exit 7. Choosing the ref's month while the empty folder stays is not enough, because `resolveMonth` then counts two folders. `dist/` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan keeps the month folder of the design after a start that could not reach origin` fails on `month` being the current month instead of `202607` in the second start, with the design and its `status.jsonl` on `origin/dev`, a first start made while `remote.origin.url` names a missing path, and a new session after the address is restored
+
+<!-- bkit:task 6 end -->
+<!-- bkit:group 4 end -->
