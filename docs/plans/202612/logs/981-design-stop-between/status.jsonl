@@ -307,3 +307,12 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:46:48Z","noun":"status","verb":"resume","flags":["workflow","file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:47:13Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:47:13Z","noun":"ledgers","verb":"append","flags":["ledger","rows"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:49:39Z","noun":"counters","verb":"derive","flags":["file","workflow","step","group","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:49:39Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2027-01-02T11:50:20Z","startedAt":"2027-01-02T11:49:39.438Z","endedAt":"2027-01-02T11:50:20.829Z","testMs":0,"lockWaitMs":0,"outcome":"gave-up","slots":null}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:50:21Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:50:21Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step","attempt"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:52:04Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T11:52:44Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/3/1/comment","hash":"bfd756be46e63135fcb7153202b95c3b38c556b524129d6169fffa6cc423cc0b","ref":"https://github.com/cbartens/bkit/issues/981#issuecomment-8306202708","at":"2027-01-02T11:52:45Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2027-01-02T11:52:45Z","parentSha":"c21e1da7080c70f09d42a65b0286e8fbceb1ee3c","artifacts":["docs/plans/202612/logs/981-design-stop-between/build-plan-verify-3-1.md"],"verdict":"PASS","attempt":1,"group":3,"failures":0,"loosened":"none"}

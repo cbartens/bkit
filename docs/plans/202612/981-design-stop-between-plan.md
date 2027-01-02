@@ -444,7 +444,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** A `--pr` re-run that still holds an unpushed merge of `dev` overwrites commits that only the remote PR branch has
+- [x] **TASK 9:** A `--pr` re-run that still holds an unpushed merge of `dev` overwrites commits that only the remote PR branch has
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3397` · **Round:** 2
   - **DONE WHEN:** A `branches land --pr={n}` re-run stops with the existing exit 17 and names the branch when `origin/{branch}` holds a commit that the local branch lacks, and the remote branch keeps that commit. The message says what to do: bring the remote commits into the checkout, then repeat the command. A failed fetch of the branch, or a remote branch that is gone, ends as it did before this task, and a branch with nothing to push is not pushed. A remote branch whose tip is an ancestor of the local branch still gets the unpushed merge of `dev`, as TASK 8 of the plan requires. The older fetch in `landPr` (`branches.ts:3477`) is not part of this task and stays under the failure row, because a local branch that bkit rebased is also not a descendant of its remote copy there.
   - **TEST FIRST:**
