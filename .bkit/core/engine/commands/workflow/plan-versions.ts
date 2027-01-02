@@ -9,9 +9,14 @@ import * as fs from "node:fs";
  */
 export function highestVersion(dir: string, workflow: string): { file: string; n: number } | null {
   if (!fs.existsSync(dir)) return null;
+  return highestName(fs.readdirSync(dir), workflow);
+}
+
+/** The same pick over file names, wherever they were listed from. */
+export function highestName(names: string[], workflow: string): { file: string; n: number } | null {
   const re = new RegExp(`^${workflow}-v([0-9]+)-(.+)\\.md$`);
   let best: { file: string; n: number } | null = null;
-  for (const f of fs.readdirSync(dir).sort()) {
+  for (const f of [...names].sort()) {
     const m = re.exec(f);
     if (!m || /^[0-9]+$/.test(m[2]!) || m[2] === "split") continue;
     const n = Number(m[1]);

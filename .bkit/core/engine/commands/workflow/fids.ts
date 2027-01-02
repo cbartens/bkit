@@ -40,7 +40,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { originOwnerRepo } from "./repo.js";
 import { lastRun } from "../../ledgers/status.js";
 import { monthBuckets, readRunsLenient } from "./locks.js";
-import { highestVersion } from "./plan-versions.js";
+import { highestName } from "./plan-versions.js";
 import { WORKFLOW_FLAG, str } from "./status.js";
 
 export type FidTracker = IssueTracker | "any";
@@ -246,10 +246,14 @@ function loggedNames(roots: string[]): Set<string> {
   return names;
 }
 
+/** The ref the Git lookups read: `origin/dev`, else local `dev`. */
+function devRef(cwd: string): string {
+  return git(cwd, ["rev-parse", "--verify", "-q", "origin/dev"]) ? "origin/dev" : "dev";
+}
+
 /** Features logged for an issue on `origin/dev` (else local `dev`), read from git, not the working tree. */
 export function loggedOnDev(cwd: string, issue: string): string[] {
-  const ref = git(cwd, ["rev-parse", "--verify", "-q", "origin/dev"]) ? "origin/dev" : "dev";
-  const out = git(cwd, ["ls-tree", "-r", "-d", "--name-only", ref, "--", "docs/plans"]);
+  const out = git(cwd, ["ls-tree", "-r", "-d", "--name-only", devRef(cwd), "--", "docs/plans"]);
   if (!out) return [];
   const key = `${issue.replace(/^#/, "").toLowerCase()}-`;
   const found = new Set<string>();
@@ -510,21 +514,22 @@ export function auditPaths(...texts: string[]): string[] {
   return [...seen];
 }
 
-/**
- * The design doc for a feature: canonical `docs/plans/{YYYYMM}/{fid}-design.md` first
- * (`promoted: true`), else the highest `design-v{N}-{name}.md` draft under
- * `docs/plans/{YYYYMM}/logs/{fid}/` (`promoted: false`). Checks the `month` bucket first,
- * then the newest bucket holding one. null when none exists.
- */
-export function designDoc(
-  root: string,
+/** The two reads the design pick makes: repo-relative paths, on disk or on a ref. */
+interface PlanTree {
+  isFile(rel: string): boolean;
+  /** The names directly in `dir`; [] when it is not a folder. */
+  names(dir: string): string[];
+}
+
+type Design = { month: string; path: string; promoted: boolean };
+
+function pickDesign(
+  tree: PlanTree,
   fid: string,
-  month?: string,
-): { month: string; path: string; promoted: boolean } | null {
-  const plans = path.join(root, "docs", "plans");
-  if (!fs.existsSync(plans)) return null;
-  const months = fs
-    .readdirSync(plans)
+  month: string | undefined,
+  buckets: string[],
+): Design | null {
+  const months = buckets
     .filter((m) => /^[0-9]{6}$/.test(m))
     .sort()
     .reverse();
@@ -532,21 +537,58 @@ export function designDoc(
     month !== undefined && months.includes(month)
       ? [month, ...months.filter((m) => m !== month)]
       : months;
-  const promoted = order.find((m) =>
-    fs.statSync(path.join(plans, m, `${fid}-design.md`), { throwIfNoEntry: false })?.isFile(),
-  );
+  const promoted = order.find((m) => tree.isFile(`docs/plans/${m}/${fid}-design.md`));
   if (promoted !== undefined) {
     return { month: promoted, path: `docs/plans/${promoted}/${fid}-design.md`, promoted: true };
   }
   for (const m of order) {
-    const logDir = path.join(plans, m, "logs", fid);
-    if (!fs.statSync(logDir, { throwIfNoEntry: false })?.isDirectory()) continue;
-    const draft = highestVersion(logDir, "design");
+    const logDir = `docs/plans/${m}/logs/${fid}`;
+    const draft = highestName(tree.names(logDir), "design");
     if (draft !== null) {
-      return { month: m, path: `docs/plans/${m}/logs/${fid}/${draft.file}`, promoted: false };
+      return { month: m, path: `${logDir}/${draft.file}`, promoted: false };
     }
   }
   return null;
+}
+
+function isFileAt(root: string, rel: string): boolean {
+  return fs.statSync(path.join(root, rel), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function designOnDisk(root: string, fid: string, month: string | undefined): Design | null {
+  const plans = path.join(root, "docs", "plans");
+  if (!fs.existsSync(plans)) return null;
+  const tree: PlanTree = {
+    isFile: (rel) => isFileAt(root, rel),
+    names: (dir) => {
+      const abs = path.join(root, dir);
+      return fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(abs) : [];
+    },
+  };
+  return pickDesign(tree, fid, month, fs.readdirSync(plans));
+}
+
+function designOnDev(root: string, fid: string, month: string | undefined): Design | null {
+  const out = git(root, ["ls-tree", "-r", "--name-only", devRef(root), "--", "docs/plans"]);
+  if (!out) return null;
+  const files = out.split("\n");
+  const tree: PlanTree = {
+    isFile: (rel) => files.includes(rel),
+    names: (dir) =>
+      files.filter((f) => path.posix.dirname(f) === dir).map((f) => path.posix.basename(f)),
+  };
+  return pickDesign(tree, fid, month, [...new Set(files.map((f) => f.split("/")[2]!))]);
+}
+
+/**
+ * The design doc for a feature: canonical `docs/plans/{YYYYMM}/{fid}-design.md` first
+ * (`promoted: true`), else the highest `design-v{N}-{name}.md` draft under
+ * `docs/plans/{YYYYMM}/logs/{fid}/` (`promoted: false`). Checks the `month` bucket first,
+ * then the newest bucket holding one. Reads the disk, and `origin/dev` (else `dev`) when the
+ * disk holds no design. null when neither does.
+ */
+export function designDoc(root: string, fid: string, month?: string): Design | null {
+  return designOnDisk(root, fid, month) ?? designOnDev(root, fid, month);
 }
 
 /** `package.json` `bkit` config at the main checkout (cwd outside git). */
@@ -805,7 +847,8 @@ export function resolveWorkflowFid(o: {
 /**
  * The plan's parent design (the one `texts` link, else the feature's own), and the audit
  * reports and workstreams that `texts` name (description, then prompt). A linked design or
- * named audit that is not a file exits EXIT_NO_FILE.
+ * named audit that is a file neither on disk nor on `origin/dev` (else `dev`) exits
+ * EXIT_NO_FILE.
  */
 export function resolvePlanInputs(
   root: string,
@@ -828,7 +871,7 @@ export function resolvePlanInputs(
       : null;
   const audits = auditPaths(...texts);
   for (const rel of [...(link && parent ? [parent.path] : []), ...audits]) {
-    if (!fs.statSync(path.join(root, rel), { throwIfNoEntry: false })?.isFile())
+    if (!isFileAt(root, rel) && git(root, ["cat-file", "-t", `${devRef(root)}:${rel}`]) !== "blob")
       throw new CommandError(EXIT_NO_FILE, `${rel} is named but is not a file`);
   }
   return { own, parent, auditPaths: audits, workstreams: workstreamIds(...texts) };
@@ -1084,7 +1127,7 @@ export const fidsCommand: CommandSpec = {
     },
     design: {
       summary:
-        "The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md or highest design-v{N}-*.md log draft; plus the audit reports and the **Workstreams:** ids they name (exit 0 a parent, exit 1 none).",
+        "The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md or highest design-v{N}-*.md log draft; plus the audit reports and the **Workstreams:** ids they name; a file not on disk is read from origin/dev, else dev (exit 0 a parent, exit 1 none).",
       use: "by-hand",
       flags: [
         { name: "fid", type: "string", required: true, help: "feature id" },
@@ -1122,7 +1165,7 @@ export const fidsCommand: CommandSpec = {
       },
       exitCodes: {
         [EXIT_NO_FILE]:
-          "a --description-file / --prompt-file is missing, or a linked design or named audit path is not a file",
+          "a --description-file / --prompt-file is missing, or a linked design or named audit path is a file neither on disk nor on origin/dev (else dev)",
       },
       run: (ctx) => {
         const fid = String(ctx.flags.fid);

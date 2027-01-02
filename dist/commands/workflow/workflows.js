@@ -873,6 +873,8 @@ async function startFromPrompt(run) {
             auditPaths: inputs.auditPaths,
             workstreams: inputs.workstreams,
         });
+        if (inputs.parent === null)
+            advise("[bkit-plan] no parent design found: this plan is written without one");
     }
     let budget = "";
     if (workflow === "debug") {
