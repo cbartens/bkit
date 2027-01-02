@@ -608,7 +608,7 @@ Code-only — `git revert` sufficient. Neither `bkit steps finish` nor `bkit loo
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** A gated round reads `closing` and keeps the normal fixer when the same static check still fails in the same file, because its recorded name carries the scope label and the rule list (1 → 1)
+- [x] **TASK 8:** A gated round reads `closing` and keeps the normal fixer when the same static check still fails in the same file, because its recorded name carries the scope label and the rule list (1 → 1)
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:933` · **Round:** 3
   - **DONE WHEN:** `loopProgress` pairs two names of the same static stage in the same file, whatever their scope label or exit code say. Under `1013-fix-round-progress-is-any-earlier-failure-gone`, such a pair counts as fixed only when at least one earlier rule is missing from the later name. A pair with the same rules, or with added rules only, counts as neither fixed nor new, so the replayed rounds read `stuck` with `recommend: stop` and `tier: raised`. A file that no longer fails the stage counts as fixed, and a file that fails it for the first time counts as new. The names of real tests are compared whole, also when a title holds brackets and a colon. The `test-run` rows, the gate scripts and the names shown to agents stay as they are.
   - **TEST FIRST:**
