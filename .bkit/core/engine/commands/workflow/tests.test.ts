@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubDirenv } from "../../../../../vitest.gate-fixture";
 import { parse as parseYaml } from "yaml";
 
 import { tierTimeouts } from "../../../../../vitest.timeout-budget";
@@ -1272,6 +1273,32 @@ describe("resolveGate", () => {
 });
 
 describe("bkit tests run", () => {
+  describe("in a repo with an .envrc", () => {
+    beforeEach(() => {
+      const bin = stubDirenv(tmp("bkit-tests-direnv-"));
+      vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+      vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+      vi.stubEnv("BKIT_LOAD_CHECKED", "1");
+      for (const name of ["CI", "BKIT_PRE_PUSH_LOGGED"]) vi.stubEnv(name, undefined);
+      fs.writeFileSync(path.join(cwd, ".envrc"), "export FAKE_EXIT=3\n");
+    });
+
+    it("a gate starts through direnv when .envrc exists", async () => {
+      const r = await run(BUILD);
+      expect(r.json).toMatchObject({ verdict: "FAIL", exitCode: 3 });
+    });
+
+    it("an untrusted .envrc exits 4 with no verdict and names direnv allow", async () => {
+      fs.writeFileSync(path.join(cwd, ".envrc-untrusted"), "");
+      const r = await run(BUILD);
+      expect(r.code).toBe(4);
+      expect(r.json).toMatchObject({ verdict: null, exitCode: 126 });
+      expect(r.err).toContain("direnv allow .");
+      expect(r.err).toContain("not a FAIL verdict");
+      expect(readLog()).not.toContain(`out: ${DEEP}`);
+    });
+  });
+
   it("a gate exiting 75 with no status file is a gate failure, not a lock wait", async () => {
     vi.stubEnv("FAKE_EXIT", "75");
     const r = await run(BUILD);

@@ -89,19 +89,19 @@ Not scanned; run the rollup with `--reachability`.
 
 ## Import-time side effects
 
-18 module-scope side effects in 9 of 143 source files. A call here runs on **import**, not on first use, so every file downstream pays for it, and a test that never touches the thing still has to stub it. Sorted by reach.
+18 module-scope side effects in 9 of 144 source files. A call here runs on **import**, not on first use, so every file downstream pays for it, and a test that never touches the thing still has to stub it. Sorted by reach.
 
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
 | --- | --- | --- | --- |
-| `.bkit/core/engine/shared/text.ts` | `Symbol` | 279 | 171 |
-| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 257 | 159 |
-| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 257 | 159 |
-| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 257 | 159 |
-| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 257 | 159 |
-| `.bkit/core/engine/commands/workflow/decisions.ts` | `HOOK_CASE_DIR.replace` | 257 | 159 |
-| `.bkit/core/engine/commands/workflow/tests.ts` | `Buffer.from` | 257 | 159 |
-| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 257 | 159 |
+| `.bkit/core/engine/shared/text.ts` | `Symbol` | 281 | 172 |
+| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 258 | 160 |
+| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 258 | 160 |
+| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 258 | 160 |
+| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 258 | 160 |
+| `.bkit/core/engine/commands/workflow/decisions.ts` | `HOOK_CASE_DIR.replace` | 258 | 160 |
+| `.bkit/core/engine/commands/workflow/tests.ts` | `Buffer.from` | 258 | 160 |
+| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 258 | 160 |
 
 1 further file nothing imports, though an entrypoint is supposed to do work when it loads. In the JSON report only.
 
@@ -129,7 +129,7 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>390 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>3199 symbols · 69 files"]
+    n_bkit_core_engine_commands["commands<br/>3205 symbols · 70 files"]
     n_bkit_core_engine_install["install<br/>590 symbols · 23 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>309 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
@@ -142,7 +142,7 @@ flowchart LR
     nscripts_harvest["harvest<br/>178 symbols · 4 files"]
   end
   n_bkit_core_engine_commands -->|715| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|616| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|619| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|273| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|213| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|175| n_bkit_core_engine_shared
@@ -302,7 +302,7 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_fids["fids<br/>63 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_guard["guard<br/>12 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_issues["issues<br/>51 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_junit["junit<br/>49 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_junit["junit<br/>50 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_ledgers["ledgers<br/>165 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_local_dev["local-dev<br/>23 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_locks["locks<br/>41 symbols · 1 files"]
