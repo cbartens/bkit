@@ -224,11 +224,12 @@ None — no new routes, DB writes, secrets, or user input. The printed command r
 | Architecture | `docs/architecture.md` | yes — engine command and workflow mirror boundaries | `docs/architecture.md` § Package boundaries, § File placement | covered | None. |
 | Technology | `docs/technology.md` | yes — `dist/` build and canonical sources | `docs/technology.md` § Build & Output, § Conventions | covered | None. |
 | Security | `docs/security.md` | yes — text printed to stderr and posted by **Failure Path** | `docs/security.md` § Input validation, § Workflow comment ownership | covered | None. |
-| Testing | `docs/testing.md` | yes — test tier and runner | `docs/testing.md` § Tiers this project has, § Where tests live | covered | None. |
+| Testing | `docs/testing.md` | yes — test tier, runner, tests lock and test runs as `root` | `docs/testing.md` § Tiers this project has, § Where tests live, § Tests lock, § Local test sleep prevention | covered | None. |
 | Observability | `docs/observability.md` | yes — `[bkit-branches]` prefix | `docs/observability.md` § Log Format | covered | None. |
 | Deployments | `docs/deployments.md` | yes — direct and PR landings | `docs/deployments.md` § Autonomous phase-close prerequisites | covered | None. |
 | Workflows and instructions | `.bkit/workflows.md`, `.bkit/instructions.md` | yes — landing bullets, `Locks` clause, text ceiling | `.bkit/core/.bkit/workflows.md`, `.bkit/instructions.md` § Clauses, `.bkit/authoring.md` § Workflows Only | covered | Update both in TASK 6. |
-| Data schema, UI, setup and noise | `docs/data-schema.md`, `docs/design.md`, `docs/setup.md`, `docs/noise.md` | no — no row, UI, setup or signal change | `none` | none | None. |
+| Capabilities | `docs/capabilities.md` | yes — reuse search | `docs/capabilities.md` § Register | partial | No row covers landing or the tests lock; the `git grep` searches in `Reuse Inventory` stand in. |
+| Data schema, UI, setup, noise and areas | `docs/data-schema.md`, `docs/design.md`, `docs/setup.md`, `docs/noise.md`, `docs/areas.md` | no — no row, UI, setup, signal or responsibility change | `none` | none | None. |
 
 Carry each required read and each doc update into the runbook task that needs it (`READ:` and `UPDATE:` lines).
 
@@ -341,9 +342,10 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 4 start -->
 
 - [ ] **TASK 4:** Report a tests-lock wait in the landing gate as its own error in `land.ts`
-  - **UPDATE:** `checkLanding` in `.bkit/core/engine/commands/land.ts`: run the gate inside `underTestsLock`, and throw the new exported `LandLockWait` (code `EXIT.NO`) on `lock-wait`
+  - **UPDATE:** `checkLanding` in `.bkit/core/engine/commands/land.ts`: run the gate inside `underTestsLock`, pass its environment to `runPushGate` in `env` beside `BKIT_ENGINE_JOURNAL` so the lock's status file is handed back, and throw the new exported `LandLockWait` (code `EXIT.NO`) on `lock-wait`
   - **UPDATE:** `.bkit/core/engine/commands/land.test.ts`: add the unit test below, with a fixture gate that writes `lock=tests` and `outcome=gave-up` to `LOCAL_STACK_LOCK_STATUS_FILE` and exits 75
   - **READ:** `underTestsLock` in `.bkit/core/engine/commands/workflow/junit.ts`: how a wait is told from a failed gate
+  - **READ:** `runPushGate` in `.bkit/core/engine/commands/ci/push-gate.ts`: how `env` forwards the status file
   - **READ:** `docs/testing.md`: unit tests with temporary Git repositories
   - **DONE WHEN:** a tests-lock wait makes `pushToDev` throw `LandLockWait` after one attempt with `origin/dev` unchanged, a failed gate still throws the error it throws today, and `land.test.ts` passes via `pnpm bkit:test:file`
   - **TEST FIRST:**
@@ -357,17 +359,21 @@ Code-only — `git revert` sufficient.
   - **UPDATE:** `landDirect` in `.bkit/core/engine/commands/workflow/branches.ts`: turn `LandLockWait` into exit `81`
   - **UPDATE:** `mergeDevIntoPrBranch` in `.bkit/core/engine/commands/workflow/branches.ts`: pass on `EXIT.AGENT_WAIT` from `pushBranch`
   - **UPDATE:** `landPr` in `.bkit/core/engine/commands/workflow/branches.ts`: pass on `EXIT.AGENT_WAIT` from the first `pushBranch`
-  - **UPDATE:** `landVerb` in `.bkit/core/engine/commands/workflow/branches.ts`: exit `19` when `releaseLock` throws, and log the command to repeat on every stop except exit `18`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches-sync.test.ts`: add the four unit tests below to `describe("branches land")`. Make the lock removal fail with a read-only log folder inside the file's `unlessRoot` helper, and make a PR push wait with a `pre-push` hook that writes the lock status file
+  - **UPDATE:** `landVerb` in `.bkit/core/engine/commands/workflow/branches.ts`: exit `19` when `releaseLock` throws, with a `Lock removal failed` line that names the lock file. Log the command to repeat when the landing stops with an error other than exit `18`, including the plain `CommandError` (exit `1`) that `checkLanding` throws and `landVerb` re-throws
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches-sync.test.ts`: add the four unit tests below to `describe("branches land")`. For the lock removal, make the log folder read-only and run the test for every user, without the `unlessRoot` helper, which skips as `root`; `bkit:test:file` drops the `root` permission powers, so the removal is refused there too. For a PR push wait, a `pre-push` hook writes the lock status file: one case waits on the first push, one on the push after merging `dev`, with a `gh` stub that refuses the first merge as the `PR merge refused` case does. The repeat-command test also covers exit `1` from a failed landing gate
   - **READ:** `resolveBkitBinary` in `.bkit/core/engine/commands/workflow/repo.ts`: the binary the printed command calls
-  - **READ:** `docs/architecture.md`: shared exit codes and a command's own exit codes
-  - **READ:** `docs/testing.md`: unit tests with temporary Git repositories and stubbed binaries
+  - **READ:** `EXIT` in `.bkit/core/engine/commands/lib.ts`: the shared exit codes, `AGENT_WAIT` among them
+  - **READ:** `docs/architecture.md`: package boundaries and file placement
+  - **READ:** `docs/security.md`: what reaches a tracker comment, because **Failure Path** posts stderr
+  - **READ:** `docs/observability.md`: § Log Format
+  - **READ:** `docs/deployments.md`: § Autonomous phase-close prerequisites, the direct and PR landings
+  - **READ:** `docs/testing.md`: unit tests with temporary Git repositories and stubbed binaries, and test runs as `root`
   - **DEPENDS ON:** 4
-  - **DONE WHEN:** `branches land` exits `81` on a tests-lock wait in the direct landing and in both PR-close pushes, exits `19` when the lock removal throws, prints the command to repeat on every stop except exit `18`, and all tests in `branches-sync.test.ts` pass via `pnpm bkit:test:file`, the existing exit `8`, `17` and `18` cases included
+  - **DONE WHEN:** `branches land` exits `81` on a tests-lock wait in the direct landing and in both PR-close pushes, and exits `19` when the lock removal throws. It prints the command to repeat, quoted so it runs as printed in a POSIX shell, on each stop without a landing, and not on exits `0`, `18`, `19` or `80`. A failed fetch after a direct landing still exits `0`, exit `18` still keeps the branch and worktree, and all tests in `branches-sync.test.ts` pass via `pnpm bkit:test:file`, the existing exit `8`, `17` and `18` cases included
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `returns exit 81 when the direct landing waits on the tests lock` fails on `branches land` exiting 1
     - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `returns exit 81 when a PR-close push waits on the tests lock` fails on `landPr` and `mergeDevIntoPrBranch` exiting 8
-    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `returns exit 19 when removing the workflow lock throws after the landing` fails on `branches land` stopping with an unhandled `EACCES` error
+    - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `returns exit 19 when removing the workflow lock throws after the landing` fails on `branches land` stopping with an unhandled "EACCES" error
     - `.bkit/core/engine/commands/workflow/branches-sync.test.ts` `prints the command to repeat when nothing landed, and not on exit 18` fails on stderr holding no `branches land` command
 
 <!-- bkit:task 5 end -->
@@ -378,15 +384,15 @@ Code-only — `git revert` sufficient.
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: the Step 12 landing routes and final return, `**Locks:**` and Gate 12
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same changes in Step 8, `**Locks:**` and Gate 8
   - **UPDATE:** `.bkit/instructions.md`: the entries that hold those lines, then `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the **Tests-lock wait** bullet, the landed exits and the command to finish by hand
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the **Tests-lock wait** bullet, the landed exits and the command to finish a stopped run by hand, after which the issue's labels and closing comment are also done by hand
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-design.none.txt`: regenerate with `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u`
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt`: regenerated by the same command; then run `pnpm build` and `pnpm tsx .bkit/core/engine/cli.ts upgrade`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: add the three tests below
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Workflows Only and § Docs
-  - **READ:** `scripts/gate/bkit-text-ceiling.json`: the word limit for workflows; cut other wording first
+  - **READ:** `scripts/gate/bkit-text-ceiling.json`: the `workflows` word limit. Cut other wording first. If that is not enough, stop and report the old and the new count, because only the manager approves a rise, of at most 250 words
   - **READ:** `docs/technology.md`: `dist/` freshness and generated copies
   - **DEPENDS ON:** 5
-  - **DONE WHEN:** both workflows carry the same landing routes, `pnpm instructions:sync`, `pnpm bkit:text:ceiling check`, `pnpm build`, `pnpm tsx .bkit/core/engine/cli.ts upgrade` and `node dist/cli.js check` exit 0, and `workflow-shape.test.ts`, `instructions.test.ts`, `instructions-coverage.test.ts`, `instructions-sources.test.ts`, `agent-text-ceiling.test.ts`, `trackers.test.ts` and `close-squash.integration.test.ts` pass via `pnpm bkit:test:file`
+  - **DONE WHEN:** both workflows carry the same landing routes, no step of either detects or resumes a stopped run (so a finished run still starts fresh), `pnpm instructions:sync`, `pnpm bkit:text:ceiling check`, `pnpm build`, `pnpm tsx .bkit/core/engine/cli.ts upgrade` and `node dist/cli.js check` exit 0, and `workflow-shape.test.ts`, `instructions.test.ts`, `instructions-coverage.test.ts`, `instructions-sources.test.ts`, `agent-text-ceiling.test.ts`, `trackers.test.ts` and `close-squash.integration.test.ts` pass via `pnpm bkit:test:file`
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `design and plan route branches land exits 18 and 19 as landed with a warning` fails on both workflows sending exits 18 and 19 to **Failure Path**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `design and plan carry the same landing routes and show the command to repeat on Failure Path` fails on the **Else** route naming no command
