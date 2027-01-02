@@ -885,7 +885,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 19 start -->
 
-- [ ] **TASK 19:** Ship tries to understand a sentence, so a form it does not know drops the named branch without a word, and ship goes on to merge another branch. One rule replaces the word rules (Q146 A, owner, 2 January 2027)
+- [x] **TASK 19:** Ship tries to understand a sentence, so a form it does not know drops the named branch without a word, and ship goes on to merge another branch. One rule replaces the word rules (Q146 A, owner, 2 January 2027)
       **Severity:** HIGH · **Class:** architectural · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:843` · **Round:** 3
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: one reader of the words of a ship prompt in place of `MERGE_TARGET`, `SWITCH_WORD`, `PLAIN_PROMPT_WORD`, `promptWords` and `shipPromptBranches`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/fids.ts`: the text that each issue reference of a prompt spans
@@ -922,7 +922,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 <!-- bkit:task 20 end -->
 <!-- bkit:task 21 start -->
 
-- [ ] **TASK 21:** `/bkit-ship 102-import` or `/bkit-debug 102-import` from the checkout of `feat/101-export` works on #101 when the log folder of 102 is only on its own branch
+- [x] **TASK 21:** `/bkit-ship 102-import` or `/bkit-debug 102-import` from the checkout of `feat/101-export` works on #101 when the log folder of 102 is only on its own branch
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/fids.ts:443` · **Round:** 3
   - **UPDATE:** `namedFid` in `.bkit/core/engine/commands/workflow/fids.ts`: a bare word that starts with an issue id also names a feature when `feat/{word}` exists
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: the question about the checkout of another issue
