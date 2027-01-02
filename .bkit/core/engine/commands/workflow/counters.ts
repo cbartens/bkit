@@ -806,7 +806,8 @@ const newTestsFailed = (n: number) => `${n} new test${n === 1 ? "" : "s"} failed
  * so a clean verify with no gate row (not run) is not clean once the gate ran in any round, and
  * a `sinceClean` loop never closes on a gate that did not run. The last round is compared with the
  * previous one that had the same scope and the same gate state (ran or not): by the names of the
- * failing tests where the test step or gate recorded them, else by the problem counts.
+ * failing tests where the test step or gate recorded them, else by the problem counts. The counts
+ * also judge two rounds with the same failing names.
  */
 export function loopProgress(
   file: string,
@@ -947,9 +948,8 @@ export function loopProgress(
       if (lastTests === undefined || cut) return "unknown";
       if (fixed > 0) return progressed;
       if (added > 0) return "worse";
-      if (from.failures === undefined || to.failures === undefined) return "unknown";
-      // The same tests fail: a gated round can still close verify gaps.
-      return gateStep === undefined ? "stuck" : loopTrend([from, to], codeChanged);
+      // The same names fail: the counts show whether fewer cases or verify gaps remain.
+      return loopTrend([from, to], codeChanged);
     }
     return recovered ? progressed : loopTrend([from, to], codeChanged);
   };
@@ -992,8 +992,6 @@ export function loopProgress(
         : countFell
           ? `The count fell since the previous round (${pairCounts}), but no source code changed.`
           : `The count did not fall since the previous round (${pairCounts}), and no source code changed.`;
-  else if (countFell)
-    trendLine = `No failing test from the previous round now passes (${pairCounts}).`;
   else trendLine = `The count did not fall since the previous round (${pairCounts}).`;
   const span =
     rounds[0] && last && rounds.length > 1
