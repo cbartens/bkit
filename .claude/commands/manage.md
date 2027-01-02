@@ -59,7 +59,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Speed:** Save time constantly. At every start, wait, hand-off and landing, ask what can start now, what can overlap and what need not run twice, and act on it.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
-- **One manager:** Keep this chat and its model for the whole run, including after compaction.
+- **One manager:** Keep this chat and its model for the whole run, up to the compaction limit (§ Watch and recover context, step 5).
 - **Parent:** `{PARENT}` = the one issue or milestone this run works on, taken from whatever the owner gives with the command.
   - A comment link → the issue the comment is on.
   - A list of issues → the closest parent they all share, else their milestone. Only the listed issues and everything below them are in scope.
@@ -405,12 +405,15 @@ description: "Manage — Run one parent issue or milestone to completion, only w
      - Decisions, marking each owner decision not yet carried out.
      - The queue in order, and each blocked or held issue with its reason and restart condition.
      - Landing chores and wave-end work still to do.
-     - Alerts sent, the last quota reading with its reset time, and the next action.
+     - Alerts sent, this chat's compaction count, the last quota reading with its reset time, and the next action.
    - After each build lands, or on bkit's once-per-chat compaction advice, checkpoint the run summary, status comment and logs, verify them against live workers and compact.
 5. After compaction or a restart, recover before you act on any message:
    - Re-read `.agents/rules.md` first. After compaction, re-read `{RUN_DIR}/prompt.md` next.
    - Read the run summary and every log entry after its `Updated:` time, then the tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and any recovery notes in § Host tools.
    - Git, the worktrees and the tracker's current state win over the notes, and the notes win over older comments.
+   - After compaction, add 1 to this chat's compaction count, because each compaction loses detail. A fresh manager chat starts at 0.
+     - **If** it reaches 10 → alert the owner that this chat stops the run at 15, and that the reply `stop` hands it to a fresh manager now.
+     - **If** it reaches 15, or 20 once the owner has said `carry on` → run § Stand down.
    - Never dispatch a task that is already running.
    - Replace lost workers from saved state, on a restart only after § Set up the run is finished.
 6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits.
@@ -474,7 +477,7 @@ Use on `bkit workflows fail` exit 8 (`handoff: "manager"`), from § Convergence 
    - Read: the raw gate log, the branch diff against `dev`, the worker's `status.jsonl`, and the earlier `directed-fix` rows with their `why` and `fix` fields as prior attempts.
    - Create: `manager-diagnose-{N}.md` in the run's log folder.
    - Record its verdict, root cause and `Mode` in the manager notes.
-3. Keep the worker model and raise effort one step (`medium` → `high`, or `high` → `xhigh` when § Workarounds already raised it) per `.bkit/prompts.md` § Orchestrators (`Raising a stuck workflow orchestrator`). Skip a raise the host cannot make, and record the actual setting in the manager notes.
+3. Keep the worker model and raise effort one step (`medium` → `high`) per `.bkit/prompts.md` § Orchestrators (`Raising a stuck workflow orchestrator`). Skip a raise the host cannot make, and record the actual setting in the manager notes.
 4. Give the worker the diagnosis's recommended fix as a bounded manager-directed fix outside the workflow steps:
    - **If** `Verdict` = `FAIL` with `BLOCKED —` → take § Convergence check's last route instead.
    - **If** `Mode: SOAK` → have the worker run `@bkit-debug-failure-soak` with step 2's Read plus the diagnosis, creating `manager-soak-{N}.md`, one iteration per directed step within the same episode.
@@ -600,8 +603,6 @@ Each item routes around a current engine gap:
 - **All-ignored changed-files lint gate:** When a changed-files lint gate exits non-zero with zero findings because every changed file is linter-ignored (such as after rebasing a bkit install commit), treat it as a tool false-red, and leave the gate config alone.
 - **Takeover task missing verifier reason:** When an engine-created takeover task says only that a test changed, supply the verifier's exact gap text and refused diff to the takeover tests writer.
 - **Local-only sync:** Use `bkit branches sync --merge --target=refs/heads/dev` for local-only bases, and remove reintroduced harvested friction rows or duplicate roadmap-refresh lines before committing.
-- **Empty tests-only brief:** **If** `bkit context brief --tests-only` returns no tests **and** `bkit tasks takeover --pending` returns `null` for an unticked task → stop repeating the brief, because only a refused code edit creates a takeover, and run § Convergence check.
-- **Early effort raise:** **If** you answer a worker's fix-loop pause with `Try again` (trend `stuck` or `worse`, the same gap reported again, or an attempt limit the owner extended) → raise that worker one step first, as in § Unsticking a worker, step 3. Restore `medium` once the check passes, and otherwise carry the raise into that section.
 - **Worker lines:** Send a changed line to every running worker.
   - Start every agent that a step names, several at once where the step says parallel. **If** one cannot start → stop, and report the exact error.
   - Pass this brief's ask rules on to every agent you start.
@@ -718,4 +719,4 @@ In a finished run's final message, also link the parent report.
 >
 > - **`ship` mode:** Every delivery issue is closed with `bkit:merged` and `Done`, `origin/dev` contains all deliveries, CI is green, no owner question is open and the final report is on the parent.
 > - **`plan` mode:** Every unblocked issue has a current plan or settled `change`-shape spec with `next:build` and `Ready`, and the parent has the report.
-> - **Early, through § Stand down:** The owner says stop, the whole run has waited on the owner for 6 hours with nothing else to start, quota is low (§ Quota, step 5), or every remaining issue waits on outside input that no active worker can supply.
+> - **Early, through § Stand down:** The owner says stop, the whole run has waited on the owner for 6 hours with nothing else to start, quota is low (§ Quota, step 5), this chat reached its compaction limit, or every remaining issue waits on outside input that no active worker can supply.
