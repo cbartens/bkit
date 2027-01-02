@@ -64,3 +64,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T12:51:21Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:03:17Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-answer","workflow":"build","at":"2027-01-02T08:03:17Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:44:50Z","noun":"context","verb":"provision","flags":[]}
