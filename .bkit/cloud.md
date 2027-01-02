@@ -263,13 +263,24 @@ The tests lock treats a Codex Cloud task as a local run, because no runtime mark
 
 ## Hooks in cloud tasks
 
-Repo skills (`.agents/skills/bkit-*`, `$bkit-design`) load in cloud tasks. bkit's agent hooks do not run there: a cloud task does not run the hooks in `.codex/hooks.json`, and the machine policy file under `/etc/codex` needs root access, which the task's user `agent` does not have. Review every cloud diff as unguarded. Locally the hooks fire only once the `.codex/` layer is trusted (`.bkit/providers.md` § Codex CLI — three deviations).
+Repo skills (`.agents/skills/bkit-*`, `$bkit-design`) load in cloud tasks. bkit's agent hooks, its guards among them, do not run there, so review every cloud diff as unguarded.
+
+- **Tried, and no hook runs:** `.codex/hooks.json` in the repo, and `~/.codex/hooks.json` with hooks that were not marked as trusted.
+- **Tried, and cannot be written:** `/etc/codex/requirements.toml`, because the task's user `agent` has no root access.
+- **Not tried:** managed configuration in the dashboard.
+- **Git's pre-push hook** runs, but it checks only the finished code, not the commands and edits before the push.
+
+Locally the hooks fire only once the `.codex/` layer is trusted (`.bkit/providers.md` § Codex CLI — three deviations).
 
 # Antigravity Remote Agents
 
 Setup steps: `.agents/plugins/bkit/bkit-cloud.md`.
 
-- Remote Agents load `AGENTS.md`, `GEMINI.md` and `.agents/skills`, which holds the `bkit-*` workflow skills. They do not load the repo's plugins, which hold bkit's agent hooks, so review every cloud diff as unguarded.
+- Remote Agents load `AGENTS.md`, `GEMINI.md` and `.agents/skills`, which holds the `bkit-*` workflow skills.
+- bkit's agent hooks, its guards among them, do not run there, so review every cloud diff as unguarded.
+  - **Tried, and no hook runs:** the repo's plugin (`.agents/plugins/bkit/hooks.json`), with the **Request Review** and **Turbo** presets.
+  - **Not tried:** `.agents/hooks.json`, `~/.gemini/config/hooks.json` and `~/.gemini/config/plugins/`.
+  - **Git's pre-push hook** is installed, but it checks only the finished code.
 - With the **Request Review** preset, an agent's commands cannot reach the network. A `/bkit-*` workflow needs **Turbo**.
 - The Setup script runs as the user `antigravity`, whose `sudo` asks for no password. A single repo is cloned to `~/{owner}/{repo}`. The script prints a `WARNING` line for whatever it had to leave out, and its output is in `~/env-setup.log`.
 
