@@ -9914,3 +9914,20 @@ describe("bkit workflows start — switch, change and set as verbs", () => {
     expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
   });
 });
+
+describe("bkit workflows start — the checkout's feature branch without an issue", () => {
+  const own = "feat/export-csv-report";
+
+  it.each([
+    ["ship the CSV change to staging", "staging"],
+    ["switch to hotfix-login", "hotfix-login"],
+  ])("workflows start offers the checkout's feature branch for `%s`", async (words, named) => {
+    const t = startRepo({ tracker: "none" });
+    for (const name of ["main", own, named]) t.branch(name);
+    git(t.cwd, "checkout", "-q", own);
+    const r = await t.session("ship", `/bkit-ship ${words}`).start();
+    expect(r.json, r.err).toMatchObject({ route: "ask", askKind: "branch-select" });
+    expect(r.json.question).toContain(`A) Use branch ${named}`);
+    expect(r.json.question).toContain(`B) Use branch ${own}`);
+  });
+});

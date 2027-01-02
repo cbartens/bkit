@@ -1074,7 +1074,12 @@ async function startFromPrompt(run: StartRun): Promise<number> {
             sure: true,
           };
     const own = `feat/${issue.toLowerCase()}-`;
-    const offered = sure || issue === "" ? [] : branches.filter((name) => name.startsWith(own));
+    // Without an issue, the checkout's feature branch is the only one that is the run's own.
+    const offered = sure
+      ? []
+      : branches.filter((name) =>
+          issue === "" ? name === branch && name.startsWith("feat/") : name.startsWith(own),
+        );
     if (parsed.status === "ambiguous")
       return askBranch(`the prompt names more than one branch (${parsed.candidates.join(", ")})`, [
         ...new Set([...parsed.candidates, ...offered]),
