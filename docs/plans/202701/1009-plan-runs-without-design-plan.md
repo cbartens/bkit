@@ -154,7 +154,7 @@ Added by the manager on 2 January 2027, after the landing review of `c8c819a52..
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Prefer a finished design over a draft, and keep the month folder of the design
+- [x] **TASK 3:** Prefer a finished design over a draft, and keep the month folder of the design
   - **UPDATE:** `designDoc` in `.bkit/core/engine/commands/workflow/fids.ts`: look for a finished design on disk, then on the ref, then for a draft on disk, then on the ref; `--month` first, else the newest folder, in each look
   - **UPDATE:** `devRef` in `.bkit/core/engine/commands/workflow/fids.ts`: exported, so the month comes from the same ref as the design
   - **UPDATE:** `fidsCommand` in `.bkit/core/engine/commands/workflow/fids.ts`: the `design` verb's summary states the new order
