@@ -14,6 +14,8 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 
 - With local `dev` behind or split from `origin/dev` and the design only on `origin/dev`, `bkit fids design` returns it with exit `0`, for the feature's own design and for a `**Parent design:**` link or a named audit report.
   - `bkit workflows start --workflow=plan` takes the same design.
+- A finished design always comes before a draft: disk, then the ref, and only then a draft, disk first.
+- A plan whose design folder is only on that ref is written to the same month folder, and the next `workflows start` after local `dev` has caught up still exits `0`.
 - When no design exists on disk or on that ref, it still exits `1`. It still exits `7` when a named path exists in neither place or is not a file.
 - Step 1 of `bkit-plan.md` prints one line when no design was found.
   - `workflows start` puts the line in `advisories`, which Step 1 already emits. [check this first]
@@ -25,7 +27,11 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| The design is on disk and on `origin/dev` | The copy on disk wins, as today |
+| The finished design is on disk and on `origin/dev` | The copy on disk wins, as today |
+| Only a draft is on disk, and the finished design is on the ref | The finished design wins |
+| Drafts are on disk and on the ref, with no finished design | The draft on disk wins |
+| The disk has no log folder for the feature id, and the ref has one | `month` is the folder on the ref, the newest when there are several |
+| The disk has a log folder for the feature id | `month` comes from the disk, as today, and two folders still exit `7` |
 | The repo has no `origin/dev` | The lookup reads `dev` |
 | The design exists in several `YYYYMM` folders on the ref | `--month` first, else the newest folder, as on disk |
 | A named path is a folder, or is missing in both places | Exit `7` (`EXIT_NO_FILE`) |
@@ -43,8 +49,10 @@ This branch starts from `feat/1004-workflows-one-start` at `c8c819a52`, where `b
 | `fids design` exits `1` when no design exists in either place, and `7` when a linked design is absent everywhere; without `origin/dev` it reads `dev` | Unit | `.bkit/core/engine/commands/workflow/fids.test.ts` | 1 |
 | A plan `workflows start` takes the design from `origin/dev` when local `dev` is behind, and the plan worktree holds the file | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 1 |
 | A plan `workflows start` prints one line in `advisories` when no design was found, and none when one was | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 2 |
+| `fids design` takes a finished design on `origin/dev` before a draft on disk, and a draft on disk before one on the ref | Unit | `.bkit/core/engine/commands/workflow/fids.test.ts` | 3 |
+| A plan `workflows start` takes the design and its month folder from `origin/dev` when local `dev` is behind | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
 
-The last row replaces the issue's `workflow-shape.test.ts` row: the line now comes from the engine, so the test reads what `workflows start` prints instead of the text of `bkit-plan.md`.
+The Task 2 row replaces the issue's `workflow-shape.test.ts` row: the line now comes from the engine, so the test reads what `workflows start` prints instead of the text of `bkit-plan.md`.
 
 ## Out of Scope
 
@@ -57,6 +65,7 @@ No breaking change: no new command, flag, output key or exit code.
 
 - **New line:** `[bkit-plan] no parent design found: this plan is written without one`, in the `advisories` of a plan `workflows start`.
 - **Changed behaviour:** `fids design` and a plan `workflows start` now accept a design or named audit report that only `origin/dev` (else `dev`) holds.
+- **Changed behaviour:** a `workflows start` for a feature id with no log folder on disk prints, as `month`, the month folder that `origin/dev` (else `dev`) holds for it, instead of the current month.
 
 **Sensitive-file changes:** None
 
@@ -92,6 +101,7 @@ No breaking change: no new command, flag, output key or exit code.
 | --- | --- | --- | --- | --- | --- |
 | Find a design or audit report on `origin/dev`, else `dev` | `.bkit/core/engine/commands/workflow/fids.ts` | `git grep -n -e designDoc -e resolvePlanInputs -e loggedOnDev -- .bkit/core/engine`; `git grep -n -e ls-tree -e cat-file -- .bkit/core/engine/commands`; `docs/capabilities.md` (lists `fids` only as a code-graph node) | `loggedOnDev` picks the ref and lists `docs/plans` on it; `designDoc` and `resolvePlanInputs` read the disk only; `git ls-tree` and `git cat-file -t` are built in | EXTEND | One ref helper shared with `loggedOnDev`; the two lookups fall back to it |
 | Pick the newest design draft from the file names on a ref | `.bkit/core/engine/commands/workflow/plan-versions.ts` | `git grep -n highestVersion -- .bkit/core/engine` | `highestVersion` holds the pick rule but reads a folder on disk | EXTEND | The name pick is split out, so disk and ref use one rule |
+| Find the month folder of a feature on a ref | `.bkit/core/engine/commands/workflow/workflows.ts` | `git grep -n -e monthBuckets -e resolveMonth -- .bkit/core/engine` | `monthBucketsFromRef` lists them newest first; `waitingVerb` already takes its first when the disk has none | REUSE | The start gets the same rule as `workflows waiting` |
 | Say that no design was found | `.bkit/core/engine/commands/workflow/workflows.ts` | `git grep -n -e advisories -e parentFid -- .bkit/core/engine .bkit/core/workflows` | `advise` in `startFromPrompt`; Step 1 of `bkit-plan.md` already says `Emit each advisories line.` | EXTEND | One `advise` call in the plan block |
 
 ## Agent Execution Runbook
@@ -135,3 +145,30 @@ No breaking change: no new command, flag, output key or exit code.
 <!-- bkit:task 2 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Landing review findings
+
+Added by the manager on 2 January 2027, after the landing review of `c8c819a52..63caf4cc3` (two `MEDIUM` findings, both also on the base commit).
+
+<!-- bkit:task 3 start -->
+
+- [ ] **TASK 3:** Prefer a finished design over a draft, and keep the month folder of the design
+  - **UPDATE:** `designDoc` in `.bkit/core/engine/commands/workflow/fids.ts`: look for a finished design on disk, then on the ref, then for a draft on disk, then on the ref; `--month` first, else the newest folder, in each look
+  - **UPDATE:** `devRef` in `.bkit/core/engine/commands/workflow/fids.ts`: exported, so the month comes from the same ref as the design
+  - **UPDATE:** `fidsCommand` in `.bkit/core/engine/commands/workflow/fids.ts`: the `design` verb's summary states the new order
+  - **UPDATE:** `startFromPrompt` in `.bkit/core/engine/commands/workflow/workflows.ts`: when `monthBuckets` finds no log folder on disk, take the first month of `monthBucketsFromRef` on `devRef`, else `resolveMonth` as today
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the sentence that defines `{YYYYMM}` names the folder on the ref
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerated with `pnpm cli:sync`, never edited by hand
+  - **READ:** `resolveMonth` in `.bkit/core/engine/commands/workflow/locks.ts`: not edited; two folders on disk still exit `7`
+  - **READ:** `docs/testing.md`: § Tiers this project has: real Git in a temporary checkout, with no mock of Git
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** both planned tests pass; `fids.test.ts`, `workflows.test.ts` and `tools/cli-doc.test.ts` pass; `pnpm build` has rebuilt `dist/`; `pnpm tsx .bkit/core/engine/cli.ts upgrade` has re-rendered the installed copies and `bkit check` reports no drift; `pnpm bkit:text:ceiling check` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/fids.test.ts` `fids design takes a finished design on origin/dev before a draft on disk` fails on `promoted: false` and the draft's path (also asserts a finished design on disk winning over one on the ref, and a draft on disk winning over a draft on the ref)
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan takes the design from origin/dev when local dev is behind` fails on `month` being the current month instead of `202607`, with the design's log folder in `202607` on `origin/dev` (keeps every assertion it has; also asserts exit 0 and the same `month` from a new `workflows start` after local `dev` has caught up)
+
+<!-- bkit:task 3 end -->
+
+<!-- bkit:group 2 end -->
