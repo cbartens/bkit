@@ -975,7 +975,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
 
 <!-- bkit:task 24 start -->
 
-- [ ] **TASK 24:** After the branch question is answered, ship still reads a bare number as a feature id when a log folder has that number as its name (decision pause 5, Q2 "Fix now", manager, 2 January 2027; it carries out the owner's "Q154 B")
+- [x] **TASK 24:** After the branch question is answered, ship still reads a bare number as a feature id when a log folder has that number as its name (decision pause 5, Q2 "Fix now", manager, 2 January 2027; it carries out the owner's "Q154 B")
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1008`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: the text that `startFromPrompt` searches for a feature id (`namedFid`)
   - **DEPENDS ON:** 23
