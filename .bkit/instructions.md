@@ -7615,6 +7615,10 @@ Final return: Display `{{summary}}` content verbatim as final message to user; d
 - carriers: workflow `bkit-design`, `bkit-plan`
 
 ```text
+End with `{LOCAL_DEV_LINE}` and `{LAND_WARNING}` when held.
+```
+
+```retired
 End with `{LOCAL_DEV_LINE}` when held.
 ```
 
@@ -8402,7 +8406,29 @@ Settled open questions applied and recorded (`decisions record`)
 - carriers: workflow `bkit-design`, `bkit-plan`
 
 ```text
+Land on `dev` — squash `{BRANCH}` onto `origin/dev` (push refused → PR squash-merge), audit it, fast-forward local `dev` if that is possible, release the lock:
+```
+
+```retired
 Land on `dev` — squash `{BRANCH}` onto `origin/dev` in a throwaway worktree and push it as `dev` (`dev` moved → rebuild and push again, with backoff); push refused → the PR squash-merge — audit it, fast-forward local `dev` when that is a pure fast-forward, release the lock:
+```
+
+### workflow-land-loose-end
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** exit 18 **or** 19 (landed) → hold `CANONICAL_REF` = `origin/dev`, and the printed reason as `LAND_WARNING`.
+```
+
+### workflow-land-stopped
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**Else** → **Failure Path**, ending its final message with any printed `To repeat the landing:` command.
 ```
 
 ### workflow-land-open-fallback

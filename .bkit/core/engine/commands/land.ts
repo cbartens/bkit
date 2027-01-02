@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CommandError, DEV, EXIT, git, runGit } from "./lib.js";
+import { CommandError, DEV, EXIT, git, LOCK_STATUS_FILE_ENV, runGit } from "./lib.js";
 import { TIMEOUTS } from "../shared/timeouts.js";
 import { gitEnv } from "../ledgers/telemetry.js";
 import { readBkitConfig } from "../shared/settings.js";
@@ -19,6 +19,7 @@ import { readPackageJson } from "../shared/package-json.js";
 import { installCommand } from "../shared/package-manager.js";
 import { minPushOutside, minPushPathspecs } from "./ci/ci.js";
 import { requiredPushGate, runPushGate } from "./ci/push-gate.js";
+import { underTestsLock } from "./workflow/junit.js";
 
 const REMOTE = "origin";
 const UPSTREAM = `${REMOTE}/${DEV}`;
@@ -183,6 +184,13 @@ function prepareLandInputs(root: string, dir: string, log: (line: string) => voi
   }
 }
 
+/** The landing gate gave up waiting for the tests lock: nothing was pushed. */
+export class LandLockWait extends CommandError {
+  constructor(gate: string) {
+    super(EXIT.NO, `landing ${gate} gave up waiting for the tests lock — nothing pushed`);
+  }
+}
+
 /** Validate the committed landing against the freshly fetched base before sending it. */
 function checkLanding(root: string, dir: string, base: string, log: (line: string) => void): void {
   const head = git(dir, ["rev-parse", "HEAD"]);
@@ -201,12 +209,20 @@ function checkLanding(root: string, dir: string, base: string, log: (line: strin
   prepareLandInputs(root, dir, log);
   if (!unchanged())
     throw new CommandError(EXIT.NO, "landing preparation changed the checkout — nothing pushed");
-  const status = runPushGate(dir, gate, log, {
-    skipLoadCheck: true,
-    env: { BKIT_ENGINE_JOURNAL: "off" },
-  });
-  if (status !== 0)
-    throw new CommandError(EXIT.NO, `landing ${gate} failed (exit ${status}) — nothing pushed`);
+  const run = underTestsLock(
+    (env) =>
+      runPushGate(dir, gate, log, {
+        skipLoadCheck: true,
+        env: { BKIT_ENGINE_JOURNAL: "off", ...env },
+      }),
+    process.env[LOCK_STATUS_FILE_ENV],
+  );
+  if (run.lock === "lock-wait") throw new LandLockWait(gate);
+  if (run.exitCode !== 0)
+    throw new CommandError(
+      EXIT.NO,
+      `landing ${gate} failed (exit ${run.exitCode}) — nothing pushed`,
+    );
   if (!unchanged())
     throw new CommandError(EXIT.NO, "landing gate changed the checkout — nothing pushed");
 }

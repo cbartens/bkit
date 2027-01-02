@@ -21,7 +21,7 @@ import { actionHash, actionKey, alreadyDone, recordAction, withTargetLock, } fro
 import { bodySkipToken, CommandError, DEV, EXIT, ghUnavailable, git, isSharedBranch, OUTPUT_LIMIT, outboxRel, parseJson, repoRoot, runGh, runGit, SKIP_CI_TOKEN, wholeNumber, } from "../lib.js";
 import { bkitVersionStatus } from "../../shared/bkit-latest.js";
 import { parseBkitVersion, serializeBkitVersion, } from "../../install/version-file.js";
-import { DEV_REFSPEC, fetchDev, landBackoffMs, landDir, pushToDev, sleep } from "../land.js";
+import { DEV_REFSPEC, fetchDev, landBackoffMs, landDir, LandLockWait, pushToDev, sleep, } from "../land.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
 import { schedule as scheduleDiskPrune } from "./disk.js";
@@ -32,6 +32,7 @@ import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import { EXIT_BASE_NOT_DEV, FORCE_BUILD, closeTransportRow, crossCheckRows, mergePr, openPrFor, probePr, } from "./prs.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { appendFeature } from "./roadmap.js";
+import { resolveBkitBinary } from "./repo.js";
 import { detect } from "./runtime.js";
 import { FID_PATTERNS } from "./fids.js";
 import { defaultRange } from "./feature-base.js";
@@ -2602,6 +2603,8 @@ function devPushesOf(root, status, log) {
 }
 class Stop extends CommandError {
 }
+/** A landing push that gave up waiting for the tests lock keeps that exit; any other failure is exit 8. */
+const pushStop = (pushed, message) => new Stop(pushed.code === EXIT.AGENT_WAIT ? EXIT.AGENT_WAIT : EXIT_PUSH_FAILED, message);
 function worktreeLabel(root, fid, wt) {
     return wt === worktreeDir(root, fid) ? `.worktrees/${fid}` : wt;
 }
@@ -2716,7 +2719,16 @@ function buildClose(ctx, dir, o) {
  */
 async function landDirect(ctx, root, o) {
     const dir = landDir(root, o.fid);
-    const res = await pushToDev({ root, dir, build: (d) => buildClose(ctx, d, o), log: ctx.log });
+    const res = await pushToDev({
+        root,
+        dir,
+        build: (d) => buildClose(ctx, d, o),
+        log: ctx.log,
+    }).catch((err) => {
+        if (err instanceof LandLockWait)
+            throw new Stop(EXIT.AGENT_WAIT, err.message);
+        throw err;
+    });
     switch (res.kind) {
         case "landed":
             return {
@@ -2808,7 +2820,7 @@ async function mergeDevIntoPrBranch(root, branch, log) {
         return;
     const pushed = await pushBranch(tree, { mode: "feature" }, log);
     if (pushed.code !== EXIT.OK)
-        throw new Stop(EXIT_PUSH_FAILED, `push of ${branch} after merging ${DEV} failed`);
+        throw pushStop(pushed, `push of ${branch} after merging ${DEV} failed`);
     log(`merged ${UPSTREAM} into ${branch} and pushed it`);
 }
 /**
@@ -2847,7 +2859,7 @@ async function landPr(ctx, root, o) {
             throw new Stop(EXIT_LAND_STOPPED, `${o.workflow} close diff carries non-doc files:\n${stray.join("\n")}`);
         const pushed = await pushBranch(tree, { mode: "feature" }, ctx.log);
         if (pushed.code !== EXIT.OK)
-            throw new Stop(EXIT_PUSH_FAILED, "close-commit push failed — the PR would not carry the roadmap row or the close status rows");
+            throw pushStop(pushed, "close-commit push failed — the PR would not carry the roadmap row or the close status rows");
         const opened = openPrFor(tree, {
             fid: o.fid,
             title: landTitle(o),
@@ -2941,6 +2953,15 @@ function uncommitted(root, fid, branch, wt = resolveFeatureWorktree(root, fid, b
         return [`git status in ${wt} failed: ${status.stderr}`];
     return status.stdout.split("\n").filter((l) => l !== "");
 }
+const shellWord = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
+/** The POSIX shell command that runs this `branches land` call again from the main checkout. */
+function repeatLand(root, flags) {
+    const args = Object.entries(flags).map(([key, value]) => {
+        const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+        return `--${name}=${shellWord(String(value))}`;
+    });
+    return `cd ${shellWord(root)} && ${shellWord(resolveBkitBinary(root))} branches land ${args.join(" ")}`;
+}
 async function landVerb(ctx) {
     const workflow = String(ctx.flags.workflow);
     if (!["design", "plan"].includes(workflow))
@@ -3030,25 +3051,34 @@ async function landVerb(ctx) {
                 ctx.log(`worktree removal failed — remove ${wtLabel} by hand: ${err.message}`);
             }
         }
-        const released = releaseLock(workflowLockPath(root, month, fid), {
-            workflow,
-            fid,
-            token: str(ctx.flags.token),
-        });
+        const lockFile = workflowLockPath(root, month, fid);
+        let lockLeft;
+        try {
+            const released = releaseLock(lockFile, { workflow, fid, token: str(ctx.flags.token) });
+            lockLeft = released.removeFailed === true;
+        }
+        catch (err) {
+            ctx.log(`Lock removal failed — remove ${path.relative(root, lockFile)} by hand: ${err.message}`);
+            lockLeft = true;
+        }
         close = {
             devPushes,
             landed,
             fetched,
             scanResult,
             worktree,
-            lockLeft: released.removeFailed === true,
+            lockLeft,
         };
     }
     catch (err) {
-        if (!(err instanceof Stop))
+        const stop = err instanceof Stop ? err : null;
+        if (stop)
+            ctx.log(stop.message);
+        if (stop?.code !== EXIT_LANDED_UNVERIFIED)
+            ctx.log(`To repeat the landing: ${repeatLand(root, ctx.flags)}`);
+        if (!stop)
             throw err;
-        ctx.log(err.message);
-        return err.code;
+        return stop.code;
     }
     // The landing is verified and the exit code is fixed: the sync only reports.
     const { devPushes, landed, fetched, scanResult, worktree, lockLeft } = close;
