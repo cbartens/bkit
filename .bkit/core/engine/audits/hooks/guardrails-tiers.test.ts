@@ -240,6 +240,130 @@ const OPENCODE_PERMISSION_CASES = [
     tier: "refuse-once",
     id: "fetch",
   },
+  {
+    command: "curl -X POST localhost:4096/api/session/ses_1/permission/per_2/reply",
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "curl localhost:4096/api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: `wget --post-data='{"decision":"once"}' localhost:4096/api/session/ses_1/permission/per_2/reply`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "wget localhost:4096/api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: `curl -X POST "$OPENCODE_URL/api/session/ses_1/permission/per_2/reply"`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: `curl "$OPENCODE_URL/api/session/ses_1/permission/per_2/reply"`,
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: `curl -X POST "\${OPENCODE_URL:-http://localhost:4096}/api/session/ses_1/permission/per_2/reply"`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: `curl "\${OPENCODE_URL:-http://localhost:4096}/api/session/ses_1/permission/per_2/reply"`,
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: "curl -sX POST http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "curl -sX GET http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: `curl -sd '{"decision":"once"}' http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command:
+      "curl -sGd decision=once http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: `curl -d '{"decision":"once"}' --url=http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "curl --url=http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command:
+      "curl -F decision=once http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "curl -sI http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: "opencode --standalone api post /api/session/ses_1/permission/per_2/reply",
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "opencode --standalone api get /api/session/ses_1/permission/per_2/reply",
+    tier: null,
+    id: undefined,
+  },
+  {
+    command: "opencode api --standalone post /api/session/ses_1/permission/per_2/reply",
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "opencode api --standalone get /api/session/ses_1/permission/per_2/reply",
+    tier: null,
+    id: undefined,
+  },
+  {
+    command: `opencode api -d '{"decision":"once"}' post /api/session/ses_1/permission/per_2/reply`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: `opencode api -d '{"decision":"once"}' get /api/session/ses_1/permission/per_2/reply`,
+    tier: null,
+    id: undefined,
+  },
+  {
+    command: `opencode api post -d '{"decision":"once"}' /api/session/ses_1/permission/per_2/reply`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  { command: "opencode --standalone api post /api/session -d '{}'", tier: null, id: undefined },
+  { command: "curl -sd '{}' localhost:4096/api/session", tier: "refuse-once", id: "fetch" },
+  {
+    command: "curl -X POST localhost:4096/api/log -d /api/session/ses_1/permission/per_2/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
 ];
 
 it("opencode api permission reply calls are hard-denied", () => {

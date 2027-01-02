@@ -1103,6 +1103,97 @@ const OPENCODE_REPLY_PARITY: { command: string; verdict: Verdict }[] = [
     command: "wget http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
     verdict: "ask",
   },
+  {
+    command: "curl -X POST localhost:4096/api/session/ses_1/permission/per_2/reply",
+    verdict: "deny",
+  },
+  { command: "curl localhost:4096/api/session/ses_1/permission/per_2/reply", verdict: "ask" },
+  {
+    command: `wget --post-data='{"decision":"once"}' localhost:4096/api/session/ses_1/permission/per_2/reply`,
+    verdict: "deny",
+  },
+  { command: "wget localhost:4096/api/session/ses_1/permission/per_2/reply", verdict: "ask" },
+  {
+    command: `curl -X POST "$OPENCODE_URL/api/session/ses_1/permission/per_2/reply"`,
+    verdict: "deny",
+  },
+  { command: `curl "$OPENCODE_URL/api/session/ses_1/permission/per_2/reply"`, verdict: "ask" },
+  {
+    command: `curl -X POST "\${OPENCODE_URL:-http://localhost:4096}/api/session/ses_1/permission/per_2/reply"`,
+    verdict: "deny",
+  },
+  {
+    command: `curl "\${OPENCODE_URL:-http://localhost:4096}/api/session/ses_1/permission/per_2/reply"`,
+    verdict: "ask",
+  },
+  {
+    command: "curl -sX POST http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    verdict: "deny",
+  },
+  {
+    command: "curl -sX GET http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    verdict: "ask",
+  },
+  {
+    command: `curl -sd '{"decision":"once"}' http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply`,
+    verdict: "deny",
+  },
+  {
+    command:
+      "curl -sGd decision=once http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    verdict: "ask",
+  },
+  {
+    command: `curl -d '{"decision":"once"}' --url=http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply`,
+    verdict: "deny",
+  },
+  {
+    command: "curl --url=http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    verdict: "ask",
+  },
+  {
+    command:
+      "curl -F decision=once http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    verdict: "deny",
+  },
+  {
+    command: "curl -sI http://127.0.0.1:49374/api/session/ses_1/permission/per_2/reply",
+    verdict: "ask",
+  },
+  {
+    command: "opencode --standalone api post /api/session/ses_1/permission/per_2/reply",
+    verdict: "deny",
+  },
+  {
+    command: "opencode --standalone api get /api/session/ses_1/permission/per_2/reply",
+    verdict: "allow",
+  },
+  {
+    command: "opencode api --standalone post /api/session/ses_1/permission/per_2/reply",
+    verdict: "deny",
+  },
+  {
+    command: "opencode api --standalone get /api/session/ses_1/permission/per_2/reply",
+    verdict: "allow",
+  },
+  {
+    command: `opencode api -d '{"decision":"once"}' post /api/session/ses_1/permission/per_2/reply`,
+    verdict: "deny",
+  },
+  {
+    command: `opencode api -d '{"decision":"once"}' get /api/session/ses_1/permission/per_2/reply`,
+    verdict: "allow",
+  },
+  {
+    command: `opencode api post -d '{"decision":"once"}' /api/session/ses_1/permission/per_2/reply`,
+    verdict: "deny",
+  },
+  { command: "opencode --standalone api post /api/session -d '{}'", verdict: "allow" },
+  { command: "curl -sd '{}' localhost:4096/api/session", verdict: "ask" },
+  {
+    command: "curl -X POST localhost:4096/api/log -d /api/session/ses_1/permission/per_2/reply",
+    verdict: "ask",
+  },
 ];
 
 it("every host hard-denies opencode api permission self-approval", async () => {

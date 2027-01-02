@@ -83,6 +83,7 @@ No consumer-facing name or API changes. Keep the shared rule id `opencode-permis
 
 - `.bkit/core/engine/render/hosts.ts` — Update `opencodeToolsBlock` and `applyOpencodeAgent` to disable only omitted built-ins. Preserve absent declarations, omit empty blocks and emit no grants. In `opencodeToolsBlock`, disable `write` and `edit` only when both are omitted, approved by the owner on 2 January 2027 with "Q151 A" ([details](https://github.com/cbartens/bkit/issues/1287#issuecomment-8303577294)).
 - `.bkit/core/hooks/guardrails-deny.js` — Add `opencode-permission-reply` to deny only permission reply submissions through `opencode api` and HTTP submissions through `curl` or `wget` to `/api/session/*/permission/*/reply`.
+  - A `curl` or `wget` post to another address that carries the full web address of a permission reply as a separate word, such as the value of `-e` or `-d`, is always refused too, approved by the manager, 2 January 2027, step 2 ([question](https://github.com/cbartens/bkit/issues/1287#issuecomment-8308016812)).
 - `.bkit/core/engine/install/shell-permissions.ts` — Map that rule to OpenCode `permission.bash` only. Preserve existing ordering, base entries and other hosts’ permission settings.
 - `dist/render/hosts.js` — Compile the OpenCode renderer change, including the `write` and `edit` rule (owner: "Q151 A").
 - `dist/install/shell-permissions.js` — Compile the OpenCode shell permission change.
@@ -141,6 +142,10 @@ No consumer-facing name or API changes. Keep the shared rule id `opencode-permis
 - `.bkit/core/.bkit/providers.md` — Document inherited OpenCode permissions, the submission-only denial and the `write` and `edit` rule (owner: "Q151 A").
 - `.bkit/providers.md` — Mirror the provider guide changes.
 - `.bkit/version` — Refresh only changed existing `canonicalHashes` values for the 43 listed agents that the generator writes, OpenCode config, Claude, Codex, Cursor and OpenCode hooks, and provider mirror. Add no keys. Refresh the hashes of the six agents above that lose a line once more (owner: "Q151 A").
+- The next three changes, approved by the manager, 2 January 2027, step 1, rule `Keep current` ([question](https://github.com/cbartens/bkit/issues/1287#issuecomment-8307954386)):
+  - `.bkit/core/.bkit/prompts.md` — Replace line 140 only: OpenCode's `tools` map holds only `false` entries for built-in tools and names no MCP tool.
+  - `.bkit/prompts.md` — Mirror that line.
+  - `.bkit/version` — Refresh the existing hash of `.bkit/prompts.md`.
 
 - [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 

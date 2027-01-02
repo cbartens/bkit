@@ -137,7 +137,7 @@ Subscription hosts keep the eager mapping, because on a plan you already paid fo
 - Codex ignores `tools:`, so a wired server is reachable regardless.
 - Antigravity subagents inherit workspace and user servers. Select the workspace plugin `.agents/plugins/bkit-serena/` and check for a competing global entry.
 - Cursor passes the entry through verbatim and ignores `tools:`, so a wired server is reachable regardless.
-- OpenCode respells `mcp__<server>__<tool>` as `<server>_<tool>` (its MCP tool ids) in its `tools` map → `serena_*`.
+- OpenCode's `tools` map holds only `false` entries for built-in tools, so it names no MCP tool: every agent inherits them.
 
 **Maintainer-local release agents.** `utility-new-release` and `utility-pre-release-check` live only in the bkit repo's `.claude/agents/`, `.codex/agents/` and `.opencode/agents/`. They are hand-authored, have no `.bkit/core/prompts/` source and are not shipped in the package. They are intentionally absent from this catalog and from the Models / tool tables.
 

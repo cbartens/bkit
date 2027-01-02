@@ -242,37 +242,126 @@ function runsWords(rule, words) {
   return false;
 }
 
+/**
+ * The options of each program a permission reply is submitted with whose value is the next
+ * word, in the `VALUE_OPTIONS` row form, so that value is not read as a flag or as a bare
+ * target.
+ */
+const REPLY_VALUE_OPTIONS = {
+  opencode: ["dH", ["--data", "--header", "--param", "--server"]],
+  curl: [
+    "ACDEFHKPQTUXYbcdemortuwxyz",
+    [
+      "--cacert",
+      "--cert",
+      "--config",
+      "--connect-timeout",
+      "--cookie",
+      "--cookie-jar",
+      "--data",
+      "--data-ascii",
+      "--data-binary",
+      "--data-raw",
+      "--data-urlencode",
+      "--dump-header",
+      "--form",
+      "--form-string",
+      "--header",
+      "--json",
+      "--key",
+      "--max-time",
+      "--output",
+      "--proxy",
+      "--range",
+      "--referer",
+      "--request",
+      "--retry",
+      "--upload-file",
+      "--user",
+      "--user-agent",
+      "--write-out",
+    ],
+  ],
+  wget: [
+    "ABDIOPQRTUXaeilotw",
+    [
+      "--body-data",
+      "--body-file",
+      "--directory-prefix",
+      "--execute",
+      "--header",
+      "--method",
+      "--output-document",
+      "--output-file",
+      "--password",
+      "--post-data",
+      "--post-file",
+      "--referer",
+      "--timeout",
+      "--tries",
+      "--user",
+      "--user-agent",
+    ],
+  ],
+};
+
+/**
+ * Whether a curl / wget call names the reply route: any word that is an `http(s)` URL of it,
+ * or a target operand or `--url=` value of it whose host may lack a scheme or be a variable.
+ */
+function targetsReplyRoute(route, c) {
+  const url = new RegExp(`^https?://[^/]+${route}(?:\\?.*)?$`);
+  if (c.words.some((word) => url.test(word))) return true;
+  const base = "(?:\\$\\{[^}]*\\}|\\$(?!\\{)|[^/?#$])+";
+  const bare = new RegExp(`^(?:https?://)?${base}${route}(?:[?#].*)?$`);
+  return operands(c.words.slice(1), REPLY_VALUE_OPTIONS[c.program])
+    .concat(c.words.filter((w) => w.startsWith("--url=")).map((w) => w.slice("--url=".length)))
+    .some((target) => bare.test(target));
+}
+
 /** Match permission reply submissions while leaving GET and HEAD inspection unchanged. */
 function submitsOpencodePermissionReply(rule, c) {
   const route = rule.route.replace(/\*/g, "[^/\\s?]+");
   if (c.program === "opencode") {
+    const [head, method, target] = operands(c.words.slice(1), REPLY_VALUE_OPTIONS.opencode);
     return (
-      c.words[1] === "api" &&
-      (c.words[2] || "").toLowerCase() === "post" &&
-      new RegExp(`^${route}(?:\\?.*)?$`).test(c.words[3] || "")
+      head === "api" &&
+      (method || "").toLowerCase() === "post" &&
+      new RegExp(`^${route}(?:\\?.*)?$`).test(target || "")
     );
   }
   if (c.program !== "curl" && c.program !== "wget") return false;
-  if (!c.words.some((word) => new RegExp(`^https?://[^/]+${route}(?:\\?.*)?$`).test(word))) {
-    return false;
-  }
+  if (!targetsReplyRoute(route, c)) return false;
+  const spec = REPLY_VALUE_OPTIONS[c.program];
   let method = "";
   let body = false;
   let inspect = false;
   for (let i = 1; i < c.words.length; i++) {
     const word = c.words[i];
+    if (c.program === "curl" && /^-[^-]/.test(word)) {
+      // a short cluster: flags up to the first letter that takes a value (`-sX`, `-sd`)
+      const letters = word.slice(1);
+      const at = [...letters].findIndex((ch) => spec[0].includes(ch));
+      if (/[GI]/.test(at < 0 ? letters : letters.slice(0, at))) inspect = true;
+      if (at < 0) continue;
+      const value = letters.slice(at + 1) || c.words[++i] || "";
+      if (letters[at] === "X") method = value;
+      else if (letters[at] === "d" || letters[at] === "F") body = true;
+      continue;
+    }
     if (c.program === "curl") {
-      if (word === "-X" || word === "--request") method = c.words[++i] || "";
-      else if (/^(?:-X.|--request=)/.test(word)) method = word.replace(/^(?:-X|--request=)/, "");
-      else if (["-G", "--get", "-I", "--head"].includes(word)) inspect = true;
+      if (word === "--request") method = c.words[i + 1] || "";
+      else if (word.startsWith("--request=")) method = word.slice("--request=".length);
+      else if (word === "--get" || word === "--head") inspect = true;
       else if (
-        /^(?:-d|--data(?:-ascii|-binary|-raw|-urlencode)?(?:=|$)|--json(?:=|$))/.test(word)
+        /^--(?:data(?:-ascii|-binary|-raw|-urlencode)?|json|form(?:-string)?)(?:=|$)/.test(word)
       ) {
         body = true;
       }
-    } else if (word === "--method") method = c.words[++i] || "";
+    } else if (word === "--method") method = c.words[i + 1] || "";
     else if (word.startsWith("--method=")) method = word.slice("--method=".length);
     else if (/^--post-(?:data|file)(?:=|$)/.test(word)) body = true;
+    if (takesValue(spec, word)) i++;
   }
   return method ? method.toUpperCase() === "POST" : body && !inspect;
 }
