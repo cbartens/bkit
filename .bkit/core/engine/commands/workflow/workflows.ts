@@ -493,6 +493,7 @@ interface StartState {
   lockFid?: string;
   /** {@link startHash} of the call that holds the saved lock. */
   lockStart?: string;
+  /** The issue that the session folder's `issue-*` files belong to, read or still to be read. */
   issueFiles?: string;
   opened?: boolean;
   /** The Step 1 comment this session delivered: its body hash and outcome. */
@@ -1116,12 +1117,17 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     return err;
   };
   if (issue !== "") {
+    // Another issue's files go before this one's read, so that a later call can reuse what is there.
+    if (!reuse)
+      for (const name of ["description.md", "comments.json", "facts.json", "blockers.json"])
+        fs.rmSync(path.join(sessionDir, `issue-${name}`), { force: true });
+    state.issueFiles = issue;
+    save();
     try {
       facts = await fetchIssueForSession(ctx.cwd, sessionDir, issue, reuse);
     } catch (err: unknown) {
       return unread("issue-fetch", unreadable(err));
     }
-    state.issueFiles = issue;
     delete state.unreadIssueAsk;
     save();
     Object.assign(out, {
