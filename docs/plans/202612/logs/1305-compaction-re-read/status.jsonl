@@ -385,3 +385,14 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:01Z","noun":"context","verb":"brief","flags":["plan","next","dir","file"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:01Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T00:14:02Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:02Z","noun":"repo","verb":"info","flags":["fetch"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:28Z","noun":"fids","verb":"parse","flags":["prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:29Z","noun":"issues","verb":"fetch","flags":["issue","session-dir"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:30Z","noun":"issues","verb":"blocked-by","flags":["issue"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:34Z","noun":"fids","verb":"parse","flags":["prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:34Z","noun":"fids","verb":"resolve","flags":["prompt-file","issue","title-file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:38Z","noun":"locks","verb":"acquire","flags":["kind","workflow","fid"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:38Z","noun":"issues","verb":"labels","flags":["write","phase","board","issue","owner-repo","label"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:43Z","noun":"issues","verb":"comment","flags":["post","issue","workflow","workflow-heading","step-number","step-title","owner-repo","tree","session-dir"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:44Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:30:44Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
