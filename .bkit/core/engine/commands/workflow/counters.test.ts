@@ -4580,9 +4580,9 @@ describe("loopProgress compares the failing tests of the previous comparable rou
   };
 
   /** Put the latest round on the commit of the round before it: no source changed. */
-  const sameSource = (f: Fixture) => {
+  const sameSource = (f: Fixture, item: (typeof tierLoops)[number] = testsLoop) => {
     const rounds = (f.rows as Record<string, unknown>[]).filter(
-      (row) => row.type === "step-done" && row.step === testsLoop.check,
+      (row) => row.type === "step-done" && row.step === item.check,
     );
     rounds.at(-1)!.parentSha = rounds.at(-2)!.parentSha;
     f.save();
@@ -4733,6 +4733,96 @@ describe("loopProgress compares the failing tests of the previous comparable rou
       trend: "stuck",
       recommend: "stop",
     });
+  });
+
+  it("loopProgress reads a round as closing when fewer cases of an earlier failing name fail beside a new failing test", () => {
+    // `failures` counts failing cases, while `failedTests` keeps each case name once.
+    /** Failing cases `before` under "A", then `after` under "A" and a new "B". */
+    const rounds = (item: (typeof tierLoops)[number], before: number, after: number) => {
+      const f = tierFixture(item);
+      f.check(before, ["A"]);
+      f.check(after, ["A", "B"]);
+      return f;
+    };
+
+    for (const item of [testsLoop, verifyLoop]) {
+      const fewer = progressOf(rounds(item, 3, 2), item);
+      expect(fewer, item.loop).toMatchObject({
+        counts: "3 → 2",
+        codeChanged: true,
+        trend: "closing",
+        recommend: "try-again",
+      });
+      expect(fewer.trendLine).not.toMatch(/no failing test .* now passes/i);
+
+      expect(progressOf(rounds(item, 1, 2), item), item.loop).toMatchObject({
+        counts: "1 → 2",
+        codeChanged: true,
+        trend: "worse",
+        recommend: "stop",
+      });
+
+      const untouched = rounds(item, 3, 2);
+      sameSource(untouched, item);
+      const unchanged = progressOf(untouched, item);
+      expect(unchanged, item.loop).toMatchObject({ codeChanged: false, recommend: "stop" });
+      expect(unchanged.trend).not.toBe("closing");
+    }
+
+    /** Gated verify rounds with open verify gaps beside the gate's failing cases. */
+    const gated = (gate: [number, number], gaps: [number, number]) => {
+      const f = tierFixture(verifyLoop);
+      f.check(gate[0], ["A"]);
+      Object.assign(latest(f).step, { failures: gaps[0] });
+      f.check(gate[1], ["A", "B"]);
+      Object.assign(latest(f).step, { failures: gaps[1] });
+      f.save();
+      return progressOf(f, verifyLoop);
+    };
+    // The gate rows' own counts judge the failing cases, not their sum with the verify gaps.
+    expect(gated([3, 2], [0, 4])).toMatchObject({
+      counts: "3 → 6",
+      gateCounts: "3 → 2",
+      trend: "closing",
+      recommend: "try-again",
+    });
+    expect(gated([1, 2], [5, 0])).toMatchObject({
+      counts: "6 → 2",
+      gateCounts: "1 → 2",
+      trend: "worse",
+      recommend: "stop",
+    });
+  });
+
+  it("loopProgress reads an unnamed failure followed by named failures without a source change as unknown", () => {
+    const failing = tierFixture(testsLoop);
+    unnamed(failing);
+    failing.check(3, ["A", "B", "C"]);
+    sameSource(failing);
+    const stillRed = progressOf(failing);
+    expect(stillRed).toMatchObject({
+      counts: "? → 3",
+      codeChanged: false,
+      trend: "unknown",
+      recommend: null,
+    });
+    expect(stillRed.trendLine).toMatch(/recorded no count/i);
+
+    const passing = tierFixture(testsLoop);
+    unnamed(passing);
+    passing.check(0, []);
+    delete latest(passing).gate.failedTests;
+    Object.assign(latest(passing).gate, { verdict: "PASS", exitCode: 0 });
+    Object.assign(latest(passing).step, { verdict: "PASS" });
+    sameSource(passing);
+    const green = progressOf(passing);
+    expect(green).toMatchObject({
+      counts: "? → 0",
+      codeChanged: false,
+      trend: "unknown",
+      recommend: null,
+    });
+    expect(green.trendLine).toMatch(/recorded no count/i);
   });
 
   it("loopProgress marks unchanged failing sets and zero-diff passes as stuck and superset failing sets as worse", () => {
