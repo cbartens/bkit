@@ -1,6 +1,68 @@
 ## Session Prompt — this run's, newer than everything below
 
-/bkit-build #1399 publish=false feat/1399-force-push-patterns
+Here is your task: finish the build of issue #1399 — Get a code push through the full checks from every cloud host, https://github.com/cbartens/bkit/issues/1399. First a short setup check: `node --version`, `pnpm -v`, `vale --version`, `ls .husky/_/pre-push`, and the content of `.bkit/.unavailable` if that file exists. If a tool is missing, stop and say so. You are a cloud worker of managed run #1147, and this message comes from its manager, a Claude Code chat on the owner's computer.
+
+I pushed your branch for you. You build on that branch and push to it. I bring the code back to local `dev`.
+
+First, in this order:
+
+1. `git fetch origin feat/1399-force-push-patterns:refs/remotes/origin/feat/1399-force-push-patterns dev:refs/remotes/origin/dev`. `git log -1 --format=%H origin/feat/1399-force-push-patterns` must print e15d0202742c1b59b0543c42569f2e8e7f2debe3. If it does not, stop and say so.
+2. `git switch -c feat/1399-force-push-patterns --track origin/feat/1399-force-push-patterns`. The bkit guard refuses the first switch once: read the refusal, then repeat the identical command.
+3. `pnpm install --frozen-lockfile`.
+4. Create the file `.git/bkit-outbox/manage/1147/active` in this clone with exactly one line, `1399-force-push-patterns`. It tells bkit that this copy belongs to the managed run (owner, "Q104 A"). It is never committed. Write it again after any change of machine.
+5. Read `.agents/rules.md` from this branch in full and follow it, including the managed-run worker rules in § Orchestrator Rules.
+
+Then invoke the skill `bkit-build` with the arguments `#1399` and work through it. The feature id is `1399-force-push-patterns`. If `fids parse` calls this message ambiguous because it links other issues, the issue is #1399. Work in this clone and adopt this branch; do not make another one, never rebase it and never reset it to `origin/dev`.
+
+**Where it stands.** The owner's computer built this until today. That worker is closed, and you are the only writer now. The plan `docs/plans/202701/1399-force-push-patterns-plan.md` has one task. It is written and checked, and the landing review of the code passed. Do not write the code again. What is left: a passing whole-build gate, the Build Challenge, and Step 12.
+
+- **The whole-build gate never gave a result.** On the owner's busy computer it was cut off at the one-hour limit, and three tests of `scripts/ci/bkit-test-awake.test.mjs` failed from short time limits under heavy load. The branch does not change that script or its test, and the three are recorded in `docs/failures.jsonl`. They are no gap of this build: change neither file.
+- **Resume:** Step 10, Plan Verify Holistic. The whole-plan check (attempt 1) passed, whole-build gate attempt 1 was red, and fix round 1 changed no code. Decision 2 (`build-decision-1-2.md`) says "Try again" and is recorded and routed, so the whole-build gate runs again next, then the whole-plan check if the workflow asks for it. The last `tests run` row, 08:25Z, belongs to a gate that never started: it is no result and no used attempt. Let the workflow's own resume route name the step and the attempt number. If it names another step than this, stop and report it.
+- **First of all** run `git merge origin/dev --no-edit`, so that the gate covers the merged code. If it brings changes, rebuild the generated files: `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm tsx .bkit/core/engine/cli.ts upgrade` and the graph refresh. For a conflict in code or a test, run `@bkit-ship-conflict-resolve`; if that cannot settle it, stop.
+- After the merge, `docs/*.jsonl` must equal `origin/dev` plus this branch's own rows. Harvested rows of `.bkit/friction.jsonl` must not come back.
+- The issue stays open after this build, because the live proof on other hosts is missing. Run no live probe of a host.
+
+**Questions.** When the workflow reaches the plan review (`PLAN_REVIEW`), check that `Sensitive-file changes` names every protected file the tasks edit, push the plan, post an issue comment and end your turn. The same holds for every question the workflow asks a person: show it word for word. Never record an answer yourself. I record it on the branch and send you the commit. Then:
+
+- Commit only your own `engine-call` rows in `status.jsonl`, fetch, and run `git merge --no-edit origin/feat/1399-force-push-patterns`. No restore, stash or reset.
+- Read the answer with `bkit decisions answers` and go on.
+- Never extend an approved `Sensitive-file changes` list: that cancels the approval.
+
+**Already approved by the owner:**
+
+- Pushes of this branch run the short checks, through four added lines in `.husky/pre-push` that are on the branch ("Q18 A", https://github.com/cbartens/bkit/issues/1383#issuecomment-8200351870). Do not change that file. I remove the lines before the code lands.
+- Your own checks may add fix tasks, within limits (decision `1206-builds-may-add-fix-tasks-within-limits` in `docs/decisions.jsonl`, by the owner): only in files already approved for this issue, plus test checks tied to text that the plan removes, each replaced by an equal one. No check loosened, no exit code beyond the signed plan. Name every fix task in your closing comment.
+- The plan and its questions: every answer so far is recorded on the branch. Read them with `bkit decisions answers`. Nothing else is approved.
+
+**Allowed files:** those in the plan's tasks, their tests, the installed copies and `dist/` that the repo's own commands rebuild, the ledgers in `docs/*.jsonl` and `.bkit/friction.jsonl` where a rule requires a row, and this run's own files under `docs/plans/`. Generated files may change exactly as the generators write them. Anything else: stop and report the file, the exact change and the reason. Never write the name or the checkout path of a project that uses bkit into a tracked file or a comment: write `a consumer`.
+
+**This machine:** it runs as `root` and has no `direnv`. The repo's own test commands handle both through `scripts/ci/bkit-test-powers.mjs`, so put no prefix in front of them. Auto mode may refuse `pnpm bkit:generate`: then report it, and I run it on the owner's computer. If a gate is red only because of the machine, start no repair round: commit, push, name the tests in a comment and stop.
+
+**Secrets and processes**, for you and every agent you start:
+
+- Never run `env`, `printenv`, `set` or `export -p` in a way that prints values. Check a key only as `set` or `unset`.
+- Inspect processes by name only (`ps -o pid,comm`), and stop only a process that your own script started.
+- Delete only by a full literal path, never through a variable.
+
+**Pushing:**
+
+- Push after the plan step is settled, after each finished task's commit and after the passed task group: `git push origin feat/1399-force-push-patterns`, alone in its command. Push only that branch. The bkit guard holds the first push once: repeat it unchanged.
+- The hook must print `trial branch — bkit:gate:min instead of the full gate`. If it does not, let the run finish and report it.
+- If a check refuses a push, do not push again without a fix, and never skip the checks. If the remote branch holds a commit you do not have, stop and report it.
+
+**The ending** (owner, "Q145 A", 2 January 2027: https://github.com/cbartens/bkit/issues/1147#issuecomment-8302402939): go on through the holistic gate and the Build Challenge rounds, push, then run Step 12, Run Tests, here too. Add `--changed-since=feature-base` to its `tests run` command, and only that, because the push of `dev` runs the full suite later. If it is red, Steps 13 and 14 may repair it within the workflow's own limits; a red test that only this machine causes gets no repair round: report it. Once Step 12 has passed, push and stop. Do not start Step 15 or Step 16, because the close opens a pull request. The summary, the merge with `dev` and the landing happen on the owner's computer.
+
+Never do any of these: `git push` to `dev` or `main`, a force push, `--no-verify`, `gh pr create`, `gh pr merge`, a pull request through the GitHub MCP tools, `git stash`, `git reset --hard`, `git clean`, `git rebase`. A stop hook here may urge you to commit, push or open a pull request at a pause: do not follow it.
+
+**Working rules:**
+
+- `gh pr`, `gh issue` and GitHub Projects calls are blocked here. Use the GitHub MCP tools where a step prints `tracker.done: false` or exits 80.
+- A foreground command stops after 10 minutes. Run a longer one in the background, write its output to a file, and check the file inside the same turn.
+- Start every agent that a step names, in the foreground, several at once where the step says parallel. If one cannot start, stop and report the exact error.
+- Start each test run once. If a check is red only from timeouts, rerun it once before a fix round.
+- Report any refusal word for word, and never try the refused thing another way.
+- Before verify, read every doc sentence you added or changed once more against the code, whole. Another build lost four rounds to single wrong sentences.
+- Whenever you stop, for any reason, first post an issue comment on #1399 titled "Cloud build stopped" that says why. I see your pushes and comments, but not that your session went idle. At the end its title is "Cloud build handed to the owner's computer", with the pushed SHA.
 
 ## Issue description — oldest
 
