@@ -2562,4 +2562,106 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(unverified.code, unverified.err).toBe(18);
     expect(unverified.err).not.toMatch(/\bbranches\s+land\b/);
   });
+
+  /** stderr without the printed command, which carries every flag of the call again. */
+  const causeOf = (err: string) => err.replace(repeatOf(err) ?? "", "");
+  /** `--pr=5` with a merge commit passed back, and a `gh` that cannot be asked about the PR. */
+  const landGiven = (repo: string, merged: string) =>
+    land(
+      repo,
+      { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(stubBin({ gh: "exit 4" })) },
+      "--pr=5",
+      `--merged-sha=${merged}`,
+      `--branch=feat/${FID}`,
+    );
+  const designDoc = `docs/plans/${M}/${FID}-design.md`;
+  const statusFile = `docs/plans/${M}/logs/${FID}/status.jsonl`;
+
+  it("does not report a landing when the merged commit's document is missing on origin/dev", async () => {
+    // A branch commit never merged, then the tip of dev, which does not hold the document.
+    // The first message may name the commit or the document; the second only lacks the document.
+    const cases: [string, (given: string) => RegExp][] = [
+      [`feat/${FID}`, (given) => new RegExp(`${designDoc}|${given.slice(0, 7)}`)],
+      ["origin/dev", () => new RegExp(designDoc)],
+    ];
+    for (const [ref, named] of cases) {
+      const { repo } = fixture();
+      const given = sha(repo, ref);
+      const r = await landGiven(repo, given);
+      expect(r.code, `${ref}: ${r.err}`).toBe(17);
+      const cause = causeOf(r.err);
+      expect(cause, ref).toMatch(named(given));
+      expect(cause, ref).toContain("--merged-sha");
+      expect(cause, ref).toMatch(/merge commit/i);
+      expect(read(repo, statusFile), ref).not.toContain('"type":"close-transport"');
+    }
+  });
+
+  it("does not report a landing when the merge commit is not on origin/dev", async () => {
+    const { repo } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    commit(repo, { [designDoc]: "# older design\n" }, "an earlier design");
+    git(repo, "push", "-q", "origin", "dev");
+    git(repo, "checkout", "-q", `feat/${FID}`);
+    // This commit also fails the body scan and the transport cross-check; neither may answer first.
+    commit(
+      repo,
+      {
+        [statusFile]:
+          '{"type":"runtime-resolved","runtimeGithubCli":false,"runtimeDevPushes":false}\n',
+      },
+      "late\n\nci [skip ci]",
+    );
+    // The branch tip, then a commit that cannot be read.
+    for (const given of [sha(repo, "HEAD"), "0".repeat(40)]) {
+      const r = await landGiven(repo, given);
+      expect(r.code, `${given}: ${r.err}`).toBe(17);
+      const cause = causeOf(r.err);
+      expect(cause).toContain(given.slice(0, 7));
+      expect(cause).toContain("--merged-sha");
+      expect(cause).toMatch(/merge commit/i);
+      expect(read(repo, statusFile)).not.toContain('"type":"close-transport"');
+    }
+  });
+
+  it("a --pr re-run after exit 81 pushes the merge of dev that the first run committed", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "push", "-q", "origin", `feat/${FID}`);
+    landOnDev(remote, { "docs/notes.md": "a later note\n" });
+    const devMoved = sha(remote, "dev");
+    const base = tmp("gh-behind");
+    const git_ = `"${REAL_GIT}"`;
+    // GitHub refuses the merge until the remote branch contains dev, then squash-merges it.
+    const bin = stubBin({
+      gh: [
+        `case "$1 $2" in`,
+        `  "pr merge")`,
+        `    ${git_} -C "${remote}" merge-base --is-ancestor dev feat/${FID} || { echo "not mergeable" >&2; exit 1; }`,
+        `    ${git_} clone -q -b dev "${remote}" "${base}/c" && cd "${base}/c" && ${git_} merge -q --squash origin/feat/${FID} && ${git_} -c user.email=t@t -c user.name=t commit -qm "docs(${FID}): design DONE" && ${git_} push -q origin HEAD:dev && ${git_} rev-parse HEAD > "${base}/merged" ;;`,
+        `  "pr view") if [ -f "${base}/merged" ]; then printf '{"number":5,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"%s"}}\\n' "$(cat "${base}/merged")"; else echo '{"number":5,"state":"OPEN","baseRefName":"dev"}'; fi ;;`,
+        `esac`,
+      ].join("\n"),
+    });
+    const rerun = () =>
+      land(
+        repo,
+        { BKIT_RUNTIME: "CLOUD_CLAUDE", PATH: withBin(bin) },
+        "--pr=5",
+        `--branch=feat/${FID}`,
+      );
+    const remoteHoldsDev = () =>
+      git(remote, "merge-base", "--is-ancestor", devMoved, `feat/${FID}`).ok;
+
+    pushWaitsOnLock(repo);
+    const waited = await rerun();
+    expect(waited.code, waited.err).toBe(81);
+    expect(git(repo, "merge-base", "--is-ancestor", devMoved, `feat/${FID}`).ok).toBe(true);
+    expect(remoteHoldsDev()).toBe(false);
+
+    fs.rmSync(path.join(repo, ".git", "hooks", "pre-push"));
+    const again = await rerun();
+
+    expect(remoteHoldsDev(), again.err).toBe(true);
+    expect(again.code, again.err).toBe(0);
+  });
 });

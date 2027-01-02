@@ -455,9 +455,10 @@ describe("bkit-plan.md close run again after its landing", () => {
       prNumber: 7,
     });
     // A commit that is not on origin/dev, or does not hold the doc, proves no landing.
-    // 18: the branch comparison fails. 3: the commit holds no status file to audit.
+    // 17: the commit is not on origin/dev. 3: the commit is on origin/dev, and holds no
+    // status file to audit.
     for (const [sha, status] of [
-      [branchTip, 18],
+      [branchTip, 17],
       [fx.devBefore, 3],
     ] as const) {
       const wrong = rerun(fx, { args: `--pr=7 --merged-sha=${sha}`, env });
