@@ -163,3 +163,5 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:20:57Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/2/comment","hash":"5443f61887079e9d8b5a6c791ace79092caf1d8f5246a3fa182cb1e2a265fe71","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8302623722","at":"2027-01-02T08:20:59Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-02T08:20:59Z","parentSha":"e0665d27de0f2e2d34327c83ac28a29db158a7eb","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-2.md"],"attempt":2,"route":"holistic"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:21:11Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:25:44Z","noun":"tests","verb":"run","flags":["gate","changed-since","since-pass-of","log","artifact","fid","file","workflow","step","attempt"]}
