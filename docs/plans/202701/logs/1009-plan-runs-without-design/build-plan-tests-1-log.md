@@ -21,3 +21,4 @@ WROTE — TASK 1: `.bkit/core/engine/commands/workflow/fids.test.ts` `fids desig
 WROTE — TASK 1: `.bkit/core/engine/commands/workflow/fids.test.ts` `fids design keeps exit 1 and exit 7 when the file is nowhere, and reads dev without origin/dev`
 WROTE — TASK 1: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan takes the design from origin/dev when local dev is behind`
 WROTE — TASK 2: `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start for plan prints one line only when no design was found`
+WROTE — TASK 1: `.bkit/core/engine/commands/workflow/fids.test.ts` `fids design returns its own design from origin/dev when local dev is behind`

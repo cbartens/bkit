@@ -936,7 +936,6 @@ function gitRepo(tracker: string, branch = "dev", files: Record<string, string> 
   return { d, g };
 }
 
-/** Writes the prompt (and any extra files) into the repo's tmp/ and returns its path. */
 /** Writes `files` and commits them on the checked-out branch. */
 function commitFiles(d: string, g: ReturnType<typeof gitRepo>["g"], files: Record<string, string>) {
   for (const [rel, body] of Object.entries(files)) {
@@ -959,6 +958,7 @@ function behindRepo(onRef: Record<string, string>, local?: Record<string, string
   return { d, g };
 }
 
+/** Writes the prompt (and any extra files) into the repo's tmp/ and returns its path. */
 function promptFile(d: string, text: string, name = "prompt.md") {
   const file = path.join(d, "tmp", name);
   fs.mkdirSync(path.dirname(file), { recursive: true });
