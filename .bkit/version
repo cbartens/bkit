@@ -2,7 +2,7 @@
   "pinnedVersion": "6.4.0",
   "canonicalHashes": {
     ".cursor/mcp.json": "355e01cadabed3b924ebe339dc07ecbf7179397ebc9accf8618d5d7d6af6c438",
-    ".claude/settings.json": "ec872645f413939ba19e772b64b16675e0633e18acf0a4738f6bb20fa2a7a0c5",
+    ".claude/settings.json": "7a2df2c43d2d11e70f7cd98ceebf2818ab9201959c400f8a116657a4f3af90b7",
     "AGENTS.md": "7d613324e0056f521f4e10a6a2fd395e37b721210622c2138bcaef0abb7b7e37",
     "CLAUDE.md": "53037efeae1de1ba570c753ed8ed0e5a772b1914ed676d91315d505022699758",
     ".gitattributes": "dca245fc9d91bf0a6b7266e07c3325b44287adbfe1a9ca36e99785d4b44c1451",
@@ -208,7 +208,7 @@
     ".bkit/comparison.md": "1a108d1dde2ecaea73e9d83728dadc4d6b49270f26898c984cfdc291d4c8bca6",
     ".bkit/install.md": "9f11c55f168e00af6937f4dc332797b315d0d90a9dc6f188d4ccb5c964d4bac9",
     ".bkit/jsonl.md": "36f4fc87e32e4778bf6ba3d3d6e78aa9c730ac0ff143335c1d280fa5eef6315f",
-    ".bkit/providers.md": "8bb36b8af37f29edc944dfb9f6c84f3da5abe01d7f294cc10be165d02dc7f925",
+    ".bkit/providers.md": "1c188632e0238b3643662c8b5d5c622a6fd9ad3c991a70174da35bf8015a35aa",
     ".bkit/prompts.md": "c75159cb854f96c293088e013747713c71ee2da76952b903950167e2243e8db0",
     ".bkit/trackers.md": "f501a3a345e46aeefda36b5938843d2ac1bb765cb8f1ded3c77e30ae964f5d4d",
     ".bkit/workflows.md": "d15c541c32b1f0103887b2cd8fa17d509861d4539901eb6af457ebd164304325",
@@ -273,7 +273,8 @@
     ".opencode/agents/bkit-build-plan-gaps-remediate-raised.md": "2ed830c13af64948c146f005a1c7432cca416a95d44dd9542c678635c5d8890d",
     ".opencode/agents/bkit-debug-failure-diagnose-raised.md": "606edb1b447217f0345e87097da3b7c1f9ad410229793002085fade1cb266b7f",
     ".codex/agents/bkit-build-plan-gaps-remediate-raised.toml": "4be62c2630d2df9f3c1864f82868a7010681a7bf99d5bcf9c2faf9df7b583e5e",
-    ".codex/agents/bkit-debug-failure-diagnose-raised.toml": "a8e8a97f4f41c610136a0ca512514c9cc0f45125a0052542f3a7e7e1221791d6"
+    ".codex/agents/bkit-debug-failure-diagnose-raised.toml": "a8e8a97f4f41c610136a0ca512514c9cc0f45125a0052542f3a7e7e1221791d6",
+    ".cursor/cli.json": "7cba7e56960e885d14f114f0b1fc1698ee15038fcfbe3e40f007e12dd5d9b822"
   },
   "claudeAllowDerived": [
     "WebFetch(domain:12factor.net)",

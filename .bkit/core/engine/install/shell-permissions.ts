@@ -280,11 +280,15 @@ function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
     out.push(wrapClaudeBash(`git ${sub} * ${lf} *`));
   }
   // Claude checks some commands as one piece, so a short flag or refspec row is tied to
-  // `origin`, the subcommand or the end. A later `+` or `-f` still matches right after any
-  // `origin`, and a `-f` also at the end: `git push origin x; git fetch origin +y` is refused.
+  // `origin`, the subcommand, a redirect or the end. A later `+` or `-f` still matches right after
+  // any `origin`, and a `-f` also at the end or before a redirect:
+  // `git push origin x; git fetch origin +y` is refused.
   for (const sf of rule.shortFlags) {
     out.push(wrapClaudeBash(`git ${sub} * -${sf}`));
     out.push(wrapClaudeBash(`git ${sub}* origin -${sf} *`));
+    out.push(wrapClaudeBash(`git ${sub} * -${sf} 2>*`));
+    out.push(wrapClaudeBash(`git ${sub} * -${sf} >*`));
+    out.push(wrapClaudeBash(`git ${sub} -u -${sf} *`));
   }
   out.push(wrapClaudeBash(`git ${sub}* origin ${rule.refspecPrefix}*`));
   for (const lf of rule.longFlags) {
@@ -967,6 +971,9 @@ function cursorEntriesForDenyRule(rule: ShellDenyRule): string[] {
         }
       }
       argGlob("git", [`${sub}`, "*", ` ${rule.refspecPrefix}`, "*"]);
+      // After a git option the subcommand is not the first argument, so these match the whole command.
+      prefix(`git -* ${sub}* ${rule.refspecPrefix}*`);
+      for (const sf of rule.shortFlags) prefix(`git -* ${sub}* -${sf}*`);
       break;
     }
     case "git-no-verify": {

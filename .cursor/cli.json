@@ -28,6 +28,8 @@
       "Shell(git:push* -4f*)",
       "Shell(git:push* -6f*)",
       "Shell(git:push* +*)",
+      "Shell(git -* push* +*)",
+      "Shell(git -* push* -f*)",
       "Shell(git commit --no-verify)",
       "Shell(git:commit* --no-verify)",
       "Shell(git push --no-verify)",
