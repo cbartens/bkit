@@ -571,6 +571,12 @@ export async function runUninstall(modules, ctx) {
         console.log(`${ctx.logPrefix} [dry-run] Decision table:`);
         console.log(formatDecisionTable(table));
     }
+    // bkit's entries in the Antigravity plugin's own hooks file, from an install that was never
+    // upgraded. The file is not in the manifest, so the loop below never sees it. Malformed JSON
+    // throws here, before anything is deleted.
+    const oldHooksOutcome = moduleList.includes("antigravity")
+        ? removeOldAntigravityHooks(ctx.cwd, ctx.dryRun)
+        : null;
     const seen = new Set();
     for (const summary of table) {
         if (seen.has(summary.file))
@@ -860,21 +866,12 @@ export async function runUninstall(modules, ctx) {
             }
         }
     }
-    // bkit's entries in the Antigravity plugin's own hooks file, from an install that was never
-    // upgraded. The file is not in the manifest, so the table-driven pass never sees it.
-    if (moduleList.includes("antigravity")) {
-        try {
-            const outcome = removeOldAntigravityHooks(ctx.cwd, ctx.dryRun);
-            if (outcome !== null) {
-                (outcome === "deleted" ? result.deleted : result.stripped).push(ANTIGRAVITY_OLD_HOOKS_FILE);
-                if (!ctx.dryRun) {
-                    const verb = outcome === "deleted" ? "delete" : "strip-json-scope";
-                    console.log(`${ctx.logPrefix} ${verb}: ${ANTIGRAVITY_OLD_HOOKS_FILE}`);
-                }
-            }
-        }
-        catch (err) {
-            console.error(`${ctx.logPrefix} error stripping ${ANTIGRAVITY_OLD_HOOKS_FILE}: ${err.message}`);
+    if (oldHooksOutcome !== null) {
+        const deleted = oldHooksOutcome === "deleted";
+        (deleted ? result.deleted : result.stripped).push(ANTIGRAVITY_OLD_HOOKS_FILE);
+        if (!ctx.dryRun) {
+            const verb = deleted ? "delete" : "strip-json-scope";
+            console.log(`${ctx.logPrefix} ${verb}: ${ANTIGRAVITY_OLD_HOOKS_FILE}`);
         }
     }
     // Remove each uninstalled host's generated guide and keys file (untracked, gitignored).

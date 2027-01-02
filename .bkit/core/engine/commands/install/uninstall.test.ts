@@ -1533,6 +1533,25 @@ describe("runUninstall — Antigravity hooks.json", () => {
     expect(kept.stripped).toContain(OLD_HOOKS);
     expect(JSON.parse(readFile(OLD_HOOKS))).toEqual({ hooks: mine });
   });
+
+  it.each([false, true])(
+    "stops before changing anything when the plugin hooks.json is malformed (dry run: %s)",
+    async (dryRun) => {
+      const current = JSON.stringify({ mine, ...shipped() }, null, 2);
+      writeFile(HOOKS, current);
+      writeFile(OLD_HOOKS, "{ broken");
+      const script = ".agents/plugins/bkit/hooks/bkit-rules.cjs";
+      writeFile(script, fs.readFileSync(path.join(getCoreRoot(), script), "utf-8"));
+      const scriptBefore = readFile(script);
+
+      await expect(runUninstall(["antigravity"], makeCtx({ dryRun }))).rejects.toThrow(
+        /plugins\/bkit\/hooks\.json is malformed JSON — fix manually, then run the command again/,
+      );
+      expect(readFile(HOOKS)).toBe(current);
+      expect(readFile(OLD_HOOKS)).toBe("{ broken");
+      expect(readFile(script)).toBe(scriptBefore);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

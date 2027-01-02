@@ -14,7 +14,7 @@
 // stdout `{ decision, reason }`, and only a `deny`'s reason reaches the model. So the note
 // is delivered by denying the repeat read once; the agent's retry goes through.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher
+// REGISTRATION: `.agents/hooks.json` (`bkit` entry), PreToolUse matcher
 // `view_file|read_file|run_command`. Antigravity has no compaction hook, so the log is
 // never cleared on a summary; the note tells the agent to re-read when the earlier output
 // is no longer in its context. See .bkit/providers.md § ReadGuard.

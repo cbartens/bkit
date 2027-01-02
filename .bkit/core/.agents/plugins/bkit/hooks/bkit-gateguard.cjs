@@ -15,7 +15,7 @@
 //
 // bkit's gateguard parity test runs the shared behaviour table against this host.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher
+// REGISTRATION: `.agents/hooks.json` (`bkit` entry), matcher
 // `write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file`.
 // See .bkit/providers.md § GateGuard.
 //

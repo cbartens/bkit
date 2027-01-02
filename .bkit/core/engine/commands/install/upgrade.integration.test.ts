@@ -3877,6 +3877,89 @@ describe("#1117 — upgrade retires stale Antigravity hook drivers and PreToolUs
     expect(check.stdout).toContain("0 write(s) would occur");
   });
 
+  const HOOKS_DIR = ".agents/plugins/bkit/hooks";
+  const withOldBlock = (driver: string): string =>
+    driver.replace("\n// bkit:end\n", "\n// bkit:start\n// old block\n// bkit:end\n");
+  const v620Fixture = (hook: string): string =>
+    fs.readFileSync(
+      path.resolve(
+        path.dirname(new URL(import.meta.url).pathname),
+        `../../../../../tests/fixtures/antigravity-6.2.0/${hook}.txt`,
+      ),
+      "utf-8",
+    );
+  /** The 6.4.0 drivers are today's, naming the plugin's own hooks file. */
+  const v640Script = (_hook: string, installed: string): string =>
+    withOldBlock(outerDriver(installed)).replaceAll(
+      "`.agents/hooks.json` (`bkit` entry)",
+      "`.agents/plugins/bkit/hooks.json`",
+    );
+  const v620Script = (hook: string): string =>
+    hook === "bkit-rules.cjs" ? withOldBlock(PRE_1114_RULES_DRIVER) : v620Fixture(hook);
+
+  it.each([
+    [
+      "6.4.0",
+      v640Script,
+      {
+        "bkit-gateguard.cjs": "3391b71399b017caa16d8a8179c96b4c9255f89d1ef5174b999bc2c1afddf4df",
+        "bkit-guardrails.cjs": "4e9c8c24be1284a317a176baa29347f70f865933a69821e452c616b843524edc",
+        "bkit-readguard.cjs": "eb11daf690187467b48a070948b4b5515a3296febb37d0f800d4c1c6c3dc7a57",
+        "bkit-rules.cjs": "81c77856ec0fcdf8ea2c51a362fb633f78fa29e748e61cc38c012ef1d35adec2",
+      },
+    ],
+    [
+      "6.2.0",
+      v620Script,
+      {
+        "bkit-gateguard.cjs": "42c687c7f91e47b110dd657abed89a45d987f4b8e31edea27bb5c849e0db3776",
+        "bkit-guardrails.cjs": "bf9f8210bf039236c6ed010488ff96acb2b5956a4b1a702e448af81305cca524",
+        "bkit-readguard.cjs": "a8923b16f703bbdf103024a572a64b2ed086e1aa3421d4af46c4e1a6eab8bcad",
+        "bkit-rules.cjs": "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+      },
+    ],
+  ] as const)(
+    "a %s Antigravity install, upgraded and then uninstalled, leaves no bkit script behind",
+    (_release, oldScript, driverHashes) => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      const install = runCli(["install", "--antigravity", "--tracker=github"]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const hooksJson = path.join(tmpDir, ".agents/hooks.json");
+      const { bkit } = JSON.parse(fs.readFileSync(hooksJson, "utf-8")) as { bkit: unknown };
+      fs.writeFileSync(
+        path.join(tmpDir, ".agents/plugins/bkit/hooks.json"),
+        JSON.stringify({ hooks: bkit }, null, 2) + "\n",
+        "utf-8",
+      );
+      fs.rmSync(hooksJson);
+      for (const [hook, hash] of Object.entries(driverHashes)) {
+        const file = path.join(tmpDir, HOOKS_DIR, hook);
+        fs.writeFileSync(file, oldScript(hook, fs.readFileSync(file, "utf-8")), "utf-8");
+        expect(sha256(outerDriver(fs.readFileSync(file, "utf-8"))), hook).toBe(hash);
+      }
+
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const uninstall = runCli(["uninstall", "--antigravity"]);
+      expect(uninstall.status, combinedOutput(uninstall)).toBe(0);
+
+      const left = Object.keys(driverHashes).filter((hook) =>
+        fs.existsSync(path.join(tmpDir, HOOKS_DIR, hook)),
+      );
+      expect(left, combinedOutput(uninstall)).toEqual([]);
+      expect(fs.existsSync(path.join(tmpDir, HOOKS_DIR))).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, ".agents/plugins/bkit/hooks.json"))).toBe(false);
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+    },
+  );
+
   it("upgrades legacy codex and opencode bkit-rules drivers idempotently and preserves customised drivers", () => {
     const LEGACY_CODEX_RULES =
       "#!/usr/bin/env node\n" +

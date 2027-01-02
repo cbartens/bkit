@@ -275,7 +275,13 @@ describe("writeTier2 — retired Antigravity drivers (docs/migrations.md)", () =
   }
 
   const STALE_READGUARD_HASH = "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9";
+  const V520_GATEGUARD_HASH = "42c687c7f91e47b110dd657abed89a45d987f4b8e31edea27bb5c849e0db3776";
+  const V520_GUARDRAILS_HASH = "bf9f8210bf039236c6ed010488ff96acb2b5956a4b1a702e448af81305cca524";
   const V520_READGUARD_HASH = "a8923b16f703bbdf103024a572a64b2ed086e1aa3421d4af46c4e1a6eab8bcad";
+  const V630_GATEGUARD_HASH = "3391b71399b017caa16d8a8179c96b4c9255f89d1ef5174b999bc2c1afddf4df";
+  const V630_GUARDRAILS_HASH = "4e9c8c24be1284a317a176baa29347f70f865933a69821e452c616b843524edc";
+  const V630_READGUARD_HASH = "eb11daf690187467b48a070948b4b5515a3296febb37d0f800d4c1c6c3dc7a57";
+  const V630_RULES_HASH = "81c77856ec0fcdf8ea2c51a362fb633f78fa29e748e61cc38c012ef1d35adec2";
   const PRE_1114_RULES_HASH = "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f";
 
   const STALE_READGUARD_DRIVER =
@@ -325,55 +331,23 @@ describe("writeTier2 — retired Antigravity drivers (docs/migrations.md)", () =
     "  process.exitCode = 0; // fail open — never block, never error out\n" +
     "}\n";
 
-  const V520_READGUARD_DRIVER =
-    "#!/usr/bin/env node\n" +
-    "// bkit-readguard.cjs — bkit ReadGuard advisory hook (Google Antigravity).\n" +
-    "//\n" +
-    "// Twin of `.claude/hooks/bkit-readguard.cjs`: same engine and payload adapter (bkit's\n" +
-    "// `core/hooks/readguard-engine.js` / `readguard-payload.js`). Reads arrive as `view_file`\n" +
-    "// (`AbsolutePath`, optional `StartLine` / `EndLine`) and shell as `run_command`\n" +
-    "// (`CommandLine`, `Cwd`). When an agent re-reads a line range of a file it already read in\n" +
-    "// this conversation, and the file has not changed since, it delivers a note so the agent\n" +
-    "// uses the earlier output. Plain shell forms only: `cat FILE`, `sed -n 'A,Bp' FILE`,\n" +
-    "// `head` / `tail` with a line count.\n" +
-    "//\n" +
-    "// Antigravity's hook contract, live-verified on the agy CLI (bkit's\n" +
-    "// `core/hooks/antigravity-hook.js`): stdin `{ conversationId, toolCall: { name, args } }`,\n" +
-    "// stdout `{ decision, reason }`, and only a `deny`'s reason reaches the model. So the note\n" +
-    "// is delivered by denying the repeat read once; the agent's retry goes through.\n" +
-    "//\n" +
-    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher\n" +
-    "// `view_file|run_command`. Antigravity has no compaction hook, so the log is never\n" +
-    "// cleared on a summary; the note tells the agent to re-read when the earlier output is\n" +
-    "// no longer in its context. See .bkit/providers.md § ReadGuard.\n" +
-    "//\n" +
-    "// CONTRACT — do not regress:\n" +
-    "//   - ADVISORY, DELIVERED BY ONE BLOCK: a repeat read is denied once with the note; the\n" +
-    "//     identical retry is allowed.\n" +
-    "//   - FAIL OPEN: one top-level catch emits a bare allow on any error.\n" +
-    "//   - PER CONVERSATION: Antigravity has no native subagents.\n" +
-    "//   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.\n" +
-    "//\n" +
-    '// MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.\n' +
-    "//\n" +
-    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
-    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
-    "\n" +
-    '"use strict";\n' +
-    "\n" +
-    "// bkit:end\n" +
-    "\n" +
-    "function emit(decision) {\n" +
-    "  process.stdout.write(JSON.stringify(decision));\n" +
-    "}\n" +
-    "\n" +
-    "try {\n" +
-    '  const raw = fs.readFileSync(0, "utf-8");\n' +
-    "  const result = raw.trim() ? bkitAntigravityReadguard(JSON.parse(raw)) : null;\n" +
-    '  emit(result ?? { decision: "allow" });\n' +
-    "} catch {\n" +
-    '  emit({ decision: "allow" }); // fail open — never block, never error out\n' +
-    "}\n";
+  const V620_FIXTURES = path.resolve(__dirname, "../../../../tests/fixtures/antigravity-6.2.0");
+  const v620Driver = (hook: string): string => readDriver(path.join(V620_FIXTURES, `${hook}.txt`));
+  /** The 6.3.0-6.4.0 drivers are today's, naming the plugin's own hooks file. */
+  const v640Driver = (hook: string): string =>
+    readDriver(path.join(HOOKS_SRC, hook)).replaceAll(
+      "`.agents/hooks.json` (`bkit` entry)",
+      "`.agents/plugins/bkit/hooks.json`",
+    );
+  const RELEASED_DRIVERS = [
+    ["5.2.0-6.2.0", "bkit-gateguard.cjs", v620Driver, V520_GATEGUARD_HASH],
+    ["5.2.0-6.2.0", "bkit-guardrails.cjs", v620Driver, V520_GUARDRAILS_HASH],
+    ["5.2.0-6.2.0", "bkit-readguard.cjs", v620Driver, V520_READGUARD_HASH],
+    ["6.3.0-6.4.0", "bkit-gateguard.cjs", v640Driver, V630_GATEGUARD_HASH],
+    ["6.3.0-6.4.0", "bkit-guardrails.cjs", v640Driver, V630_GUARDRAILS_HASH],
+    ["6.3.0-6.4.0", "bkit-readguard.cjs", v640Driver, V630_READGUARD_HASH],
+    ["6.3.0-6.4.0", "bkit-rules.cjs", v640Driver, V630_RULES_HASH],
+  ] as const;
 
   const PRE_1114_RULES_DRIVER =
     "#!/usr/bin/env node\n" +
@@ -491,19 +465,41 @@ describe("writeTier2 — retired Antigravity drivers (docs/migrations.md)", () =
     expect(afterRulesDriver).toContain("bkitAntigravityRules(parsed)");
     expect(afterRulesDriver).not.toContain('adviseOnce("rules"');
     expect(runTier2WithWarnings("bkit-rules.cjs", rulesDst, false).ws.writes).toEqual([]);
-
-    // 5.2.0-6.2.0 bkit-readguard.cjs (a8923b16...) already emits { decision, reason } — keep unretired.
-    const v520Root = path.join(tmpDir, "v520-consumer");
-    const v520Dst = seedDriver("bkit-readguard.cjs", V520_READGUARD_DRIVER, v520Root);
-    expect(driverSha(v520Dst)).toBe(V520_READGUARD_HASH);
-    expect(RETIRED_DRIVER_HASHES[".agents/plugins/bkit/hooks/bkit-readguard.cjs"]).not.toContain(
-      V520_READGUARD_HASH,
-    );
-    const v520Run = runTier2WithWarnings("bkit-readguard.cjs", v520Dst, false);
-    expect(v520Run.ws.writes).toEqual([{ path: v520Dst, action: "update" }]);
-    expect(v520Run.warned).toBe("");
-    expect(readDriver(v520Dst)).toBe(V520_READGUARD_DRIVER);
   });
+
+  it.each(RELEASED_DRIVERS)(
+    "replaces an unedited %s %s driver, which names the plugin's own hooks file",
+    (_releases, hook, driverOf, hash) => {
+      const dst = seedDriver(hook, driverOf(hook));
+      expect(driverSha(dst)).toBe(hash);
+      const before = fs.readFileSync(dst, "utf-8");
+
+      const dry = runTier2WithWarnings(hook, dst, true);
+      expect(fs.readFileSync(dst, "utf-8")).toBe(before);
+      expect(dry.ws.writes).toEqual([{ path: dst, action: "write" }]);
+
+      const real = runTier2WithWarnings(hook, dst);
+      expect(real.ws.writes).toEqual([{ path: dst, action: "write" }]);
+      expect(real.warned).toBe("");
+      const after = readDriver(dst);
+      expect(after).toBe(readDriver(path.join(HOOKS_SRC, hook)));
+      expect(after).toContain("REGISTRATION: `.agents/hooks.json` (`bkit` entry)");
+      expect(after).not.toContain(".agents/plugins/bkit/hooks.json");
+      expect(runTier2WithWarnings(hook, dst).ws.writes).toEqual([]);
+    },
+  );
+
+  it.each(RELEASED_DRIVERS)(
+    "keeps an edited %s %s driver without a warning",
+    (_releases, hook, driverOf) => {
+      const edited = `${driverOf(hook)}// consumer's own line\n`;
+      const dst = seedDriver(hook, edited);
+      const run = runTier2WithWarnings(hook, dst);
+      expect(readDriver(dst)).toBe(edited);
+      expect(run.ws.writes).toEqual([{ path: dst, action: "update" }]);
+      expect(run.warned).toBe("");
+    },
+  );
 
   it("warns on edited stale antigravity readguard and rules drivers", () => {
     const editedReadguardDriver = `${STALE_READGUARD_DRIVER}// consumer's own readguard line\n`;
@@ -529,15 +525,8 @@ describe("writeTier2 — retired Antigravity drivers (docs/migrations.md)", () =
     expect(staleRulesRun.warned).toContain("SessionStart");
     expect(staleRulesRun.warned).toContain("injectSteps");
 
-    // Customised drivers that already call bkitAntigravityReadguard / bkitAntigravityRules stay warning-free.
+    // A customised driver that already calls bkitAntigravityRules stays warning-free.
     const updatedRoot = path.join(tmpDir, "updated-custom");
-    const customReadguardDriver = `${V520_READGUARD_DRIVER}// consumer custom readguard\n`;
-    const customReadguardDst = seedDriver("bkit-readguard.cjs", customReadguardDriver, updatedRoot);
-    const customReadguardRun = runTier2WithWarnings("bkit-readguard.cjs", customReadguardDst);
-    expect(readDriver(customReadguardDst)).toBe(customReadguardDriver);
-    expect(customReadguardRun.ws.writes).toEqual([{ path: customReadguardDst, action: "update" }]);
-    expect(customReadguardRun.warned).toBe("");
-
     const currentRulesDriver = readDriver(path.join(HOOKS_SRC, "bkit-rules.cjs"));
     const customRulesDriver = `${currentRulesDriver}// consumer custom rules\n`;
     const customRulesDst = seedDriver("bkit-rules.cjs", customRulesDriver, updatedRoot);
