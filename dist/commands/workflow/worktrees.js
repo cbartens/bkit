@@ -22,7 +22,8 @@ import { actionHash, actionKey, lastRun, recordAction, withTargetLock, } from ".
 import { APPEND_LEDGERS, gitCallEnv, gitEnv } from "../../ledgers/telemetry.js";
 import { parseJson } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
+import { readPackageJson } from "../../shared/package-json.js";
+import { COULD_NOT_RUN_EXIT_CODES, installCommand, scriptCommand, } from "../../shared/package-manager.js";
 import { CommandError, DEV, EXIT, git, inLinkedWorktree, isIgnoredPath, isSharedBranch, MAIN, mainCheckoutRoot, repoRoot, runGit, sessionCheckout, } from "../lib.js";
 import { ensureDiskSpace } from "./disk.js";
 import { RUN_COMMITS_ROW, listRecords, newRecord, readParkedCommits, readRecord, readRunCommits, removeParkedCommits, removeRecord, runCommitsIn, withSetupGuard, writeRecord, } from "./ledgers.js";
@@ -1506,6 +1507,55 @@ function allowDirenv(root, wt, log) {
     }
     return true;
 }
+/**
+ * Run `argv` in `cwd`, ending it after `ms` unless null; the exit status, with a spawn failure read as
+ * "could not run" and timeout as 124. A failure logs the last output lines.
+ */
+function runLogged(cwd, argv, log, env, ms) {
+    const [cmd, ...args] = argv;
+    const spawnOpts = { cwd, encoding: "utf-8", maxBuffer: 1 << 26, env };
+    let res;
+    if (ms === null) {
+        res = spawnSync(cmd, args, spawnOpts);
+    }
+    else {
+        const watchdog = [
+            'const { spawn } = require("node:child_process");',
+            "const ms = Number(process.argv[1]);",
+            "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
+            'const detached = process.platform !== "win32";',
+            'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
+            "let timedOut = false;",
+            "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
+            'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
+            'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
+            'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
+        ].join("\n");
+        res = spawnSync(process.execPath, ["-e", watchdog, String(ms), JSON.stringify(argv)], spawnOpts);
+    }
+    const status = res.error ? 127 : (res.status ?? 1);
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    if (status !== 0) {
+        const tail = output.trim().split("\n").slice(-20);
+        for (const line of tail)
+            if (line)
+                log(line);
+    }
+    return { status, output };
+}
+/** The `package.json` script a project declares to finish preparing a worktree. */
+const SETUP_SCRIPT = "bkit:worktree:setup";
+/** Run the declared setup script in `wt`; 0 when the project declares none. */
+function runSetupScript(wt, log) {
+    const read = readPackageJson(wt);
+    const scripts = read.ok ? read.pkg["scripts"] : undefined;
+    if (!scripts || typeof scripts !== "object")
+        return 0;
+    const script = scripts[SETUP_SCRIPT];
+    if (typeof script !== "string" || script === "")
+        return 0;
+    return runLogged(wt, scriptCommand(SETUP_SCRIPT), log, process.env, null).status;
+}
 /** pnpm's error when it must remove `node_modules` and has no terminal to ask in. */
 const PNPM_NO_TTY_PURGE = "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY";
 /**
@@ -1515,42 +1565,12 @@ const PNPM_NO_TTY_PURGE = "ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY";
  * removed, and only when it is a real folder; a link or a missing folder ends with the first status.
  */
 export function install(wt, log, opts = {}) {
-    const [cmd, ...args] = installCommand({ frozen: true, preferOffline: opts.preferOffline });
+    const argv = installCommand({ frozen: true, preferOffline: opts.preferOffline });
     const limit = opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
         ? opts.timeoutMs
         : null;
     const deadline = limit === null ? null : Date.now() + limit;
-    const run = (env, ms) => {
-        const spawnOpts = { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 26, env };
-        let res;
-        if (ms === null) {
-            res = spawnSync(cmd, args, spawnOpts);
-        }
-        else {
-            const watchdog = [
-                'const { spawn } = require("node:child_process");',
-                "const ms = Number(process.argv[1]);",
-                "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
-                'const detached = process.platform !== "win32";',
-                'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
-                "let timedOut = false;",
-                "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
-                'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
-                'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
-                'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
-            ].join("\n");
-            res = spawnSync(process.execPath, ["-e", watchdog, String(ms), JSON.stringify([cmd, ...args])], spawnOpts);
-        }
-        const status = res.error ? 127 : (res.status ?? 1);
-        const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
-        if (status !== 0) {
-            const tail = output.trim().split("\n").slice(-20);
-            for (const line of tail)
-                if (line)
-                    log(line);
-        }
-        return { status, output };
-    };
+    const run = (env, ms) => runLogged(wt, argv, log, env, ms);
     const env = opts.env ?? process.env;
     const first = run(env, limit);
     if (first.status === 0 || !first.output.includes(PNPM_NO_TTY_PURGE))
@@ -2021,9 +2041,9 @@ export const worktreesCommand = {
             exitCodes: {
                 [EXIT_REBASE_CONFLICT]: "resume rebase stopped on a conflict, left in progress — run `bkit branches rebase`, then re-run setup; on its failure, Failure Path",
                 [EXIT_FETCH]: "could not fetch from origin",
-                [EXIT_INSTALL]: "dependency install failed",
+                [EXIT_INSTALL]: "dependency install, or the project's bkit:worktree:setup script, failed",
                 [EXIT_INSTALL_COULD_NOT_RUN]: "the package manager could not run (exit 126 / 127)",
-                [EXIT_REFUSED]: "refused: main as the working branch (dev too, except debug in place), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (bring local dev level with origin/dev by hand, then re-run)",
+                [EXIT_REFUSED]: "refused: main as the working branch, dev with uncommitted changes (design / plan / build), ship of dev / main, detached HEAD, ship could not switch to its branch (a missing feat/{fid} is named), design / plan / build in the main checkout already on feat/{fid} under --worktrees, or a design / plan branch carrying unpushed dev commits (bring local dev level with origin/dev by hand, then re-run)",
                 [EXIT_WORKTREE_ADD]: "git worktree add failed",
                 [EXIT_REBASE_NOT_STARTED]: "resume rebase could not start, even after committing what an earlier run left (e.g. a commit hook refused that commit)",
                 [EXIT_NOT_A_WORKTREE]: ".worktrees/{fid} exists but is not a registered git worktree",
@@ -2219,12 +2239,38 @@ export const worktreesCommand = {
                         git(adoptRoot, ["branch", "--show-current"]) !== target) {
                         throw new CommandError(EXIT_REFUSED, `adopt mode: checkout does not hold requested ${target}; use its existing checkout or enable worktrees`);
                     }
-                    if (workflow === "ship" && git(adoptRoot, ["branch", "--show-current"]) !== target) {
+                    const checkedOut = git(adoptRoot, ["branch", "--show-current"]);
+                    // Design, plan and build leave a clean dev for the feature branch.
+                    const leavesDev = checkedOut === DEV && workflow !== "ship" && workflow !== "debug";
+                    if (leavesDev) {
+                        const dirty = runGit(adoptRoot, ["status", "--porcelain"]);
+                        if (!dirty.ok || dirty.stdout.trim() !== "") {
+                            throw new CommandError(EXIT_REFUSED, dirty.ok
+                                ? `adopt mode: ${DEV} has uncommitted changes — commit, stash, or discard them first:\n${dirty.stdout}`
+                                : `adopt mode: cannot read the status of ${DEV}: ${dirty.stderr}`);
+                        }
+                    }
+                    if (leavesDev || (workflow === "ship" && checkedOut !== target)) {
+                        let from = `refs/remotes/origin/${target}`;
+                        if (leavesDev && !hasLocal(root, target)) {
+                            const remote = remoteHas(root, target);
+                            if (remote === "error") {
+                                throw new CommandError(EXIT_FETCH, `could not ask origin whether ${target} exists`);
+                            }
+                            if (remote === "yes")
+                                fetchBranch(root, target);
+                            else {
+                                fetchBranch(root, DEV);
+                                from = worktreeBase(adoptRoot, workflow, ctx.log);
+                            }
+                        }
                         const sw = runGit(adoptRoot, hasLocal(root, target)
                             ? ["switch", target]
-                            : ["switch", "--no-track", "-c", target, `refs/remotes/origin/${target}`]);
+                            : ["switch", "--no-track", "-c", target, from]);
                         if (!sw.ok) {
-                            if (!hasLocal(root, target) && remoteHas(root, target) !== "yes") {
+                            if (workflow === "ship" &&
+                                !hasLocal(root, target) &&
+                                remoteHas(root, target) !== "yes") {
                                 throw new CommandError(EXIT_REFUSED, `${target} does not exist — name the feature branch to ship`);
                             }
                             throw new CommandError(EXIT_REFUSED, `adopt mode: cannot switch to ${target} — commit or stash local changes, then re-run (${sw.stderr})`);
@@ -2346,8 +2392,10 @@ export const worktreesCommand = {
                     : { copied: [], copyMissing: [] };
                 const bkitEnv = done ? linkBkitEnv(root, wt, fid, ctx.log) : null;
                 const direnvAllowed = done && allowDirenv(root, wt, ctx.log);
-                const wantInstall = done && config.worktreeInstall && fs.existsSync(path.join(wt, "package.json"));
+                const hasPackage = done && fs.existsSync(path.join(wt, "package.json"));
+                const wantInstall = hasPackage && config.worktreeInstall;
                 const installStatus = wantInstall ? install(wt, ctx.log) : 0;
+                const scriptStatus = hasPackage && installStatus === 0 ? runSetupScript(wt, ctx.log) : 0;
                 const baseRef = worktreeBase(wt, workflow);
                 const branch = git(wt, ["branch", "--show-current"]) ?? "";
                 const branchWarning = workflow === "ship"
@@ -2392,6 +2440,14 @@ export const worktreesCommand = {
                 }
                 if (installStatus !== 0) {
                     ctx.log(`dependency install failed (exit ${installStatus})`);
+                    return EXIT_INSTALL;
+                }
+                if (COULD_NOT_RUN_EXIT_CODES.has(scriptStatus)) {
+                    ctx.log(`${SETUP_SCRIPT} could not run (exit ${scriptStatus})`);
+                    return EXIT_INSTALL_COULD_NOT_RUN;
+                }
+                if (scriptStatus !== 0) {
+                    ctx.log(`${SETUP_SCRIPT} failed (exit ${scriptStatus})`);
                     return EXIT_INSTALL;
                 }
                 return EXIT.OK;

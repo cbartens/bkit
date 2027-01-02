@@ -4,14 +4,15 @@
     "reason": "#260 exempts managed-run workers from the rule that subagents start no subagents (owner, 2 January 2027)"
   },
   "prompts": {
-    "ceiling": 90062,
-    "reason": "#1448 launches every required reviewer and quotes a refusal word for word (owner, 2 January 2027)"
+    "ceiling": 90110,
+    "reason": "#1403: the code prompt checks direnv before it reports a secret as missing"
   },
   "workflows": {
     "ceiling": 59205,
     "reason": "#1448 launches every required reviewer and quotes a refusal word for word (owner, 2 January 2027)"
   },
   "managerRaises": {
-    "1316": 8
+    "1316": 8,
+    "1403": 48
   }
 }

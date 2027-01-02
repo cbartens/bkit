@@ -1868,9 +1868,9 @@ Clause section lines:
 ### check-secrets-first
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-audit-generate`, `bkit-design-spike`
+- carry: `bkit-audit-generate`, `bkit-build-plan-tasks`, `bkit-design-spike`
 - prompt:
-  - verbatim: `bkit-audit-generate`
+  - verbatim: `bkit-audit-generate`, `bkit-build-plan-tasks`
   - applies: `bkit-design-spike`
 
 ```text

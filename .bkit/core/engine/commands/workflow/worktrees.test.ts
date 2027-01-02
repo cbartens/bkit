@@ -326,7 +326,8 @@ describe("bkit worktrees setup — adopt in place", () => {
     ["build", []],
     // Ship adopts by switching to its branch, so it only refuses when that lands on dev.
     ["ship", ["--branch=dev"]],
-  ])("%s refuses to work in place on dev", async (workflow, extraArgs) => {
+    // `repo` leaves `.env` untracked, so this `dev` is not clean.
+  ])("%s refuses to work in place on a dev that is not clean", async (workflow, extraArgs) => {
     const cwd = repo("dev");
     git(cwd, "branch", `feat/${FID}`);
     const r = await setup(cwd, workflow, ...extraArgs);
