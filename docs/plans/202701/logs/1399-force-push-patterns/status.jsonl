@@ -190,3 +190,9 @@
 {"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2027-01-02T08:35:55Z","parentSha":"94f10bfedee3f304c815b6f12180c47b0e3cd9d8","artifacts":[],"uncommitted":true}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T08:35:55Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2027-01-02T08:35:55Z","parentSha":"94f10bfedee3f304c815b6f12180c47b0e3cd9d8","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:35:57Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:35:57Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:36:02Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T08:40:17Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","agent","artifact","plan","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-verify-holistic/-/2/comment","hash":"7c2fe72a62f38c214f4c0478c86e55bb76164b1e2463ead45a3588aed9636282","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8302938358","at":"2027-01-02T08:40:18Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-verify-holistic","status":"DONE","at":"2027-01-02T08:40:18Z","parentSha":"da9b6e3b571b00f638d13ed15bdcf68e31010dc6","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-plan-verify-holistic-1-2.md"],"verdict":"PASS","attempt":2,"failures":0}
