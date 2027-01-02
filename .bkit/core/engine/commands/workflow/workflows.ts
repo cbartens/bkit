@@ -738,6 +738,10 @@ const cleaned = (word: string) => unwrapped(word).replace(/^origin\//, "");
 /** `branch={name}` or `--branch={name}`, in any letter case. */
 const BRANCH_WORD = /^(?:--)?branch=/i;
 
+/** The words of a ship prompt without its command. */
+const shipWords = (text: string) =>
+  [...text.matchAll(/\S+/g)].filter((m) => !/^[/$]bkit-ship$/.test(cleaned(m[0])));
+
 /**
  * A ship prompt read word by word: the command, a word of an issue reference, `branch={name}`,
  * an existing branch or a feature id. `problem` names what ship asks about: any other word, or a
@@ -760,11 +764,8 @@ function readShipPrompt(
   const ids: string[] = [];
   let shared: string | undefined;
   let missing: string | undefined;
-  let count = 0;
-  for (const { 0: raw, index: at } of text.matchAll(/\S+/g)) {
+  for (const { 0: raw, index: at } of shipWords(text)) {
     const word = cleaned(raw);
-    if (/^[/$]bkit-ship$/.test(word)) continue;
-    count += 1;
     const inRef = spans.some(
       (s) =>
         s.at < at + raw.length &&
@@ -809,8 +810,7 @@ function readShipPrompt(
     problem = `the prompt names more than one feature (${[...fids].join(", ")})`;
   const picks = missing === undefined ? branches : [missing];
   const featured = [...fids].map((f) => `feat/${f}`);
-  const lone = tracker !== "none" && count === 1 && Number.isInteger(Number(ids[0]));
-  return { problem, fid: [...fids][0], featured, branches, shared, picks, lone };
+  return { problem, fid: [...fids][0], featured, branches, shared, picks };
 }
 
 /**
@@ -977,16 +977,17 @@ async function startFromPrompt(run: StartRun): Promise<number> {
       save();
     }
   }
+  // A number that is all a ship prompt names picks no branch and no feature id.
+  const said = unwrapped(shipWords(run.promptText).join(" "));
+  const lone = workflow === "ship" && tracker !== "none" && /^[0-9]+$/.test(said);
+  if (lone && state.issue === undefined) return askIssue();
+  const typed = lone ? "" : run.promptText;
   // An answered branch that only `origin` has is fetched for the checks below.
   if (workflow === "ship" && state.branch !== undefined) lookup.has(state.branch);
-  // Only ship reads a prompt's words against the existing branches.
-  const bare = new Set(workflow === "ship" ? lookup.names : []);
+  // Only in ship does an answered branch replace the bare branch words that name the feature.
+  const bare = new Set(workflow === "ship" && state.branch !== undefined ? lookup.names : []);
   for (const name of bare) if (name.includes("/") || isSharedBranch(name)) bare.delete(name);
-  // An answered branch also replaces the bare branch words in the text that names the feature.
-  const promptText =
-    state.branch === undefined || bare.size === 0
-      ? run.promptText
-      : withoutBareBranches(ctx.cwd, run.promptText, bare, tracker);
+  const promptText = bare.size === 0 ? typed : withoutBareBranches(ctx.cwd, typed, bare, tracker);
   const namingText = featureText(ctx.cwd, promptText, state.branch);
   const roots = [...new Set([git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root, root])];
   /** A bare word that starts with an issue id also names a feature by its branch alone. */
@@ -998,7 +999,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
     workflow === "ship" && state.branch === undefined
       ? readShipPrompt(
           ctx.cwd,
-          run.promptText,
+          typed,
           tracker,
           lookup,
           (name) => namedFid(name, roots, hasFeat) === name || lookup.here(`feat/${name}`),
@@ -1054,9 +1055,7 @@ async function startFromPrompt(run: StartRun): Promise<number> {
   let namedBranch: string | null = null;
   if (workflow === "debug" || workflow === "ship") {
     const own = `feat/${issue.toLowerCase()}-`;
-    // A lone bare number asks for the issue, not the branch, until the issue is answered.
-    if (reading?.lone && state.issue === undefined) return askIssue();
-    if (!reading?.lone && reading?.problem !== undefined) {
+    if (reading?.problem !== undefined) {
       // Without an issue, the checkout's feature branch is the only one that is the run's own.
       const offered = [...lookup.names].filter((name) =>
         issue === "" ? name === branch && name.startsWith("feat/") : name.startsWith(own),

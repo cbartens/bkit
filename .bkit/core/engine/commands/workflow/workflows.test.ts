@@ -12006,4 +12006,43 @@ describe("bkit workflows start — a lone bare number in a ship prompt", () => {
       expect(await askShip(t, words)).toEqual(branchAsk(offered));
     },
   );
+
+  type Repo = ReturnType<typeof startRepo>;
+  it.each<[name: string, setup: (t: Repo) => unknown]>([
+    ["a branch `101`", (t) => t.branch("101")],
+    ["a branch `101` that only origin has", (t) => pushElsewhere(t, "101")],
+    ["a branch `feat/101`", (t) => t.branch("feat/101")],
+    ["a branch `feat/101` that only origin has", (t) => pushElsewhere(t, "feat/101")],
+    [
+      "the checkout of `feat/101`",
+      (t) => {
+        t.branch("feat/101");
+        git(t.cwd, "checkout", "-q", "feat/101");
+      },
+    ],
+    ["a log folder `101`", (t) => write(t.cwd, "docs/plans/202612/logs/101/status.jsonl", "")],
+  ])(
+    "workflows start asks ship for the issue and ships it from the answer `#101`: %s",
+    async (_name, setup) => {
+      const t = withBranches([own]);
+      setup(t);
+      const s = t.session("ship", "/bkit-ship 101");
+      const asked = await s.start();
+      const go = await s.answer("#101");
+
+      expect([
+        { code: asked.code, askKind: asked.json.askKind },
+        {
+          code: go.code,
+          route: go.json.route,
+          issueId: go.json.issueId,
+          fid: go.json.fid,
+          shipBranch: go.json.shipBranch,
+        },
+      ]).toEqual([
+        { code: 0, askKind: "issue-reference" },
+        { code: 0, route: "go", issueId: "101", fid: CSV_FID, shipBranch: own },
+      ]);
+    },
+  );
 });
