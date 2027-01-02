@@ -50,6 +50,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
   - **Research (read-only):** sweeping issues, checking plans, tracing a change through its dependent files, and gathering evidence for a question or pause.
   - **Debugging:** a failed push, pre-push hook, CI run or check on `dev`, permitted fixes included.
 - **Reused agents:** Where a step has a worker run a bkit agent (`@bkit-…`), append exact Read / Create paths to its call. **If** the agent reports a missing input or stalls → have the worker do that job from the same paths, and log a friction row.
+- **bkit commands:** **If** the shell does not find `bkit` → use `pnpm -s bkit` instead, in briefs too.
 - **Failed host tool:** Log it with `bkit ledgers append --ledger=friction --rows={FILE}`, use a permitted fallback and tell the owner which capability is unavailable.
 
 **Contract:**
@@ -659,7 +660,8 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - **If** a push is refused twice **or** GitHub holds a commit you lack → stop.
    - At `PLAN_REVIEW`, check that `Sensitive-file changes` lists every protected edit, because the convert step tends to write `None`. Then push the plan and end your turn without recording an answer.
    - At every stop, post an issue comment titled `Cloud build stopped` with the reason and each question word for word, because the manager sees your pushes and comments, not that you went idle.
-   - Stop after the Build Challenge step, before Step 12 — Run Tests, because bkit closes a cloud build by opening a PR. Push, and title the last comment `Cloud build handed to the owner's computer`.
+   - **If** Step 12 — Run Tests fails only because of the cloud machine → stop, with no repair round.
+   - Stop once Step 12 passes, before Step 15 — Summary, because bkit closes a cloud build by opening a PR. Push, and title the last comment `Cloud build handed to the owner's computer`.
 5. Record each answer on this computer, because a cloud session may refuse one that you only pass on:
    - Fast-forward `.worktrees/{FID}` to the pushed SHA, and compare the pause with what the owner approved.
    - Run `bkit decisions apply` there, commit the answer and push only that branch.
@@ -671,7 +673,10 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
 7. Finish every cloud build on this computer, in a `Local builds` slot:
    - **If** a check fails only because of the cloud machine → bring the build back at once, with no repair round.
    - Tell the session to push and stop, and check that it is idle before a local worker starts, so that the branch has one writer.
-   - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false` and the Step 12 line from § Route and start workers, step 10. Then follow § Review and land, and have the landing reviewer cover the `dev` merge too.
+   - Have the local worker revert the hook commit, merge `dev` and regenerate the generated files.
+   - **If** Step 12 passed in the cloud → have it run the tests of the files that the merge changed, then resume the workflow at Step 15 with `publish=false`.
+   - **Else** → have it resume with `publish=false` and the Step 12 line from § Route and start workers, step 10.
+   - Follow § Review and land, and have the landing reviewer cover the `dev` merge too.
    - At § Review and land, step 10, leave `--branch` out of the command, because it also deletes the branch on GitHub, the only copy outside this computer until `dev` is pushed. Once `origin/dev` contains the landing, run the command again with `--branch`.
    - Once the build lands or is dropped, archive its session. **If** no tool can → list its link under `Cleanup` for the owner.
 8. At § Stand down, tell each session to push and stop, and record its ID, SHA and resume step.
