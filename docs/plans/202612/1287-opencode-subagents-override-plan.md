@@ -205,7 +205,7 @@ Searches used filtered file discovery, capped symbol matches and reads of the ma
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Switch OpenCode agent rendering to disable-only tools
+- [x] **TASK 1:** Switch OpenCode agent rendering to disable-only tools
   - **READ:** `docs/architecture.md`: canonical render sources and mirror boundaries.
   - **READ:** `docs/technology.md`: build output and test conventions.
   - **READ:** `docs/security.md`: inherited host permissions and owner authority.
@@ -258,7 +258,7 @@ Searches used filtered file discovery, capped symbol matches and reads of the ma
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Remove the tool grants from the two hand-written OpenCode release agents
+- [x] **TASK 4:** Remove the tool grants from the two hand-written OpenCode release agents
   - **READ:** `docs/testing.md`: unit test placement and repository files as test input.
   - **UPDATE:** `.opencode/agents/utility-new-release.md`: by hand, replace the lines of the `tools` block with `grep: false`, `glob: false`, `webfetch: false` and `websearch: false`; change nothing else.
   - **UPDATE:** `.opencode/agents/utility-pre-release-check.md`: by hand, replace the lines of the `tools` block with `webfetch: false` and `websearch: false`; change nothing else.
@@ -272,7 +272,7 @@ Searches used filtered file discovery, capped symbol matches and reads of the ma
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Disable `write` and `edit` only when an agent omits both
+- [x] **TASK 5:** Disable `write` and `edit` only when an agent omits both
   - **READ:** `docs/plans/202612/logs/1287-opencode-subagents-override/manager-live-check-1.md`: § Surprise, the six agents and the cause.
   - **READ:** `docs/technology.md`: build this worktree's dist output.
   - **READ:** `docs/testing.md`: unit test placement and inert fixtures.
