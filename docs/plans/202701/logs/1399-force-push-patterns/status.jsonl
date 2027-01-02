@@ -237,3 +237,17 @@
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:47:42Z","noun":"tests","verb":"plan-check","flags":["plan","log"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:48:23Z","noun":"tests","verb":"plan-check","flags":["plan","log"]}
 {"type":"engine-call","workflow":"build","at":"2027-01-02T11:48:23Z","noun":"tests","verb":"plan-check","flags":["plan","log","input"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:00:48Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:11Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:11Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2027-01-02T12:01:11Z","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:11Z","noun":"decisions","verb":"apply","flags":["file","fix-task"]}
+{"workflow":"build","at":"2027-01-02T12:01:11Z","file":"docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner","guardFiles":["[.bkit/core/engine/install/shell-permissions.ts:299]",".bkit/core/engine/install/shell-permissions.ts",".bkit/core/engine/install/shell-permissions.test.ts"],"fixTask":2}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:12Z","noun":"decisions","verb":"apply","flags":["file","fix-task"]}
+{"workflow":"build","at":"2027-01-02T12:01:12Z","file":"docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-3.md","type":"decision-answer","q":2,"answer":"Fix now — the owner's choice (owner, 2027-01-02)","by":"owner","guardFiles":["[.bkit/core/engine/install/shell-permissions.ts:286]",".bkit/core/engine/install/shell-permissions.ts"],"fixTask":3}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:12Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:15Z","noun":"decisions","verb":"answers","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:15Z","noun":"decisions","verb":"route","flags":["file"]}
+{"type":"engine-call","workflow":"build","at":"2027-01-02T12:01:22Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/3/comment","hash":"af3b586732f2e8574bd747b6453b975ace5df88e9b097a53fc13f1c18fe24263","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8306346705","at":"2027-01-02T12:01:23Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2027-01-02T12:01:23Z","parentSha":"a8a85ce9a0eba0f2ebea0bf36a2e88dda84d2627","artifacts":["docs/plans/202701/logs/1399-force-push-patterns/build-decision-1-3.md"],"attempt":3,"route":"fix"}

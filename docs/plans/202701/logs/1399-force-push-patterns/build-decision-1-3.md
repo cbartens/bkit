@@ -16,3 +16,7 @@ B) Fix now — one more fix round runs before the build moves on: the three patt
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — only you can accept a wider gap than "Q27 A" named, or approve rows beyond the seven
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2027-01-02):
+
+> Q149 B, Q150 B

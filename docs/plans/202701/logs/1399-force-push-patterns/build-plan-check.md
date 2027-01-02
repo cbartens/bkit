@@ -13,6 +13,7 @@ Plan: `docs/plans/202701/1399-force-push-patterns-plan.md`. Caps: 5 tasks and 25
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | Let ordinary pushes run in Claude's settings | 1 | 3 | 3.6 |
+| 2 | Challenge round 1 findings | 2 | 3 | 4.9 |
 
 ## Tasks
 
@@ -20,6 +21,8 @@ Plan: `docs/plans/202701/1399-force-push-patterns-plan.md`. Caps: 5 tasks and 25
 | Task | Group | Tests | Test files |
 | --- | --- | --- | --- |
 | 1 | 1 | 3 | 2 |
+| 2 | 2 | 1 | 1 |
+| 3 | 2 | 2 | 1 |
 
 ## Problems
 
