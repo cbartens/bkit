@@ -9,6 +9,7 @@ import * as path from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
+import { requireTsx } from "../../../../../vitest.tsx-bin";
 
 import { runCommand } from "../lib";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
@@ -2759,4 +2760,103 @@ describe("bkit worktrees setup — no worktrees, starting on dev", () => {
     expect(head(f.repo)).toBe(tip);
     expect(fs.existsSync(path.join(f.repo, "held.txt"))).toBe(false);
   });
+
+  const untrackedFiles = (f: Fixture) =>
+    git(f.repo, "ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean);
+
+  it(
+    "a run without worktrees leaves a dev that holds only the files of its own first step",
+    async () => {
+      const f = cleanOnDev();
+      advanceDev(f, ".gitignore", ".worktrees/\n");
+      advanceDev(f, "package.json", '{"private":true,"bkit":{"tracker":{"default":"github"}}}\n');
+      git(f.repo, "pull", "-q", "origin", "dev");
+      // The tracker is unavailable: this `gh` answers first on PATH and fails every call.
+      const ghCalls = path.join(path.dirname(stubLog), "gh.log");
+      const gh = path.join(path.dirname(stubLog), "gh");
+      fs.writeFileSync(
+        gh,
+        `#!/bin/sh\necho "$*" >> "${ghCalls}"\necho "HTTP 503: unavailable" >&2\nexit 1\n`,
+      );
+      fs.chmodSync(gh, 0o755);
+      const cli = (...args: string[]) => {
+        const res = spawnSync(
+          requireTsx(),
+          [path.resolve(".bkit/core/engine/cli.ts"), ...args, "--json"],
+          {
+            cwd: f.repo,
+            encoding: "utf-8",
+            env: {
+              ...process.env,
+              BKIT_ENGINE_JOURNAL: "off",
+              BKIT_NO_UPDATE_CHECK: "1",
+              BKIT_GH_TOKEN: "disposable-fixture-token",
+            },
+          },
+        );
+        expect(res.status, res.stderr).toBe(0);
+        return JSON.parse(res.stdout);
+      };
+      const { sessionDir } = cli("repo", "info");
+
+      const comment = cli(
+        "issues",
+        "comment",
+        "--post",
+        "--issue=42",
+        "--workflow=build",
+        "--step-number=1",
+        "--step-title=Start Workflow",
+        `--session-dir=${sessionDir}`,
+      );
+      expect(comment.tracker).toMatchObject({ done: false });
+      expect(fs.readFileSync(ghCalls, "utf-8")).not.toBe("");
+      const commentFile = path.relative(f.repo, comment.commentFile);
+      expect(commentFile).toMatch(/^tmp\/bkit-comment-[0-9a-f]+\.md$/);
+      expect(untrackedFiles(f).sort()).toEqual([".bkit/friction.jsonl", commentFile].sort());
+
+      const r = await setup(f.repo, "build");
+      expect(r.code, r.err).toBe(0);
+      expect(r.json).toMatchObject({ mode: "adopted", branch: BRANCH, worktreePath: f.repo });
+      expect(current(f)).toBe(BRANCH);
+    },
+    localLimit(60_000),
+  );
+
+  it(
+    "a run without worktrees refuses one more untracked file in tmp and names only that file",
+    async () => {
+      const f = cleanOnDev();
+      const own = "tmp/bkit-comment-0123456789ab.md";
+      const friction = ".bkit/friction.jsonl";
+      const write = (file: string, body: string) => {
+        fs.mkdirSync(path.dirname(path.join(f.repo, file)), { recursive: true });
+        fs.writeFileSync(path.join(f.repo, file), body);
+      };
+      write(own, "comment\n");
+      write(friction, "{}\n");
+      write("tmp/other-note.md", "mine\n");
+
+      const r = await setup(f.repo, "build");
+      expect(r.code, r.err).toBe(7);
+      expect(r.err).toContain("tmp/other-note.md");
+      expect(r.err).not.toContain(own);
+      expect(r.err).not.toContain(friction);
+      expect(current(f)).toBe("dev");
+
+      // A tracked friction.jsonl with changes is the project's own work.
+      fs.rmSync(path.join(f.repo, "tmp/other-note.md"));
+      git(f.repo, "add", friction);
+      git(f.repo, "commit", "-q", "-m", "track friction");
+      write(friction, '{"changed":true}\n');
+      expect(untrackedFiles(f)).toEqual([own]);
+
+      const tracked = await setup(f.repo, "build");
+      expect(tracked.code, tracked.err).toBe(7);
+      expect(tracked.err).toContain(friction);
+      expect(tracked.err).not.toContain(own);
+      expect(current(f)).toBe("dev");
+    },
+    localLimit(60_000),
+  );
 });
